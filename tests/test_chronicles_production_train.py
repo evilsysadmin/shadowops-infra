@@ -12,6 +12,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import chronicles_production_train as train
+import chronicles_production_admission as admission
+from chronicles_source_ci import AdmissionError
 
 SHA = "a" * 40
 OTHER = "b" * 40
@@ -306,6 +308,90 @@ class ReleaseTrainTests(unittest.TestCase):
                              api_build=lambda: self.fail("historical manual override"),
                              gate=lambda sha, token: called.append((sha, token))), OTHER)
         self.assertEqual(called, [(OTHER, TOKEN)])
+
+    def test_transient_candidate_manifest_read_retries_without_weakening_gate(self):
+        failure = urllib.error.HTTPError("https://secret.invalid", 503,
+                                         "secret-provider-body", {}, None)
+        from unittest.mock import Mock
+        live = Mock(side_effect=[failure, TimeoutError("secret"), SHA])
+        gate = Mock()
+        with patch.object(admission.time, "sleep") as sleep:
+            self.assertEqual(train.select_sha(TOKEN, live=live, gate=gate,
+                                              api_build=lambda: SHA), SHA)
+        self.assertEqual(live.call_count, 3)
+        self.assertEqual([c.args for c in sleep.call_args_list], [(1,), (2,)])
+        gate.assert_called_once_with(SHA, TOKEN)
+
+    def test_candidate_http_403_is_not_retried_and_journal_is_redacted(self):
+        from unittest.mock import Mock
+        secret = "secret-provider-url-and-body"
+        live = Mock(side_effect=urllib.error.HTTPError(
+            "https://invalid/" + secret, 403, secret, {}, None))
+        gate = Mock()
+        def fail(token, pinned, *, progress, scheduled):
+            train.progress_stage(progress, "candidate-admission")
+            return train.select_sha(token, live=live, gate=gate)
+        with tempfile.TemporaryDirectory() as tmp:
+            environ = {
+                "GITHUB_REPOSITORY": train.INFRA,
+                "GITHUB_REF": "refs/heads/main",
+                "GITHUB_EVENT_NAME": "schedule",
+                "GH_TOKEN": TOKEN,
+                "RUNNER_TEMP": tmp,
+                "CHRONICLES_TRAIN_DEDUPE_ENABLED": "false",
+                "CHRONICLES_TRAIN_DRY_RUN": "false",
+                "CHRONICLES_TRAIN_PAGES_ONLY": "false",
+            }
+            with patch.dict(os.environ, environ, clear=True), \
+                    patch.object(train, "run", side_effect=fail), \
+                    patch.object(admission.time, "sleep") as sleep, \
+                    patch("sys.stderr") as stderr:
+                self.assertEqual(train.main(), 1)
+            sleep.assert_not_called()
+            self.assertNotIn(secret, str(stderr.write.call_args_list))
+            artifact = (Path(tmp) / "chronicles-production-train.json").read_text()
+            self.assertNotIn(secret, artifact)
+            state = json.loads(artifact)
+            self.assertEqual(state["evidence_phase"], "staging-manifest")
+            self.assertEqual(state["evidence_reason"], "http-403")
+            self.assertIsNone(state["api_run"])
+            self.assertIsNone(state["pages_run"])
+        live.assert_called_once_with()
+        gate.assert_not_called()
+
+    def test_source_ci_transport_failure_is_attributed_and_retries_are_bounded(self):
+        from unittest.mock import Mock
+        read = Mock(return_value={"status": "ahead"})
+        def failed_ci(*args):
+            try:
+                raise urllib.error.HTTPError("https://invalid", 429, "secret", {}, None)
+            except urllib.error.HTTPError:
+                raise AdmissionError("secret") from None
+        ci = Mock(side_effect=failed_ci)
+        with patch.object(admission.time, "sleep") as sleep:
+            with self.assertRaisesRegex(admission.CandidateEvidenceError,
+                                        "phase=source-ci reason=http-429"):
+                admission.admit(SHA, TOKEN, read=read, source_ci=ci)
+        self.assertEqual(ci.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+        read.assert_called_once()
+
+    def test_receipt_transport_failure_is_attributed_and_missing_receipt_is_not_retried(self):
+        from unittest.mock import Mock
+        def failing_read(path, token):
+            if "/compare/" in path:
+                return {"status": "ahead"}
+            raise urllib.error.HTTPError("https://invalid", 502, "secret", {}, None)
+        with patch.object(admission.time, "sleep"):
+            with self.assertRaisesRegex(admission.CandidateEvidenceError,
+                                        "phase=staging-receipt-api reason=http-502"):
+                admission.admit(SHA, TOKEN, read=failing_read, source_ci=lambda *_: "ready")
+        read = Mock(side_effect=[{"status": "ahead"}, {"total_count": 0, "artifacts": []}])
+        with patch.object(admission.time, "sleep") as sleep:
+            with self.assertRaisesRegex(admission.PromotionError, "Missing successful"):
+                admission.admit(SHA, TOKEN, read=read, source_ci=lambda *_: "ready")
+        sleep.assert_not_called()
+        self.assertEqual(read.call_count, 2)
 
     def test_unchanged_prod_only_skipped_if_receipts_and_api_are_healthy(self):
         self.assertFalse(train.deployed_sha(
