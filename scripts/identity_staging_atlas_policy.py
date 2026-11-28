@@ -19,10 +19,15 @@ class AtlasPolicyError(ValueError):
 
 
 def validate_atlas_compose(config, digest, config_source=LEGACY_CONFIG):
+    if config_source not in ALLOWED_CONFIGS:
+        raise AtlasPolicyError('Unsafe Atlas staging policy')
+    return _validate_fixed_config(config, digest, config_source)
+
+
+def _validate_fixed_config(config, digest, config_source):
     def fail():
         raise AtlasPolicyError('Unsafe Atlas staging policy')
-    if (not isinstance(digest, str) or not re.fullmatch(r'sha256:[a-f0-9]{64}', digest)
-            or config_source not in ALLOWED_CONFIGS):
+    if not isinstance(digest, str) or not re.fullmatch(r'sha256:[a-f0-9]{64}', digest):
         fail()
     if not isinstance(config, dict) or config.get('name') != PROJECT or set(config.get('services', {})) != {'identity', 'identity-tunnel'}:
         fail()
