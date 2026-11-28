@@ -53,3 +53,7 @@ With authorized OCI staging custody in the environment, `python3 scripts/radar_i
 ## Radar-specific Atlas transition contract (offline)
 
 `radar_atlas_release_pair.py` recognizes only the fixed new Radar mount and the existing admitted predecessor mounts. It reuses the existing Compose and container checks without expanding legacy operators' allowlists. The same durable pending journal binds both exact image/config pairs, and unverified rollback leaves it intact. This callback contract does not install a root operator, authorize an image, read private configuration or call Docker. A future operator must acquire the shared Atlas lock, independently admit a pinned image, verify backup/restore, preflight both configurations and check all public audiences. No deployment authority is granted by this change.
+
+## Activation preflight orchestration (offline)
+
+`radar_atlas_activation.activate_radar` sequences trusted host callbacks for restore evidence, independent admission of both images, normalized Compose policy, existing public release and exact callbacks, creation-only private candidate custody, both connectivity preflights, and final rechecks before the shared journal transition. It verifies all old consumers after rollback and all expected consumers after candidate activation. Callback return values are trusted only within a future reviewed privileged host adapter under the shared lock; this module has no CLI, host/network access or deployment authority. Tests exercise synthetic callbacks and actual temporary journals, not live Atlas.
