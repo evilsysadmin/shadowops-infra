@@ -171,3 +171,18 @@ func TestServiceConfigAcceptsSeparateAtlasSRVUsersWithSystemRoots(t *testing.T) 
 		t.Fatal("inventory from a different cluster accepted")
 	}
 }
+
+func TestCyberRadarStagingConfigurationRequiresIndependentProof(t *testing.T) {
+	cfg := syntheticServiceConfig(t)
+	if _, ok := cfg.Consumers[issuance.CyberRadar]; ok {
+		t.Fatal("Radar must not be enabled by existing configuration")
+	}
+	cfg.Consumers[issuance.CyberRadar] = "soc1_" + base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x99}, 32))
+	if _, _, _, err := cfg.validate(time.Now()); err != nil {
+		t.Fatal("explicit staging Radar configuration rejected", err)
+	}
+	cfg.Environment = "production"
+	if _, _, _, err := cfg.validate(time.Now()); err == nil {
+		t.Fatal("staging Radar configuration accepted in production")
+	}
+}
