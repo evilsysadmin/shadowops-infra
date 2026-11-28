@@ -155,6 +155,8 @@ jobs:
       - name: Deploy only the disabled cron Worker
         working-directory: workers/chronicles-production-scheduler
         run: npx --yes wrangler@4.149.0 deploy
+      - name: Verify effective disabled settings and deployment
+        run: python3 scripts/chronicles_scheduler_occupancy.py --verify-disabled
 
   update_disabled:
     name: Operator-approved update to scheduler OFF
@@ -186,8 +188,8 @@ jobs:
       - name: Replace only with verified disabled configuration
         working-directory: workers/chronicles-production-scheduler
         run: npx --yes wrangler@4.149.0 deploy
-      - name: Record resulting deployment identity
-        run: python3 scripts/chronicles_scheduler_occupancy.py --inspect-deployment
+      - name: Verify effective disabled settings and deployment
+        run: python3 scripts/chronicles_scheduler_occupancy.py --verify-disabled
 
   update_canary:
     name: Operator-approved read-only scheduler canary
@@ -221,5 +223,5 @@ jobs:
       - name: Deploy only read-only canary (no production promotion)
         working-directory: workers/chronicles-production-scheduler
         run: npx --yes wrangler@4.149.0 deploy --var SCHEDULER_ENABLED:true --var SCHEDULER_DRY_RUN:true
-      - name: Record resulting deployment identity
-        run: python3 scripts/chronicles_scheduler_occupancy.py --inspect-deployment
+      - name: Verify effective canary settings and deployment
+        run: python3 scripts/chronicles_scheduler_occupancy.py --verify-canary
