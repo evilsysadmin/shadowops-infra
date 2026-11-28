@@ -161,6 +161,34 @@ class ReleaseTrainTests(unittest.TestCase):
                 with self.assertRaisesRegex(train.TrainError, "previous automatic train"):
                     train.previous_daily_train(TOKEN, 20, now=now, call=call)
 
+    def test_daily_dedup_counts_delayed_external_dispatch_as_real_promotion(self):
+        now = train.datetime.fromisoformat("2026-10-28T17:15:00+00:00")
+        current = {"id": 20, "created_at": "2026-10-28T17:02:00Z",
+                   "path": ".github/workflows/chronicles-production-train.yml",
+                   "head_branch": "main", "event": "schedule",
+                   "repository": {"full_name": train.INFRA}}
+        jobs = {"jobs": [{
+            "name": train.DAILY_TRAIN_JOB, "status": "completed",
+            "conclusion": "success",
+            "steps": [{"name": train.DAILY_TRAIN_STEP, "status": "completed",
+                       "conclusion": "success"}]}]}
+        for created in ("2026-10-28T07:16:00Z", "2026-10-28T16:30:00Z"):
+            previous = {**current, "id": 19, "created_at": created,
+                        "event": "workflow_dispatch",
+                        "display_title": train.DAILY_EXTERNAL_TITLE,
+                        "status": "completed", "conclusion": "success"}
+            history = {"workflow_runs": [current, previous]}
+            def call(method, path, token):
+                self.assertEqual(method, "GET")
+                return jobs if "/jobs?" in path else history
+            with self.subTest(created=created):
+                self.assertEqual(train.previous_daily_train(TOKEN, 20, now=now, call=call), 19)
+                previous["conclusion"] = "failure"
+                with self.assertRaisesRegex(train.TrainError, "previous automatic train"):
+                    train.previous_daily_train(TOKEN, 20, now=now, call=call)
+                previous["display_title"] = "manual hotfix"
+                self.assertIsNone(train.previous_daily_train(TOKEN, 20, now=now, call=call))
+
     def test_dedup_rejects_incomplete_or_untrusted_history(self):
         now = train.datetime.fromisoformat("2026-10-28T07:15:00+00:00")
         current = {"id": 20, "created_at": "2026-10-28T07:02:00Z",
