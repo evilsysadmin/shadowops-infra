@@ -21,7 +21,7 @@ from chronicles_api_before_pages import read_public_build
 from chronicles_source_ci import RejectGithubRedirects
 from chronicles_production_admission import (INFRA, SHA, CandidateEvidenceError,
                                              PromotionError, admit, candidate_read,
-                                             verified_receipt)
+                                             evidence_reason, verified_receipt)
 from chronicles_production_audit import (audit as public_audit, check_api, check_sso_jwks,
                                          probe_https, probe_react_preview, read_release,
                                          read_live_api_build)
@@ -310,12 +310,22 @@ def wait_run(kind: str, run_id: int, token: str, *, call=github_api,
 
 def receipt_after(sha: str, kind: str, token: str, run_id: int, *,
                   receipt=verified_receipt, sleep=time.sleep) -> None:
-    if type(run_id) is not int or run_id <= 0:
-        raise TrainError("expected child receipt run ID invalid")
+    if kind not in WORKFLOWS or type(run_id) is not int or run_id <= 0:
+        raise TrainError("expected child receipt selector or run ID invalid")
     for attempt in range(6):
-        if receipt(sha, "production-" + kind, token,
-                   expected_run_id=run_id):
-            return
+        try:
+            if receipt(sha, "production-" + kind, token,
+                       expected_run_id=run_id):
+                return
+        except (PromotionError, urllib.error.URLError, TimeoutError, OSError) as exc:
+            reason, transient = evidence_reason(exc)
+            # A successful child may already be live. Retry only the same
+            # receipt read within the original six-attempt budget.
+            if not transient or attempt == 5:
+                raise TrainError(f"{kind} receipt evidence unavailable "
+                                 f"(run={run_id}, reason={reason})") from None
+            print(f"CHRONICLES_TRAIN_{kind.upper()}_RECEIPT_READ_RETRY "
+                  f"run={run_id} reason={reason} attempt={attempt + 1}", flush=True)
         if attempt < 5:
             sleep(5)
     raise TrainError(kind + " has no trusted production receipt")
