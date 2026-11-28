@@ -1,7 +1,7 @@
 """An independent read-only check that the 08:00 Madrid train ran today."""
 import json
 import os
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 import sys
 import unittest
@@ -43,6 +43,48 @@ class Response:
 
 
 class TrainScheduleWatchTests(unittest.TestCase):
+    def test_canary_requires_attributable_on_time_preflight_and_skipped_promotion(self):
+        day = date(2026, 10, 26)
+        run = scheduled("2026-10-26T07:00:30Z", id=314,
+                        event="workflow_dispatch", display_title=watch.CANARY_TITLE,
+                        status="completed", conclusion="success", run_attempt=1)
+        preflight = {"name": watch.PREFLIGHT_JOB, "status": "completed",
+                     "conclusion": "success", "steps": [{"name": watch.PREFLIGHT_STEP,
+                         "status": "completed", "conclusion": "success"}]}
+        promotion = {"name": watch.TRAIN_JOB, "status": "completed",
+                     "conclusion": "skipped"}
+        read = Mock(return_value=run)
+        jobs = Mock(return_value=[preflight, promotion])
+        watch.verify_canary(314, day, "token", read=read, jobs=jobs)
+        read.assert_called_once_with(314, "token")
+        jobs.assert_called_once_with(314, "token")
+        self.assertIsNone(watch.scheduled_today([run],
+            datetime(2026, 10, 26, 9, 15, tzinfo=MADRID)))
+        for change in ({"id": 315}, {"display_title": "dry-run"},
+                       {"display_title": watch.EXTERNAL_TITLE}, {"run_attempt": 2},
+                       {"head_branch": "feature"}, {"conclusion": "failure"},
+                       {"created_at": "2026-10-26T07:16:00Z"},
+                       {"created_at": "2026-10-25T07:00:00Z"}):
+            with self.subTest(change=change), self.assertRaises(watch.ScheduleError):
+                watch.verify_canary(314, day, "token",
+                    read=lambda *_: {**run, **change}, jobs=lambda *_: self.fail("no job read"))
+        for bad in ([preflight], [preflight, {**promotion, "conclusion": "success"}],
+                    [{**preflight, "steps": []}, promotion], [preflight, promotion, promotion]):
+            with self.subTest(bad=bad), self.assertRaises(watch.ScheduleError):
+                watch.verify_canary(314, day, "token", read=lambda *_: run, jobs=lambda *_: bad)
+
+    def test_canary_cli_is_readonly_and_requires_manual_protected_main(self):
+        env = {"GITHUB_REPOSITORY": watch.REPO, "GITHUB_REF": "refs/heads/main",
+               "GITHUB_EVENT_NAME": "workflow_dispatch", "GH_TOKEN": "private",
+               "CANARY_RUN_ID": "314", "CANARY_MADRID_DAY": "2026-10-26"}
+        with patch.dict(os.environ, env, clear=True), patch.object(watch, "verify_canary") as verify:
+            self.assertEqual(watch.canary_main(), 0)
+            verify.assert_called_once_with(314, date(2026, 10, 26), "private")
+        with patch.dict(os.environ, {**env, "GITHUB_EVENT_NAME": "pull_request"}, clear=True), \
+                patch.object(watch, "verify_canary") as verify:
+            self.assertEqual(watch.canary_main(), 1)
+            verify.assert_not_called()
+
     def test_madrid_local_eight_summer_and_winter(self):
         summer = datetime(2026, 10, 22, 9, 15, tzinfo=MADRID)
         winter = datetime(2026, 10, 26, 9, 15, tzinfo=MADRID)
