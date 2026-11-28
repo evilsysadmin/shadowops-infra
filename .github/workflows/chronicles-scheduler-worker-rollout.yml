@@ -64,6 +64,7 @@ jobs:
           config = tomllib.loads(Path("workers/chronicles-production-scheduler/wrangler.toml").read_text())
           assert config["name"] == "shadowops-chronicles-production-scheduler"
           assert config["vars"]["SCHEDULER_ENABLED"] == "false"
+          assert config["vars"]["SCHEDULER_DRY_RUN"] == "true"
           assert config["workers_dev"] is False
           assert config["preview_urls"] is False
           assert config["triggers"]["crons"] == ["0 6 * * *", "0 7 * * *"]

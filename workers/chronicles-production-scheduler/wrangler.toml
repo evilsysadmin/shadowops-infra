@@ -12,3 +12,5 @@ crons = ["0 6 * * *", "0 7 * * *"]
 # Deliberately disabled until credentials, audit/watch and rollout are verified.
 [vars]
 SCHEDULER_ENABLED = "false"
+# Even when explicitly enabled, start with a read-only GitHub preflight.
+SCHEDULER_DRY_RUN = "true"
