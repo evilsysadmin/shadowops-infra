@@ -17,8 +17,19 @@ class OccupancyError(RuntimeError):
     pass
 
 
-def assert_worker_absent(account_id: str, token: str, *, opener=urllib.request.urlopen) -> None:
-    """Allow first installation only after an authenticated exact-name 404."""
+class RejectRedirects(urllib.request.HTTPRedirectHandler):
+    """Never forward a bearer token to a redirected provider URL."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def open_no_redirect(req, *, timeout):
+    return urllib.request.build_opener(RejectRedirects()).open(req, timeout=timeout)
+
+
+def worker_occupancy(account_id: str, token: str, *, opener=open_no_redirect) -> str:
+    """Read exact-name occupancy without downloading or logging Worker contents."""
     if not isinstance(account_id, str) or not ACCOUNT_RE.fullmatch(account_id):
         raise OccupancyError("invalid Cloudflare account identifier")
     if not isinstance(token, str) or not token.strip():
@@ -39,20 +50,34 @@ def assert_worker_absent(account_id: str, token: str, *, opener=urllib.request.u
             # No need to inspect or log script contents.
             if response.geturl() != url:
                 raise OccupancyError("unexpected Cloudflare response origin")
-            raise OccupancyError("scheduler Worker already exists; deployment refused")
+            return "present"
     except urllib.error.HTTPError as exc:
         # A 404 means the exact-name Worker is not present. Other statuses
         # (including auth, rate-limit or provider outage) fail closed.
         if exc.geturl() != url or exc.code != 404:
             raise OccupancyError("Cloudflare Worker occupancy cannot be verified") from None
+        return "absent"
 
 
-def main() -> int:
+def assert_worker_absent(account_id: str, token: str, *, opener=open_no_redirect) -> None:
+    """First installation remains fail-closed when the name is occupied."""
+    if worker_occupancy(account_id, token, opener=opener) != "absent":
+        raise OccupancyError("scheduler Worker already exists; deployment refused")
+
+
+def main(argv=None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    if args not in ([], ["--inspect"]):
+        print("CHRONICLES_SCHEDULER_OCCUPANCY_BLOCKED invalid operation", file=sys.stderr)
+        return 64
+    account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
+    token = os.environ.get("CLOUDFLARE_API_TOKEN", "")
     try:
-        assert_worker_absent(
-            os.environ.get("CLOUDFLARE_ACCOUNT_ID", ""),
-            os.environ.get("CLOUDFLARE_API_TOKEN", ""),
-        )
+        if args:
+            state = worker_occupancy(account_id, token)
+            print("CHRONICLES_SCHEDULER_NAME_" + state.upper())
+            return 0
+        assert_worker_absent(account_id, token)
     except (OccupancyError, urllib.error.URLError, TimeoutError, OSError) as exc:
         # Only emit our own safe reason, never a token or provider response body.
         label = str(exc) if isinstance(exc, OccupancyError) else "Cloudflare lookup unavailable"

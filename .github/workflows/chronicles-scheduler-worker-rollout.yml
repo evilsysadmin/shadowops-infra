@@ -96,7 +96,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Inspect exact Worker name with Cloudflare GET only (no deploy)
-        run: python3 scripts/chronicles_scheduler_occupancy.py
+        run: python3 scripts/chronicles_scheduler_occupancy.py --inspect
 
   deploy_disabled:
     name: Operator-approved Cloudflare deployment (scheduler OFF)

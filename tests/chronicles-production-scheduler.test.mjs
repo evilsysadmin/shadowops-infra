@@ -146,7 +146,7 @@ test('Worker rollout is manual only, defaults to offline verification and has an
   assert.match(inspected, /inputs\.operation == 'inspect'/);
   assert.match(inspected, /environment:\n      name: production/);
   assert.match(inspected, /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CLOUDFLARE_API_TOKEN \}\}/);
-  assert.match(inspected, /python3 scripts\/chronicles_scheduler_occupancy\.py/);
+  assert.match(inspected, /python3 scripts\/chronicles_scheduler_occupancy\.py --inspect/);
   assert.doesNotMatch(inspected, /wrangler|deploy --|actions: write/);
   assert.doesNotMatch(workflow, /schedule_trigger/);
 });
