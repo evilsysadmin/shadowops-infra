@@ -220,7 +220,11 @@ func TestHTTPSNativeSignupLoginAndRecoveryUseCentralName(t *testing.T) {
 	f.request(t, f.web, "/api/identity/login", StagingOrigin, login, 204)
 	var old []claims
 	var subject string
-	for origin := range consumers {
+	for origin, app := range consumers {
+		if app == issuance.CyberRadar {
+			f.request(t, f.web, "/api/identity/token", origin, "{}", 403)
+			continue
+		}
 		c := f.appClaims(t, f.web, origin)
 		if c.Subject == testSubject || (subject != "" && c.Subject != subject) {
 			t.Fatal("native signup claimed another account or changed identity per product")
@@ -306,12 +310,16 @@ func TestHTTPSLoginAllAppsRefreshAndCentralLogout(t *testing.T) {
 	stale := f.browser()
 	stale.Transport = &cookieTransport{base: stale.Transport, cookie: cookie}
 	var old []claims
-	for origin := range consumers {
+	for origin, app := range consumers {
+		if app == issuance.CyberRadar {
+			f.request(t, f.web, "/api/identity/token", origin, "{}", 403)
+			continue
+		}
 		c := f.appClaims(t, f.web, origin)
 		f.fresh(t, c, true)
 		old = append(old, c)
 	}
-	for collection, want := range map[string]int64{"pending_accounts": 1, "sessions": 1, "staging_cka_tokens": int64(len(consumers))} {
+	for collection, want := range map[string]int64{"pending_accounts": 1, "sessions": 1, "staging_cka_tokens": int64(len(consumers) - 1)} {
 		got, err := f.db.Collection(collection).CountDocuments(context.Background(), bson.D{})
 		if err != nil || got != want {
 			t.Fatalf("%s count=%d want=%d: %v", collection, got, want, err)
@@ -339,7 +347,11 @@ func TestHTTPSLoginAllAppsRefreshAndCentralLogout(t *testing.T) {
 		f.fresh(t, c, false)
 	}
 	var current []claims
-	for origin := range consumers {
+	for origin, app := range consumers {
+		if app == issuance.CyberRadar {
+			f.request(t, f.web, "/api/identity/token", origin, "{}", 403)
+			continue
+		}
 		c := f.appClaims(t, f.web, origin)
 		f.fresh(t, c, true)
 		current = append(current, c)
@@ -356,8 +368,12 @@ func TestHTTPSLoginAllAppsRefreshAndCentralLogout(t *testing.T) {
 	for _, c := range current {
 		f.fresh(t, c, false)
 	}
-	for origin := range consumers {
-		f.request(t, f.web, "/api/identity/token", origin, "{}", 401)
+	for origin, app := range consumers {
+		want := 401
+		if app == issuance.CyberRadar {
+			want = 403
+		}
+		f.request(t, f.web, "/api/identity/token", origin, "{}", want)
 	}
 	f.fresh(t, otherClaims, true)
 }

@@ -81,8 +81,8 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) bool {
 			origin = candidate
 		}
 	}
-	labels := map[issuance.Application]string{issuance.ChessStudio: "Chess Studio", issuance.Chronicles: "Chronicles", issuance.CKASimulator: "CKA", issuance.Football: "Football of Matthias", issuance.PawnAction: "Pawn Action", issuance.Snooker: "Snooker of Matthias", issuance.StarAdventures: "Star Adventures", issuance.BridgeSquad: "Matthias Bridge Squad"}
-	if origin == "" || (h.enabled != nil && !h.enabled[app]) {
+	labels := map[issuance.Application]string{issuance.ChessStudio: "Chess Studio", issuance.Chronicles: "Chronicles", issuance.CKASimulator: "CKA", issuance.Football: "Football of Matthias", issuance.PawnAction: "Pawn Action", issuance.Snooker: "Snooker of Matthias", issuance.StarAdventures: "Star Adventures", issuance.BridgeSquad: "Matthias Bridge Squad", issuance.CyberRadar: "Cyber Radar"}
+	if origin == "" || ((h.enabled != nil || app == issuance.CyberRadar) && !h.enabled[app]) {
 		http.Error(w, "application denied", http.StatusBadRequest)
 		return true
 	}

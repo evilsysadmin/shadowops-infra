@@ -59,6 +59,9 @@ func TestTransportSecurityAndPreflightBeforeBackendAccess(t *testing.T) {
 		})
 	}
 	for origin := range consumers {
+		if origin == "https://staging.cyberradar.shadowops.dpdns.org" {
+			continue // The dedicated Radar tests cover its explicit default-off contract.
+		}
 		for _, headers := range []string{"content-type", "Content-Type", "content-type, authorization"} {
 			r := httptest.NewRequest("OPTIONS", StagingOrigin+"/api/identity/token", nil)
 			r.Header.Set("Origin", origin)

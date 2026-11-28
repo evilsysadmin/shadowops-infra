@@ -37,3 +37,7 @@ Use only an independently admitted GitHub ZIP/digest; these commands verify byte
 ## Identity design registration (default-off)
 
 The platform design contract now lists staging-only audience `cyberradar` and its exact origin, with status `explicit-opt-in-required-not-activated`. A contract test checks parity with the reviewed edge and rejects activation, cross-audience and production trust. This change is deliberately limited to the design registry. The running Go issuer, Vault bundle and Atlas deployment allowlists remain unchanged: a separate runtime/credential opt-in with live validation is required. No service rollout is triggered by this registration itself.
+
+## Staging issuer runtime support (not enabled)
+
+Go recognizes the exact Radar staging audience/origin and accepts an explicit consumer credential in staging service configuration. Legacy browser constructors do not enable Radar, and an absent enablement map denies it. Existing configured consumers are unchanged. No production issuer changes, Vault writes, service deployment or DNS changes. The operational bundle allowlists and explicit provisioning workflow still need separate updates before activation.

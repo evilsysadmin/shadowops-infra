@@ -62,6 +62,10 @@ func TestTrustedFreshnessTransportBindsCallerToAudienceAndChecksLogout(t *testin
 	defer server.Close()
 	tokens := make(map[issuance.Application]claims)
 	for origin, app := range consumers {
+		if app == issuance.CyberRadar {
+			f.request(t, f.web, "/api/identity/token", origin, "{}", 403)
+			continue
+		}
 		tokens[app] = f.appClaims(t, f.web, origin)
 	}
 	for caller, key := range keys {
@@ -103,7 +107,7 @@ func TestServiceExposesOnlyExplicitlyRegisteredConsumerOriginsAndReturnTargets(t
 	for _, tc := range []struct {
 		app  string
 		want int
-	}{{"chronicles", 200}, {"chess-studio", 400}, {"cka-simulator", 400}, {"football", 400}} {
+	}{{"chronicles", 200}, {"chess-studio", 400}, {"cka-simulator", 400}, {"football", 400}, {"cyberradar", 400}} {
 		r, _ := http.NewRequest("GET", server.URL+"/login?app="+tc.app, nil)
 		r.Host = stagingHost
 		response, err := server.Client().Do(r)
@@ -193,4 +197,37 @@ func TestTrustedFreshnessConfigurationRequiresIndependentCanonicalKeys(t *testin
 			t.Fatal("unsafe service credentials accepted")
 		}
 	}
+}
+
+func TestCyberRadarRealServiceCredentialAndFreshness(t *testing.T) {
+	f := setup(t)
+	cookie := f.login(t, f.web)
+	const origin = "https://staging.cyberradar.shadowops.dpdns.org"
+	f.request(t, f.web, "/api/identity/token", origin, "{}", 403)
+	chronicles := f.appClaims(t, f.web, "https://staging.chronicles.shadowops.dpdns.org")
+	radarKey := "soc1_" + base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x91}, 32))
+	chroniclesKey := testCredentials()[issuance.Chronicles]
+	service, err := NewStagingServiceHandler(t.Context(), f.issuer, testSeedForService(), ConsumerCredentials{
+		issuance.CyberRadar: radarKey, issuance.Chronicles: chroniclesKey,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewTLSServer(service)
+	defer server.Close()
+	web := *server.Client()
+	web.Transport = &cookieTransport{base: web.Transport, cookie: cookie}
+	explicit := *f
+	explicit.h, explicit.server, explicit.web = service.browser, server, &web
+	token := explicit.appClaims(t, &web, origin)
+	if token.Aud != "cyberradar" || token.Subject != chronicles.Subject {
+		t.Fatal("Radar token must be audience-bound and preserve central subject")
+	}
+	evidenceRequest(t, server, radarKey, token, nil, 200)
+	evidenceRequest(t, server, chroniclesKey, token, nil, 401)
+	evidenceRequest(t, server, radarKey, chronicles, nil, 401)
+	if err := f.issuer.Logout(t.Context(), cookie.Value); err != nil {
+		t.Fatal(err)
+	}
+	evidenceRequest(t, server, radarKey, token, nil, 401)
 }
