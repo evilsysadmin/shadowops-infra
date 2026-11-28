@@ -140,6 +140,28 @@ class WorkerOccupancyTests(unittest.TestCase):
                 guard.require_deployment(ACCOUNT, TOKEN, "")
             self.assertEqual(read.call_count, 2)
 
+    def test_canary_requires_exact_secret_binding_metadata(self):
+        url = self.url() + "/secrets/GH_ACTIONS_TOKEN"
+        good = {"success": True, "result": {"name": "GH_ACTIONS_TOKEN", "type": "secret_text"}}
+        def reply(data, origin=url):
+            result = Response(origin)
+            result.status = 200
+            result.read = lambda n: json.dumps(data).encode()[:n]
+            return result
+        def opener(req, timeout):
+            self.assertEqual((req.full_url, req.get_method(), timeout), (url, "GET", 15))
+            return reply(good)
+        guard.require_canary_secret(ACCOUNT, TOKEN, opener=opener)
+        for data in ({"success": False}, {"success": True, "result": {}},
+                     {"success": True, "result": {"name": "other", "type": "secret_text"}},
+                     {"success": True, "result": {"name": "GH_ACTIONS_TOKEN", "type": "plain_text"}}):
+            with self.subTest(data=data), self.assertRaises(guard.OccupancyError):
+                guard.require_canary_secret(ACCOUNT, TOKEN,
+                    opener=lambda *_args, **_kwargs: reply(data))
+        with self.assertRaises(guard.OccupancyError):
+            guard.require_canary_secret(ACCOUNT, TOKEN,
+                opener=lambda *_args, **_kwargs: reply(good, "https://foreign.invalid"))
+
     def test_main_only_logs_safe_error_without_provider_body_or_token(self):
         env = {"CLOUDFLARE_ACCOUNT_ID": ACCOUNT, "CLOUDFLARE_API_TOKEN": TOKEN}
         with patch.dict(os.environ, env), patch.object(

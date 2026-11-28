@@ -111,14 +111,45 @@ def require_deployment(account_id: str, token: str, expected: str) -> tuple[str,
     return actual
 
 
+def require_canary_secret(account_id: str, token: str, *, opener=open_no_redirect) -> None:
+    """Check the binding's metadata, not its value or GitHub permissions."""
+    if not isinstance(account_id, str) or not ACCOUNT_RE.fullmatch(account_id):
+        raise OccupancyError("invalid Cloudflare account identifier")
+    if not isinstance(token, str) or not token.strip():
+        raise OccupancyError("missing Cloudflare API token")
+    url = f"{API_ROOT}/{account_id}/workers/scripts/{SCRIPT_NAME}/secrets/GH_ACTIONS_TOKEN"
+    req = urllib.request.Request(url, headers={
+        "Authorization": f"Bearer {token}", "Accept": "application/json",
+        "User-Agent": "ShadowOpsChroniclesSchedulerPreflight/1",
+    }, method="GET")
+    with opener(req, timeout=15) as response:
+        if response.status != 200 or response.geturl() != url:
+            raise OccupancyError("unexpected secret metadata origin")
+        raw = response.read(16385)
+    if len(raw) > 16384:
+        raise OccupancyError("secret metadata too large")
+    try:
+        data = json.loads(raw)
+        row = data["result"]
+        if (data["success"] is not True or row["name"] != "GH_ACTIONS_TOKEN"
+                or row["type"] != "secret_text"):
+            raise ValueError()
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise OccupancyError("required scheduler secret binding not verified") from None
+
+
 def main(argv=None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    if args not in ([], ["--inspect"], ["--inspect-deployment"], ["--require-deployment"]):
+    if args not in ([], ["--inspect"], ["--inspect-deployment"], ["--require-deployment"], ["--require-canary-secret"]):
         print("CHRONICLES_SCHEDULER_OCCUPANCY_BLOCKED invalid operation", file=sys.stderr)
         return 64
     account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
     token = os.environ.get("CLOUDFLARE_API_TOKEN", "")
     try:
+        if args == ["--require-canary-secret"]:
+            require_canary_secret(account_id, token)
+            print("CHRONICLES_SCHEDULER_CANARY_SECRET_PRESENT")
+            return 0
         if args in (["--inspect-deployment"], ["--require-deployment"]):
             deployment, version = (active_deployment(account_id, token)
                 if args == ["--inspect-deployment"] else require_deployment(

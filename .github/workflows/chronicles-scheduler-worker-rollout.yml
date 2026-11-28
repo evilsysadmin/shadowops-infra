@@ -11,9 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: verify, inspect name or active deployment, install or update disabled Worker
+        description: verify, inspect, install disabled, update disabled or enable read-only canary
         type: choice
-        options: [verify, inspect, inspect_deployment, deploy_disabled, update_disabled]
+        options: [verify, inspect, inspect_deployment, deploy_disabled, update_disabled, update_canary]
         default: verify
         required: true
       confirmation:
@@ -21,7 +21,7 @@ on:
         type: string
         required: false
       expected_deployment_id:
-        description: Required for update_disabled; exact active deployment UUID from inspect_deployment
+        description: Required for either update; exact active deployment UUID from inspect_deployment
         type: string
         required: false
 
@@ -57,6 +57,9 @@ jobs:
           elif [[ "$OPERATION" == "update_disabled" ]]; then
             test "$CONFIRMATION" = "UPDATE_DISABLED_CHRONICLES_SCHEDULER"
             [[ "$EXPECTED_DEPLOYMENT_ID" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]
+          elif [[ "$OPERATION" == "update_canary" ]]; then
+            test "$CONFIRMATION" = "ENABLE_READONLY_CHRONICLES_CANARY"
+            [[ "$EXPECTED_DEPLOYMENT_ID" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]
           else
             [[ "$OPERATION" == "verify" || "$OPERATION" == "inspect" || "$OPERATION" == "inspect_deployment" ]]
           fi
@@ -82,6 +85,11 @@ jobs:
         env:
           WRANGLER_SEND_METRICS: 'false'
         run: npx --yes wrangler@4.149.0 deploy --dry-run
+      - name: Compile read-only canary variant (no API token)
+        working-directory: workers/chronicles-production-scheduler
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: npx --yes wrangler@4.149.0 deploy --dry-run --var SCHEDULER_ENABLED:true --var SCHEDULER_DRY_RUN:true
 
   inspect:
     name: Inspect Cloudflare credentials and Worker name (read-only)
@@ -176,5 +184,40 @@ jobs:
       - name: Replace only with verified disabled configuration
         working-directory: workers/chronicles-production-scheduler
         run: npx --yes wrangler@4.149.0 deploy
+      - name: Record resulting deployment identity
+        run: python3 scripts/chronicles_scheduler_occupancy.py --inspect-deployment
+
+  update_canary:
+    name: Operator-approved read-only scheduler canary
+    needs: verify
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      inputs.operation == 'update_canary' &&
+      inputs.confirmation == 'ENABLE_READONLY_CHRONICLES_CANARY'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: production
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      EXPECTED_DEPLOYMENT_ID: ${{ inputs.expected_deployment_id }}
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify required secret binding metadata without reading its value
+        run: python3 scripts/chronicles_scheduler_occupancy.py --require-canary-secret
+      - name: Refuse stale or split active deployment before canary
+        run: python3 scripts/chronicles_scheduler_occupancy.py --require-deployment
+      - name: Deploy only read-only canary (no production promotion)
+        working-directory: workers/chronicles-production-scheduler
+        run: npx --yes wrangler@4.149.0 deploy --var SCHEDULER_ENABLED:true --var SCHEDULER_DRY_RUN:true
       - name: Record resulting deployment identity
         run: python3 scripts/chronicles_scheduler_occupancy.py --inspect-deployment
