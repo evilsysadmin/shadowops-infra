@@ -791,6 +791,38 @@ class ReleaseTrainTests(unittest.TestCase):
                 train.receipt_after(SHA, "api", TOKEN, invalid,
                                     receipt=receipt, sleep=lambda _: None)
 
+    def test_child_receipt_transport_retry_never_changes_expected_run_or_budget(self):
+        from unittest.mock import Mock
+        def http(code):
+            return urllib.error.HTTPError("https://invalid", code, "private", {}, None)
+        for error in (http(429), http(503), TimeoutError("private"),
+                      urllib.error.URLError("private")):
+            receipt = Mock(side_effect=[error, False, True])
+            sleeps = []
+            train.receipt_after(SHA, "api", TOKEN, 123, receipt=receipt,
+                                sleep=sleeps.append)
+            self.assertEqual(sleeps, [5, 5])
+            self.assertEqual(receipt.call_count, 3)
+            self.assertTrue(all(c.args == (SHA, "production-api", TOKEN)
+                                and c.kwargs == {"expected_run_id": 123}
+                                for c in receipt.call_args_list))
+            receipt = Mock(side_effect=error)
+            sleeps = []
+            with self.assertRaisesRegex(train.TrainError, "receipt evidence unavailable") as failure:
+                train.receipt_after(SHA, "api", TOKEN, 123, receipt=receipt,
+                                    sleep=sleeps.append)
+            self.assertNotIn("private", str(failure.exception))
+            self.assertEqual(receipt.call_count, 6)
+            self.assertEqual(sleeps, [5] * 5)
+        for error in (http(403), admission.PromotionError("invalid evidence")):
+            receipt = Mock(side_effect=error)
+            sleeps = []
+            with self.assertRaisesRegex(train.TrainError, "receipt evidence unavailable"):
+                train.receipt_after(SHA, "api", TOKEN, 123, receipt=receipt,
+                                    sleep=sleeps.append)
+            receipt.assert_called_once()
+            self.assertEqual(sleeps, [])
+
     def test_pages_only_recovery_has_an_explicit_manual_workflow_input(self):
         workflow = yaml.load(
             (ROOT / ".github/workflows/chronicles-production-train.yml").read_text(),
