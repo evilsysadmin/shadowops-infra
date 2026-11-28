@@ -28,8 +28,10 @@ on:
 permissions:
   contents: read
 
+# Keep operator-approved writes serialized, without letting read-only
+# inventory, offline verification or PRs evict an approved pending rollout.
 concurrency:
-  group: chronicles-scheduler-disabled-worker-rollout
+  group: ${{ github.event_name == 'workflow_dispatch' && (inputs.operation == 'deploy_disabled' || inputs.operation == 'update_disabled' || inputs.operation == 'update_canary') && 'chronicles-scheduler-disabled-worker-rollout' || format('chronicles-scheduler-rollout-readonly-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
