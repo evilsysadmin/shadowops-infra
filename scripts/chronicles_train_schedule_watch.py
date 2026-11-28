@@ -10,9 +10,12 @@ from datetime import datetime, time, timezone
 import json
 import os
 import sys
+import time as timing
 import urllib.error
 import urllib.request
 from zoneinfo import ZoneInfo
+
+from chronicles_source_ci import RejectGithubRedirects
 
 REPO = "evilsysadmin/shadowops-infra"
 WORKFLOW = ".github/workflows/chronicles-production-train.yml"
@@ -29,6 +32,31 @@ class ScheduleError(RuntimeError):
     pass
 
 
+def _open_no_redirect(request, *, timeout):
+    return urllib.request.build_opener(RejectGithubRedirects()).open(
+        request, timeout=timeout)
+
+
+def _read_evidence(request, opener, limit: int, *, sleep=timing.sleep):
+    # A watchdog should distinguish a failed train from a transient failure
+    # to read its evidence. Retry authenticated GETs only, never mutations.
+    for attempt in range(3):
+        try:
+            with opener(request, timeout=15) as response:
+                if response.status != 200 or response.geturl() != request.full_url:
+                    raise ScheduleError("unexpected workflow evidence origin")
+                raw = response.read(limit + 1)
+            if len(raw) > limit:
+                raise ScheduleError("workflow evidence too large")
+            return json.loads(raw)
+        except (urllib.error.URLError, TimeoutError) as exc:
+            code = exc.code if isinstance(exc, urllib.error.HTTPError) else None
+            retryable = code is None or code == 429 or 500 <= code <= 599
+            if not retryable or attempt == 2:
+                raise ScheduleError("provider evidence unavailable") from None
+            sleep(2 ** attempt)
+
+
 def _fetch_event_runs(token: str, url: str, opener) -> list:
     if not token:
         raise ScheduleError("missing read-only GitHub token")
@@ -38,31 +66,25 @@ def _fetch_event_runs(token: str, url: str, opener) -> list:
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "ChroniclesTrainScheduleWatch/1",
     })
-    with opener(request, timeout=15) as response:
-        if response.status != 200 or response.geturl() != url:
-            raise ScheduleError("unexpected workflow evidence origin")
-        raw = response.read(256001)
-    if len(raw) > 256000:
-        raise ScheduleError("workflow evidence too large")
-    payload = json.loads(raw)
+    payload = _read_evidence(request, opener, 256000)
     runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
     if not isinstance(runs, list) or len(runs) > 10:
         raise ScheduleError("invalid scheduled workflow evidence")
     return runs
 
 
-def fetch_runs(token: str, *, opener=urllib.request.urlopen) -> list:
+def fetch_runs(token: str, *, opener=_open_no_redirect) -> list:
     return _fetch_event_runs(token, URL, opener)
 
 
-def fetch_external_runs(token: str, *, opener=urllib.request.urlopen) -> list:
+def fetch_external_runs(token: str, *, opener=_open_no_redirect) -> list:
     return _fetch_event_runs(token, EXTERNAL_URL, opener)
 
 TRAIN_JOB = "Admit staging, promote API, promote Pages, verify public release"
 TRAIN_STEP = "Promote only admitted source, stop if API/Pages fail"
 
 
-def fetch_train_jobs(run_id: int, token: str, *, opener=urllib.request.urlopen) -> list:
+def fetch_train_jobs(run_id: int, token: str, *, opener=_open_no_redirect) -> list:
     """Read the actual jobs, not just the overall workflow conclusion."""
     if not token or type(run_id) is not int or run_id <= 0:
         raise ScheduleError("invalid run evidence request")
@@ -74,13 +96,7 @@ def fetch_train_jobs(run_id: int, token: str, *, opener=urllib.request.urlopen) 
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "ChroniclesTrainScheduleWatch/1",
     })
-    with opener(request, timeout=15) as response:
-        if response.status != 200 or response.geturl() != url:
-            raise ScheduleError("unexpected child-job evidence origin")
-        raw = response.read(512001)
-    if len(raw) > 512000:
-        raise ScheduleError("child-job evidence too large")
-    payload = json.loads(raw)
+    payload = _read_evidence(request, opener, 512000)
     jobs = payload.get("jobs") if isinstance(payload, dict) else None
     if (not isinstance(jobs, list) or len(jobs) > 100
             or payload.get("total_count", 0) > 100):

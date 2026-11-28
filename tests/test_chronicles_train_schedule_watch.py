@@ -5,7 +5,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import patch
+import urllib.error
+from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -281,6 +282,44 @@ class TrainScheduleWatchTests(unittest.TestCase):
                      "steps": [{"name": watch.TRAIN_STEP, "status": "completed",
                                 "conclusion": "success"}]}]):
                 self.assertEqual(watch.main(), 0)
+
+    def test_watchdog_transient_get_errors_are_bounded_and_redacted(self):
+        req = watch.urllib.request.Request(watch.URL,
+                                          headers={"Authorization": "Bearer private"})
+        def http(code):
+            return urllib.error.HTTPError(watch.URL, code, "secret", {}, None)
+        good = Response(watch.URL, b'{"workflow_runs":[]}')
+        for error in (http(429), http(502), TimeoutError("secret"),
+                      urllib.error.URLError("secret")):
+            opener = Mock(side_effect=[error, error, good])
+            sleep = Mock()
+            self.assertEqual(watch._read_evidence(req, opener, 256000, sleep=sleep),
+                             {"workflow_runs": []})
+            self.assertEqual(opener.call_count, 3)
+            self.assertEqual([c.args for c in sleep.call_args_list], [(1,), (2,)])
+            self.assertTrue(all(c.args[0] is req for c in opener.call_args_list))
+            opener = Mock(side_effect=error)
+            with self.assertRaisesRegex(watch.ScheduleError, "provider evidence unavailable") as failure:
+                watch._read_evidence(req, opener, 256000, sleep=Mock())
+            self.assertEqual(opener.call_count, 3)
+            self.assertNotIn("secret", str(failure.exception))
+        for code in (302, 401, 403, 404):
+            opener = Mock(side_effect=http(code))
+            sleep = Mock()
+            with self.assertRaises(watch.ScheduleError):
+                watch._read_evidence(req, opener, 256000, sleep=sleep)
+            opener.assert_called_once()
+            sleep.assert_not_called()
+
+    def test_watchdog_default_transport_rejects_redirects(self):
+        req = watch.urllib.request.Request(watch.URL,
+                                          headers={"Authorization": "Bearer private"})
+        with patch.object(watch.urllib.request, "build_opener") as builder:
+            watch._open_no_redirect(req, timeout=15)
+            handler = builder.call_args.args[0]
+            self.assertIsNone(handler.redirect_request(
+                req, None, 302, "", {}, "https://foreign.invalid"))
+            builder.return_value.open.assert_called_once_with(req, timeout=15)
 
     def test_request_is_exact_origin_read_only_and_bounded(self):
         record = scheduled("2026-10-22T06:02:00Z")
