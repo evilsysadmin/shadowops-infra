@@ -162,6 +162,44 @@ class WorkerOccupancyTests(unittest.TestCase):
             guard.require_canary_secret(ACCOUNT, TOKEN,
                 opener=lambda *_args, **_kwargs: reply(good, "https://foreign.invalid"))
 
+    def test_postdeploy_mode_requires_exact_bindings_and_stable_deployment(self):
+        from unittest.mock import Mock
+        identity = ("182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e", "023e105f-2a42-4f8b-a1c1-73f6a2a30c0f")
+        url = self.url() + "/settings"
+        def row(name, text):
+            return {"name": name, "type": "plain_text", "text": text}
+        disabled = [row("SCHEDULER_ENABLED", "false"), row("SCHEDULER_DRY_RUN", "true")]
+        canary = [row("SCHEDULER_ENABLED", "true"), row("SCHEDULER_DRY_RUN", "true"),
+                  {"name": "GH_ACTIONS_TOKEN", "type": "secret_text"}]
+        def opener_for(bindings, origin=url):
+            def open_settings(req, timeout):
+                self.assertEqual((req.full_url, req.get_method(), timeout), (url, "GET", 15))
+                result = Response(origin)
+                result.status = 200
+                result.read = lambda n: json.dumps({"success": True, "result": {
+                    "bindings": bindings}}).encode()[:n]
+                return result
+            return open_settings
+        for mode, bindings in (("disabled", disabled), ("canary", canary)):
+            deployment = Mock(return_value=identity)
+            self.assertEqual(guard.verify_mode(ACCOUNT, TOKEN, mode,
+                opener=opener_for(bindings), deployment=deployment), identity)
+            self.assertEqual(deployment.call_count, 2)
+        for mode, bindings in (("disabled", canary), ("canary", disabled),
+                               ("canary", canary[:-1]),
+                               ("canary", canary + [canary[0]]),
+                               ("disabled", [disabled[0], row("SCHEDULER_DRY_RUN", "false")])):
+            with self.subTest(mode=mode, bindings=bindings), self.assertRaises(guard.OccupancyError):
+                guard.verify_mode(ACCOUNT, TOKEN, mode,
+                    opener=opener_for(bindings), deployment=Mock(return_value=identity))
+        with self.assertRaisesRegex(guard.OccupancyError, "changed"):
+            guard.verify_mode(ACCOUNT, TOKEN, "canary", opener=opener_for(canary),
+                deployment=Mock(side_effect=[identity, identity[::-1]]))
+        with self.assertRaises(guard.OccupancyError):
+            guard.verify_mode(ACCOUNT, TOKEN, "disabled",
+                opener=opener_for(disabled, "https://foreign.invalid"),
+                deployment=Mock(return_value=identity))
+
     def test_main_only_logs_safe_error_without_provider_body_or_token(self):
         env = {"CLOUDFLARE_ACCOUNT_ID": ACCOUNT, "CLOUDFLARE_API_TOKEN": TOKEN}
         with patch.dict(os.environ, env), patch.object(

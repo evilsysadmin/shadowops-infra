@@ -138,14 +138,62 @@ def require_canary_secret(account_id: str, token: str, *, opener=open_no_redirec
         raise OccupancyError("required scheduler secret binding not verified") from None
 
 
+def verify_mode(account_id: str, token: str, mode: str, *,
+                opener=open_no_redirect, deployment=active_deployment) -> tuple[str, str]:
+    """Verify provider settings, never emit binding values or response bodies."""
+    if mode not in ("disabled", "canary"):
+        raise OccupancyError("invalid scheduler mode")
+    if not isinstance(account_id, str) or not ACCOUNT_RE.fullmatch(account_id):
+        raise OccupancyError("invalid Cloudflare account identifier")
+    if not isinstance(token, str) or not token.strip():
+        raise OccupancyError("missing Cloudflare API token")
+    before = deployment(account_id, token, opener=opener)
+    url = f"{API_ROOT}/{account_id}/workers/scripts/{SCRIPT_NAME}/settings"
+    req = urllib.request.Request(url, headers={
+        "Authorization": f"Bearer {token}", "Accept": "application/json",
+        "User-Agent": "ShadowOpsChroniclesSchedulerPreflight/1",
+    }, method="GET")
+    with opener(req, timeout=15) as response:
+        if response.status != 200 or response.geturl() != url:
+            raise OccupancyError("unexpected scheduler settings origin")
+        raw = response.read(262145)
+    if len(raw) > 262144:
+        raise OccupancyError("scheduler settings evidence too large")
+    try:
+        data = json.loads(raw)
+        bindings = data["result"]["bindings"]
+        if data["success"] is not True or not isinstance(bindings, list):
+            raise ValueError()
+        for name, expected in (("SCHEDULER_ENABLED", "true" if mode == "canary" else "false"),
+                               ("SCHEDULER_DRY_RUN", "true")):
+            rows = [b for b in bindings if isinstance(b, dict) and b.get("name") == name]
+            if len(rows) != 1 or rows[0].get("type") != "plain_text" or rows[0].get("text") != expected:
+                raise ValueError()
+        if mode == "canary":
+            rows = [b for b in bindings if isinstance(b, dict) and b.get("name") == "GH_ACTIONS_TOKEN"]
+            if len(rows) != 1 or rows[0].get("type") != "secret_text":
+                raise ValueError()
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise OccupancyError("scheduler mode or binding evidence unverified") from None
+    after = deployment(account_id, token, opener=opener)
+    if before != after:
+        raise OccupancyError("active deployment changed during mode verification")
+    return after
+
+
 def main(argv=None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    if args not in ([], ["--inspect"], ["--inspect-deployment"], ["--require-deployment"], ["--require-canary-secret"]):
+    if args not in ([], ["--inspect"], ["--inspect-deployment"], ["--require-deployment"], ["--require-canary-secret"], ["--verify-disabled"], ["--verify-canary"]):
         print("CHRONICLES_SCHEDULER_OCCUPANCY_BLOCKED invalid operation", file=sys.stderr)
         return 64
     account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
     token = os.environ.get("CLOUDFLARE_API_TOKEN", "")
     try:
+        if args in (["--verify-disabled"], ["--verify-canary"]):
+            mode = "disabled" if args == ["--verify-disabled"] else "canary"
+            deployment, version = verify_mode(account_id, token, mode)
+            print(f"CHRONICLES_SCHEDULER_MODE_VERIFIED mode={mode} deployment={deployment} version={version}")
+            return 0
         if args == ["--require-canary-secret"]:
             require_canary_secret(account_id, token)
             print("CHRONICLES_SCHEDULER_CANARY_SECRET_PRESENT")

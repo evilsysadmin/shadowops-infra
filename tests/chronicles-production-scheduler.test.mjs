@@ -175,7 +175,7 @@ test('Worker rollout is manual only, defaults to offline verification and has an
   assert.match(update, /github\.ref == 'refs\/heads\/main'/);
   assert.match(update, /environment:\n      name: production/);
   assert.ok(update.indexOf('--require-deployment') < update.indexOf('run: npx --yes wrangler@4.149.0 deploy'));
-  assert.ok(update.indexOf('--inspect-deployment') > update.indexOf('run: npx --yes wrangler@4.149.0 deploy'));
+  assert.ok(update.indexOf('--verify-disabled') > update.indexOf('run: npx --yes wrangler@4.149.0 deploy'));
 });
 
 test('canary rollout is explicit, requires existing secret and expected deployment, and cannot promote', () => {
@@ -190,6 +190,7 @@ test('canary rollout is explicit, requires existing secret and expected deployme
   assert.ok(canary.includes(deploy));
   assert.ok(canary.indexOf('--require-canary-secret') < canary.indexOf(deploy));
   assert.ok(canary.indexOf('--require-deployment') < canary.indexOf(deploy));
+  assert.ok(canary.indexOf('--verify-canary') > canary.indexOf(deploy));
   assert.doesNotMatch(workflow, /--var SCHEDULER_DRY_RUN:false/);
 });
 
@@ -197,4 +198,11 @@ test('scheduler writes share one lock and read-only verification uses a per-run 
   const workflow = readFileSync(new URL('../.github/workflows/chronicles-scheduler-worker-rollout.yml', import.meta.url), 'utf8');
   assert.ok(workflow.includes("group: ${{ github.event_name == 'workflow_dispatch' && (inputs.operation == 'deploy_disabled' || inputs.operation == 'update_disabled' || inputs.operation == 'update_canary') && 'chronicles-scheduler-disabled-worker-rollout' || format('chronicles-scheduler-rollout-readonly-{0}', github.run_id) }}"));
   assert.match(workflow, /cancel-in-progress: false/);
+});
+
+test('first installation verifies effective disabled settings after upload', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/chronicles-scheduler-worker-rollout.yml', import.meta.url), 'utf8');
+  const install = workflow.split('  deploy_disabled:\n')[1]?.split('  update_disabled:\n')[0];
+  assert.ok(install);
+  assert.ok(install.indexOf('--verify-disabled') > install.indexOf('run: npx --yes wrangler@4.149.0 deploy'));
 });
