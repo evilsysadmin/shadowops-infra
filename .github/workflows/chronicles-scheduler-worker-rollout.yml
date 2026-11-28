@@ -11,13 +11,17 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: verify offline, inspect Cloudflare without writes, or deploy disabled Worker
+        description: verify, inspect name or active deployment, install or update disabled Worker
         type: choice
-        options: [verify, inspect, deploy_disabled]
+        options: [verify, inspect, inspect_deployment, deploy_disabled, update_disabled]
         default: verify
         required: true
       confirmation:
-        description: Required only for deploy_disabled; type DEPLOY_DISABLED_CHRONICLES_SCHEDULER
+        description: Explicit install or update confirmation (see runbook)
+        type: string
+        required: false
+      expected_deployment_id:
+        description: Required for update_disabled; exact active deployment UUID from inspect_deployment
         type: string
         required: false
 
@@ -45,12 +49,16 @@ jobs:
         env:
           OPERATION: ${{ inputs.operation }}
           CONFIRMATION: ${{ inputs.confirmation }}
+          EXPECTED_DEPLOYMENT_ID: ${{ inputs.expected_deployment_id }}
         run: |
           set -euo pipefail
           if [[ "$OPERATION" == "deploy_disabled" ]]; then
             test "$CONFIRMATION" = "DEPLOY_DISABLED_CHRONICLES_SCHEDULER"
+          elif [[ "$OPERATION" == "update_disabled" ]]; then
+            test "$CONFIRMATION" = "UPDATE_DISABLED_CHRONICLES_SCHEDULER"
+            [[ "$EXPECTED_DEPLOYMENT_ID" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]
           else
-            [[ "$OPERATION" == "verify" || "$OPERATION" == "inspect" ]]
+            [[ "$OPERATION" == "verify" || "$OPERATION" == "inspect" || "$OPERATION" == "inspect_deployment" ]]
           fi
       - name: Worker contract and DST tests
         run: node --test tests/chronicles-production-scheduler.test.mjs
@@ -82,7 +90,7 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
       github.repository == 'evilsysadmin/shadowops-infra' &&
-      inputs.operation == 'inspect'
+      (inputs.operation == 'inspect' || inputs.operation == 'inspect_deployment')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment:
@@ -97,7 +105,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Inspect exact Worker name with Cloudflare GET only (no deploy)
+        if: inputs.operation == 'inspect'
         run: python3 scripts/chronicles_scheduler_occupancy.py --inspect
+      - name: Inspect active deployment identity (read-only)
+        if: inputs.operation == 'inspect_deployment'
+        run: python3 scripts/chronicles_scheduler_occupancy.py --inspect-deployment
 
   deploy_disabled:
     name: Operator-approved Cloudflare deployment (scheduler OFF)
@@ -133,3 +145,36 @@ jobs:
       - name: Deploy only the disabled cron Worker
         working-directory: workers/chronicles-production-scheduler
         run: npx --yes wrangler@4.149.0 deploy
+
+  update_disabled:
+    name: Operator-approved update to scheduler OFF
+    needs: verify
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      inputs.operation == 'update_disabled' &&
+      inputs.confirmation == 'UPDATE_DISABLED_CHRONICLES_SCHEDULER'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: production
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      EXPECTED_DEPLOYMENT_ID: ${{ inputs.expected_deployment_id }}
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Refuse stale or split active deployment before update
+        run: python3 scripts/chronicles_scheduler_occupancy.py --require-deployment
+      - name: Replace only with verified disabled configuration
+        working-directory: workers/chronicles-production-scheduler
+        run: npx --yes wrangler@4.149.0 deploy
+      - name: Record resulting deployment identity
+        run: python3 scripts/chronicles_scheduler_occupancy.py --inspect-deployment

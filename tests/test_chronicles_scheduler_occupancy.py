@@ -1,6 +1,7 @@
 """Cloudflare Worker first-install guard: mock responses only, no network."""
 from pathlib import Path
 import io
+import json
 import os
 import sys
 import unittest
@@ -102,6 +103,42 @@ class WorkerOccupancyTests(unittest.TestCase):
             guard.open_no_redirect(req, timeout=15)
             self.assertIsInstance(builder.call_args.args[0], guard.RejectRedirects)
             builder.return_value.open.assert_called_once_with(req, timeout=15)
+
+    def test_active_deployment_requires_exact_origin_single_version_and_valid_ids(self):
+        deployment = "182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e"
+        version = "023e105f-2a42-4f8b-a1c1-73f6a2a30c0f"
+        row = {"id": deployment, "strategy": "percentage",
+               "versions": [{"version_id": version, "percentage": 100}]}
+        url = self.url() + "/deployments"
+        def response(data, origin=url):
+            result = Response(origin)
+            result.status = 200
+            result.read = lambda n: json.dumps(data).encode()[:n]
+            return result
+        def payload(rows):
+            return {"success": True, "result": {"deployments": rows}}
+        def opener(req, timeout):
+            self.assertEqual((req.full_url, req.get_method(), timeout), (url, "GET", 15))
+            return response(payload([row]))
+        self.assertEqual(guard.active_deployment(ACCOUNT, TOKEN, opener=opener),
+                         (deployment, version))
+        for invalid in (payload([]), payload([{**row, "id": "invalid"}]),
+                        payload([{**row, "versions": row["versions"] * 2}]),
+                        payload([{**row, "versions": [{"version_id": version, "percentage": 50}]}]),
+                        {"success": False}, {}):
+            with self.subTest(invalid=invalid), self.assertRaises(guard.OccupancyError):
+                guard.active_deployment(ACCOUNT, TOKEN,
+                    opener=lambda *_args, **_kwargs: response(invalid))
+        with self.assertRaises(guard.OccupancyError):
+            guard.active_deployment(ACCOUNT, TOKEN,
+                opener=lambda *_args, **_kwargs: response(payload([row]), "https://foreign.invalid"))
+        with patch.object(guard, "active_deployment", return_value=(deployment, version)) as read:
+            self.assertEqual(guard.require_deployment(ACCOUNT, TOKEN, deployment), (deployment, version))
+            with self.assertRaisesRegex(guard.OccupancyError, "changed"):
+                guard.require_deployment(ACCOUNT, TOKEN, version)
+            with self.assertRaisesRegex(guard.OccupancyError, "required"):
+                guard.require_deployment(ACCOUNT, TOKEN, "")
+            self.assertEqual(read.call_count, 2)
 
     def test_main_only_logs_safe_error_without_provider_body_or_token(self):
         env = {"CLOUDFLARE_ACCOUNT_ID": ACCOUNT, "CLOUDFLARE_API_TOKEN": TOKEN}
