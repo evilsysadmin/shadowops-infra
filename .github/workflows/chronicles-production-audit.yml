@@ -30,8 +30,11 @@ permissions:
   contents: read
   actions: read
 
+# Read-only validation must not evict the scheduled 09:15 watchdog.
+# Native scheduled runs retain a dedicated group; other evidence runs
+# are isolated so PRs, canaries and manual audits cannot cancel them.
 concurrency:
-  group: chronicles-production-readonly-audit
+  group: ${{ github.event_name == 'schedule' && 'chronicles-production-readonly-audit-schedule' || format('chronicles-production-readonly-audit-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:

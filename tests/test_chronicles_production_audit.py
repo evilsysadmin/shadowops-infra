@@ -268,6 +268,17 @@ class ProductionAuditTests(unittest.TestCase):
         self.assertIn("github.event_name != 'pull_request'", workflow)
         self.assertIn("scripts/chronicles_production_audit.py", workflow)
 
+    def test_daily_watchdog_concurrency_is_isolated_from_pr_and_canary_audits(self):
+        workflow = (Path(__file__).resolve().parents[1] /
+                    ".github/workflows/chronicles-production-audit.yml").read_text()
+        self.assertIn(
+            "group: ${{ github.event_name == 'schedule' && "
+            "'chronicles-production-readonly-audit-schedule' || "
+            "format('chronicles-production-readonly-audit-{0}', github.run_id) }}",
+            workflow)
+        self.assertIn("cancel-in-progress: false", workflow)
+        self.assertNotIn("group: chronicles-production-readonly-audit\n", workflow)
+
     def test_main_audit_code_changes_trigger_only_readonly_production_audit(self):
         workflow = (Path(__file__).resolve().parents[1] /
                     ".github/workflows/chronicles-production-audit.yml").read_text()
