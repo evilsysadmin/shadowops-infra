@@ -78,6 +78,31 @@ class WorkerOccupancyTests(unittest.TestCase):
             with self.subTest(token=token), self.assertRaises(guard.OccupancyError):
                 guard.assert_worker_absent(ACCOUNT, token, opener=forbidden)
 
+    def test_inspection_reports_present_or_absent_without_authorizing_install(self):
+        env = {"CLOUDFLARE_ACCOUNT_ID": ACCOUNT, "CLOUDFLARE_API_TOKEN": TOKEN}
+        for state in ("present", "absent"):
+            with self.subTest(state=state), patch.dict(os.environ, env), \
+                    patch.object(guard, "worker_occupancy", return_value=state) as lookup, \
+                    patch.object(guard, "assert_worker_absent") as install, \
+                    patch("sys.stdout", new_callable=io.StringIO) as output:
+                self.assertEqual(guard.main(["--inspect"]), 0)
+                self.assertEqual(output.getvalue().strip(),
+                                 "CHRONICLES_SCHEDULER_NAME_" + state.upper())
+                lookup.assert_called_once_with(ACCOUNT, TOKEN)
+                install.assert_not_called()
+
+    def test_production_transport_does_not_forward_authorization_on_redirect(self):
+        handler = guard.RejectRedirects()
+        req = guard.urllib.request.Request(self.url(),
+                                          headers={"Authorization": "Bearer " + TOKEN})
+        for code in (301, 302, 303, 307, 308):
+            self.assertIsNone(handler.redirect_request(
+                req, None, code, "", {}, "https://foreign.invalid"))
+        with patch.object(guard.urllib.request, "build_opener") as builder:
+            guard.open_no_redirect(req, timeout=15)
+            self.assertIsInstance(builder.call_args.args[0], guard.RejectRedirects)
+            builder.return_value.open.assert_called_once_with(req, timeout=15)
+
     def test_main_only_logs_safe_error_without_provider_body_or_token(self):
         env = {"CLOUDFLARE_ACCOUNT_ID": ACCOUNT, "CLOUDFLARE_API_TOKEN": TOKEN}
         with patch.dict(os.environ, env), patch.object(
@@ -85,7 +110,7 @@ class WorkerOccupancyTests(unittest.TestCase):
             side_effect=urllib.error.URLError("secret response: " + TOKEN),
         ):
             with patch("sys.stderr", new_callable=io.StringIO) as output:
-                self.assertEqual(guard.main(), 1)
+                self.assertEqual(guard.main([]), 1)
             self.assertIn("CHRONICLES_SCHEDULER_OCCUPANCY_BLOCKED", output.getvalue())
             self.assertNotIn(TOKEN, output.getvalue())
 
