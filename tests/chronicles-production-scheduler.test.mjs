@@ -129,7 +129,7 @@ test('Worker rollout is manual only, defaults to offline verification and has an
   assert.match(workflow, /pull_request:/);
   assert.doesNotMatch(workflow, /\n  schedule:/);
   assert.doesNotMatch(workflow, /\n  push:/);
-  assert.match(workflow, /options: \[verify, inspect, inspect_deployment, deploy_disabled, update_disabled\]/);
+  assert.match(workflow, /options: \[verify, inspect, inspect_deployment, deploy_disabled, update_disabled, update_canary\]/);
   assert.match(workflow, /default: verify/);
   assert.match(workflow, /DEPLOY_DISABLED_CHRONICLES_SCHEDULER/);
   assert.match(workflow, /npx --yes wrangler@4\.149\.0 deploy --dry-run/);
@@ -169,11 +169,26 @@ test('Worker rollout is manual only, defaults to offline verification and has an
   assert.match(inspected, /python3 scripts\/chronicles_scheduler_occupancy\.py --inspect/);
   assert.doesNotMatch(inspected, /wrangler|deploy --|actions: write/);
   assert.doesNotMatch(workflow, /schedule_trigger/);
-  const update = workflow.split('  update_disabled:\n')[1];
+  const update = workflow.split('  update_disabled:\n')[1]?.split('  update_canary:\n')[0];
   assert.ok(update);
   assert.match(update, /inputs\.confirmation == 'UPDATE_DISABLED_CHRONICLES_SCHEDULER'/);
   assert.match(update, /github\.ref == 'refs\/heads\/main'/);
   assert.match(update, /environment:\n      name: production/);
   assert.ok(update.indexOf('--require-deployment') < update.indexOf('run: npx --yes wrangler@4.149.0 deploy'));
   assert.ok(update.indexOf('--inspect-deployment') > update.indexOf('run: npx --yes wrangler@4.149.0 deploy'));
+});
+
+test('canary rollout is explicit, requires existing secret and expected deployment, and cannot promote', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/chronicles-scheduler-worker-rollout.yml', import.meta.url), 'utf8');
+  const canary = workflow.split('  update_canary:\n')[1];
+  assert.ok(canary);
+  assert.match(canary, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(canary, /github\.event_name == 'workflow_dispatch'/);
+  assert.match(canary, /inputs\.confirmation == 'ENABLE_READONLY_CHRONICLES_CANARY'/);
+  assert.match(canary, /environment:\n      name: production/);
+  const deploy = 'run: npx --yes wrangler@4.149.0 deploy --var SCHEDULER_ENABLED:true --var SCHEDULER_DRY_RUN:true';
+  assert.ok(canary.includes(deploy));
+  assert.ok(canary.indexOf('--require-canary-secret') < canary.indexOf(deploy));
+  assert.ok(canary.indexOf('--require-deployment') < canary.indexOf(deploy));
+  assert.doesNotMatch(workflow, /--var SCHEDULER_DRY_RUN:false/);
 });
