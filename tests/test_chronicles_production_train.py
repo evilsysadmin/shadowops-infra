@@ -991,6 +991,52 @@ class ReleaseTrainTests(unittest.TestCase):
         self.assertEqual(stages["api_run"], 15)
         self.assertNotIn("pages_run", stages)
 
+    def test_progress_checkpoints_are_visible_before_dispatch_and_poll(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            os.environ, {"RUNNER_TEMP": tmp}, clear=True
+        ):
+            out = Path(tmp) / "chronicles-production-train.json"
+            stages = []
+            def start(kind, sha, token):
+                state = json.loads(out.read_text())
+                self.assertEqual(state["stage"], kind + "-dispatch")
+                self.assertEqual(state["source_sha"], SHA)
+                if kind == "pages":
+                    self.assertEqual(state["api_run"], 101)
+                    self.assertIsNone(state.get("pages_run"))
+                stages.append(state["stage"])
+                return 101 if kind == "api" else 102
+            def wait(kind, run_id, token):
+                state = json.loads(out.read_text())
+                self.assertEqual(state["stage"], kind + "-running")
+                self.assertEqual(state[kind + "_run"], run_id)
+                stages.append(state["stage"])
+                if kind == "pages":
+                    raise KeyboardInterrupt()
+            with self.assertRaises(KeyboardInterrupt):
+                train.run(TOKEN, select=lambda *_: SHA, current=lambda *_: False,
+                          start=start, wait=wait, receipt=lambda *_: None,
+                          probe=lambda _: True, api_build=lambda: SHA,
+                          progress={"result": "blocked", "api_run": None,
+                                    "pages_run": None})
+            self.assertEqual(stages, ["api-dispatch", "api-running",
+                                      "pages-dispatch", "pages-running"])
+            state = json.loads(out.read_text())
+            self.assertEqual((state["api_run"], state["pages_run"]), (101, 102))
+            self.assertFalse(out.with_suffix(".json.tmp").exists())
+            self.assertNotIn(TOKEN, out.read_text())
+
+    def test_failed_checkpoint_keeps_previous_valid_journal(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            os.environ, {"RUNNER_TEMP": tmp}, clear=True
+        ):
+            out = Path(tmp) / "chronicles-production-train.json"
+            train.persist_progress({"stage": "api-running", "api_run": 101})
+            with patch.object(Path, "replace", side_effect=OSError("disk unavailable")):
+                train.persist_progress({"stage": "pages-running", "pages_run": 102})
+            self.assertEqual(json.loads(out.read_text()),
+                             {"stage": "api-running", "api_run": 101})
+
     def test_main_persists_failed_journal_without_any_secrets(self):
         with tempfile.TemporaryDirectory() as tmp:
             environ = {
