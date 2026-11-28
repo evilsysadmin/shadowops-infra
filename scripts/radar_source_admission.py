@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Read-only admission for Cyber Radar. No cloud writes or extraction."""
 import hashlib
+import os
+import urllib.request
+import urllib.error
+import urllib.parse
 import json
 from pathlib import Path
 import re
@@ -74,6 +78,72 @@ def admit(branch, run, jobs, artifacts, expected_sha, final_branch):
     return {"source_sha": expected_sha, "run_id": run["id"],
             "artifact_id": artifact["id"], "artifact_digest": artifact["digest"]}
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise AdmissionError("Unexpected GitHub API redirect")
+
+
+class GithubReader:
+    """Fixed-origin metadata reads only; never follows redirects with credentials."""
+    def __init__(self, token):
+        require(isinstance(token, str) and bool(token.strip()), "GH_TOKEN required")
+        self.token = token
+        self.opener = urllib.request.build_opener(NoRedirect())
+
+    def get(self, suffix):
+        require(isinstance(suffix, str) and re.fullmatch(
+            r"/(?:branches/main|actions/workflows/ci\.yml/runs\?[a-zA-Z0-9_=&%-]+|actions/runs/[1-9][0-9]*/(?:jobs|artifacts)\?per_page=100)", suffix),
+            "GitHub metadata path outside allowlist")
+        req = urllib.request.Request("https://api.github.com/repos/" + SOURCE + suffix,
+            headers={"Authorization": "Bearer " + self.token,
+                     "Accept": "application/vnd.github+json",
+                     "X-GitHub-Api-Version": "2022-11-28",
+                     "User-Agent": "shadowops-radar-admission"})
+        try:
+            with self.opener.open(req, timeout=20) as response:
+                require(response.status == 200, "GitHub metadata unavailable")
+                raw = response.read(2_000_001)
+                require(len(raw) <= 2_000_000, "GitHub metadata exceeds limit")
+                data = json.loads(raw)
+                require(isinstance(data, dict), "Invalid GitHub metadata")
+                return data
+        except (OSError, ValueError) as exc:
+            if isinstance(exc, AdmissionError):
+                raise
+            raise AdmissionError("GitHub metadata read failed: " + type(exc).__name__) from None
+
+
+def read_inventory(reader, suffix, key, limit):
+    data = reader.get(suffix)
+    rows = data.get(key)
+    require(isinstance(rows, list) and all(isinstance(row, dict) for row in rows)
+            and type(data.get("total_count")) is int
+            and data["total_count"] == len(rows) <= limit,
+            "Incomplete or invalid GitHub inventory: " + key)
+    return rows
+
+
+def check_current(reader, expected_sha=None):
+    branch = reader.get("/branches/main")
+    sha = branch.get("commit", {}).get("sha")
+    require(sha_ok(sha) and branch.get("name") == "main", "Cannot resolve main SHA")
+    require(expected_sha is None or expected_sha == sha, "Source main has advanced")
+    require(branch.get("protected") is True, "Main must be protected")
+    query = urllib.parse.urlencode({"head_sha": sha, "branch": "main", "event": "push", "per_page": 50})
+    runs = read_inventory(reader, "/actions/workflows/ci.yml/runs?" + query, "workflow_runs", 50)
+    require(bool(runs) and all(positive(r.get("id")) for r in runs), "No valid exact-main runs")
+    # Never fall back to an older success after a newer failure or pending run.
+    run = max(runs, key=lambda r: r["id"])
+    require(run.get("head_sha") == sha and run.get("head_branch") == "main"
+            and run.get("event") == "push" and run.get("status") == "completed"
+            and run.get("conclusion") == "success", "Latest exact-main CI push not green")
+    prefix = "/actions/runs/" + str(run["id"])
+    jobs = read_inventory(reader, prefix + "/jobs?per_page=100", "jobs", 100)
+    artifacts = read_inventory(reader, prefix + "/artifacts?per_page=100", "artifacts", 100)
+    final_branch = reader.get("/branches/main")
+    return admit(branch, run, jobs, artifacts, sha, final_branch)
+
+
 def verify_zip(path, expected_sha, expected_digest):
     require(sha_ok(expected_sha) and digest_ok(expected_digest), "Exact SHA and ZIP digest required")
     path = Path(path)
@@ -112,9 +182,16 @@ def verify_zip(path, expected_sha, expected_digest):
 
 if __name__ == "__main__":
     try:
-        require(len(sys.argv) == 5 and sys.argv[1] == "verify-zip",
-                "Usage: radar_source_admission.py verify-zip ZIP SHA sha256:DIGEST")
-        print(json.dumps(verify_zip(sys.argv[2], sys.argv[3], sys.argv[4])))
+        if sys.argv[1:] == ["check-current"]:
+            result = check_current(GithubReader(os.environ.get("GH_TOKEN", "")))
+        elif len(sys.argv) == 3 and sys.argv[1] == "check":
+            require(sha_ok(sys.argv[2]), "Exact source SHA required")
+            result = check_current(GithubReader(os.environ.get("GH_TOKEN", "")), sys.argv[2])
+        elif len(sys.argv) == 5 and sys.argv[1] == "verify-zip":
+            result = verify_zip(sys.argv[2], sys.argv[3], sys.argv[4])
+        else:
+            raise AdmissionError("Usage: check-current | check SHA | verify-zip ZIP SHA sha256:DIGEST")
+        print(json.dumps(result))
     except (AdmissionError, OSError) as exc:
         print("RADAR_SOURCE_BLOCKED " + str(exc), file=sys.stderr)
         raise SystemExit(1)
