@@ -37,10 +37,11 @@ on:
 permissions:
   contents: read
 
-# Serializes automatic train runs and manual train hotfixes. The child
-# workflows retain their own production target locks and admission gates.
+# Actions permits only one pending run per concurrency group. PR contracts
+# and read-only preflights must never evict a queued production promotion.
+# All actual automatic/manual promotions keep the same global lock.
 concurrency:
-  group: shadowops-chronicles-production-train
+  group: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.dry_run != true)) && 'shadowops-chronicles-production-train' || format('shadowops-chronicles-production-train-readonly-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
