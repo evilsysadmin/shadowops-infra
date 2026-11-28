@@ -250,6 +250,21 @@ class ReleaseTrainTests(unittest.TestCase):
                 call=lambda *_: {"workflow_runs": [
                     {**current, "id": 20 - n} for n in range(30)]})
 
+    def test_readonly_and_pr_runs_cannot_evict_pending_production_train(self):
+        workflow = yaml.load(
+            (ROOT / ".github/workflows/chronicles-production-train.yml").read_text(),
+            Loader=yaml.BaseLoader)
+        concurrency = workflow["concurrency"]
+        self.assertEqual(concurrency["cancel-in-progress"], "false")
+        self.assertEqual(
+            concurrency["group"],
+            "${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' "
+            "&& inputs.dry_run != true)) && 'shadowops-chronicles-production-train' || "
+            "format('shadowops-chronicles-production-train-readonly-{0}', github.run_id) }}",
+        )
+        self.assertNotIn("concurrency", workflow["jobs"]["contracts"])
+        self.assertNotIn("concurrency", workflow["jobs"]["preflight"])
+
     def test_readonly_preflight_cannot_enter_mutating_train_job(self):
         path = ROOT / ".github/workflows/chronicles-production-train.yml"
         workflow = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
