@@ -144,7 +144,7 @@ def check_current(reader, expected_sha=None):
     return admit(branch, run, jobs, artifacts, sha, final_branch)
 
 
-def verify_zip(path, expected_sha, expected_digest):
+def verified_zip(path, expected_sha, expected_digest):
     require(sha_ok(expected_sha) and digest_ok(expected_digest), "Exact SHA and ZIP digest required")
     path = Path(path)
     require(path.is_file() and not path.is_symlink() and 0 < path.stat().st_size <= MAX_ZIP,
@@ -166,19 +166,24 @@ def verify_zip(path, expected_sha, expected_digest):
                         "Non-regular or encrypted ZIP entry")
             manifest = json.loads(z.read("release.json"))
             inventory = []
+            contents = {}
             for name in sorted(FILES):
                 data = z.read(name)
+                contents[name] = data
                 inventory.append({"path": name, "bytes": len(data),
                                   "sha256": hashlib.sha256(data).hexdigest()})
             calculated = hashlib.sha256(json.dumps(inventory, separators=(",", ":")).encode()).hexdigest()
             require(manifest == {"schemaVersion": 1, "repository": SOURCE, "sourceSha": expected_sha,
                                  "files": inventory, "contentSha256": calculated}, "Release manifest mismatch")
             require(z.read(".nojekyll") == b"", "Unexpected .nojekyll contents")
-            return {"source_sha": expected_sha, "artifact_digest": expected_digest, "files": len(expected)}
+            return {"source_sha": expected_sha, "artifact_digest": expected_digest, "files": len(expected)}, contents
     except (zipfile.BadZipFile, OSError, RuntimeError, ValueError, KeyError) as exc:
         if isinstance(exc, AdmissionError):
             raise
         raise AdmissionError("Invalid release ZIP or manifest") from None
+
+def verify_zip(path, expected_sha, expected_digest):
+    return verified_zip(path, expected_sha, expected_digest)[0]
 
 if __name__ == "__main__":
     try:

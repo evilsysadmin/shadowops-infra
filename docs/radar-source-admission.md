@@ -22,3 +22,14 @@ python3 scripts/radar_source_admission.py verify-zip radar.zip FULL_SHA sha256:D
 The independent exact file allowlist excludes editorial pages, drafts, source-provided Workers, and arbitrary extra paths. The ZIP digest, source SHA and manifest hashes must match. No extraction, DNS, Pages, Identity, or cloud changes are performed.
 
 Outstanding: protection policy on Radar main; live verification of the metadata client against protected main; isolated ShadowOps ID audience/credential; audited edge gate for the canonical host and alias denial; private Pages/DNS provisioning and guest/authenticated smoke. Do not enable deployment before these are complete. The intended canonical staging hostname remains a proposal, not a provisioned address.
+
+## Offline private release package (not deployed)
+
+Proposed staging host: `staging.cyberradar.shadowops.dpdns.org`; proposed Identity audience: `cyberradar`. Both are default-off design choices, not registered resources. The dedicated proof binding is `SHADOWOPS_CYBERRADAR_SERVICE_CREDENTIAL`.
+
+```sh
+python3 scripts/radar_release_package.py prepare radar.zip FULL_SHA sha256:DIGEST out
+python3 scripts/radar_release_package.py verify radar.zip FULL_SHA sha256:DIGEST out
+```
+
+Use only an independently admitted GitHub ZIP/digest; these commands verify bytes, not live admission. The original static assets are copied from the same verified in-memory archive, the source manifest is replaced by an Infra receipt, and the reviewed Radar worker is injected. Verification compares every byte to the original verified ZIP and current trusted worker, rejects extra files and symlinks. No upload or provisioning. Worker rejects noncanonical HTTPS hosts and aliases, requires signed Ed25519 audience-specific tokens plus live freshness before serving any allowlisted asset. Local-only files are denied even after login. Synthetic signed-token tests are not evidence of live Identity or Pages behavior. Audience registration, independent proof custody, protected main/checks and live guest/authenticated smoke remain required before deployment.
