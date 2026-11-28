@@ -41,3 +41,7 @@ The platform design contract now lists staging-only audience `cyberradar` and it
 ## Staging issuer runtime support (not enabled)
 
 Go recognizes the exact Radar staging audience/origin and accepts an explicit consumer credential in staging service configuration. Legacy browser constructors do not enable Radar, and an absent enablement map denies it. Existing configured consumers are unchanged. No production issuer changes, Vault writes, service deployment or DNS changes. The operational bundle allowlists and explicit provisioning workflow still need separate updates before activation.
+
+## Offline credential custody and Atlas candidate
+
+`enable_cyberradar(bundle)` is an explicit, idempotent in-memory extension of the existing staging operator bundle, preserving all other values. `identity_staging_atlas_cyberradar_config.candidate_config(active, vault_service)` accepts only a single new independent Radar proof and retains the exact active Atlas database settings, other consumers and signing/TLS material. These functions do not read/write Vault, print secrets, provision users, or activate services. A separately authorized operator and exact pinned release/rollback checks are required before actual custody and rollout. Tests use synthetic credentials only.
