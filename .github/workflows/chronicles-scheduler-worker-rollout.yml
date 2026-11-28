@@ -65,6 +65,7 @@ jobs:
           assert config["name"] == "shadowops-chronicles-production-scheduler"
           assert config["vars"]["SCHEDULER_ENABLED"] == "false"
           assert config["workers_dev"] is False
+          assert config["preview_urls"] is False
           assert config["triggers"]["crons"] == ["0 6 * * *", "0 7 * * *"]
           PY
       - name: Wrangler compile-only preview (no API token)

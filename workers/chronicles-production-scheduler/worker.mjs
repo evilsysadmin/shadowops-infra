@@ -37,25 +37,37 @@ export async function dispatchMadridTrain(controller, env, send = fetch, now = D
   if (typeof token !== 'string' || !token.trim()) {
     throw new Error('scheduler secret not configured');
   }
-  const response = await send(TARGET, {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
-    headers: {
-      Accept: 'application/vnd.github+json',
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': 'ShadowOpsChroniclesScheduler/1',
-    },
-    body: JSON.stringify({
-      ref: 'main', return_run_details: true,
-      inputs: { automated: true, dry_run: false },
-    }),
-  });
+  let response;
+  try {
+    response = await send(TARGET, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'ShadowOpsChroniclesScheduler/1',
+      },
+      body: JSON.stringify({
+        ref: 'main', return_run_details: true,
+        inputs: { automated: true, dry_run: false },
+      }),
+    });
+  } catch {
+    // The POST might have been accepted before a timeout or connection
+    // failure. Never retry a dispatch with ambiguous acknowledgement.
+    throw new Error('workflow dispatch acknowledgement unavailable');
+  }
   if (response.status !== 200) {
     throw new Error(`workflow dispatch not acknowledged (HTTP ${response.status})`);
   }
   // Never log an untrusted provider response or anything credential-bearing.
-  const data = await response.json();
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    throw new Error('workflow dispatch acknowledgement invalid');
+  }
   if (!Number.isSafeInteger(data?.workflow_run_id) || data.workflow_run_id <= 0) {
     throw new Error('missing attributable GitHub run ID');
   }

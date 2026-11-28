@@ -62,6 +62,24 @@ test('provider failures fail closed, never accept non-attributable HTTP 204', as
   await assert.rejects(dispatchMadridTrain(summer, env, async () => ({ status: 200, json: async () => ({}) }), () => summer.scheduledTime + 1000), /attributable/);
 });
 
+test('ambiguous transport or invalid JSON never retries or leaks provider details', async () => {
+  const env = { SCHEDULER_ENABLED: 'true', GH_ACTIONS_TOKEN: 'private-token' };
+  const secret = 'private-token response https://private.invalid';
+  for (const [failure, expected] of [
+    [async () => { throw new Error(secret); }, 'workflow dispatch acknowledgement unavailable'],
+    [async () => ({ status: 200, json: async () => { throw new Error(secret); } }),
+      'workflow dispatch acknowledgement invalid'],
+  ]) {
+    let calls = 0;
+    const send = async (...args) => { calls++; return failure(...args); };
+    await assert.rejects(
+      dispatchMadridTrain(summer, env, send, () => summer.scheduledTime + 1000),
+      (error) => error.message === expected && !String(error).includes(secret),
+    );
+    assert.equal(calls, 1);
+  }
+});
+
 test('delayed or clock-invalid cron event never dispatches production', async () => {
   const env = { SCHEDULER_ENABLED: 'true', GH_ACTIONS_TOKEN: 'redacted' };
   const forbidden = () => { throw new Error('delayed cron attempted a deployment'); };
@@ -79,6 +97,7 @@ test('Wrangler configuration declares both UTC slots, but is disabled by default
   assert.match(config, /crons = \["0 6 \* \* \*", "0 7 \* \* \*"\]/);
   assert.match(config, /SCHEDULER_ENABLED = "false"/);
   assert.match(config, /workers_dev = false/);
+  assert.match(config, /preview_urls = false/);
   assert.doesNotMatch(config, /GH_ACTIONS_TOKEN\s*=/);
 });
 
@@ -112,6 +131,7 @@ test('Worker rollout is manual only, defaults to offline verification and has an
   assert.match(workflow, /CLOUDFLARE_ACCOUNT_ID: \$\{\{ secrets\.CLOUDFLARE_ACCOUNT_ID \}\}/);
   assert.match(workflow, /SCHEDULER_ENABLED.*false/);
   assert.match(workflow, /workers_dev/);
+  assert.match(workflow, /preview_urls/);
   assert.doesNotMatch(workflow, /GH_ACTIONS_TOKEN:/);
   assert.doesNotMatch(workflow, /wrangler secret put/);
 
