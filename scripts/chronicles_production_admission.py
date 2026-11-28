@@ -16,7 +16,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 
-from chronicles_source_ci import AdmissionError, inspect as inspect_source_ci
+from chronicles_source_ci import AdmissionError, RejectGithubRedirects, inspect as inspect_source_ci
 
 INFRA = "evilsysadmin/shadowops-infra"
 SOURCE = "evilsysadmin/chronicles-of-matthias"
@@ -90,7 +90,10 @@ def github_read(path: str, token: str) -> dict:
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
+        with urllib.request.build_opener(RejectGithubRedirects()).open(
+                request, timeout=20) as response:
+            if response.status != 200 or response.geturl() != request.full_url:
+                raise PromotionError("Unexpected GitHub evidence origin or status")
             payload = json.load(response)
     except (urllib.error.URLError, TimeoutError, ValueError) as exc:
         raise PromotionError("Cannot read trusted GitHub evidence") from exc
