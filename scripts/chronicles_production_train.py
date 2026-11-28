@@ -321,11 +321,26 @@ def receipt_after(sha: str, kind: str, token: str, run_id: int, *,
     raise TrainError(kind + " has no trusted production receipt")
 
 
+def persist_progress(progress: dict) -> None:
+    """Best-effort atomic local checkpoint; never replace a gate error."""
+    directory = os.environ.get("RUNNER_TEMP")
+    if not directory:
+        return
+    try:
+        out = Path(directory) / "chronicles-production-train.json"
+        pending = out.with_suffix(".json.tmp")
+        pending.write_text(json.dumps(progress, indent=2) + "\n")
+        pending.replace(out)
+    except (OSError, TypeError, ValueError):
+        print("CHRONICLES_TRAIN_JOURNAL_UNAVAILABLE", file=sys.stderr)
+
+
 def progress_stage(progress: dict | None, stage: str, **changes: object) -> None:
-    """In-memory nonsecret evidence; caller persists it even when a gate fails."""
+    """Checkpoint nonsecret evidence before the next potentially blocking call."""
     if progress is not None:
         progress.update(changes)
         progress["stage"] = stage
+        persist_progress(progress)
 
 
 def production_surface_ready(*, page=probe_https, assets=probe_react_preview,
@@ -434,6 +449,7 @@ def run(token: str, pinned: str = "", *, select=select_sha,
     if api_build() != sha:
         raise TrainError("production API public source SHA missing or mismatched")
     progress_stage(progress, "api-source-matched")
+    progress_stage(progress, "pages-dispatch")
     pages_run = start("pages", sha, token)
     progress_stage(progress, "pages-running", pages_run=pages_run)
     wait("pages", pages_run, token)
@@ -456,6 +472,7 @@ def main() -> int:
         "schema": 1, "result": "blocked", "stage": "starting",
         "source_sha": None, "api_run": None, "pages_run": None,
     }
+    persist_progress(progress)
     try:
         if (os.environ.get("GITHUB_REPOSITORY") != INFRA
             or os.environ.get("GITHUB_REF") != "refs/heads/main"
@@ -517,13 +534,7 @@ def main() -> int:
     finally:
         # upload-artifact has if: always(). Do not replace the original gate
         # failure with a journal-write error when the runner disk is full.
-        directory = os.environ.get("RUNNER_TEMP")
-        if directory:
-            try:
-                out = Path(directory) / "chronicles-production-train.json"
-                out.write_text(json.dumps(progress, indent=2) + "\n")
-            except (OSError, TypeError, ValueError):
-                print("CHRONICLES_TRAIN_JOURNAL_UNAVAILABLE", file=sys.stderr)
+        persist_progress(progress)
 
 
 if __name__ == "__main__":
