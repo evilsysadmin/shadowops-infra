@@ -39,7 +39,7 @@ SAFE_AUDIT_STAGES = frozenset({
 
 
 def read_release() -> dict:
-    url = ORIGIN + "/release.json?production_audit=1"
+    url = ORIGIN + "/release.json?production_audit=" + str(time.time_ns())
     req = urllib.request.Request(url, headers={
         "Accept": "application/json",
         "Cache-Control": "no-cache",
@@ -48,7 +48,10 @@ def read_release() -> dict:
     with urllib.request.urlopen(req, timeout=15) as response:
         if response.status != 200 or response.geturl().split("?")[0] != ORIGIN + "/release.json":
             raise AuditError("unexpected public release origin")
-        value = json.loads(response.read(4096))
+        raw = response.read(4097)
+    if len(raw) > 4096:
+        raise AuditError("public release manifest too large")
+    value = json.loads(raw)
     if not isinstance(value, dict):
         raise AuditError("malformed public release manifest")
     return value
