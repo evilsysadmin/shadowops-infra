@@ -18,6 +18,7 @@ import urllib.error
 import urllib.request
 
 from chronicles_api_before_pages import read_public_build
+from chronicles_source_ci import RejectGithubRedirects
 from chronicles_production_admission import (INFRA, SHA, CandidateEvidenceError,
                                              PromotionError, admit, candidate_read,
                                              verified_receipt)
@@ -126,10 +127,14 @@ def github_api(method: str, path: str, token: str, data: dict | None = None) -> 
                  "X-GitHub-Api-Version": "2022-11-28",
                  "Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req, timeout=25) as response:
-        if response.status != 200:
-            raise TrainError("GitHub Actions API status not acknowledged")
-        result = json.loads(response.read(250000))
+    with urllib.request.build_opener(RejectGithubRedirects()).open(
+            req, timeout=25) as response:
+        if response.status != 200 or response.geturl() != req.full_url:
+            raise TrainError("GitHub Actions API origin or status not acknowledged")
+        raw = response.read(250001)
+    if len(raw) > 250000:
+        raise TrainError("GitHub Actions response too large")
+    result = json.loads(raw)
     if not isinstance(result, dict):
         raise TrainError("invalid GitHub Actions response")
     return result
@@ -263,23 +268,31 @@ def wait_run(kind: str, run_id: int, token: str, *, call=github_api,
     # GET /actions/runs/{id} endpoint indexes that run. Retry only a *new*
     # run's initial 404s, for at most 110 seconds; never redispatch it.
     seen = False
+    transient_failures = 0
     for poll in range(attempts):
         try:
             run = call("GET", f"repos/{INFRA}/actions/runs/{run_id}", token)
-        except urllib.error.HTTPError as exc:
-            if (exc.code != 404 or seen or poll >= 11
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            code = exc.code if isinstance(exc, urllib.error.HTTPError) else None
+            visibility = code == 404 and not seen and poll < 11
+            transient = (code == 429 or (code is not None and 500 <= code <= 599)
+                         or (code is None and isinstance(exc, (urllib.error.URLError, TimeoutError))))
+            if transient:
+                transient_failures += 1
+            if (not (visibility or (transient and transient_failures <= 2))
                     or poll + 1 >= attempts):
+                reason = f"http={code}" if code is not None else "transport"
                 raise TrainError(
                     f"{kind} workflow run evidence unavailable "
-                    f"(run={run_id}, http={exc.code})"
-                ) from exc
-            print(
-                f"CHRONICLES_TRAIN_{kind.upper()}_WAIT_VISIBILITY "
-                f"run={run_id} poll={poll + 1}", flush=True
-            )
+                    f"(run={run_id}, {reason})"
+                ) from None
+            marker = "WAIT_VISIBILITY" if visibility else "WAIT_TRANSPORT"
+            print(f"CHRONICLES_TRAIN_{kind.upper()}_{marker} "
+                  f"run={run_id} poll={poll + 1}", flush=True)
             sleep(10)
             continue
         seen = True
+        transient_failures = 0
         if (run.get("id") != run_id
             or run.get("path") != ".github/workflows/" + WORKFLOWS[kind]
             or run.get("event") != "workflow_dispatch"

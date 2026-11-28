@@ -589,7 +589,7 @@ class ReleaseTrainTests(unittest.TestCase):
         self.assertEqual(len(polls), 12)
         self.assertEqual(sleeps, [10] * 11)
         # Auth failures are not eventual-consistency 404s.
-        for code in (401, 403, 429, 500):
+        for code in (401, 403, 302):
             with self.subTest(code=code):
                 sleeps = []
                 with self.assertRaisesRegex(train.TrainError, f"http={code}"):
@@ -597,6 +597,34 @@ class ReleaseTrainTests(unittest.TestCase):
                                    call=lambda *_: (_ for _ in ()).throw(missing(code)),
                                    sleep=sleeps.append, attempts=40)
                 self.assertEqual(sleeps, [])
+
+    def test_child_poll_retries_transient_reads_without_redispatch(self):
+        from unittest.mock import Mock
+        payload = {"id": 42, "path": ".github/workflows/" + train.API_WORKFLOW,
+                   "event": "workflow_dispatch", "head_branch": "main",
+                   "repository": {"full_name": train.INFRA},
+                   "status": "completed", "conclusion": "success"}
+        def http(code):
+            return urllib.error.HTTPError("https://invalid", code, "secret", {}, None)
+        for error in (http(429), http(503), TimeoutError("secret"),
+                      urllib.error.URLError("secret")):
+            call = Mock(side_effect=[error, error, payload])
+            sleeps = []
+            train.wait_run("api", 42, TOKEN, call=call,
+                           sleep=sleeps.append, attempts=5)
+            self.assertEqual(sleeps, [10, 10])
+            self.assertEqual(call.call_count, 3)
+            self.assertTrue(all(c.args == ("GET",
+                f"repos/{train.INFRA}/actions/runs/42", TOKEN)
+                for c in call.call_args_list))
+            call = Mock(side_effect=error)
+            sleeps = []
+            with self.assertRaisesRegex(train.TrainError, "evidence unavailable") as failure:
+                train.wait_run("api", 42, TOKEN, call=call,
+                               sleep=sleeps.append, attempts=40)
+            self.assertNotIn("secret", str(failure.exception))
+            self.assertEqual(call.call_count, 3)
+            self.assertEqual(sleeps, [10, 10])
 
     def test_child_run_cannot_disappear_after_identity_verified(self):
         ok = {"id": 42, "path": ".github/workflows/" + train.API_WORKFLOW,
