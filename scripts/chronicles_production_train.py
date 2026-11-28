@@ -352,7 +352,10 @@ def preflight(token: str, pinned: str = "", *, select=select_sha,
     progress_stage(progress, "candidate-admission")
     sha = select(token, pinned)
     progress_stage(progress, "production-inspection", source_sha=sha)
-    if current(sha, token):
+    # Explicit Pages-only repair must not depend on the broken frontend's
+    # manifest or its missing production receipt. The exact API gate below
+    # still runs before any dispatch. Normal promotions retain the skip gate.
+    if not pages_only and current(sha, token):
         progress_stage(progress, "public-verification")
         if verify(token) != sha:
             raise TrainError("unchanged production failed public game audit")
@@ -389,7 +392,10 @@ def run(token: str, pinned: str = "", *, select=select_sha,
     progress_stage(progress, "candidate-admission")
     sha = select(token, pinned)
     progress_stage(progress, "production-inspection", source_sha=sha)
-    if current(sha, token):
+    # Explicit Pages-only repair must not depend on the broken frontend's
+    # manifest or its missing production receipt. The exact API gate below
+    # still runs before any dispatch. Normal promotions retain the skip gate.
+    if not pages_only and current(sha, token):
         # Receipts and API health alone do not prove the JS/CSS still load.
         progress_stage(progress, "public-verification")
         if verify(token) != sha:

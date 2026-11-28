@@ -856,6 +856,35 @@ class ReleaseTrainTests(unittest.TestCase):
             train.preflight(TOKEN, pages_only=True,
                             select=lambda *_: self.fail("no selection"))
 
+    def test_pages_only_repair_does_not_require_existing_pages_manifest_or_receipt(self):
+        from unittest.mock import Mock
+        for failure in (train.TrainError("production manifest unavailable"),
+                        train.TrainError("production serves same SHA without trusted receipts")):
+            current = Mock(side_effect=failure)
+            reusable = Mock(return_value=True)
+            with self.subTest(failure=str(failure)):
+                preflight = train.preflight(
+                    TOKEN, pinned=SHA, pages_only=True, select=lambda *_: SHA,
+                    current=current, api_reusable=reusable)
+                self.assertEqual(preflight["result"], "would-recover-pages")
+                dispatch = Mock(return_value=92)
+                result = train.run(
+                    TOKEN, pinned=SHA, pages_only=True, select=lambda *_: SHA,
+                    current=current, api_reusable=reusable, start=dispatch,
+                    wait=lambda *_: None, receipt=lambda *_: None,
+                    probe=lambda _: True, api_build=lambda: SHA,
+                    verify=lambda _: SHA)
+                self.assertEqual(result["result"], "pages-recovered")
+                self.assertIsNone(result["api_run"])
+                dispatch.assert_called_once_with("pages", SHA, TOKEN)
+                current.assert_not_called()
+                self.assertEqual(reusable.call_count, 2)
+                # The same missing evidence remains a hard stop in normal mode.
+                dispatch.reset_mock()
+                with self.assertRaises(train.TrainError):
+                    train.run(TOKEN, select=lambda *_: SHA, current=current, start=dispatch)
+                dispatch.assert_not_called()
+
     def test_explicit_pages_only_recovery_never_dispatches_api(self):
         steps = []
         progress = {}

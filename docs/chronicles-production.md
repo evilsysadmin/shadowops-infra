@@ -73,6 +73,8 @@ Cuando la **API de producción ya sirve el SHA deseado**, pero el Pages de produ
    ```
 4. El tren repite el gate de API antes de despachar Pages y exige el **recibo production-pages del run nuevo** y la auditoría pública completa (API y Pages con SHA idéntico). El artefacto de progreso registra `api_run: null`, el `pages_run` real y resultado `pages-recovered`. Si falta alguna evidencia o falla Pages, **bloquea sin publicar recibo falso ni desplegar API**.
 
+El modo explícito Pages-only no depende del manifiesto ni del recibo anterior de Pages: esos elementos pueden ser precisamente lo que se está reparando. Una ejecución real autorizada vuelve a publicar Pages incluso si el SHA ya aparece en el manifiesto; el gate de API exacta y los recibos staging siguen siendo obligatorios. Para comprobar si todo está sano sin volver a publicar, usar la auditoría de producción o el dry-run normal.
+
 No usar este modo para promover un SHA que todavía no sirve la API de producción. Para actualizar ambas partes a un SHA **nuevo** de staging, usar el release train normal; la recuperación anterior no sustituye un rollout completo ni autoriza saltarse gates.
 
 - Producción requiere el entorno de GitHub `production`; si se configuran aprobaciones, se respetarán antes de ejecutar el train.
