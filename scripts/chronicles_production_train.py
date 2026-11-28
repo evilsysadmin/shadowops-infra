@@ -449,8 +449,17 @@ def main() -> int:
                            or not SHA.fullmatch(source_sha)
                            or os.environ["GITHUB_EVENT_NAME"] != "workflow_dispatch"):
             raise TrainError("pages-only recovery requires manual dispatch and pinned SHA")
+        dedupe_enabled = os.environ.get("CHRONICLES_TRAIN_DEDUPE_ENABLED", "").lower() == "true"
+        # The native cron remains operational during rollout, but the external
+        # trigger must never become a second independent production writer.
         if (not dry_run and automated
-                and os.environ.get("CHRONICLES_TRAIN_DEDUPE_ENABLED", "").lower() == "true"):
+                and os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch"):
+            progress_stage(progress, "external-scheduler-admission")
+            if not dedupe_enabled:
+                raise TrainError("external automatic train requires daily deduplication")
+            if source_sha:
+                raise TrainError("external automatic train must select live staging")
+        if not dry_run and automated and dedupe_enabled:
             try:
                 run_id = int(os.environ.get("GITHUB_RUN_ID", ""))
             except ValueError as exc:

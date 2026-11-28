@@ -63,6 +63,8 @@ class ReleaseTrainTests(unittest.TestCase):
                         "GITHUB_REF": "refs/heads/main",
                         "GITHUB_EVENT_NAME": event,
                         "CHRONICLES_TRAIN_AUTOMATED": automatic,
+                        "CHRONICLES_TRAIN_DEDUPE_ENABLED": "true",
+                        "GITHUB_RUN_ID": "20",
                         "GH_TOKEN": TOKEN,
                         "RUNNER_TEMP": tmp,
                     }
@@ -70,8 +72,39 @@ class ReleaseTrainTests(unittest.TestCase):
                         self.assertEqual(kwargs["scheduled"], expected)
                         return {"source_sha": SHA, "result": "unchanged",
                                 "api_run": None, "pages_run": None}
-                    with patch.dict(os.environ, environ), patch.object(train, "run", side_effect=verify):
+                    with patch.dict(os.environ, environ, clear=True), \
+                         patch.object(train, "previous_daily_train", return_value=None) as dedupe, \
+                         patch.object(train, "run", side_effect=verify):
                         self.assertEqual(train.main(), 0)
+                    if expected:
+                        dedupe.assert_called_once_with(TOKEN, 20)
+                    else:
+                        dedupe.assert_not_called()
+
+    def test_external_scheduler_cannot_promote_until_dedupe_is_enabled(self):
+        for enabled, pinned in (("false", ""), ("", ""), ("true", SHA)):
+            with self.subTest(enabled=enabled, pinned=pinned), tempfile.TemporaryDirectory() as tmp:
+                env = {
+                    "GITHUB_REPOSITORY": train.INFRA,
+                    "GITHUB_REF": "refs/heads/main",
+                    "GITHUB_EVENT_NAME": "workflow_dispatch",
+                    "CHRONICLES_TRAIN_AUTOMATED": "true",
+                    "CHRONICLES_TRAIN_DEDUPE_ENABLED": enabled,
+                    "CHRONICLES_TRAIN_SOURCE_SHA": pinned,
+                    "GITHUB_RUN_ID": "20",
+                    "GH_TOKEN": TOKEN,
+                    "RUNNER_TEMP": tmp,
+                }
+                with patch.dict(os.environ, env, clear=True), \
+                     patch.object(train, "previous_daily_train") as dedupe, \
+                     patch.object(train, "run") as promote:
+                    self.assertEqual(train.main(), 1)
+                dedupe.assert_not_called()
+                promote.assert_not_called()
+                state = json.loads((Path(tmp) / "chronicles-production-train.json").read_text())
+                self.assertEqual(state["stage"], "external-scheduler-admission")
+                self.assertIsNone(state["api_run"])
+                self.assertIsNone(state["pages_run"])
 
     def test_daily_dedup_is_opt_in_and_preserves_manual_hotfix(self):
         workflow = yaml.load(
