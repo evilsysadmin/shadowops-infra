@@ -192,3 +192,9 @@ test('canary rollout is explicit, requires existing secret and expected deployme
   assert.ok(canary.indexOf('--require-deployment') < canary.indexOf(deploy));
   assert.doesNotMatch(workflow, /--var SCHEDULER_DRY_RUN:false/);
 });
+
+test('scheduler writes share one lock and read-only verification uses a per-run group', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/chronicles-scheduler-worker-rollout.yml', import.meta.url), 'utf8');
+  assert.ok(workflow.includes("group: ${{ github.event_name == 'workflow_dispatch' && (inputs.operation == 'deploy_disabled' || inputs.operation == 'update_disabled' || inputs.operation == 'update_canary') && 'chronicles-scheduler-disabled-worker-rollout' || format('chronicles-scheduler-rollout-readonly-{0}', github.run_id) }}"));
+  assert.match(workflow, /cancel-in-progress: false/);
+});
