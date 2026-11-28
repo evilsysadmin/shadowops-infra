@@ -171,12 +171,25 @@ class ProductionAuditTests(unittest.TestCase):
             self.assertEqual(stderr.getvalue(), "")
 
     def test_public_manifest_origin_is_fixed(self):
-        url = audit.ORIGIN + "/release.json?production_audit=1"
+        url = audit.ORIGIN + "/release.json?production_audit="
         payload = ('{"release":"v1","build":"' + SHA + '"}').encode()
-        with patch.object(audit.urllib.request, "urlopen",
-                          return_value=Response(url, data=payload)) as opener:
+        with patch.object(audit.time, "time_ns", side_effect=[101, 102]), \
+             patch.object(audit.urllib.request, "urlopen",
+                          return_value=Response(audit.ORIGIN + "/release.json",
+                                                data=payload)) as opener:
             self.assertEqual(audit.read_release()["build"], SHA)
-            self.assertEqual(opener.call_args.args[0].full_url, url)
+            self.assertEqual(audit.read_release()["build"], SHA)
+            requests = [c.args[0] for c in opener.call_args_list]
+            self.assertEqual([r.full_url for r in requests], [url + "101", url + "102"])
+            self.assertTrue(all(r.get_header("Cache-control") == "no-cache"
+                                for r in requests))
+        # A valid JSON prefix followed by excess data is not a valid manifest.
+        oversized = payload.ljust(4096, b" ") + b"X"
+        with patch.object(audit.urllib.request, "urlopen",
+                          return_value=Response(audit.ORIGIN + "/release.json",
+                                                data=oversized)):
+            with self.assertRaisesRegex(audit.AuditError, "too large"):
+                audit.read_release()
         with patch.object(audit.urllib.request, "urlopen",
                           return_value=Response("https://example.com/release.json", data=payload)):
             with self.assertRaises(audit.AuditError):
