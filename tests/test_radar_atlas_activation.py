@@ -90,6 +90,17 @@ class ActivationTests(unittest.TestCase):
                 self.assertEqual(f.changes, [])
                 self.assertFalse(f.journal.path.exists())
 
+    def test_pending_transition_blocks_before_staging_or_probes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            f = Fixture(directory)
+            f.journal.begin(f.previous, f.candidate)
+            with self.assertRaisesRegex(activation.ActivationBlocked, "Pending"):
+                f.run()
+            self.assertEqual(f.changes, [])
+            self.assertEqual(f.probes, [])
+            self.assertNotIn(f.candidate["config"], f.configs)
+            self.assertTrue(f.journal.path.exists())
+
     def test_candidate_failure_verifies_previous_consumers_and_retains_failed_rollback(self):
         for rollback_bad in (False,True):
             with tempfile.TemporaryDirectory() as directory:
