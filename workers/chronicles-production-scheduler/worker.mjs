@@ -33,6 +33,9 @@ export async function dispatchMadridTrain(controller, env, send = fetch, now = D
   if (!Number.isFinite(lagMs) || lagMs < -60000 || lagMs > 300000) {
     return { status: 'missed-08-slot' };
   }
+  // Enabling the cron alone is not permission to promote production.
+  // Missing or malformed mode configuration remains read-only.
+  const dryRun = env?.SCHEDULER_DRY_RUN !== 'false';
   const token = env?.GH_ACTIONS_TOKEN;
   if (typeof token !== 'string' || !token.trim()) {
     throw new Error('scheduler secret not configured');
@@ -50,7 +53,7 @@ export async function dispatchMadridTrain(controller, env, send = fetch, now = D
       },
       body: JSON.stringify({
         ref: 'main', return_run_details: true,
-        inputs: { automated: true, dry_run: false },
+        inputs: { automated: true, dry_run: dryRun },
       }),
     });
   } catch {
@@ -72,14 +75,15 @@ export async function dispatchMadridTrain(controller, env, send = fetch, now = D
     throw new Error('missing attributable GitHub run ID');
   }
   const day = madridClock(controller.scheduledTime).day;
-  console.log(`CHRONICLES_EXTERNAL_TRAIN_DISPATCHED madrid_day=${day} run=${data.workflow_run_id}`);
-  return { status: 'dispatched', day, runId: data.workflow_run_id };
+  const marker = dryRun ? 'CANARY_DISPATCHED' : 'DISPATCHED';
+  console.log(`CHRONICLES_EXTERNAL_TRAIN_${marker} madrid_day=${day} run=${data.workflow_run_id}`);
+  return { status: dryRun ? 'canary-dispatched' : 'dispatched', day, runId: data.workflow_run_id };
 }
 
 export default {
   async scheduled(controller, env) {
     const result = await dispatchMadridTrain(controller, env);
-    if (result.status !== 'dispatched') {
+    if (!['dispatched', 'canary-dispatched'].includes(result.status)) {
       console.log(`CHRONICLES_EXTERNAL_TRAIN_${result.status}`);
     }
   },

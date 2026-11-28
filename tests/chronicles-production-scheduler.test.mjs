@@ -48,12 +48,30 @@ test('enabled Madrid slot dispatches only protected main, as automated, with att
   const logs = [];
   console.log = (message) => logs.push(message);
   try {
-    const result = await dispatchMadridTrain(winter, { SCHEDULER_ENABLED: 'true', GH_ACTIONS_TOKEN: 'secret-test' }, fakeFetch, () => winter.scheduledTime + 1000);
+    const result = await dispatchMadridTrain(winter, { SCHEDULER_ENABLED: 'true', SCHEDULER_DRY_RUN: 'false', GH_ACTIONS_TOKEN: 'secret-test' }, fakeFetch, () => winter.scheduledTime + 1000);
     assert.deepEqual(result, { status: 'dispatched', day: '2026-11-15', runId: 12345 });
     assert.equal(n, 1);
     assert.ok(logs[0].includes('run=12345'));
     assert.ok(!logs.join('').includes('secret-test'));
   } finally { console.log = original; }
+});
+
+test('enabled scheduler defaults to a read-only canary unless promotion is explicit', async () => {
+  for (const config of [{}, { SCHEDULER_DRY_RUN: 'true' }, { SCHEDULER_DRY_RUN: 'invalid' }]) {
+    let calls = 0;
+    const result = await dispatchMadridTrain(winter, {
+      SCHEDULER_ENABLED: 'true', GH_ACTIONS_TOKEN: 'private-test', ...config,
+    }, async (_url, options) => {
+      calls++;
+      assert.deepEqual(JSON.parse(options.body), {
+        ref: 'main', return_run_details: true,
+        inputs: { automated: true, dry_run: true },
+      });
+      return { status: 200, json: async () => ({ workflow_run_id: 12345 }) };
+    }, () => winter.scheduledTime + 1000);
+    assert.deepEqual(result, { status: 'canary-dispatched', day: '2026-11-15', runId: 12345 });
+    assert.equal(calls, 1);
+  }
 });
 
 test('provider failures fail closed, never accept non-attributable HTTP 204', async () => {
@@ -96,6 +114,7 @@ test('Wrangler configuration declares both UTC slots, but is disabled by default
   const config = readFileSync(new URL('../workers/chronicles-production-scheduler/wrangler.toml', import.meta.url), 'utf8');
   assert.match(config, /crons = \["0 6 \* \* \*", "0 7 \* \* \*"\]/);
   assert.match(config, /SCHEDULER_ENABLED = "false"/);
+  assert.match(config, /SCHEDULER_DRY_RUN = "true"/);
   assert.match(config, /workers_dev = false/);
   assert.match(config, /preview_urls = false/);
   assert.doesNotMatch(config, /GH_ACTIONS_TOKEN\s*=/);
@@ -130,6 +149,7 @@ test('Worker rollout is manual only, defaults to offline verification and has an
   assert.match(workflow, /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CLOUDFLARE_API_TOKEN \}\}/);
   assert.match(workflow, /CLOUDFLARE_ACCOUNT_ID: \$\{\{ secrets\.CLOUDFLARE_ACCOUNT_ID \}\}/);
   assert.match(workflow, /SCHEDULER_ENABLED.*false/);
+  assert.match(workflow, /SCHEDULER_DRY_RUN.*true/);
   assert.match(workflow, /workers_dev/);
   assert.match(workflow, /preview_urls/);
   assert.doesNotMatch(workflow, /GH_ACTIONS_TOKEN:/);
