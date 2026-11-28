@@ -14,3 +14,13 @@ crons = ["0 6 * * *", "0 7 * * *"]
 SCHEDULER_ENABLED = "false"
 # Even when explicitly enabled, start with a read-only GitHub preflight.
 SCHEDULER_DRY_RUN = "true"
+
+# The cron runs only twice a day. Persist every invocation and its safe
+# dispatch marker so canary evidence survives beyond a live tail session.
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+invocation_logs = true
+head_sampling_rate = 1
