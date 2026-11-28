@@ -33,3 +33,7 @@ python3 scripts/radar_release_package.py verify radar.zip FULL_SHA sha256:DIGEST
 ```
 
 Use only an independently admitted GitHub ZIP/digest; these commands verify bytes, not live admission. The original static assets are copied from the same verified in-memory archive, the source manifest is replaced by an Infra receipt, and the reviewed Radar worker is injected. Verification compares every byte to the original verified ZIP and current trusted worker, rejects extra files and symlinks. No upload or provisioning. Worker rejects noncanonical HTTPS hosts and aliases, requires signed Ed25519 audience-specific tokens plus live freshness before serving any allowlisted asset. Local-only files are denied even after login. Synthetic signed-token tests are not evidence of live Identity or Pages behavior. Audience registration, independent proof custody, protected main/checks and live guest/authenticated smoke remain required before deployment.
+
+## Identity design registration (default-off)
+
+The platform design contract now lists staging-only audience `cyberradar` and its exact origin, with status `explicit-opt-in-required-not-activated`. A contract test checks parity with the reviewed edge and rejects activation, cross-audience and production trust. This change is deliberately limited to the design registry. The running Go issuer, Vault bundle and Atlas deployment allowlists remain unchanged: a separate runtime/credential opt-in with live validation is required. No service rollout is triggered by this registration itself.

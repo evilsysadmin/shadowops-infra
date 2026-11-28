@@ -23,14 +23,17 @@ class IdentityPlatformContractTests(unittest.TestCase):
     def test_explicit_staging_only_consumers_and_distinct_environment_origins(self):
         stage = {a["audience"]: a["origin"] for a in self.stage["consumers"]}
         prod = {a["audience"]: a["origin"] for a in self.prod["consumers"]}
-        self.assertEqual(set(stage), {"chess-studio", "chronicles", "cka-simulator", "football", "pawn-action", "snooker", "staradvs", "bridgesquad"})
-        self.assertEqual(set(stage) - set(prod), {"football", "pawn-action", "snooker", "staradvs"})
+        self.assertEqual(set(stage), {"chess-studio", "chronicles", "cka-simulator", "football", "pawn-action", "snooker", "staradvs", "bridgesquad", "cyberradar"})
+        self.assertEqual(set(stage) - set(prod), {"football", "pawn-action", "snooker", "staradvs", "cyberradar"})
         self.assertEqual(set(prod), {"chess-studio", "chronicles", "cka-simulator", "bridgesquad"})
         self.assertEqual(stage['pawn-action'], 'https://staging.pawnaction.shadowops.dpdns.org')
         self.assertEqual(next(c for c in self.stage['consumers'] if c['audience'] == 'pawn-action')['status'], 'explicit-opt-in-required-not-activated')
         self.assertEqual(stage["staradvs"], "https://staging.staradvs.shadowops.dpdns.org")
         self.assertEqual(next(c for c in self.stage["consumers"] if c["audience"] == "staradvs")["status"], "explicit-opt-in-required-not-activated")
         self.assertNotIn("staradvs", prod)
+        self.assertEqual(stage["cyberradar"], "https://staging.cyberradar.shadowops.dpdns.org")
+        self.assertEqual(next(c for c in self.stage["consumers"] if c["audience"] == "cyberradar")["status"], "explicit-opt-in-required-not-activated")
+        self.assertNotIn("cyberradar", prod)
         self.assertNotIn('pawn-action', prod)
         self.assertEqual(prod["bridgesquad"], "https://bridgesquad.shadowops.dpdns.org")
         # Same audience name, isolated per environment: distinct issuer, origin, proof and keys.

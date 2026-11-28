@@ -99,3 +99,19 @@ test('identity tool never requires or reads deployment credentials', () => {
   assert.equal(contract.cross_environment_trust, false);
   assert.notEqual(contract.environments.staging.signing_key_scope, contract.environments.production.signing_key_scope);
 });
+
+test('Radar design registration matches the edge but grants no access or production trust', async () => {
+ const {HOST,ISSUER,AUDIENCE}=await import('../edge/cyberradar-identity-gate.mjs');
+ const stage=contract.environments.staging;
+ const entry=stage.consumers.find(c=>c.audience===AUDIENCE);
+ assert.equal(entry.origin,'https://'+HOST);
+ assert.equal(stage.issuer,ISSUER);
+ assert.equal(entry.status,'explicit-opt-in-required-not-activated');
+ const token=tokenFor({audience:AUDIENCE});
+ assert.equal(validate(token,'staging',AUDIENCE).audience,AUDIENCE);
+ rejected(()=>validate(token,'staging','snooker'));
+ rejected(()=>validate(tokenFor({audience:'snooker'}),'staging',AUDIENCE));
+ rejected(()=>validate(token,'production',AUDIENCE,[jwk(prodKey)]));
+ rejected(()=>assertConsumerActivated({contract,environment:'staging',audience:AUDIENCE}));
+ rejected(()=>assertConsumerActivated({contract,environment:'production',audience:AUDIENCE}));
+});
