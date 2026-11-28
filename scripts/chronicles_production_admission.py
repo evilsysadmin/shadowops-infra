@@ -10,12 +10,13 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
 
-from chronicles_source_ci import inspect as inspect_source_ci
+from chronicles_source_ci import AdmissionError, inspect as inspect_source_ci
 
 INFRA = "evilsysadmin/shadowops-infra"
 SOURCE = "evilsysadmin/chronicles-of-matthias"
@@ -30,6 +31,51 @@ RECEIPTS = {
 
 class PromotionError(RuntimeError):
     pass
+
+
+class CandidateEvidenceError(PromotionError):
+    """Safe, bounded diagnostic for a fixed read-only admission operation."""
+
+    def __init__(self, phase: str, reason: str):
+        self.phase = phase
+        self.reason = reason
+        super().__init__(f"candidate evidence phase={phase} reason={reason}")
+
+
+def evidence_reason(exc: Exception) -> tuple[str, bool]:
+    """Never serialize provider response bodies, URLs, headers or exception text."""
+    seen = set()
+    current = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, urllib.error.HTTPError):
+            code = current.code
+            if type(code) is int and 100 <= code <= 599:
+                return f"http-{code}", code == 429 or 500 <= code <= 599
+            return "http-error", False
+        if isinstance(current, TimeoutError):
+            return "timeout", True
+        if isinstance(current, urllib.error.URLError):
+            return "network", True
+        current = current.__cause__ or current.__context__
+    if isinstance(exc, (ValueError, TypeError)):
+        return "invalid-response", False
+    return "unavailable", False
+
+
+def candidate_read(phase: str, operation: Callable):
+    """Retry only transient reads, never dispatches or failed admission verdicts."""
+    for attempt in range(3):
+        try:
+            return operation()
+        except (PromotionError, AdmissionError, urllib.error.URLError,
+                TimeoutError, OSError, ValueError, TypeError) as exc:
+            reason, transient = evidence_reason(exc)
+            if not transient or attempt == 2:
+                raise CandidateEvidenceError(phase, reason) from None
+            print(f"CHRONICLES_TRAIN_EVIDENCE_RETRY phase={phase} "
+                  f"reason={reason} attempt={attempt + 1}", flush=True)
+            time.sleep(2 ** attempt)
 
 
 def github_read(path: str, token: str) -> dict:
@@ -101,13 +147,15 @@ def admit(sha: str, token: str, *, read: Callable = github_read,
           source_ci: Callable = inspect_source_ci) -> None:
     if not SHA.fullmatch(sha) or not token:
         raise PromotionError("Explicit exact source SHA and read token required")
-    compare = read(f"repos/{SOURCE}/compare/{sha}...main", token)
+    compare = candidate_read("source-ancestry",
+                             lambda: read(f"repos/{SOURCE}/compare/{sha}...main", token))
     if compare.get("status") not in {"ahead", "identical"}:
         raise PromotionError("Promotion source is not in protected main history")
-    if source_ci(sha, token) != "ready":
+    if candidate_read("source-ci", lambda: source_ci(sha, token)) != "ready":
         raise PromotionError("Exact source SHA did not pass all required CI")
     for kind in ("api", "pages"):
-        if not verified_receipt(sha, kind, token, read):
+        if not candidate_read("staging-receipt-" + kind,
+                              lambda: verified_receipt(sha, kind, token, read)):
             raise PromotionError(f"Missing successful exact-SHA staging {kind} receipt")
     print("CHRONICLES_PRODUCTION_STAGING_ADMITTED sha=" + sha)
 

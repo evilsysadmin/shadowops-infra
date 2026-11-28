@@ -18,7 +18,9 @@ import urllib.error
 import urllib.request
 
 from chronicles_api_before_pages import read_public_build as read_staging_api_build
-from chronicles_production_admission import INFRA, SHA, PromotionError, admit, verified_receipt
+from chronicles_production_admission import (INFRA, SHA, CandidateEvidenceError,
+                                             PromotionError, admit, candidate_read,
+                                             verified_receipt)
 from chronicles_production_audit import (audit as public_audit, check_api, check_sso_jwks,
                                          probe_https, probe_react_preview, read_release,
                                          read_live_api_build)
@@ -55,7 +57,7 @@ def select_sha(token: str, pinned: str = "", *, live=staging_sha,
         raise TrainError("read token required")
     if pinned and not SHA.fullmatch(pinned):
         raise TrainError("manual SHA must be full lowercase 40-hex")
-    sha = pinned or live()
+    sha = pinned or candidate_read("staging-manifest", live)
     if not isinstance(sha, str) or not SHA.fullmatch(sha):
         raise TrainError("live staging SHA invalid")
     # Scheduled/default promotion requires the *current* public staging API
@@ -63,8 +65,12 @@ def select_sha(token: str, pinned: str = "", *, live=staging_sha,
     # Historical receipts by themselves cannot prove this live relationship.
     # An explicitly pinned manual rollback/hotfix may target an older admitted
     # SHA and must not depend on what staging currently serves.
-    if not pinned and api_build() != sha:
-        raise TrainError("staging API live source SHA missing or mismatched")
+    if not pinned:
+        build = candidate_read("staging-api-release", api_build)
+        if build is None:
+            raise TrainError("staging API live source SHA unavailable")
+        if build != sha:
+            raise TrainError("staging API live source SHA mismatched")
     gate(sha, token)
     return sha
 
@@ -468,7 +474,11 @@ def main() -> int:
             TypeError, OSError, TimeoutError) as exc:
         # The error type/short message contains no API body, token or secret.
         progress["result"] = "blocked"
-        if isinstance(exc, TrainError):
+        if isinstance(exc, CandidateEvidenceError):
+            progress["evidence_phase"] = exc.phase
+            progress["evidence_reason"] = exc.reason
+            print("CHRONICLES_TRAIN_BLOCKED " + str(exc), file=sys.stderr)
+        elif isinstance(exc, TrainError):
             print("CHRONICLES_TRAIN_BLOCKED " + str(exc), file=sys.stderr)
         else:
             print("CHRONICLES_TRAIN_BLOCKED provider evidence unavailable", file=sys.stderr)
