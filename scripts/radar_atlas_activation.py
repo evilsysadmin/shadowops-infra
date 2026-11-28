@@ -49,6 +49,7 @@ def activate_radar(previous, candidate, *, active, vault_service, journal,
     previous, candidate = deepcopy(previous), deepcopy(candidate)
     active, vault_service = deepcopy(active), deepcopy(vault_service)
     check_pair(previous, candidate)
+    require(not journal.path.exists() and not journal.path.is_symlink(), "Pending Atlas transition")
     wanted = candidate_config(active, vault_service)
     old_callbacks, new_callbacks = callbacks_for(active), callbacks_for(wanted)
     require(restore_ready() is True, "Recent matching restore evidence required")
