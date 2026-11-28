@@ -30,7 +30,7 @@ func TestCyberRadarDefaultOffAndExplicitOrigin(t *testing.T) {
 		} else if res.Code != 400 {
 			t.Fatal("Radar login must remain disabled without explicit consumer")
 		}
-		for _, candidate := range []string{origin, "http://staging.cyberradar.shadowops.dpdns.org", "https://cyberradar.shadowops.dpdns.org", origin+".invalid", "https://staging.snooker.shadowops.dpdns.org"} {
+		for _, candidate := range []string{origin, "http://staging.cyberradar.shadowops.dpdns.org", "https://cyberradar.shadowops.dpdns.org", origin + ".invalid", "https://staging.snooker.shadowops.dpdns.org"} {
 			if candidate != origin && enabled == nil && strings.Contains(candidate, "snooker") {
 				continue // Preserve legacy nil-map behavior for existing consumers.
 			}
