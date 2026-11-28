@@ -109,8 +109,9 @@ def public_api_healthy(*, probe=probe_public, sleep=time.sleep) -> bool:
     return True
 
 
-def read_public_build(*, opener=urllib.request.urlopen) -> str | None:
-    """Read the revision actually served by the staging API; never trust the receipt alone."""
+def read_public_build(*, opener=urllib.request.urlopen,
+                      propagate_transport: bool = False) -> str | None:
+    """Read live staging revision; opt in to transport errors for bounded retry."""
     request = urllib.request.Request(
         API_ORIGIN + "/release?sha_check=" + str(time.time_ns()),
         headers={"Accept": "application/json", "Cache-Control": "no-cache",
@@ -127,8 +128,11 @@ def read_public_build(*, opener=urllib.request.urlopen) -> str | None:
         if len(raw) > 4096:
             return None
         data = json.loads(raw)
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError,
-            UnicodeError, AttributeError):
+    except (urllib.error.URLError, TimeoutError, OSError):
+        if propagate_transport:
+            raise
+        return None
+    except (ValueError, UnicodeError, AttributeError):
         return None
     if not isinstance(data, dict):
         return None

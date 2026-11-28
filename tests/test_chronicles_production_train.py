@@ -385,6 +385,33 @@ class ReleaseTrainTests(unittest.TestCase):
                              gate=lambda sha, token: called.append((sha, token))), OTHER)
         self.assertEqual(called, [(OTHER, TOKEN)])
 
+    def test_train_staging_api_propagates_transient_reads_for_bounded_retry(self):
+        from unittest.mock import Mock
+        failure = urllib.error.HTTPError("https://invalid", 503, "private", {}, None)
+        reader = Mock(side_effect=[failure, TimeoutError("private"), SHA])
+        gate = Mock()
+        with patch.object(train, "read_public_build", reader), \
+                patch.object(admission.time, "sleep") as sleep:
+            self.assertEqual(train.select_sha(TOKEN, live=lambda: SHA, gate=gate), SHA)
+        self.assertEqual(reader.call_count, 3)
+        self.assertTrue(all(c.kwargs == {"propagate_transport": True}
+                            for c in reader.call_args_list))
+        self.assertEqual([c.args for c in sleep.call_args_list], [(1,), (2,)])
+        gate.assert_called_once_with(SHA, TOKEN)
+
+    def test_train_staging_api_does_not_retry_known_drift_or_invalid_revision(self):
+        from unittest.mock import Mock
+        for value in (None, OTHER):
+            reader = Mock(return_value=value)
+            gate = Mock()
+            with patch.object(train, "read_public_build", reader), \
+                    patch.object(admission.time, "sleep") as sleep:
+                with self.assertRaisesRegex(train.TrainError, "staging API live source SHA"):
+                    train.select_sha(TOKEN, live=lambda: SHA, gate=gate)
+            reader.assert_called_once_with(propagate_transport=True)
+            sleep.assert_not_called()
+            gate.assert_not_called()
+
     def test_transient_candidate_manifest_read_retries_without_weakening_gate(self):
         failure = urllib.error.HTTPError("https://secret.invalid", 503,
                                          "secret-provider-body", {}, None)

@@ -17,7 +17,7 @@ import time
 import urllib.error
 import urllib.request
 
-from chronicles_api_before_pages import read_public_build as read_staging_api_build
+from chronicles_api_before_pages import read_public_build
 from chronicles_production_admission import (INFRA, SHA, CandidateEvidenceError,
                                              PromotionError, admit, candidate_read,
                                              verified_receipt)
@@ -49,6 +49,10 @@ def staging_sha() -> str:
     if not isinstance(data, dict) or not isinstance(data.get("build"), str):
         raise TrainError("staging build manifest invalid")
     return data["build"]
+
+
+def read_staging_api_build() -> str | None:
+    return read_public_build(propagate_transport=True)
 
 
 def select_sha(token: str, pinned: str = "", *, live=staging_sha,

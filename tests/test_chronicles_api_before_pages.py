@@ -279,6 +279,11 @@ class ApiBeforePages(unittest.TestCase):
         def outage(*_args, **_kwargs):
             raise TimeoutError()
         self.assertIsNone(gate.read_public_build(opener=outage))
+        with self.assertRaises(TimeoutError):
+            gate.read_public_build(opener=outage, propagate_transport=True)
+        self.assertIsNone(gate.read_public_build(
+            opener=lambda *_args, **_kwargs: response(b'not-json'),
+            propagate_transport=True))
         with self.assertRaises(gate.GateError):
             gate.public_api_revision_state("not-a-sha")
 
