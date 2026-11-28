@@ -78,6 +78,43 @@ class TrainScheduleWatchTests(unittest.TestCase):
         with self.assertRaisesRegex(watch.ScheduleError, "NOT_OBSERVED"):
             watch.completed_train_today([], now)
 
+    def test_late_native_success_does_not_meet_madrid_trigger_slo(self):
+        for day, timely, late, boundary in (
+            (22, "2026-10-22T06:00:00Z", "2026-10-22T16:05:35Z",
+             "2026-10-22T06:15:00Z"),
+            (26, "2026-10-26T07:00:00Z", "2026-10-26T16:05:35Z",
+             "2026-10-26T07:15:00Z"),
+        ):
+            now = datetime(2026, 10, day, 19, 0, tzinfo=MADRID)
+            delayed = scheduled(late, id=24, status="completed",
+                                conclusion="success")
+            with self.subTest(day=day):
+                # Delivery was observed, but punctuality is independently red.
+                self.assertEqual(watch.scheduled_today([delayed], now), 24)
+                with self.assertRaisesRegex(watch.ScheduleError, "^LATE$"):
+                    watch.completed_train_today([delayed], now)
+                for created in (timely, boundary):
+                    earlier = scheduled(created, id=23, status="completed",
+                                        conclusion="success")
+                    self.assertEqual(watch.completed_train_today([earlier, delayed], now), 24)
+                delayed["conclusion"] = "failure"
+                with self.assertRaisesRegex(watch.ScheduleError, "^FAILED$"):
+                    watch.completed_train_today([delayed], now)
+
+    def test_main_reports_late_without_checking_child_jobs(self):
+        env = {"GITHUB_REPOSITORY": watch.REPO, "GITHUB_REF": "refs/heads/main",
+               "GITHUB_EVENT_NAME": "schedule", "GH_TOKEN": "private-test-token"}
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(watch, "fetch_runs", return_value=[]), \
+                patch.object(watch, "fetch_external_runs", return_value=[]), \
+                patch.object(watch, "completed_train_today",
+                             side_effect=watch.ScheduleError("LATE")), \
+                patch.object(watch, "fetch_train_jobs") as jobs, \
+                patch("sys.stderr") as stderr:
+            self.assertEqual(watch.main(), 1)
+        jobs.assert_not_called()
+        self.assertIn("CHRONICLES_TRAIN_SCHEDULE_LATE", str(stderr.write.call_args_list))
+
     def test_latest_scheduled_run_takes_precedence_over_earlier_success(self):
         now = datetime(2026, 10, 22, 9, 15, tzinfo=MADRID)
         earlier = scheduled("2026-10-22T06:00:00Z", id=23,

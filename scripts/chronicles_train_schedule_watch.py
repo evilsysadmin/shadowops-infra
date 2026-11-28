@@ -159,6 +159,13 @@ def completed_train_today(runs: list, now: datetime) -> int:
         raise ScheduleError("INCOMPLETE")
     if run.get("conclusion") != "success":
         raise ScheduleError("FAILED")
+    # GitHub's native cron may start hours late. A green afternoon deploy
+    # proves delivery, not that the 08:00 Madrid scheduling SLO was met.
+    # A later successful duplicate must not invalidate an on-time trigger.
+    local = now.astimezone(ZONE)
+    deadline = datetime.combine(local.date(), time(8, 15), tzinfo=ZONE)
+    if latest_scheduled_run(runs, min(local, deadline)) is None:
+        raise ScheduleError("LATE")
     return run["id"]
 
 
@@ -177,7 +184,7 @@ def main() -> int:
             OSError, TimeoutError) as exc:
         # Only emit known states, never raw provider errors or responses.
         state = (str(exc) if isinstance(exc, ScheduleError)
-                 and str(exc) in {"NOT_OBSERVED", "INCOMPLETE", "FAILED", "JOB_NOT_SUCCESSFUL"}
+                 and str(exc) in {"NOT_OBSERVED", "INCOMPLETE", "FAILED", "LATE", "JOB_NOT_SUCCESSFUL"}
                  else "EVIDENCE_UNAVAILABLE")
         print("CHRONICLES_TRAIN_SCHEDULE_" + state, file=sys.stderr)
         return 1
