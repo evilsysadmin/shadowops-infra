@@ -109,3 +109,4 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_radar_source_admission.py' -v
           python3 -m unittest discover -s tests -p 'test_radar_release_package.py' -v
           node --test tests/cyberradar-identity-gate.test.mjs
+          python3 -m unittest discover -s tests -p 'test_cyberradar_identity_custody.py' -v
