@@ -16,6 +16,15 @@ on:
       - '.github/workflows/chronicles-production-audit.yml'
       - 'scripts/chronicles_production_audit.py'
   workflow_dispatch:
+    inputs:
+      canary_run_id:
+        description: Optional run ID from Cloudflare canary log (read-only verification)
+        type: string
+        required: false
+      canary_madrid_day:
+        description: Madrid day from the same log (YYYY-MM-DD)
+        type: string
+        required: false
   workflow_run:
     workflows: ['Chronicles production · release train']
     types: [completed]
@@ -71,3 +80,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/chronicles_train_schedule_watch.py
+
+  canary_evidence:
+    name: Verify attributable read-only scheduler canary
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.canary_run_id != '' || inputs.canary_madrid_day != '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact canary run and skipped promotion
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANARY_RUN_ID: ${{ inputs.canary_run_id }}
+          CANARY_MADRID_DAY: ${{ inputs.canary_madrid_day }}
+        run: python3 scripts/chronicles_train_schedule_watch.py --verify-canary

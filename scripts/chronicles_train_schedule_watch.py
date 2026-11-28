@@ -6,7 +6,7 @@ production release still serves traffic when today's train never started.
 """
 from __future__ import annotations
 
-from datetime import datetime, time, timezone
+from datetime import date, datetime, time, timezone
 import json
 import os
 import sys
@@ -25,6 +25,9 @@ URL = ("https://api.github.com/repos/" + REPO
        + "?event=schedule&per_page=10")
 EXTERNAL_URL = URL.replace("event=schedule", "event=workflow_dispatch")
 EXTERNAL_TITLE = "Chronicles train · 08:00 Madrid · external-schedule"
+CANARY_TITLE = "Chronicles train · 08:00 Madrid · external-canary"
+PREFLIGHT_JOB = "Read-only staging admission and production inspection"
+PREFLIGHT_STEP = "Validate candidate and current production without writes"
 
 
 
@@ -185,6 +188,76 @@ def completed_train_today(runs: list, now: datetime) -> int:
     return run["id"]
 
 
+def fetch_canary_run(run_id: int, token: str, *, opener=_open_no_redirect) -> dict:
+    if not token or type(run_id) is not int or run_id <= 0:
+        raise ScheduleError("invalid canary identity")
+    url = f"https://api.github.com/repos/{REPO}/actions/runs/{run_id}"
+    request = urllib.request.Request(url, headers={
+        "Accept": "application/vnd.github+json",
+        "Authorization": "Bearer " + token,
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "ChroniclesTrainScheduleWatch/1",
+    })
+    payload = _read_evidence(request, opener, 256000)
+    if not isinstance(payload, dict):
+        raise ScheduleError("invalid canary evidence")
+    return payload
+
+
+def verify_canary(run_id: int, day: date, token: str, *,
+                  read=fetch_canary_run, jobs=fetch_train_jobs) -> None:
+    """Correlate a Cloudflare log ID with an on-time, successful read-only run."""
+    run = read(run_id, token)
+    if (run.get("id") != run_id or run.get("event") != "workflow_dispatch"
+            or run.get("display_title") != CANARY_TITLE
+            or run.get("path") != WORKFLOW or run.get("head_branch") != "main"
+            or (run.get("repository") or {}).get("full_name") != REPO
+            or run.get("status") != "completed" or run.get("conclusion") != "success"
+            or run.get("run_attempt") != 1):
+        raise ScheduleError("canary identity or conclusion unverified")
+    try:
+        created = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
+        if created.tzinfo is None:
+            raise ValueError()
+        local = created.astimezone(ZONE)
+        if local.date() != day or not time(7, 45) <= local.time() <= time(8, 15):
+            raise ValueError()
+    except (KeyError, ValueError, TypeError, AttributeError):
+        raise ScheduleError("canary outside expected Madrid slot") from None
+    records = jobs(run_id, token)
+    preflight = [j for j in records if isinstance(j, dict) and j.get("name") == PREFLIGHT_JOB]
+    promotion = [j for j in records if isinstance(j, dict) and j.get("name") == TRAIN_JOB]
+    if (len(preflight) != 1 or len(promotion) != 1
+            or preflight[0].get("status") != "completed"
+            or preflight[0].get("conclusion") != "success"
+            or promotion[0].get("status") != "completed"
+            or promotion[0].get("conclusion") != "skipped"):
+        raise ScheduleError("canary job evidence unverified")
+    steps = preflight[0].get("steps")
+    if not isinstance(steps, list) or not any(
+            isinstance(step, dict) and step.get("name") == PREFLIGHT_STEP
+            and step.get("status") == "completed" and step.get("conclusion") == "success"
+            for step in steps):
+        raise ScheduleError("canary preflight step unverified")
+
+
+def canary_main() -> int:
+    try:
+        if (os.environ.get("GITHUB_REPOSITORY") != REPO
+                or os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+                or os.environ.get("GITHUB_REF") != "refs/heads/main"):
+            raise ScheduleError("manual main only")
+        run_id = int(os.environ.get("CANARY_RUN_ID", ""))
+        day = date.fromisoformat(os.environ.get("CANARY_MADRID_DAY", ""))
+        verify_canary(run_id, day, os.environ.get("GH_TOKEN", ""))
+    except (ScheduleError, urllib.error.URLError, ValueError, TypeError,
+            OSError, TimeoutError, AttributeError):
+        print("CHRONICLES_SCHEDULER_CANARY_UNVERIFIED", file=sys.stderr)
+        return 1
+    print(f"CHRONICLES_SCHEDULER_CANARY_VERIFIED run={run_id} madrid_day={day.isoformat()}")
+    return 0
+
+
 def main() -> int:
     try:
         if (os.environ.get("GITHUB_REPOSITORY") != REPO
@@ -209,4 +282,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(canary_main() if sys.argv[1:] == ["--verify-canary"] else main())
