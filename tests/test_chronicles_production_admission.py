@@ -43,16 +43,44 @@ def fake_get(*, missing=None, corrupt=None, ancestor=True):
 class PromotionGateTests(unittest.TestCase):
     def test_real_github_compare_route_is_safe_but_traversal_is_not(self):
         path = f"repos/{promotion.SOURCE}/compare/{SHA}...main"
-        with patch.object(promotion.urllib.request, "urlopen") as request:
-            request.return_value.__enter__.return_value = BytesIO(b'{"status":"ahead"}')
+        with patch.object(promotion.urllib.request, "build_opener") as builder:
+            request = builder.return_value.open
+            response = BytesIO(b'{"status":"ahead"}')
+            response.status = 200
+            response.geturl = lambda: "https://api.github.com/" + path
+            request.return_value.__enter__.return_value = response
             self.assertEqual(promotion.github_read(path, TOKEN), {"status": "ahead"})
             self.assertEqual(request.call_args.args[0].full_url, "https://api.github.com/" + path)
+            self.assertIsInstance(builder.call_args.args[0], promotion.RejectGithubRedirects)
         for bad in ("repos/owner/repo/../secrets", "repos/owner/repo/./secrets"):
             with self.subTest(bad=bad):
-                with patch.object(promotion.urllib.request, "urlopen") as request:
+                with patch.object(promotion.urllib.request, "build_opener") as request:
                     with self.assertRaisesRegex(promotion.PromotionError, "Unsafe evidence path"):
                         promotion.github_read(bad, TOKEN)
                     request.assert_not_called()
+
+    def test_github_evidence_rejects_redirects_and_foreign_response(self):
+        path = f"repos/{promotion.SOURCE}/compare/{SHA}...main"
+        with patch.object(promotion.urllib.request, "build_opener") as builder:
+            request = builder.return_value.open
+            response = BytesIO(b'{"status":"ahead"}')
+            response.status = 200
+            response.geturl = lambda: "https://foreign.invalid/evidence"
+            request.return_value.__enter__.return_value = response
+            with self.assertRaisesRegex(promotion.PromotionError, "origin or status"):
+                promotion.github_read(path, TOKEN)
+            handler = builder.call_args.args[0]
+            original = request.call_args.args[0]
+            self.assertEqual(original.get_header("Authorization"), "Bearer " + TOKEN)
+            for code in (301, 302, 303, 307, 308):
+                self.assertIsNone(handler.redirect_request(
+                    original, None, code, "", {}, "https://foreign.invalid"))
+            request.side_effect = promotion.urllib.error.HTTPError(
+                original.full_url, 302, "private-provider-response", {}, None)
+            with self.assertRaises(promotion.PromotionError) as raised:
+                promotion.github_read(path, TOKEN)
+            self.assertNotIn("private-provider-response", str(raised.exception))
+            self.assertEqual(promotion.evidence_reason(raised.exception), ("http-302", False))
 
     def test_admits_only_two_successful_receipts_and_green_source(self):
         get, calls = fake_get()
