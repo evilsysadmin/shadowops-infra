@@ -36,6 +36,10 @@ def image_from_atlas_container(rows, config_source=CONFIG):
     """
     if config_source not in ALLOWED_CONFIGS:
         raise AtlasTransitionBlocked("Untrusted Identity config source")
+    return _image_from_fixed_config(rows, config_source)
+
+
+def _image_from_fixed_config(rows, config_source):
     if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
         raise AtlasTransitionBlocked("Ambiguous Identity container")
     row = rows[0]

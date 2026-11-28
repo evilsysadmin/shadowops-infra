@@ -69,6 +69,10 @@ class ReleaseCheckpoint(TransitionCheckpoint):
 def guarded_release(previous, candidate, *, journal, activate, verify):
     """Verify exact image AND config; a config-only change may reuse the image."""
     check_pair(previous, candidate)
+    _guarded_pair(previous, candidate, journal=journal, activate=activate, verify=verify)
+
+
+def _guarded_pair(previous, candidate, *, journal, activate, verify):
     previous, candidate = deepcopy(previous), deepcopy(candidate)
     journal.begin(previous, candidate)
     try:
