@@ -2,6 +2,7 @@
 """Read-only Cloudflare guard: never overwrite an existing scheduler Worker."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -11,6 +12,7 @@ import urllib.request
 SCRIPT_NAME = "shadowops-chronicles-production-scheduler"
 ACCOUNT_RE = re.compile(r"[0-9a-f]{32}\Z")
 API_ROOT = "https://api.cloudflare.com/client/v4/accounts"
+UUID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\Z")
 
 
 class OccupancyError(RuntimeError):
@@ -65,14 +67,64 @@ def assert_worker_absent(account_id: str, token: str, *, opener=open_no_redirect
         raise OccupancyError("scheduler Worker already exists; deployment refused")
 
 
+def active_deployment(account_id: str, token: str, *, opener=open_no_redirect) -> tuple[str, str]:
+    """Inspect the current, single-version deployment; never accept a traffic split."""
+    if not isinstance(account_id, str) or not ACCOUNT_RE.fullmatch(account_id):
+        raise OccupancyError("invalid Cloudflare account identifier")
+    if not isinstance(token, str) or not token.strip():
+        raise OccupancyError("missing Cloudflare API token")
+    url = f"{API_ROOT}/{account_id}/workers/scripts/{SCRIPT_NAME}/deployments"
+    req = urllib.request.Request(url, headers={
+        "Authorization": f"Bearer {token}", "Accept": "application/json",
+        "User-Agent": "ShadowOpsChroniclesSchedulerPreflight/1",
+    }, method="GET")
+    with opener(req, timeout=15) as response:
+        if response.status != 200 or response.geturl() != url:
+            raise OccupancyError("unexpected Cloudflare deployment evidence")
+        raw = response.read(262145)
+    if len(raw) > 262144:
+        raise OccupancyError("Cloudflare deployment evidence too large")
+    try:
+        payload = json.loads(raw)
+        if payload["success"] is not True:
+            raise ValueError()
+        latest = payload["result"]["deployments"][0]
+        deployment_id = latest["id"]
+        versions = latest["versions"]
+        if latest["strategy"] != "percentage" or len(versions) != 1:
+            raise ValueError()
+        version_id = versions[0]["version_id"]
+        if (not UUID_RE.fullmatch(deployment_id) or not UUID_RE.fullmatch(version_id)
+                or versions[0]["percentage"] != 100):
+            raise ValueError()
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+        raise OccupancyError("invalid or split Cloudflare deployment evidence") from None
+    return deployment_id, version_id
+
+
+def require_deployment(account_id: str, token: str, expected: str) -> tuple[str, str]:
+    if not isinstance(expected, str) or not UUID_RE.fullmatch(expected):
+        raise OccupancyError("expected deployment ID required")
+    actual = active_deployment(account_id, token)
+    if actual[0] != expected:
+        raise OccupancyError("active deployment changed; update refused")
+    return actual
+
+
 def main(argv=None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    if args not in ([], ["--inspect"]):
+    if args not in ([], ["--inspect"], ["--inspect-deployment"], ["--require-deployment"]):
         print("CHRONICLES_SCHEDULER_OCCUPANCY_BLOCKED invalid operation", file=sys.stderr)
         return 64
     account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
     token = os.environ.get("CLOUDFLARE_API_TOKEN", "")
     try:
+        if args in (["--inspect-deployment"], ["--require-deployment"]):
+            deployment, version = (active_deployment(account_id, token)
+                if args == ["--inspect-deployment"] else require_deployment(
+                    account_id, token, os.environ.get("EXPECTED_DEPLOYMENT_ID", "")))
+            print(f"CHRONICLES_SCHEDULER_ACTIVE deployment={deployment} version={version}")
+            return 0
         if args:
             state = worker_occupancy(account_id, token)
             print("CHRONICLES_SCHEDULER_NAME_" + state.upper())
