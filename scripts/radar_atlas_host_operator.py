@@ -14,6 +14,7 @@ from radar_atlas_activation import activate_radar, ActivationBlocked
 from radar_atlas_connectivity import connectivity
 from radar_atlas_host_observation import HostObservation, run as observe_run
 from radar_atlas_private_config import PrivateConfig
+from radar_identity_image_admission import verify_image
 from radar_atlas_release_pair import RadarCheckpoint, check_pair, _check_release, validate_compose
 
 ROOT = Path("/etc/shadowops/identity-staging")
@@ -45,11 +46,12 @@ def compose_run(release, *, operation, executor=subprocess.run):
 
 
 def update(previous, candidate, *, prepare, release_helper, preflight, backup,
-           vault_service, image_admitted, lock=exclusive, check_shared=verify_shared_a1_containers,
+           vault_service, image_admitted=verify_image, lock=exclusive, check_shared=verify_shared_a1_containers,
            restore=require_atlas_restore_evidence, runner=observe_run,
            compose=compose_run, checkpoint=RadarCheckpoint):
     """Run only under explicit caller authority; no caller-provided shell commands.
 
+    The default image verifier checks GitHub signed build provenance.
     vault_service is a trusted callback which reads the existing staging bundle
     and derives service configuration in memory. image_admitted must independently
     verify the exact signed image/source identity, not just OCI labels.
