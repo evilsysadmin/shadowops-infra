@@ -27,6 +27,7 @@ class Fixture:
         self.callbacks = []
         self.restore = True
         self.admitted = True
+        self.vault_stable = True
         self.bad_probe = False
         self.bad_candidate = False
         self.bad_rollback = False
@@ -57,6 +58,7 @@ class Fixture:
             result = activation.activate_radar(
                 self.previous, self.candidate, active=self.active, vault_service=self.vault,
                 journal=self.journal, restore_ready=lambda:self.restore,
+                custody_ready=lambda:self.vault_stable,
                 image_admitted=lambda _:self.admitted, observe=lambda:self.current,
                 public_sha=lambda:self.current["source_sha"],
                 load_config=lambda p:deepcopy(self.configs[p]), stage_config=self.stage,
@@ -81,7 +83,7 @@ class ActivationTests(unittest.TestCase):
             self.assertFalse(f.journal.path.exists())
 
     def test_failed_admission_or_preflight_never_activates(self):
-        for field, value in (("restore",False),("admitted",False),("bad_probe",True),("drift",True)):
+        for field, value in (("restore",False),("admitted",False),("bad_probe",True),("drift",True),("vault_stable",False)):
             with tempfile.TemporaryDirectory() as directory:
                 f = Fixture(directory)
                 setattr(f,field,value)

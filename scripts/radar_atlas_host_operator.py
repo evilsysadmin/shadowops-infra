@@ -4,6 +4,8 @@ A future protected caller supplies independently authenticated image admission,
 existing reviewed host helpers and explicit authorization. No auto-deploy.
 """
 import json
+import re
+from copy import deepcopy
 from pathlib import Path
 import subprocess
 
@@ -15,12 +17,14 @@ from radar_atlas_connectivity import connectivity
 from radar_atlas_host_observation import HostObservation, run as observe_run
 from radar_atlas_private_config import PrivateConfig
 from radar_identity_image_admission import verify_image
+from identity_staging_bundle import service_config
 from radar_atlas_release_pair import RadarCheckpoint, check_pair, _check_release, validate_compose
 
 ROOT = Path("/etc/shadowops/identity-staging")
 STATE = Path("/var/lib/shadowops/identity-staging")
 COMPOSE = ["docker", "compose", "--project-directory", str(ROOT),
            "-f", str(ROOT / "atlas-compose.yaml")]
+VAULT = re.compile(r"ocid1\.vault\.[A-Za-z0-9._-]{10,200}\Z")
 CONFIG_COMMAND = ["config", "--format", "json"]
 UP_COMMAND = ["up", "--detach", "--no-deps", "--wait", "--wait-timeout", "150",
               "--no-build", "--pull", "never", "--force-recreate", "identity"]
@@ -73,7 +77,10 @@ def update(previous, candidate, *, prepare, release_helper, preflight, backup,
             raise ActivationBlocked("Expected previous release differs")
         custody = PrivateConfig(prepare)
         active = custody.load(previous["config"])
-        supplied = vault_service()
+        supplied = deepcopy(vault_service())
+
+        def custody_ready():
+            return vault_service() == supplied
 
         def restore_ready():
             restore(backup.private_config(), STATE)
@@ -92,8 +99,25 @@ def update(previous, candidate, *, prepare, release_helper, preflight, backup,
 
         return activate_radar(
             previous, candidate, active=active, vault_service=supplied,
-            journal=journal, restore_ready=restore_ready, image_admitted=image_admitted,
+            journal=journal, restore_ready=restore_ready, custody_ready=custody_ready,
+            image_admitted=image_admitted,
             observe=observation.observe, public_sha=observation.public_sha,
             load_config=custody.load, stage_config=custody.stage,
             compose_config=lambda item: compose(item, operation="config"),
             preflight=probe, callbacks_ready=observation.callbacks_ready, activate=activate)
+
+def update_from_vault(previous, candidate, *, vault, local_reader, **helpers):
+    """Reuse the installed instance-principal reader under authorized custody."""
+    if not isinstance(vault, str) or not VAULT.fullmatch(vault):
+        raise ActivationBlocked("Invalid staging Vault reference")
+
+    def current():
+        try:
+            config = service_config(local_reader.read_bundle(vault))
+            if "cyberradar" not in config["consumers"]:
+                raise ActivationBlocked("Radar custody not provisioned")
+            return config
+        except Exception:
+            raise ActivationBlocked("Current Radar custody unavailable") from None
+
+    return update(previous, candidate, vault_service=current, **helpers)

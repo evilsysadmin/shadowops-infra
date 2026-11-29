@@ -77,3 +77,7 @@ The dedicated adapter requires a fixed immutable release, separately admitted im
 ## Signed Identity image admission
 
 `radar_identity_image_admission.verify_image` is now the default admission callback for the integrated host operator. It uses the existing GitHub `identity-service.yml` signed build-provenance chain, exact repository, main ref, source SHA, OCI digest, predicate and image subject. A failed/missing verifier blocks; no unsigned fallback. The standalone read-only check is `python3 scripts/radar_identity_image_admission.py FULL_SHA sha256:DIGEST`. Requires trusted `gh` and authorized read access; no new credential is provisioned by this change. A protected caller must still provide actual staging Vault custody and authorize execution. Tests use synthetic verifier responses; no live cryptographic verification or host installation has occurred.
+
+## Existing Vault reader integration
+
+`radar_atlas_host_operator.update_from_vault` reuses the installed Identity instance-principal bundle reader and validates the bundle through the existing service derivation. Radar must already be provisioned. The authorized caller resolves the adopted staging Vault; this integration performs no writes to Vault and emits no secret. The host operator rereads the derived service custody immediately before the pending transition; changed or unreadable custody blocks activation. This is a value recheck, not an atomic lock spanning OCI and Docker. No privileged installation or live execution is included. Existing CI tests use synthetic bundle material.
