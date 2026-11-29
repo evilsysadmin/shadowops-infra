@@ -38,11 +38,21 @@ def timestamp(value):
         return None
 
 
+def trusted_train_identity(run):
+    repository = run.get("repository")
+    return (run.get("head_branch") == "main"
+            and run.get("path") == ".github/workflows/" + WORKFLOWS["train"]
+            and isinstance(repository, dict) and repository.get("full_name") == REPO
+            and type(run.get("id")) is int and run["id"] > 0)
+
+
 def environment(component, run):
     if not isinstance(run, dict) or run.get("event") == "pull_request":
         return None
     event = run.get("event")
     if component == "train":
+        if not trusted_train_identity(run):
+            return None
         # New workflow run-name explicitly identifies read-only preflight runs.
         # A dry run is never evidence of a successful production promotion.
         title = str(run.get("display_title") or "").lower()
@@ -89,8 +99,7 @@ def daily_trigger_on_time(payload, now):
         if created is None:
             return None
         observed.append(created)
-        if (start <= created <= deadline and run.get("head_branch") == "main"
-                and type(run.get("id")) is int and run["id"] > 0
+        if (start <= created <= deadline and trusted_train_identity(run)
                 and (run.get("event") == "schedule" or
                      (run.get("event") == "workflow_dispatch" and
                       run.get("display_title") == "Chronicles train · 08:00 Madrid · external-schedule"))):
@@ -194,6 +203,10 @@ def fetch_workflow(component, token="", *, opener=open_no_redirect):
     if component not in WORKFLOWS:
         raise ValueError("unknown component")
     url = GITHUB + WORKFLOWS[component] + "/runs?per_page=100"
+    if component == "train":
+        # Keep protected-main history from being displaced by topic-branch CI.
+        # API/Pages queries retain their existing scope.
+        url += "&branch=main"
     headers = dict(HEADERS)
     if token:
         headers["Authorization"] = "Bearer " + token
