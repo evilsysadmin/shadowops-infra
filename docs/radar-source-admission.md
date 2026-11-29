@@ -65,3 +65,7 @@ With authorized OCI staging custody in the environment, `python3 scripts/radar_i
 ## Radar connectivity adapter (not installed)
 
 The dedicated adapter requires a fixed immutable release, separately admitted image, trusted root-owned directories and a singly linked 0400 service-owned configuration. It reuses the isolated Docker preflight with temporary network cleanup, without expanding the legacy CLI or its config allowlist. A privileged caller must hold the shared lock and supply the independently verified image admission and fixed runner. Tests use synthetic metadata and commands only; no connectivity or provider operations were executed against staging.
+
+## Private Atlas configuration adapter
+
+`radar_atlas_private_config.PrivateConfig` accepts only fixed staging service paths, validates trusted directories and exact private metadata, rechecks inode metadata after reading, and creates only the Radar candidate through the existing creation-only helper. Existing candidates must match exactly; no rotation, overwrite, provider access or service activation. Future integration must hold the shared Atlas lock. Synthetic tests only; not installed or exercised on the host.
