@@ -129,7 +129,7 @@ test('Worker rollout is manual only, defaults to offline verification and has an
   assert.match(workflow, /pull_request:/);
   assert.doesNotMatch(workflow, /\n  schedule:/);
   assert.doesNotMatch(workflow, /\n  push:/);
-  assert.match(workflow, /options: \[verify, inspect, inspect_deployment, deploy_disabled, update_disabled, update_canary\]/);
+  assert.match(workflow, /options: \[verify, inspect, inspect_deployment, inspect_disabled, inspect_canary, deploy_disabled, update_disabled, update_canary\]/);
   assert.match(workflow, /default: verify/);
   assert.match(workflow, /DEPLOY_DISABLED_CHRONICLES_SCHEDULER/);
   assert.match(workflow, /npx --yes wrangler@4\.149\.0 deploy --dry-run/);
@@ -167,6 +167,8 @@ test('Worker rollout is manual only, defaults to offline verification and has an
   assert.match(inspected, /environment:\n      name: production/);
   assert.match(inspected, /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CLOUDFLARE_API_TOKEN \}\}/);
   assert.match(inspected, /python3 scripts\/chronicles_scheduler_occupancy\.py --inspect/);
+  assert.match(inspected, /if: inputs\.operation == 'inspect_disabled'\n        run: python3 scripts\/chronicles_scheduler_occupancy\.py --verify-disabled/);
+  assert.match(inspected, /if: inputs\.operation == 'inspect_canary'\n        run: python3 scripts\/chronicles_scheduler_occupancy\.py --verify-canary/);
   assert.doesNotMatch(inspected, /wrangler|deploy --|actions: write/);
   assert.doesNotMatch(workflow, /schedule_trigger/);
   const update = workflow.split('  update_disabled:\n')[1]?.split('  update_canary:\n')[0];
