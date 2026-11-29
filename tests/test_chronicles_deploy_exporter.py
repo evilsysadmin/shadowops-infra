@@ -147,6 +147,46 @@ class ExporterTests(unittest.TestCase):
         self.assertIn('shadowops_deploy_last_run_id{component="train",environment="production"} 5',
                       state.metrics())
 
+    def test_authenticated_exporter_rejects_redirects_and_foreign_evidence(self):
+        from unittest.mock import Mock, patch
+        import json
+        import urllib.request
+        url = mod.GITHUB + mod.WORKFLOWS["train"] + "/runs?per_page=100"
+        class Response:
+            status = 200
+            def __init__(self, origin):
+                self.origin = origin
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def geturl(self):
+                return self.origin
+            def read(self, size):
+                return json.dumps({"workflow_runs": []}).encode()[:size]
+        opener = Mock(return_value=Response(url))
+        self.assertEqual(mod.fetch_workflow("train", "private", opener=opener),
+                         {"workflow_runs": []})
+        req = opener.call_args.args[0]
+        self.assertEqual(req.full_url, url)
+        self.assertEqual(req.get_header("Authorization"), "Bearer private")
+        self.assertEqual(req.get_method(), "GET")
+        with self.assertRaises(RuntimeError):
+            mod.fetch_workflow("train", "private",
+                               opener=Mock(return_value=Response("https://foreign.invalid")))
+        with patch.object(mod.urllib.request, "build_opener") as builder:
+            mod.open_no_redirect(req, timeout=15)
+            handler = builder.call_args.args[0]
+            for code in (301, 302, 303, 307, 308):
+                self.assertIsNone(handler.redirect_request(req, None, code, "", {},
+                    "https://foreign.invalid"))
+            builder.return_value.open.assert_called_once_with(req, timeout=15)
+
+    def test_telemetry_alert_detects_a_frozen_poller(self):
+        rules = (PATH.parent / "alerts.yml").read_text()
+        self.assertIn("time() - shadowops_exporter_last_poll_timestamp_seconds", rules)
+        self.assertIn("> 900", rules)
+
     def test_malformed_data_is_fail_closed(self):
         state = mod.State()
         self.assertFalse(state.poll(fetch=lambda *_: {"workflow_runs": None},

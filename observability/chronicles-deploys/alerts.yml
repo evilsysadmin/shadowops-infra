@@ -2,7 +2,10 @@ groups:
   - name: chronicles_deploys
     rules:
       - alert: ChroniclesDeployExporterUnavailable
-        expr: up{job="chronicles_deploys"} == 0 or shadowops_exporter_up == 0
+        expr: |
+          up{job="chronicles_deploys"} == 0
+          or shadowops_exporter_up == 0
+          or (time() - shadowops_exporter_last_poll_timestamp_seconds > 900)
         for: 10m
         labels:
           severity: warning
