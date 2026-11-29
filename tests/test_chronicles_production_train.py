@@ -164,9 +164,9 @@ class ReleaseTrainTests(unittest.TestCase):
         previous = record(19, "2026-10-28T07:00:00Z", event="workflow_dispatch",
                           title=train.DAILY_EXTERNAL_TITLE)
         current = record(20, "2026-10-28T07:02:00Z")
-        history = {"workflow_runs": [current, previous,
+        history = {"total_count": 3, "workflow_runs": [current, previous,
                    record(18, "2026-10-27T07:00:00Z")]}
-        good_jobs = {"jobs": [{
+        good_jobs = {"total_count": 1, "jobs": [{
             "name": train.DAILY_TRAIN_JOB, "status": "completed",
             "conclusion": "success",
             "steps": [{"name": train.DAILY_TRAIN_STEP, "status": "completed",
@@ -179,6 +179,7 @@ class ReleaseTrainTests(unittest.TestCase):
         self.assertEqual(train.previous_daily_train(TOKEN, 20, now=now, call=call), 19)
         self.assertEqual(paths, [train.DAILY_TRAIN_RUNS,
                                 f"repos/{train.INFRA}/actions/runs/19/jobs?per_page=30"])
+        history["total_count"] = 2
         history["workflow_runs"] = [current, record(18, "2026-10-27T07:00:00Z")]
         self.assertIsNone(train.previous_daily_train(TOKEN, 20, now=now, call=call))
         history["workflow_runs"] = [current, previous]
@@ -186,7 +187,7 @@ class ReleaseTrainTests(unittest.TestCase):
             train.previous_daily_train(
                 TOKEN, 20, now=now,
                 call=lambda method, path, token: (
-                    {"jobs": [{"name": train.DAILY_TRAIN_JOB, "conclusion": "skipped"}]}
+                    {"total_count": 1, "jobs": [{"name": train.DAILY_TRAIN_JOB, "conclusion": "skipped"}]}
                     if "/jobs?" in path else history))
         for conclusion in ("failure", "cancelled", None):
             with self.subTest(conclusion=conclusion):
@@ -200,7 +201,7 @@ class ReleaseTrainTests(unittest.TestCase):
                    "path": ".github/workflows/chronicles-production-train.yml",
                    "head_branch": "main", "event": "schedule",
                    "repository": {"full_name": train.INFRA}}
-        jobs = {"jobs": [{
+        jobs = {"total_count": 1, "jobs": [{
             "name": train.DAILY_TRAIN_JOB, "status": "completed",
             "conclusion": "success",
             "steps": [{"name": train.DAILY_TRAIN_STEP, "status": "completed",
@@ -210,7 +211,7 @@ class ReleaseTrainTests(unittest.TestCase):
                         "event": "workflow_dispatch",
                         "display_title": train.DAILY_EXTERNAL_TITLE,
                         "status": "completed", "conclusion": "success"}
-            history = {"workflow_runs": [current, previous]}
+            history = {"total_count": 2, "workflow_runs": [current, previous]}
             def call(method, path, token):
                 self.assertEqual(method, "GET")
                 return jobs if "/jobs?" in path else history
@@ -234,21 +235,50 @@ class ReleaseTrainTests(unittest.TestCase):
                 with self.assertRaises(train.TrainError):
                     train.previous_daily_train(
                         TOKEN, 20, now=now,
-                        call=lambda *_: {"workflow_runs": history})
+                        call=lambda *_: {"total_count": len(history), "workflow_runs": history})
         self.assertIsNone(train.previous_daily_train(
             TOKEN, 20, now=now,
-            call=lambda *_: {"workflow_runs": [
+            call=lambda *_: {"total_count": 2, "workflow_runs": [
                 current, {**current, "id": 19, "event": "workflow_dispatch",
                           "display_title": "manual hotfix"}]}))
         self.assertIsNone(train.previous_daily_train(
             TOKEN, 20, now=now,
-            call=lambda *_: {"workflow_runs": [
+            call=lambda *_: {"total_count": 2, "workflow_runs": [
                 current, {"id": 22, "created_at": "bad"}]}))
         with self.assertRaisesRegex(train.TrainError, "history truncated"):
             train.previous_daily_train(
                 TOKEN, 20, now=now,
-                call=lambda *_: {"workflow_runs": [
-                    {**current, "id": 20 - n} for n in range(30)]})
+                call=lambda *_: {"total_count": 31, "workflow_runs": [
+                    {**current, "id": 50 - n} for n in range(30)]})
+
+    def test_dedup_checks_pagination_and_complete_previous_job_evidence(self):
+        now = train.datetime.fromisoformat("2026-10-28T07:15:00+00:00")
+        current = {"id": 100, "created_at": "2026-10-28T07:02:00Z",
+                   "path": ".github/workflows/chronicles-production-train.yml",
+                   "head_branch": "main", "event": "schedule",
+                   "repository": {"full_name": train.INFRA}}
+        older = [{**current, "id": i, "created_at": "2026-10-27T07:00:00Z"}
+                 for i in range(1, 30)]
+        for total in (None, True, 0, 2, 31):
+            with self.subTest(total=total), self.assertRaisesRegex(train.TrainError, "incomplete"):
+                train.previous_daily_train(TOKEN, 100, now=now,
+                    call=lambda *_: {"total_count": total, "workflow_runs": [current]})
+        self.assertIsNone(train.previous_daily_train(TOKEN, 100, now=now,
+            call=lambda *_: {"total_count": 31, "workflow_runs": [current] + older}))
+        with self.assertRaisesRegex(train.TrainError, "truncated"):
+            train.previous_daily_train(TOKEN, 100, now=now,
+                call=lambda *_: {"total_count": 31, "workflow_runs": older + [current]})
+        previous = {**current, "id": 99, "created_at": "2026-10-28T07:00:00Z",
+                    "status": "completed", "conclusion": "success"}
+        job = {"name": train.DAILY_TRAIN_JOB, "status": "completed",
+               "conclusion": "success", "steps": [{"name": train.DAILY_TRAIN_STEP,
+                   "status": "completed", "conclusion": "success"}]}
+        def read(method, path, token):
+            if "/jobs?" in path:
+                return {"total_count": 2, "jobs": [job]}
+            return {"total_count": 2, "workflow_runs": [current, previous]}
+        with self.assertRaisesRegex(train.TrainError, "earlier train job evidence"):
+            train.previous_daily_train(TOKEN, 100, now=now, call=read)
 
     def test_readonly_and_pr_runs_cannot_evict_pending_production_train(self):
         workflow = yaml.load(

@@ -186,16 +186,24 @@ def previous_daily_train(token: str, current_run_id: int, *, now=None,
     local = instant.astimezone(ZoneInfo("Europe/Madrid"))
     payload = call("GET", DAILY_TRAIN_RUNS, token)
     runs = payload.get("workflow_runs")
-    if not isinstance(runs, list) or not runs or len(runs) > 30:
+    total = payload.get("total_count")
+    if (not isinstance(runs, list) or not runs or len(runs) > 30
+            or type(total) is not int or total < len(runs)
+            or len(runs) != min(total, 30)):
         raise TrainError("incomplete daily train history")
-    if any(not isinstance(run, dict) for run in runs):
+    if any(not isinstance(run, dict) or type(run.get("id")) is not int
+           or run["id"] <= 0 for run in runs):
         raise TrainError("invalid daily train history")
-    if len({run.get("id") for run in runs}) != len(runs):
+    if len({run["id"] for run in runs}) != len(runs):
         raise TrainError("duplicate daily train evidence")
     # If pagination truncates the current Madrid day, never guess that no
-    # previous automatic train exists.
-    if len(runs) == 30 and _daily_train_created(runs[-1]).date() >= local.date():
-        raise TrainError("daily train history truncated")
+    # previous automatic train exists. A partial page must be ordered and
+    # cover the previous day, not merely contain one arbitrarily old row.
+    if total > len(runs):
+        timestamps = [_daily_train_created(run) for run in runs]
+        if (timestamps != sorted(timestamps, reverse=True)
+                or timestamps[-1].date() >= local.date()):
+            raise TrainError("daily train history truncated")
     current = [r for r in runs if r.get("id") == current_run_id]
     if len(current) != 1 or not _is_automatic_run(current[0]):
         raise TrainError("current automatic train identity unavailable")
@@ -226,9 +234,12 @@ def previous_daily_train(token: str, current_run_id: int, *, now=None,
             or previous.get("conclusion") != "success"):
         raise TrainError("previous automatic train was not successful")
     run_id = previous["id"]
-    jobs = call("GET", f"repos/{INFRA}/actions/runs/{run_id}/jobs?per_page=30",
-                token).get("jobs")
-    if not isinstance(jobs, list) or len(jobs) > 30:
+    evidence = call("GET", f"repos/{INFRA}/actions/runs/{run_id}/jobs?per_page=30",
+                    token)
+    jobs = evidence.get("jobs")
+    count = evidence.get("total_count")
+    if (not isinstance(jobs, list) or len(jobs) > 30
+            or type(count) is not int or count != len(jobs)):
         raise TrainError("invalid earlier train job evidence")
     matched = [j for j in jobs if isinstance(j, dict)
                and j.get("name") == DAILY_TRAIN_JOB]
