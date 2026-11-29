@@ -61,3 +61,7 @@ With authorized OCI staging custody in the environment, `python3 scripts/radar_i
 ## Fixed host observation adapter
 
 `radar_atlas_host_observation.HostObservation` implements the read-only Docker container, public release SHA and callback checks for the future locked host operator. Public requests use fixed HTTPS endpoints, no proxy/redirect and require HTTP 200. The callback must be the exact `body[data-return-url]` attribute, not a substring. This is not an authenticated session smoke. An existing pending transition now blocks even candidate staging/preflight. The adapter is not installed, delegated or executed on the host; runner tests are synthetic.
+
+## Radar connectivity adapter (not installed)
+
+The dedicated adapter requires a fixed immutable release, separately admitted image, trusted root-owned directories and a singly linked 0400 service-owned configuration. It reuses the isolated Docker preflight with temporary network cleanup, without expanding the legacy CLI or its config allowlist. A privileged caller must hold the shared lock and supply the independently verified image admission and fixed runner. Tests use synthetic metadata and commands only; no connectivity or provider operations were executed against staging.
