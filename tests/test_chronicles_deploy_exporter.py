@@ -17,6 +17,8 @@ def run(run_id, title, event, created, conclusion="success",
         status="completed", duration=60):
     return {
         "id": run_id, "display_title": title, "event": event,
+        "head_branch": "main", "path": ".github/workflows/" + mod.WORKFLOWS["train"],
+        "repository": {"full_name": mod.REPO},
         "created_at": f"2026-11-23T08:{created:02d}:00Z",
         "run_started_at": f"2026-11-23T08:{created:02d}:00Z",
         "updated_at": f"2026-11-23T08:{created + duration // 60:02d}:00Z",
@@ -102,6 +104,19 @@ class ExporterTests(unittest.TestCase):
         self.assertEqual(result.count("shadowops_deploy_last_completed_success{"), 1)
         self.assertEqual(result.count("shadowops_deploy_last_success_timestamp_seconds{"), 1)
 
+    def test_train_metrics_require_protected_main_workflow_identity(self):
+        good = run(9, "train", "schedule", 1)
+        self.assertEqual(mod.environment("train", good), "production")
+        for change in ({"head_branch": "topic"}, {"path": ".github/workflows/other.yml"},
+                       {"repository": {"full_name": "fork/repo"}}, {"repository": None},
+                       {"id": True}, {"id": 0}):
+            row = {**good, **change, "created_at": "2026-11-29T07:00:00Z"}
+            with self.subTest(change=change):
+                self.assertIsNone(mod.environment("train", row))
+                self.assertNotEqual(mod.daily_trigger_on_time(
+                    {"total_count": 1, "workflow_runs": [row]},
+                    datetime.fromisoformat("2026-11-29T10:00:00+00:00").timestamp()), 1)
+
     def test_daily_punctuality_is_dst_aware_and_never_counts_canary_or_manual(self):
         for day, timely, late in (
             ("2026-07-15", "06:00", "06:16"),
@@ -151,7 +166,7 @@ class ExporterTests(unittest.TestCase):
         from unittest.mock import Mock, patch
         import json
         import urllib.request
-        url = mod.GITHUB + mod.WORKFLOWS["train"] + "/runs?per_page=100"
+        url = mod.GITHUB + mod.WORKFLOWS["train"] + "/runs?per_page=100&branch=main"
         class Response:
             status = 200
             def __init__(self, origin):

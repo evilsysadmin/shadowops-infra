@@ -73,7 +73,9 @@ rule there instead of sending duplicate notifications from both systems.
   title and are labelled `environment="unspecified"`, never incorrectly
   attributed to production. The production train itself reliably reports
   production status, including its Pages promotion.
-- The last-success timestamp comes from up to 100 recent workflow runs. A long
+- The train query is restricted to protected `main` and validates workflow and
+  repository identity; topic-branch CI cannot crowd its history or produce
+  a false green. The last-success timestamp comes from up to 100 recent workflow runs. A long
   history gap can mean *unknown* rather than a proven missing release.
 - Github Actions data cannot prove the public game is live and functional;
   add separate HTTPS/game-journey synthetic probes for production SLIs.
