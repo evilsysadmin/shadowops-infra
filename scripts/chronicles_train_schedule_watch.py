@@ -22,7 +22,7 @@ WORKFLOW = ".github/workflows/chronicles-production-train.yml"
 ZONE = ZoneInfo("Europe/Madrid")
 URL = ("https://api.github.com/repos/" + REPO
        + "/actions/workflows/chronicles-production-train.yml/runs"
-       + "?event=schedule&per_page=10")
+       + "?event=schedule&per_page=10&branch=main")
 EXTERNAL_URL = URL.replace("event=schedule", "event=workflow_dispatch")
 EXTERNAL_TITLE = "Chronicles train · 08:00 Madrid · external-schedule"
 CANARY_TITLE = "Chronicles train · 08:00 Madrid · external-canary"
@@ -60,7 +60,7 @@ def _read_evidence(request, opener, limit: int, *, sleep=timing.sleep):
             sleep(2 ** attempt)
 
 
-def _fetch_event_runs(token: str, url: str, opener) -> list:
+def _fetch_event_runs(token: str, url: str, opener, *, now=None) -> list:
     if not token:
         raise ScheduleError("missing read-only GitHub token")
     request = urllib.request.Request(url, headers={
@@ -71,8 +71,27 @@ def _fetch_event_runs(token: str, url: str, opener) -> list:
     })
     payload = _read_evidence(request, opener, 256000)
     runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
-    if not isinstance(runs, list) or len(runs) > 10:
+    total = payload.get("total_count") if isinstance(payload, dict) else None
+    if (not isinstance(runs, list) or type(total) is not int or total < 0
+            or len(runs) != min(total, 10)):
         raise ScheduleError("invalid scheduled workflow evidence")
+    if any(not isinstance(run, dict) or type(run.get("id")) is not int
+           or run["id"] <= 0 for run in runs):
+        raise ScheduleError("invalid scheduled workflow identity")
+    if len({run["id"] for run in runs}) != len(runs):
+        raise ScheduleError("duplicate scheduled workflow evidence")
+    if total > len(runs):
+        local = (now if now is not None else datetime.now(timezone.utc)).astimezone(ZONE)
+        earliest = datetime.combine(local.date(), time(7, 45), tzinfo=ZONE)
+        try:
+            timestamps = [datetime.fromisoformat(r["created_at"].replace("Z", "+00:00"))
+                          for r in runs]
+            if (any(v.tzinfo is None for v in timestamps)
+                    or timestamps != sorted(timestamps, reverse=True)
+                    or timestamps[-1] >= earliest):
+                raise ValueError()
+        except (KeyError, AttributeError, TypeError, ValueError):
+            raise ScheduleError("scheduled workflow history truncated") from None
     return runs
 
 
@@ -101,8 +120,9 @@ def fetch_train_jobs(run_id: int, token: str, *, opener=_open_no_redirect) -> li
     })
     payload = _read_evidence(request, opener, 512000)
     jobs = payload.get("jobs") if isinstance(payload, dict) else None
+    total = payload.get("total_count") if isinstance(payload, dict) else None
     if (not isinstance(jobs, list) or len(jobs) > 100
-            or payload.get("total_count", 0) > 100):
+            or type(total) is not int or total != len(jobs)):
         raise ScheduleError("incomplete child-job evidence")
     return jobs
 

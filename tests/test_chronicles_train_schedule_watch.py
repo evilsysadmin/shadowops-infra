@@ -206,7 +206,7 @@ class TrainScheduleWatchTests(unittest.TestCase):
             "2026-10-26T07:00:00Z", event="workflow_dispatch",
             display_title=watch.EXTERNAL_TITLE,
         )
-        payload = json.dumps({"workflow_runs": [external]}).encode()
+        payload = json.dumps({"total_count": 1, "workflow_runs": [external]}).encode()
         calls = []
         def opener(request, timeout):
             calls.append((request, timeout))
@@ -297,6 +297,8 @@ class TrainScheduleWatchTests(unittest.TestCase):
             (b"{}" , url),
             (b"{bad", url),
             (json.dumps({"total_count": 101, "jobs": jobs}).encode(), url),
+            (json.dumps({"total_count": 2, "jobs": jobs}).encode(), url),
+            (json.dumps({"jobs": jobs}).encode(), url),
             (b" " * 512001, url),
         ):
             with self.subTest(data_len=len(data), redirect=redirect):
@@ -365,7 +367,7 @@ class TrainScheduleWatchTests(unittest.TestCase):
 
     def test_request_is_exact_origin_read_only_and_bounded(self):
         record = scheduled("2026-10-22T06:02:00Z")
-        payload = json.dumps({"workflow_runs": [record]}).encode()
+        payload = json.dumps({"total_count": 1, "workflow_runs": [record]}).encode()
         calls = []
         def opener(request, timeout):
             calls.append((request, timeout))
@@ -394,6 +396,21 @@ class TrainScheduleWatchTests(unittest.TestCase):
                     return bad
                 with self.assertRaises((watch.ScheduleError, ValueError)):
                     watch.fetch_runs("fake-read-token", opener=open_bad)
+
+    def test_partial_history_must_cover_entire_madrid_window(self):
+        now = datetime(2026, 10, 26, 9, 15, tzinfo=MADRID)
+        latest = scheduled("2026-10-26T07:00:00Z", id=100)
+        older = [scheduled("2026-10-25T07:00:00Z", id=i) for i in range(1, 10)]
+        def read(total, rows):
+            payload = json.dumps({"total_count": total, "workflow_runs": rows}).encode()
+            return watch._fetch_event_runs("token", watch.URL,
+                lambda *_args, **_kwargs: Response(watch.URL, payload), now=now)
+        self.assertEqual(read(11, [latest] + older), [latest] + older)
+        for total, rows in ((2, [latest]), (True, [latest]), (None, [latest]),
+                            (11, older + [latest]), (2, [latest, latest]),
+                            (11, [{**latest, "id": i} for i in range(1, 11)])):
+            with self.subTest(total=total), self.assertRaises(watch.ScheduleError):
+                read(total, rows)
 
     def test_schedule_watcher_is_separate_read_only_job(self):
         src = (Path(__file__).resolve().parents[1] /
