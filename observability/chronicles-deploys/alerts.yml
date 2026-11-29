@@ -22,3 +22,14 @@ groups:
           severity: warning
         annotations:
           summary: "No successful Chronicles production train in 36 hours"
+      - alert: ChroniclesProductionTrainTriggerLate
+        expr: |
+          (shadowops_deploy_daily_trigger_on_time{component="train",environment="production"} == 0)
+          and on (job, instance) (shadowops_exporter_up == 1)
+          and on (job, instance) (time() - shadowops_exporter_last_success_timestamp_seconds < 900)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Chronicles production train missed its 08:00 Madrid trigger window"
+          description: "No native or external production train was created between 07:45 and 08:15 Madrid. Canary and manual dry-runs do not count."

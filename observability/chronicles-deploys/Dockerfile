@@ -1,4 +1,5 @@
 FROM python:3.13-alpine
+RUN apk add --no-cache tzdata
 WORKDIR /app
 COPY exporter.py /app/exporter.py
 RUN addgroup -S exporter && adduser -S -G exporter exporter

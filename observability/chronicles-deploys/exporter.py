@@ -6,7 +6,8 @@ Only bounded, exact workflow paths in evilsysadmin/shadowops-infra are queried.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, time as wall_time, timezone
+from zoneinfo import ZoneInfo
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -69,7 +70,41 @@ def sample(name, labels, value):
     return f"shadowops_deploy_{name}{{{labels_text}}} {value}"
 
 
-def render_runs(workflows):
+def daily_trigger_on_time(payload, now):
+    """1/0 only when today's trigger window is known; None means not yet/unknown."""
+    local = datetime.fromtimestamp(now, timezone.utc).astimezone(ZoneInfo("Europe/Madrid"))
+    start = datetime.combine(local.date(), wall_time(7, 45), tzinfo=local.tzinfo).timestamp()
+    deadline = datetime.combine(local.date(), wall_time(8, 15), tzinfo=local.tzinfo).timestamp()
+    if now <= deadline:
+        return None
+    runs = payload["workflow_runs"]
+    observed = []
+    for run in runs:
+        if not isinstance(run, dict):
+            return None
+        created = timestamp(run.get("created_at"))
+        if created is None:
+            return None
+        observed.append(created)
+        if (start <= created <= deadline and run.get("head_branch") == "main"
+                and type(run.get("id")) is int and run["id"] > 0
+                and (run.get("event") == "schedule" or
+                     (run.get("event") == "workflow_dispatch" and
+                      run.get("display_title") == "Chronicles train · 08:00 Madrid · external-schedule"))):
+            return 1
+    # The existing unfiltered run history can be crowded by PRs. Do not
+    # report absence when the bounded page does not cover the whole window.
+    total = payload.get("total_count")
+    if type(total) is not int or total < len(runs):
+        return None
+    if total == len(runs):
+        return 0
+    if observed and min(observed) <= start and observed == sorted(observed, reverse=True):
+        return 0
+    return None
+
+
+def render_runs(workflows, *, now=None):
     """Render strictly bounded-cardinality gauges. No token, URLs or run bodies."""
     groups = {}
     for component in WORKFLOWS:
@@ -133,6 +168,13 @@ def render_runs(workflows):
         if successes:
             output.append(sample("last_success_timestamp_seconds", labels,
                                  int(successes[0][0])))
+    punctual = daily_trigger_on_time(workflows["train"], time.time() if now is None else now)
+    if punctual is not None:
+        output.extend([
+            "# HELP shadowops_deploy_daily_trigger_on_time Whether a native or external production train was created within today\'s Madrid slot.",
+            "# TYPE shadowops_deploy_daily_trigger_on_time gauge",
+            sample("daily_trigger_on_time", {"component": "train", "environment": "production"}, punctual),
+        ])
     return "\n".join(output) + "\n"
 
 
@@ -168,7 +210,7 @@ class State:
         attempted = int(now())
         try:
             payloads = {kind: fetch(kind, token) for kind in WORKFLOWS}
-            samples = render_runs(payloads)
+            samples = render_runs(payloads, now=attempted)
         except (ValueError, RuntimeError, TypeError, OSError, urllib.error.URLError) as exc:
             # Never print API response bodies or HTTP header/token values.
             suffix = f" http={exc.code}" if isinstance(exc, urllib.error.HTTPError) else ""
