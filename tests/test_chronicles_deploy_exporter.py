@@ -1,5 +1,6 @@
 """Offline, deterministic tests for private GitHub Actions Prometheus exporter."""
 import importlib.util
+from datetime import datetime
 from pathlib import Path
 import sys
 import unittest
@@ -100,6 +101,36 @@ class ExporterTests(unittest.TestCase):
         result = mod.render_runs(data)
         self.assertEqual(result.count("shadowops_deploy_last_completed_success{"), 1)
         self.assertEqual(result.count("shadowops_deploy_last_success_timestamp_seconds{"), 1)
+
+    def test_daily_punctuality_is_dst_aware_and_never_counts_canary_or_manual(self):
+        for day, timely, late in (
+            ("2026-07-15", "06:00", "06:16"),
+            ("2026-11-29", "07:00", "07:16"),
+        ):
+            def stamp(hm):
+                return day + "T" + hm + ":00Z"
+            def record(hm, event="schedule", title="train"):
+                return {**run(12, title, event, 1), "head_branch": "main",
+                        "created_at": stamp(hm)}
+            now = datetime.fromisoformat(day + "T10:00:00+00:00").timestamp()
+            self.assertEqual(mod.daily_trigger_on_time(
+                {"total_count": 1, "workflow_runs": [record(timely)]}, now), 1)
+            self.assertEqual(mod.daily_trigger_on_time(
+                {"total_count": 1, "workflow_runs": [record(timely, "workflow_dispatch",
+                   "Chronicles train · 08:00 Madrid · external-schedule")]}, now), 1)
+            for row in (record(late), record(timely, "workflow_dispatch",
+                        "Chronicles train · 08:00 Madrid · external-canary"),
+                        record(timely, "workflow_dispatch", "manual")):
+                self.assertEqual(mod.daily_trigger_on_time(
+                    {"total_count": 1, "workflow_runs": [row]}, now), 0)
+            self.assertIsNone(mod.daily_trigger_on_time(
+                {"total_count": 101, "workflow_runs": [record(late)]}, now))
+            self.assertIsNone(mod.daily_trigger_on_time(
+                {"total_count": 0, "workflow_runs": []},
+                datetime.fromisoformat(stamp(timely)).timestamp()))
+        data = {kind: {"total_count": 0, "workflow_runs": []} for kind in mod.WORKFLOWS}
+        self.assertIn('shadowops_deploy_daily_trigger_on_time{component="train",environment="production"} 0',
+                      mod.render_runs(data, now=now))
 
     def test_unavailable_api_exposes_failure_and_preserves_previous_metrics(self):
         state = mod.State()
