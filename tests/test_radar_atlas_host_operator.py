@@ -60,6 +60,9 @@ class HostOperatorTests(unittest.TestCase):
             self.assertEqual((old,new),(previous,candidate))
             self.assertIs(kw["image_admitted"],admitted)
             self.assertTrue(kw["restore_ready"]())
+            self.assertTrue(kw["custody_ready"]())
+            vault.return_value = {"environment":"staging","changed":True}
+            self.assertFalse(kw["custody_ready"]())
             self.assertTrue(kw["preflight"](candidate))
             kw["stage_config"](RADAR_CONFIG, {})
             kw["activate"](candidate)
@@ -97,6 +100,31 @@ class HostOperatorTests(unittest.TestCase):
         observation.assert_not_called()
         vault.assert_not_called()
         shared.assert_not_called()
+
+
+    def test_existing_vault_reader_is_read_only_and_validates_bundle(self):
+        from test_cyberradar_identity_custody import fixture, key
+        bundle = fixture()
+        vault = "ocid1.vault.oc1.eu.fixtureidentifier"
+        local = Mock()
+        local.read_bundle.return_value = bundle
+        previous, candidate = pair(STARADVS_CONFIG), pair(RADAR_CONFIG)
+        def call(old, new, **kwargs):
+            with self.assertRaisesRegex(op.ActivationBlocked, "custody unavailable"):
+                kwargs["vault_service"]()
+            bundle["consumers"]["cyberradar"] = "soc1_" + key(5)
+            cfg = kwargs["vault_service"]()
+            self.assertEqual(cfg["consumers"]["cyberradar"], "soc1_" + key(5))
+            self.assertEqual(cfg["environment"], "staging")
+            return {"source_sha":new["source_sha"]}
+        with patch.object(op, "update", side_effect=call):
+            result = op.update_from_vault(previous,candidate,vault=vault,local_reader=local)
+        self.assertEqual(result, {"source_sha":candidate["source_sha"]})
+        self.assertEqual(local.read_bundle.call_count,2)
+        local.read_bundle.assert_called_with(vault)
+        with patch.object(op,"update") as update, self.assertRaises(op.ActivationBlocked):
+            op.update_from_vault(previous,candidate,vault="foreign",local_reader=local)
+        update.assert_not_called()
 
 
 if __name__=="__main__":

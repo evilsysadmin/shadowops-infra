@@ -35,7 +35,7 @@ def callbacks_for(config):
 
 
 def activate_radar(previous, candidate, *, active, vault_service, journal,
-                   restore_ready, image_admitted, observe, public_sha,
+                   restore_ready, custody_ready, image_admitted, observe, public_sha,
                    load_config, stage_config, compose_config, preflight,
                    callbacks_ready, activate):
     """Preflight then transition with exact rollback checks.
@@ -71,6 +71,7 @@ def activate_radar(previous, candidate, *, active, vault_service, journal,
     require(verified(previous, active, old_callbacks)
             and load_config(candidate["config"]) == wanted, "Release custody changed")
     require(restore_ready() is True, "Restore evidence no longer valid")
+    require(custody_ready() is True, "Vault custody changed before transition")
 
     def verify(item):
         if item == previous:
