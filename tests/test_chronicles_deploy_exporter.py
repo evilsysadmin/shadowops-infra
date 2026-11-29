@@ -69,6 +69,28 @@ class ExporterTests(unittest.TestCase):
         self.assertNotIn('shadowops_deploy_last_result{component="train",environment="production",result="success"}', result)
         self.assertIn('shadowops_deploy_last_run_id{component="pages",environment="unspecified"} 9', result)
 
+    def test_canary_success_cannot_hide_failed_production_train(self):
+        data = {name: {"workflow_runs": []} for name in mod.WORKFLOWS}
+        title = "Chronicles train · 08:00 Madrid · external-canary"
+        for conclusion in ("success", "failure"):
+            with self.subTest(conclusion=conclusion):
+                data["train"]["workflow_runs"] = [
+                    run(10, title, "workflow_dispatch", 12, conclusion=conclusion),
+                    run(9, "Chronicles train · 08:00 Madrid · dry-run",
+                        "workflow_dispatch", 11),
+                    run(8, "Chronicles train · 08:00 Madrid · external-schedule",
+                        "workflow_dispatch", 10, conclusion="failure"),
+                    run(7, "train", "schedule", 6),
+                ]
+                result = mod.render_runs(data)
+                self.assertIn('shadowops_deploy_last_run_id{component="train",environment="production"} 8', result)
+                self.assertIn('shadowops_deploy_last_completed_success{component="train",environment="production"} 0', result)
+                self.assertIn('shadowops_deploy_last_run_id{component="train",environment="canary"} 10', result)
+                self.assertIn('shadowops_deploy_last_completed_success{component="train",environment="canary"} ' +
+                              str(int(conclusion == "success")), result)
+                self.assertNotIn('shadowops_deploy_last_run_id{component="train",environment="production"} 10', result)
+        self.assertIsNone(mod.environment("train", run(11, title, "schedule", 13)))
+
     def test_no_duplicate_time_series_on_newer_failed_run(self):
         data = {name: {"workflow_runs": []} for name in mod.WORKFLOWS}
         data["train"]["workflow_runs"] = [

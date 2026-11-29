@@ -38,7 +38,11 @@ Alertmanager/Grafana notification routing separately.
 
 ## Interpretation and limits
 
-- New read-only train dry-runs are marked in the workflow title and excluded;
+- Manual read-only train dry-runs are marked in the workflow title and excluded.
+  External scheduler canaries use `environment="canary"` and never update
+  production outcome, run ID or last-success gauges. This is run-list evidence,
+  not proof that the request originated from Cloudflare;
+
   older manual dry-runs before that marker cannot be distinguished from a real
   manual train using only run-list metadata. For strict historical proof, inspect
   the train job and its archived receipt in GitHub Actions.
