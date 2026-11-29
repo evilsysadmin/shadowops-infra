@@ -166,6 +166,34 @@ class VerifyExactSourceCI(unittest.TestCase):
         rows = list(self.rows) + [run(386812503, id=999999999, conclusion="failure")]
         self.assertEqual(ci.inspect(SHA, TOKEN, read(rows)), "blocked")
 
+    def test_incomplete_or_ambiguous_green_evidence_is_rejected(self):
+        for total in (None, True, -1, 2, 4, "3"):
+            with self.subTest(total=total), self.assertRaises(ci.AdmissionError):
+                ci.inspect(SHA, TOKEN, lambda *_: {"total_count": total, "workflow_runs": self.rows})
+        for changes in ({"id": 0}, {"id": True}, {"id": "99"},
+                        {"repository": None}, {"workflow_id": []}):
+            rows = [dict(self.rows[0], **changes)] + self.rows[1:]
+            with self.subTest(changes=changes), self.assertRaises(ci.AdmissionError):
+                ci.inspect(SHA, TOKEN, read(rows))
+        with self.assertRaises(ci.AdmissionError):
+            ci.inspect(SHA, TOKEN, read(self.rows + [dict(self.rows[0], conclusion="failure")]))
+
+    def test_source_ci_body_limit_rejects_valid_json_prefix_with_trailing_bytes(self):
+        from unittest.mock import Mock
+        body = json.dumps({"total_count": 3, "workflow_runs": self.rows}).encode()
+        response = Mock()
+        response.status = 200
+        response.geturl.return_value = (
+            "https://api.github.com/repos/" + ci.SOURCE +
+            "/actions/runs?head_sha=" + SHA + "&event=push&per_page=100")
+        response.read.side_effect = lambda n: (body.ljust(2_000_000, b" ") + b"X")[:n]
+        opener = Mock()
+        opener.open.return_value.__enter__.return_value = response
+        with patch.object(ci.urllib.request, "build_opener", return_value=opener):
+            with self.assertRaisesRegex(ci.AdmissionError, "too large"):
+                ci.github_runs(SHA, TOKEN)
+        response.read.assert_called_once_with(2_000_001)
+
     def test_bad_sha_or_token_and_truncated_response_rejected(self):
         with self.assertRaises(ci.AdmissionError):
             ci.inspect("main", TOKEN, read(self.rows))

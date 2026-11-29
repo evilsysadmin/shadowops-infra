@@ -54,7 +54,10 @@ def github_runs(sha: str, token: str) -> Mapping:
                 req, timeout=20) as response:
             if response.status != 200 or response.geturl() != req.full_url:
                 raise AdmissionError("Unexpected source CI response URL or status")
-            data = json.load(response)
+            raw = response.read(2_000_001)
+            if len(raw) > 2_000_000:
+                raise AdmissionError("Source CI response too large")
+            data = json.loads(raw)
     except urllib.error.HTTPError as exc:
         raise AdmissionError("Source CI query HTTP " + str(exc.code)) from None
     except (urllib.error.URLError, TimeoutError, ValueError):
@@ -66,32 +69,41 @@ def github_runs(sha: str, token: str) -> Mapping:
 
 def inspect(sha: str, token: str, read: Callable = github_runs) -> str:
     """Return ready, pending or blocked. Only ready permits staging mutation."""
-    if not SHA.fullmatch(sha) or not token:
+    if not isinstance(sha, str) or not SHA.fullmatch(sha) or not token:
         raise AdmissionError("Invalid source SHA or missing read token")
     payload = read(sha, token)
     if not isinstance(payload, Mapping):
         raise AdmissionError("Invalid source CI payload")
     runs = payload.get("workflow_runs")
-    if not isinstance(runs, list) or len(runs) > 100 or payload.get("total_count", 0) > 100:
+    total = payload.get("total_count")
+    if (not isinstance(runs, list) or len(runs) > 100
+            or type(total) is not int or total != len(runs)):
         raise AdmissionError("Source CI result set is missing or incomplete")
     found = {}
+    seen = set()
     for run in runs:
         if not isinstance(run, dict):
             raise AdmissionError("Malformed source workflow run")
         identity = run.get("workflow_id")
+        if type(identity) is not int:
+            raise AdmissionError("Malformed source workflow identity")
         expected = REQUIRED.get(identity)
         if not expected:
             continue
-        if (run.get("head_sha") != sha or run.get("event") != "push"
+        run_id = run.get("id")
+        repository = run.get("repository")
+        if (type(run_id) is not int or run_id <= 0 or run_id in seen
+                or run.get("head_sha") != sha or run.get("event") != "push"
                 or run.get("head_branch") != "main"
-                or run.get("repository", {}).get("full_name") != SOURCE
+                or not isinstance(repository, dict) or repository.get("full_name") != SOURCE
                 or run.get("path") != expected[1]
                 or run.get("name") != expected[0]):
             # A result bearing a known workflow ID with mismatched provenance
             # must never be counted as a successful source check.
             raise AdmissionError("Untrusted source workflow identity")
+        seen.add(run_id)
         previous = found.get(identity)
-        if previous is None or int(run.get("id", 0)) > int(previous.get("id", 0)):
+        if previous is None or run_id > previous["id"]:
             found[identity] = run
     if len(found) != len(REQUIRED):
         return "pending"
