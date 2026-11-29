@@ -1,0 +1,103 @@
+from contextlib import contextmanager
+from pathlib import Path
+import sys
+from types import SimpleNamespace as NS
+import unittest
+from unittest.mock import patch, Mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from test_identity_staging_atlas_release_pair import pair, NEW
+from identity_staging_atlas_transition import STARADVS_CONFIG, AtlasTransitionBlocked
+from radar_atlas_release_pair import RADAR_CONFIG
+import radar_atlas_host_operator as op
+
+
+class HostOperatorTests(unittest.TestCase):
+    def test_fixed_compose_command_and_environment(self):
+        r = pair(RADAR_CONFIG)
+        executor = Mock(return_value=NS(returncode=0, stdout='{}'))
+        self.assertEqual(op.compose_run(r, operation="config", executor=executor), {})
+        op.compose_run(r, operation="activate", executor=executor)
+        args, kwargs = executor.call_args
+        self.assertEqual(args[0], op.COMPOSE + op.UP_COMMAND)
+        self.assertEqual(args[0][-1], "identity")
+        self.assertIn("--no-deps", args[0])
+        self.assertEqual(kwargs["env"]["IDENTITY_ATLAS_SERVICE_CONFIG"], RADAR_CONFIG)
+        self.assertEqual(kwargs["env"]["IDENTITY_IMAGE_DIGEST"], r["digest"])
+        self.assertEqual(len(executor.call_args_list), 2)
+        with self.assertRaises(op.ActivationBlocked):
+            op.compose_run(r, operation="down", executor=executor)
+        with self.assertRaises(AtlasTransitionBlocked):
+            op.compose_run(pair("/tmp/foreign"), operation="activate", executor=executor)
+        self.assertEqual(len(executor.call_args_list), 2)
+
+    def test_locked_integration_wires_existing_adapters_and_rechecks_compose(self):
+        previous, candidate = pair(STARADVS_CONFIG), pair(RADAR_CONFIG, NEW, "d"*40)
+        events = []
+        @contextmanager
+        def lock(path):
+            self.assertEqual(path,op.STATE)
+            events.append("locked")
+            try:
+                yield
+            finally:
+                events.append("unlocked")
+        prepare, release, preflight, backup = Mock(), Mock(), Mock(), Mock()
+        observer = Mock()
+        observer.observe.return_value = previous
+        custody = Mock()
+        custody.load.return_value = {"environment":"staging"}
+        journal = Mock()
+        journal.path.exists.return_value = False
+        journal.path.is_symlink.return_value = False
+        compose = Mock(return_value={})
+        restore = Mock()
+        admitted = Mock(return_value=True)
+        vault = Mock(return_value={"environment":"staging"})
+        shared = Mock()
+        def orchestrate(old,new,**kw):
+            self.assertEqual(events,["locked"])
+            self.assertEqual((old,new),(previous,candidate))
+            self.assertIs(kw["image_admitted"],admitted)
+            self.assertTrue(kw["restore_ready"]())
+            self.assertTrue(kw["preflight"](candidate))
+            kw["stage_config"](RADAR_CONFIG, {})
+            kw["activate"](candidate)
+            kw["activate"](previous)
+            return {"source_sha":new["source_sha"]}
+        with patch.object(op,"HostObservation",return_value=observer), \
+             patch.object(op,"PrivateConfig",return_value=custody), \
+             patch.object(op,"connectivity",return_value=True), \
+             patch.object(op,"validate_compose") as validate, \
+             patch.object(op,"activate_radar",side_effect=orchestrate):
+            result = op.update(previous,candidate,prepare=prepare,release_helper=release,
+                               preflight=preflight,backup=backup,vault_service=vault,image_admitted=admitted,
+                               lock=lock,check_shared=shared,restore=restore,compose=compose,
+                               checkpoint=lambda _:journal)
+        self.assertEqual(result,{"source_sha":candidate["source_sha"]})
+        self.assertEqual(events,["locked","unlocked"])
+        self.assertEqual(validate.call_count,2)
+        self.assertEqual(shared.call_count,3)
+        self.assertEqual([c.kwargs["operation"] for c in compose.call_args_list],
+                         ["config","activate","config","activate"])
+        restore.assert_called_once_with(backup.private_config.return_value,op.STATE)
+
+    def test_pending_journal_blocks_before_host_or_vault_access(self):
+        @contextmanager
+        def lock(_):
+            yield
+        journal=Mock()
+        journal.path.exists.return_value=True
+        vault, shared=Mock(),Mock()
+        with patch.object(op,"HostObservation") as observation, self.assertRaisesRegex(op.ActivationBlocked,"Pending"):
+            op.update(pair(STARADVS_CONFIG),pair(RADAR_CONFIG),prepare=Mock(),
+                      release_helper=Mock(),preflight=Mock(),backup=Mock(),
+                      vault_service=vault,image_admitted=Mock(),lock=lock,
+                      check_shared=shared,checkpoint=lambda _:journal)
+        observation.assert_not_called()
+        vault.assert_not_called()
+        shared.assert_not_called()
+
+
+if __name__=="__main__":
+    unittest.main()

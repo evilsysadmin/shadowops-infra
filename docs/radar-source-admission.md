@@ -69,3 +69,7 @@ The dedicated adapter requires a fixed immutable release, separately admitted im
 ## Private Atlas configuration adapter
 
 `radar_atlas_private_config.PrivateConfig` accepts only fixed staging service paths, validates trusted directories and exact private metadata, rechecks inode metadata after reading, and creates only the Radar candidate through the existing creation-only helper. Existing candidates must match exactly; no rotation, overwrite, provider access or service activation. Future integration must hold the shared Atlas lock. Synthetic tests only; not installed or exercised on the host.
+
+## Integrated host operator (not installed)
+
+`radar_atlas_host_operator.update` connects the existing observation, private custody, backup/restore, connectivity and rollback adapters under the shared Atlas lock. The fixed Compose runner only normalizes configuration or recreates Identity alone, with no build/pull or dependency restart. Before each cutover/rollback it revalidates the exact Compose policy and shared-host guard. The expected previous release must match the live container. No CLI, sudoers, workflow or deployment authority is added. Trusted image-provenance verification and live Vault custody acquisition must still be wired by a protected caller; tests use synthetic adapters. No real host operation has been performed.
