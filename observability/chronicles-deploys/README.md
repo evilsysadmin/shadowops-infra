@@ -36,6 +36,25 @@ Import `dashboard.json` into Grafana and choose that Prometheus data source.
 Alerts are already defined as Prometheus rules; configure the intended
 Alertmanager/Grafana notification routing separately.
 
+## Upgrade existing local deployment
+
+After pulling the merged changes, from this directory:
+
+```sh
+docker compose up -d --build exporter
+docker compose exec -T prometheus promtool check rules /etc/prometheus/alerts.yml
+docker compose kill -s HUP prometheus
+```
+
+Re-import the dashboard using its existing UID. The new instant panels show
+today's Madrid trigger window and the last external canary separately. They
+show no verified data when telemetry is stale, rather than displaying a
+previous day's punctuality as current. The trigger gauge is absent before
+08:15 Madrid or when the retained run history cannot establish coverage.
+The new Prometheus rule uses existing polls, not a new GitHub API request.
+If a separate Grafana-managed alert stack is in use, provision the matching
+rule there instead of sending duplicate notifications from both systems.
+
 ## Interpretation and limits
 
 - Manual read-only train dry-runs are marked in the workflow title and excluded.

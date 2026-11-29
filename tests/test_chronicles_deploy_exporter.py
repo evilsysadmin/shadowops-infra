@@ -156,6 +156,31 @@ class ExporterTests(unittest.TestCase):
         self.assertIsNone(mod.timestamp(None))
         self.assertIsNone(mod.environment("other", {"event": "push"}))
 
+    def test_dashboard_has_separate_fresh_instant_slo_and_canary_panels(self):
+        import json
+        dash = json.loads((PATH.parent / "dashboard.json").read_text())
+        panels = {p["id"]: p for p in dash["panels"]}
+        self.assertEqual(len(panels), len(dash["panels"]))
+        for panel_id, metric, env in (
+            (7, "shadowops_deploy_daily_trigger_on_time", "production"),
+            (8, "shadowops_deploy_last_completed_success", "canary"),
+        ):
+            target = panels[panel_id]["targets"][0]
+            self.assertIs(target["instant"], True)
+            self.assertIn(metric, target["expr"])
+            self.assertIn('environment="' + env + '"', target["expr"])
+            self.assertIn("shadowops_exporter_up == 1", target["expr"])
+            self.assertIn("shadowops_exporter_last_success_timestamp_seconds < 900", target["expr"])
+            self.assertTrue(panels[panel_id]["fieldConfig"]["defaults"]["noValue"])
+        for i, left in enumerate(dash["panels"]):
+            a = left["gridPos"]
+            for right in dash["panels"][i + 1:]:
+                b = right["gridPos"]
+                self.assertTrue(a["x"] + a["w"] <= b["x"] or
+                                b["x"] + b["w"] <= a["x"] or
+                                a["y"] + a["h"] <= b["y"] or
+                                b["y"] + b["h"] <= a["y"])
+
     def test_query_paths_are_fixed_and_credentials_not_exported(self):
         self.assertEqual(len(mod.WORKFLOWS), 3)
         self.assertTrue(all(".." not in path for path in mod.WORKFLOWS.values()))

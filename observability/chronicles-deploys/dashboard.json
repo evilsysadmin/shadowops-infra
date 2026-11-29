@@ -56,7 +56,8 @@
       "targets": [
         {
           "expr": "shadowops_deploy_last_completed_success{component=\"train\",environment=\"production\"}",
-          "refId": "A"
+          "refId": "A",
+          "instant": true
         }
       ],
       "options": {
@@ -120,7 +121,8 @@
       "targets": [
         {
           "expr": "(time() - shadowops_deploy_last_success_timestamp_seconds{component=\"train\",environment=\"production\"}) / 3600",
-          "refId": "A"
+          "refId": "A",
+          "instant": true
         }
       ],
       "options": {
@@ -175,7 +177,8 @@
       "targets": [
         {
           "expr": "sum(shadowops_deploy_running{environment=\"production\"})",
-          "refId": "A"
+          "refId": "A",
+          "instant": true
         }
       ],
       "options": {
@@ -211,7 +214,8 @@
       "targets": [
         {
           "expr": "shadowops_exporter_up",
-          "refId": "A"
+          "refId": "A",
+          "instant": true
         }
       ],
       "options": {
@@ -256,12 +260,150 @@
       }
     },
     {
+      "type": "stat",
+      "title": "08:00 Madrid · trigger SLO",
+      "id": 7,
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 12,
+        "h": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "shadowops_deploy_daily_trigger_on_time{component=\"train\",environment=\"production\"} and on (job, instance) (shadowops_exporter_up == 1) and on (job, instance) (time() - shadowops_exporter_last_success_timestamp_seconds < 900)",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "MISSED WINDOW",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "ON TIME",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "noValue": "NOT VERIFIED"
+        },
+        "overrides": []
+      },
+      "description": "Today’s creation window 07:45–08:15 Europe/Madrid, not deployment completion. No data before deadline, incomplete history or stale poll."
+    },
+    {
+      "type": "stat",
+      "title": "External scheduler · last canary",
+      "id": 8,
+      "gridPos": {
+        "x": 12,
+        "y": 5,
+        "w": 12,
+        "h": 5
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "shadowops_deploy_last_completed_success{component=\"train\",environment=\"canary\"} and on (job, instance) (shadowops_exporter_up == 1) and on (job, instance) (time() - shadowops_exporter_last_success_timestamp_seconds < 900)",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "FAILED",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "SUCCESS",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "noValue": "NO VERIFIED DATA"
+        },
+        "overrides": []
+      },
+      "description": "Read-only GitHub canary outcome, not production health or proof of Cloudflare origin."
+    },
+    {
       "type": "timeseries",
       "title": "Latest completed workflow duration",
       "id": 5,
       "gridPos": {
         "x": 0,
-        "y": 5,
+        "y": 10,
         "w": 12,
         "h": 8
       },
@@ -295,7 +437,7 @@
       "id": 6,
       "gridPos": {
         "x": 12,
-        "y": 5,
+        "y": 10,
         "w": 12,
         "h": 8
       },
@@ -344,5 +486,5 @@
   "timezone": "browser",
   "title": "ShadowOps · Chronicles deployment reliability",
   "uid": "shadowops-chronicles-deploys",
-  "version": 1
+  "version": 2
 }
