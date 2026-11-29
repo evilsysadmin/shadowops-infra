@@ -179,7 +179,7 @@ class VerifyExactSourceCI(unittest.TestCase):
             ci.inspect(SHA, TOKEN, read(self.rows + [dict(self.rows[0], conclusion="failure")]))
 
     def test_source_ci_body_limit_rejects_valid_json_prefix_with_trailing_bytes(self):
-        from unittest.mock import Mock
+        from unittest.mock import Mock, MagicMock
         body = json.dumps({"total_count": 3, "workflow_runs": self.rows}).encode()
         response = Mock()
         response.status = 200
@@ -187,7 +187,7 @@ class VerifyExactSourceCI(unittest.TestCase):
             "https://api.github.com/repos/" + ci.SOURCE +
             "/actions/runs?head_sha=" + SHA + "&event=push&per_page=100")
         response.read.side_effect = lambda n: (body.ljust(2_000_000, b" ") + b"X")[:n]
-        opener = Mock()
+        opener = MagicMock()
         opener.open.return_value.__enter__.return_value = response
         with patch.object(ci.urllib.request, "build_opener", return_value=opener):
             with self.assertRaisesRegex(ci.AdmissionError, "too large"):
