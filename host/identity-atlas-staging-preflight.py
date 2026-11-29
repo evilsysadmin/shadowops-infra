@@ -63,6 +63,10 @@ def execute(digest,sha,runner=run,nonce=None,config_path=CONFIG):
                 or meta.st_uid != 65532 or stat.S_IMODE(meta.st_mode) != 0o400
                 or meta.st_size > 131072):
             raise PreflightError('Invalid isolated Snooker preflight configuration')
+    return _execute_fixed(digest,sha,runner,nonce,config_path)
+
+
+def _execute_fixed(digest,sha,runner,nonce,config_path):
     image=IMAGE+digest
     runner(['docker','pull',image])
     labels=json.loads(runner(['docker','image','inspect',image,'--format','{{json .Config.Labels}}']))
