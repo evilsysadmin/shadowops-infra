@@ -181,7 +181,16 @@ def render_runs(workflows, *, now=None):
     return "\n".join(output) + "\n"
 
 
-def fetch_workflow(component, token="", *, opener=urllib.request.urlopen):
+class RejectRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def open_no_redirect(request, *, timeout):
+    return urllib.request.build_opener(RejectRedirects()).open(request, timeout=timeout)
+
+
+def fetch_workflow(component, token="", *, opener=open_no_redirect):
     if component not in WORKFLOWS:
         raise ValueError("unknown component")
     url = GITHUB + WORKFLOWS[component] + "/runs?per_page=100"
@@ -190,8 +199,8 @@ def fetch_workflow(component, token="", *, opener=urllib.request.urlopen):
         headers["Authorization"] = "Bearer " + token
     request = urllib.request.Request(url, headers=headers)
     with opener(request, timeout=15) as response:
-        if response.status != 200:
-            raise RuntimeError("GitHub API returned non-200")
+        if response.status != 200 or response.geturl() != url:
+            raise RuntimeError("GitHub API response origin or status unverified")
         body = response.read(2_000_001)
     if len(body) > 2_000_000:
         raise ValueError("GitHub response too large")
