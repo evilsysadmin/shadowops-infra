@@ -44,8 +44,11 @@ def environment(component, run):
     if component == "train":
         # New workflow run-name explicitly identifies read-only preflight runs.
         # A dry run is never evidence of a successful production promotion.
-        if "dry-run" in str(run.get("display_title") or "").lower():
+        title = str(run.get("display_title") or "").lower()
+        if "dry-run" in title:
             return None
+        if title == "chronicles train · 08:00 madrid · external-canary":
+            return "canary" if event == "workflow_dispatch" else None
         return "production" if event in ("schedule", "workflow_dispatch") else None
     if component == "api":
         title = str(run.get("display_title") or "").upper()
