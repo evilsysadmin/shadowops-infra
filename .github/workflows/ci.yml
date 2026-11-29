@@ -116,3 +116,4 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_radar_atlas_host_observation.py' -v
           python3 -m unittest discover -s tests -p 'test_radar_atlas_connectivity.py' -v
           python3 -m unittest discover -s tests -p 'test_radar_atlas_private_config.py' -v
+          python3 -m unittest discover -s tests -p 'test_radar_atlas_host_operator.py' -v
