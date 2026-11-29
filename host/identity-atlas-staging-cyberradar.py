@@ -1,0 +1,98 @@
+#!/opt/shadowops/oci-venv/bin/python -I
+"""Explicit root-only Radar Atlas transition. No delegated sudo or automation."""
+import os
+import re
+import stat
+import sys
+from pathlib import Path
+from importlib.machinery import SourceFileLoader
+from importlib.util import spec_from_loader, module_from_spec
+
+sys.dont_write_bytecode = True
+LIB = Path("/usr/local/lib/shadowops")
+SBIN = Path("/usr/local/sbin")
+ROOT = "/etc/shadowops/identity-staging/"
+PREDECESSORS = {"atlas": ROOT+"atlas-service.json",
+                "snooker": ROOT+"atlas-snooker-service.json",
+                "staradvs": ROOT+"atlas-staradvs-service.json"}
+RADAR = ROOT+"atlas-cyberradar-service.json"
+HELPERS = {"prepare":"shadowops-identity-atlas-prepare",
+           "release_helper":"shadowops-identity-atlas-deploy",
+           "preflight":"shadowops-identity-atlas-preflight",
+           "backup":"shadowops-identity-atlas-backup",
+           "local_reader":"shadowops-identity-staging"}
+VAULT = re.compile(r"ocid1\.vault\.[A-Za-z0-9._-]{10,200}\Z")
+SHA = re.compile(r"[a-f0-9]{40}\Z")
+DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
+
+
+def trusted(path, directory=False):
+    for parent in path.parents:
+        meta = parent.lstat()
+        if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != 0 or meta.st_mode & 0o022:
+            raise ValueError("Untrusted operator directory")
+    meta = path.lstat()
+    valid = stat.S_ISDIR(meta.st_mode) if directory else stat.S_ISREG(meta.st_mode)
+    if not valid or meta.st_uid != 0 or meta.st_mode & 0o022:
+        raise ValueError("Untrusted operator file")
+
+
+def load_helper(name, path):
+    trusted(path)
+    prepare_imports()
+    loader = SourceFileLoader("radar_"+name, str(path))
+    spec = spec_from_loader(loader.name, loader)
+    module = module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def parse(argv):
+    if len(argv) != 7 or argv[0] != "deploy":
+        raise ValueError("Explicit release pair required")
+    _, vault, predecessor, old_sha, old_digest, new_sha, new_digest = argv
+    if (not VAULT.fullmatch(vault) or predecessor not in PREDECESSORS
+            or not SHA.fullmatch(old_sha) or not SHA.fullmatch(new_sha)
+            or not DIGEST.fullmatch(old_digest) or not DIGEST.fullmatch(new_digest)
+            or (old_digest == new_digest and old_sha != new_sha)):
+        raise ValueError("Invalid release pair")
+    return (vault, {"config":PREDECESSORS[predecessor],"source_sha":old_sha,"digest":old_digest},
+            {"config":RADAR,"source_sha":new_sha,"digest":new_digest})
+
+
+def prepare_imports():
+    trusted(LIB, directory=True)
+    # All installed Python modules must be root-owned, regular and non-writable
+    # by non-root users before adding the isolated library directory.
+    for path in LIB.glob("*.py"):
+        trusted(path)
+    if str(LIB) not in sys.path:
+        sys.path.insert(0, str(LIB))
+
+
+def installed_update(previous, candidate, **kwargs):
+    prepare_imports()
+    from radar_atlas_host_operator import update_from_vault
+    return update_from_vault(previous, candidate, **kwargs)
+
+
+def execute(argv, *, uid=os.geteuid, load=load_helper, update=installed_update):
+    if uid() != 0:
+        raise ValueError("Root operator only")
+    vault, previous, candidate = parse(argv)
+    helpers = {name:load(name, SBIN / filename) for name, filename in HELPERS.items()}
+    return update(previous, candidate, vault=vault, **helpers)
+
+
+def main():
+    try:
+        result = execute(sys.argv[1:])
+        print("IDENTITY_ATLAS_RADAR_DEPLOY_OK source_sha="+result["source_sha"]+" digest="+result["digest"])
+        return 0
+    except Exception:
+        print("IDENTITY_ATLAS_RADAR_BLOCKED", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

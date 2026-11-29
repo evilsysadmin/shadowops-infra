@@ -18,6 +18,7 @@ for file in host/identity-staging-deploy.py host/identity-staging.sudoers script
             host/identity-atlas-staging-backup.service host/identity-atlas-staging-backup.timer \
             scripts/identity_staging_atlas.py scripts/identity_staging_atlas_custody.py \
             scripts/identity_staging_atlas_backup.py scripts/identity_staging_atlas_policy.py scripts/identity_staging_atlas_admission.py scripts/identity_staging_atlas_journey.py scripts/identity_staging_atlas_restore.py scripts/identity_staging_atlas_transition.py scripts/identity_staging_atlas_lock.py scripts/identity_staging_atlas_snooker_config.py scripts/identity_staging_atlas_staradvs_config.py scripts/identity_staging_atlas_release_pair.py \
+            host/identity-atlas-staging-cyberradar.py scripts/identity_staging_atlas_cyberradar_config.py scripts/radar_atlas_activation.py scripts/radar_atlas_connectivity.py scripts/radar_atlas_host_observation.py scripts/radar_atlas_host_operator.py scripts/radar_atlas_private_config.py scripts/radar_atlas_release_pair.py scripts/radar_identity_image_admission.py \
             compose.identity.atlas.staging.yaml; do
   source="$repo/$file"
   [[ -f "$source" && ! -L "$source" && "$(stat -c %u "$source")" == 0 ]] || exit 66
@@ -34,6 +35,7 @@ for destination in /etc/shadowops/identity-staging /var/lib/shadowops/identity-s
                    /usr/local/sbin/shadowops-identity-atlas-prepare /usr/local/sbin/shadowops-identity-atlas-backup /usr/local/sbin/shadowops-identity-atlas-preflight /usr/local/sbin/shadowops-identity-atlas-canary /usr/local/sbin/shadowops-identity-atlas-deploy /usr/local/sbin/shadowops-identity-atlas-lock /usr/local/sbin/shadowops-identity-atlas-snooker-config /usr/local/sbin/shadowops-identity-atlas-staradvs \
                    /usr/local/lib/shadowops/identity_staging_atlas.py /usr/local/lib/shadowops/identity_staging_atlas_custody.py \
                    /usr/local/lib/shadowops/identity_staging_atlas_backup.py /usr/local/lib/shadowops/identity_staging_atlas_policy.py /usr/local/lib/shadowops/identity_staging_atlas_admission.py /usr/local/lib/shadowops/identity_staging_atlas_journey.py /usr/local/lib/shadowops/identity_staging_atlas_restore.py /usr/local/lib/shadowops/identity_staging_atlas_transition.py /usr/local/lib/shadowops/identity_staging_atlas_lock.py /usr/local/lib/shadowops/identity_staging_atlas_snooker_config.py /usr/local/lib/shadowops/identity_staging_atlas_staradvs_config.py /usr/local/lib/shadowops/identity_staging_atlas_release_pair.py \
+                   /usr/local/sbin/shadowops-identity-atlas-cyberradar /usr/local/lib/shadowops/identity_staging_atlas_cyberradar_config.py /usr/local/lib/shadowops/radar_atlas_activation.py /usr/local/lib/shadowops/radar_atlas_connectivity.py /usr/local/lib/shadowops/radar_atlas_host_observation.py /usr/local/lib/shadowops/radar_atlas_host_operator.py /usr/local/lib/shadowops/radar_atlas_private_config.py /usr/local/lib/shadowops/radar_atlas_release_pair.py /usr/local/lib/shadowops/radar_identity_image_admission.py \
                    /etc/shadowops/identity-staging/atlas-compose.yaml \
                    /etc/systemd/system/identity-atlas-staging-backup.service \
                    /etc/systemd/system/identity-atlas-staging-backup.timer; do
@@ -49,7 +51,7 @@ chown -R root:root "$venv"
 chmod -R go-w "$venv"
 install -o root -g root -m 0644 "$repo/compose.identity.staging.yaml" /etc/shadowops/identity-staging/compose.yaml
 install -o root -g root -m 0644 "$repo/compose.identity.atlas.staging.yaml" /etc/shadowops/identity-staging/atlas-compose.yaml
-for module in identity_staging_atlas identity_staging_atlas_custody identity_staging_atlas_backup identity_staging_atlas_policy identity_staging_atlas_admission identity_staging_atlas_journey identity_staging_atlas_restore identity_staging_atlas_transition identity_staging_atlas_lock identity_staging_atlas_snooker_config identity_staging_atlas_staradvs_config identity_staging_atlas_release_pair; do
+for module in identity_staging_atlas identity_staging_atlas_custody identity_staging_atlas_backup identity_staging_atlas_policy identity_staging_atlas_admission identity_staging_atlas_journey identity_staging_atlas_restore identity_staging_atlas_transition identity_staging_atlas_lock identity_staging_atlas_snooker_config identity_staging_atlas_staradvs_config identity_staging_atlas_release_pair identity_staging_atlas_cyberradar_config radar_atlas_activation radar_atlas_connectivity radar_atlas_host_observation radar_atlas_host_operator radar_atlas_private_config radar_atlas_release_pair radar_identity_image_admission; do
   install -o root -g root -m 0644 "$repo/scripts/$module.py" "/usr/local/lib/shadowops/$module.py"
 done
 install -o root -g root -m 0755 "$repo/host/identity-atlas-staging-prepare.py" /usr/local/sbin/shadowops-identity-atlas-prepare
@@ -60,6 +62,8 @@ install -o root -g root -m 0755 "$repo/host/identity-atlas-staging-deploy.py" /u
 install -o root -g root -m 0755 "$repo/host/identity-atlas-staging-lock.py" /usr/local/sbin/shadowops-identity-atlas-lock
 install -o root -g root -m 0755 "$repo/host/identity-atlas-staging-snooker-config.py" /usr/local/sbin/shadowops-identity-atlas-snooker-config
 install -o root -g root -m 0755 "$repo/host/identity-atlas-staging-staradvs.py" /usr/local/sbin/shadowops-identity-atlas-staradvs
+# Explicit root only; deliberately absent from sudoers.
+install -o root -g root -m 0700 "$repo/host/identity-atlas-staging-cyberradar.py" /usr/local/sbin/shadowops-identity-atlas-cyberradar
 install -o root -g root -m 0755 "$repo/host/identity-atlas-staging-backup.py" /usr/local/sbin/shadowops-identity-atlas-backup
 # Install, but do not enable: cutover must first prove Atlas backup/restore.
 install -o root -g root -m 0644 "$repo/host/identity-atlas-staging-backup.service" /etc/systemd/system/identity-atlas-staging-backup.service
