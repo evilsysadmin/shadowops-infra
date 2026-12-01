@@ -52,6 +52,15 @@ class Tests(unittest.TestCase):
             f"/repos/{p.INFRA_REPO}/actions/runs/{RUN}/artifacts?per_page=100",
         ])
 
+    def test_scheduled_infra_main_candidate_is_a_routine_release_source(self):
+        fake = GitHubFake(r={**run(), "event": "schedule"})
+        with patch.object(p.source, "admit", return_value=456), \
+                patch.object(p.revision, "compare", return_value=(True, [])):
+            try:
+                p.admit_candidate(fake, RUN, GAME, INFRA, game_reader=object())
+            except p.ReleaseBlocked as error:
+                self.assertNotIn("not exact successful Infra-main workflow", str(error))
+
     def test_untrusted_candidate_metadata_and_user_input_fail_closed(self):
         changes = (
             {"status": "in_progress"}, {"conclusion": "failure"},
@@ -297,10 +306,10 @@ class Tests(unittest.TestCase):
         with self.assertRaises(p.ReleaseBlocked):
             p.require_denial("new.staradvs-staging.pages.dev", [], lambda *_: (200, b""))
 
-    def test_manual_only_release_without_public_publisher_or_secrets_in_game_build(self):
+    def test_routine_and_manual_release_without_public_publisher_or_secrets_in_game_build(self):
         flow = (ROOT / ".github/workflows/staradvs-protected-publish.yml").read_text()
         for term in (
-            "workflow_dispatch:", "inputs.operation == 'publish'",
+            "workflow_dispatch:", "needs.admit.outputs.operation == 'publish'",
             "STARADVS_PUBLISH_AND_RETIRE_OLD_DEPLOYMENTS",
             "github.ref == 'refs/heads/main'", "environment: staging",
             "shadowops-staradvs-staging-pages",
@@ -330,13 +339,26 @@ class Tests(unittest.TestCase):
         # whole workflow at admission, not silently skip the publish job.
         admission = flow.split("\n  admit:\n", 1)[1].split("\n  preflight:\n", 1)[0]
         self.assertIn('REQUESTED_OPERATION: DOLLAR{{ inputs.operation }}'.replace("DOLLAR", "$"), admission)
+        # Routine delivery takes the candidate run ID from the trusted event,
+        # requires a successful Infra-main candidate and skips superseded ones.
+        self.assertIn('AUTOMATIC_RUN_ID: DOLLAR{{ github.event.workflow_run.id }}'.replace("DOLLAR", "$"), admission)
+        self.assertIn("github.event.workflow_run.conclusion == 'success'", admission)
+        self.assertIn("github.event.workflow_run.head_branch == 'main'", admission)
+        self.assertIn("github.event.workflow_run.event != 'pull_request'", admission)
+        self.assertIn("github.event.workflow_run.head_repository.full_name == 'evilsysadmin/shadowops-infra'", admission)
+        self.assertIn('STARADVS_AUTO_PUBLISH_SUPERSEDED', admission)
+        self.assertIn('echo "operation=skip"', admission)
+        self.assertLess(admission.index('STARADVS_AUTO_PUBLISH_SUPERSEDED'),
+                        admission.index('scripts/staradvs_protected_publish.py admit'))
         self.assertIn('PUBLISH_CONFIRM: DOLLAR{{ inputs.confirm }}'.replace("DOLLAR", "$"), admission)
         self.assertIn('if [[ "$PUBLISH_CONFIRM" != "STARADVS_PUBLISH_AND_RETIRE_OLD_DEPLOYMENTS" ]]', admission)
         self.assertIn('exit 64', admission)
         self.assertIn('if [[ -n "$PUBLISH_CONFIRM" ]]', admission)
         publish = flow.split("\n  publish:\n", 1)[1]
         self.assertIn("needs: [contracts, admit, preflight]", publish)
-        self.assertIn("inputs.confirm == 'STARADVS_PUBLISH_AND_RETIRE_OLD_DEPLOYMENTS'", publish)
+        self.assertIn("needs.admit.outputs.confirm == 'STARADVS_PUBLISH_AND_RETIRE_OLD_DEPLOYMENTS'", publish)
+        self.assertIn("STARADVS_RETIRE_CONFIRM: DOLLAR{{ needs.admit.outputs.confirm }}".replace("DOLLAR", "$"), publish)
+        self.assertIn("workflows: ['Star Adventures · protected ShadowOps ID bundle candidate (no deploy)']", flow)
         install = publish.split(
             "- name: Install exact reviewed Wrangler version WITHOUT Cloudflare or GitHub tokens", 1
         )[1].split("- name: Publish exact Infra-owned advanced-mode Worker", 1)[0]
