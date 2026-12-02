@@ -23,16 +23,24 @@ REQUIRED_IMAGE = {
 REQUIRED_MONGO = {"Exercise actual HTTP listener and majority Mongo storage"}
 
 
+def inventory(reader, path, key):
+    result = reader.get(path)
+    rows = result.get(key) if isinstance(result, dict) else None
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise AdmissionError("Invalid runtime CI inventory: " + key)
+    return rows
+
+
 def green_job(reader, sha, workflow, job_name, required):
     query = urllib.parse.urlencode({"head_sha": sha, "branch": "main", "event": "push", "per_page": 50})
-    runs = reader.get(f"/repos/{SOURCE}/actions/workflows/{workflow}/runs?" + query).get("workflow_runs", [])
+    runs = inventory(reader, f"/repos/{SOURCE}/actions/workflows/{workflow}/runs?" + query, "workflow_runs")
     for run in runs:
         if (run.get("head_sha"), run.get("head_branch"), run.get("event"), run.get("status"), run.get("conclusion")) != (sha, "main", "push", "completed", "success"):
             continue
         run_id = run.get("id")
         if type(run_id) is not int or run_id <= 0:
             continue
-        jobs = reader.get(f"/repos/{SOURCE}/actions/runs/{run_id}/jobs?per_page=100").get("jobs", [])
+        jobs = inventory(reader, f"/repos/{SOURCE}/actions/runs/{run_id}/jobs?per_page=100", "jobs")
         matching = [job for job in jobs if job.get("name") == job_name]
         if len(matching) != 1:
             continue
@@ -53,7 +61,7 @@ def admit(reader, sha):
         raise AdmissionError("Exact runtime revision required")
     image_run = green_job(reader, sha, "save-image-ci.yml", "image-contract", REQUIRED_IMAGE)
     mongo_run = green_job(reader, sha, "mongo-save-ci.yml", "mongo-integration", REQUIRED_MONGO)
-    artifacts = reader.get(f"/repos/{SOURCE}/actions/runs/{image_run}/artifacts?per_page=100").get("artifacts", [])
+    artifacts = inventory(reader, f"/repos/{SOURCE}/actions/runs/{image_run}/artifacts?per_page=100", "artifacts")
     matches = [a for a in artifacts if a.get("name") == "tactical-save-arm64-" + sha]
     if len(matches) != 1:
         raise AdmissionError("Unique ARM64 runtime artifact required")

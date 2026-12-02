@@ -73,3 +73,10 @@ class AdmissionTests(unittest.TestCase):
                 digest = write(entries)
                 with self.assertRaises(save.AdmissionError):
                     save.verify_archive(path, SHA, digest)
+
+    def test_malformed_ci_inventory_fails_closed(self):
+        class Broken:
+            def get(self, path):
+                return {"workflow_runs": [None]}
+        with self.assertRaises(save.AdmissionError):
+            save.admit(Broken(), SHA)
