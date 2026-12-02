@@ -1,0 +1,29 @@
+name: ShadowOps project onboarding contracts
+on:
+  pull_request:
+    paths:
+      - 'config/projects/**'
+      - 'config/identity/platform-contract.json'
+      - 'scripts/project_onboarding.py'
+      - 'tests/test_project_onboarding.py'
+      - '.github/workflows/project-onboarding.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'config/projects/**'
+      - 'config/identity/platform-contract.json'
+      - 'scripts/project_onboarding.py'
+      - 'tests/test_project_onboarding.py'
+      - '.github/workflows/project-onboarding.yml'
+permissions:
+  contents: read
+jobs:
+  plan-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_project_onboarding.py -v
+      - run: python3 scripts/project_onboarding.py tactical-shadowops

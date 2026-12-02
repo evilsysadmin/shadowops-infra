@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "project": "tactical-shadowops",
+  "environment": "staging",
+  "source": {
+    "repository": "evilsysadmin/tactical-shadowops",
+    "access": "private",
+    "read_secret": "TACTICAL_SOURCE_READ_TOKEN"
+  },
+  "identity": {
+    "audience": "tactical"
+  },
+  "frontend": {
+    "provider": "cloudflare-pages",
+    "project": "tactical-staging",
+    "hostname": "staging.tactical.shadowops.dpdns.org"
+  },
+  "backend": {
+    "provider": "oci-a1",
+    "rollout": "deferred"
+  },
+  "persistence": {
+    "provider": "mongodb",
+    "database": "shadowops_tactical_staging",
+    "rollout": "deferred"
+  }
+}
