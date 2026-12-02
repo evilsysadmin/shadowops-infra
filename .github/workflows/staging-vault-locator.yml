@@ -1,0 +1,42 @@
+name: ShadowOps staging Vault locator
+run-name: Staging Vault locator ${{ inputs.request_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: Local request identifier
+        type: string
+        required: true
+      public_key:
+        description: Ephemeral RSA public key (base64 PEM)
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  locate:
+    if: github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: staging
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install --disable-pip-version-check 'oci==2.185.2'
+      - name: Resolve existing staging Vault and encrypt identifier
+        env:
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
+          LOCATOR_PUBLIC_KEY: ${{ inputs.public_key }}
+          LOCATOR_REQUEST_ID: ${{ inputs.request_id }}
+        run: python3 scripts/staging_vault_locator.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vault-locator-${{ inputs.request_id }}
+          path: vault-locator.enc
+          if-no-files-found: error
+          retention-days: 1
