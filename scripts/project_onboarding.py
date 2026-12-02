@@ -2,9 +2,12 @@
 """Read-only project onboarding plan. No provider calls or mutations."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import sys
+
+import project_pages_inventory as pages
 
 ROOT = Path(__file__).resolve().parents[1]
 SLUG = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
@@ -149,12 +152,40 @@ def plan(project, root=ROOT):
     }
 
 
+def pages_preflight(project, *, client, root=ROOT):
+    projects = catalog(root)
+    require(project in projects, "Unknown project")
+    frontend = projects[project]["frontend"]
+    try:
+        inventory = pages.inspect(client, project_name=frontend["project"],
+                                  hostname=frontend["hostname"])
+    except pages.InventoryError:
+        return {"project": project, "phase": "pages-dns-preflight",
+                "status": "blocked", "reason": "inventory-unverified",
+                "deployment": "not-verified"}
+    states = [inventory[key] for key in ("project", "domain", "dns")]
+    status = ("absent" if all(s == "absent" for s in states) else
+              "present" if all(s == "present" for s in states) else "partial")
+    return {"project": project, "phase": "pages-dns-preflight",
+            "status": status, "inventory": inventory,
+            "deployment": "not-verified"}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project")
+    parser.add_argument("--inspect-pages", action="store_true", help="Read-only live Cloudflare inventory")
     args = parser.parse_args()
     try:
+        if args.inspect_pages:
+            plan(args.project)
+            result = pages_preflight(args.project, client=pages.CloudflareClient(os.environ))
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return 1 if result["status"] == "blocked" else 0
         print(json.dumps(plan(args.project), indent=2, sort_keys=True))
+    except pages.InventoryError:
+        print('ONBOARDING_PREFLIGHT_BLOCKED: inventory credential unavailable', file=sys.stderr)
+        return 1
     except OnboardingError as exc:
         print("ONBOARDING_PLAN_BLOCKED: " + str(exc), file=sys.stderr)
         return 1
