@@ -17,6 +17,12 @@ on:
       - 'host/identity-atlas-staging-staradvs.py'
       - 'host/inspect-identity-atlas-snooker-audience-over-ssh.sh'
       - 'scripts/identity_staging_*.py'
+      - 'scripts/radar_atlas_*.py'
+      - 'scripts/radar_identity_image_admission.py'
+      - 'tests/test_radar_atlas_*.py'
+      - 'tests/test_radar_identity_image_admission.py'
+      - 'tests/test_cyberradar_identity_custody.py'
+      - 'host/identity-atlas-staging-cyberradar.py'
       - 'tests/test_identity_staging_*.py'
       - 'tests/test_identity_pawn_action.py'
       - 'tests/test_identity_snooker.py'
@@ -44,6 +50,12 @@ on:
       - 'host/identity-atlas-staging-staradvs.py'
       - 'host/inspect-identity-atlas-snooker-audience-over-ssh.sh'
       - 'scripts/identity_staging_*.py'
+      - 'scripts/radar_atlas_*.py'
+      - 'scripts/radar_identity_image_admission.py'
+      - 'tests/test_radar_atlas_*.py'
+      - 'tests/test_radar_identity_image_admission.py'
+      - 'tests/test_cyberradar_identity_custody.py'
+      - 'host/identity-atlas-staging-cyberradar.py'
       - 'tests/test_identity_staging_*.py'
       - 'tests/test_identity_pawn_action.py'
       - 'tests/test_identity_snooker.py'
@@ -120,6 +132,9 @@ jobs:
           persist-credentials: false
       - run: python3 -m pip install --disable-pip-version-check 'oci==2.185.2' 'pymongo==4.16.0' 'dnspython==2.8.0'
       - run: python3 -m unittest discover -s tests -p 'test_identity_staging_*.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_radar_atlas_*.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_radar_identity_image_admission.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_cyberradar_identity_custody.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_chronicles_identity_activation.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_identity_football.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_identity_pawn_action.py' -v
