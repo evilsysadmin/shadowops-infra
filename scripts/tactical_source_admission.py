@@ -20,6 +20,7 @@ JOB = "validate"
 REQUIRED_STEPS = {
     "Test simulation",
     "Build",
+    "Verify protected staging distribution contract",
     "Browser smoke",
     "Record source revision",
     "Upload validated staging candidate",
@@ -115,7 +116,7 @@ def admit(reader, expected_sha: str) -> dict:
                   and step.get("status") == "completed"
                   and step.get("conclusion") == "success"}
         if not REQUIRED_STEPS.issubset(passed):
-            raise AdmissionError("3D build / physics / Chromium / artifact step skipped")
+            raise AdmissionError("Build / simulation / distribution preflight / Chromium / artifact step skipped")
         artifacts_result = reader.get(f"/repos/{SOURCE}/actions/runs/{run_id}/artifacts?per_page=100")
         artifacts = artifacts_result.get("artifacts") if isinstance(artifacts_result, dict) else None
         if not isinstance(artifacts, list):

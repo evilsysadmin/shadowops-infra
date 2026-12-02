@@ -26,3 +26,22 @@ Star Adventures pin reuse, or in-place editing of an active config is approved
 by this PR. Verify live Tactical login and all existing audiences before
 declaring activation complete. This helper is offline only; it does not install
 or invoke host code.
+
+## Minimal first-publication operator checklist
+
+- [Protected staging environment](https://github.com/evilsysadmin/shadowops-infra/settings/environments):
+  configure the repository-specific `TACTICAL_SOURCE_READ_TOKEN` (Contents read,
+  Actions read). Never paste its value into an issue, PR or log.
+- [Identity staging operations](https://github.com/evilsysadmin/shadowops-infra/actions/workflows/identity-staging-operations.yml):
+  dispatch `provision` with `tactical_consumer=enable`, all other consumer inputs
+  preserved. This establishes Vault custody only; the Atlas candidate activation
+  described above remains a separate trusted-host operation.
+- [Tactical source CI](https://github.com/evilsysadmin/tactical-shadowops/actions/workflows/ci.yml):
+  require a successful main push including the distribution preflight and uploaded
+  exact-SHA artifact. PR-only success is not a publication receipt.
+- [Tactical staging delivery](https://github.com/evilsysadmin/shadowops-infra/actions/workflows/tactical-staging.yml):
+  after live Identity readiness, dispatch or use the scheduled reconciliation.
+  Inspect the exact release and guest-denial receipts, then perform authenticated
+  acceptance at the canonical hostname.
+
+Do not wait for the private Mongo backend to complete the first playable release.
