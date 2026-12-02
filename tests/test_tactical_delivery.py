@@ -96,3 +96,26 @@ class DeliveryTests(unittest.TestCase):
   with patch.object(sys,'argv',['publish','auto-plan',SHA]), patch.object(pub,'Client'), patch.object(pub,'plan_automatic_release',side_effect=pub.ReadinessBlocked('identity-audience-not-active')), redirect_stderr(output):
    self.assertEqual(pub.main(),1)
   self.assertEqual(output.getvalue().strip(),'TACTICAL_STAGING_BLOCKED type=ProvisionError stage=identity-audience-not-active')
+
+ def test_identity_http_rejection_is_not_transport_failure(self):
+  import urllib.error
+  for code in (400,403,404,429,503):
+   def reject(url):
+    raise urllib.error.HTTPError(url,code,'synthetic provider message',{},None)
+   with self.assertRaises(pub.ReadinessBlocked) as failure:
+    pub.issuer_ready(reject)
+   self.assertEqual(failure.exception.stage,'identity-http-rejected')
+   self.assertEqual(failure.exception.http_status,code)
+  def unavailable(url):
+   raise urllib.error.URLError('synthetic DNS failure')
+  with self.assertRaises(pub.ReadinessBlocked) as failure:
+   pub.issuer_ready(unavailable)
+  self.assertEqual(failure.exception.stage,'identity-endpoint-unavailable')
+  self.assertIsNone(failure.exception.http_status)
+
+ def test_identity_cli_reports_status_without_provider_payload(self):
+  from contextlib import redirect_stderr
+  output=io.StringIO()
+  with patch.object(sys,'argv',['publish','auto-plan',SHA]), patch.object(pub,'Client'), patch.object(pub,'plan_automatic_release',side_effect=pub.ReadinessBlocked('identity-http-rejected',400)), redirect_stderr(output):
+   self.assertEqual(pub.main(),1)
+  self.assertEqual(output.getvalue().strip(),'TACTICAL_STAGING_BLOCKED type=ProvisionError stage=identity-http-rejected http_status=400')
