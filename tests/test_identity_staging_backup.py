@@ -42,7 +42,7 @@ class BackupTests(unittest.TestCase):
 
  def test_v2_round_trip_all_registered_applications(self):
   value=snapshot_v2();key=Fernet.generate_key()
-  expected={'chess-studio','chronicles','cka-simulator','football','pawn-action','snooker','staradvs','bridgesquad','cyberradar'}
+  expected={'chess-studio','chronicles','cka-simulator','football','pawn-action','snooker','staradvs','bridgesquad','cyberradar','tactical'}
   self.assertEqual(backup.APPLICATIONS,expected)
   template=value['collections']['staging_application_access_history'][0]
   value['collections']['staging_application_access_history']=[{**template,'application':app,'_id':template['subject']+':'+app} for app in sorted(expected)]
