@@ -8,3 +8,21 @@ Use the existing ShadowOps staging environment and OCI A1 Identity service. Stat
 4. Sign in with an existing staging account and exercise actual game load, F5, SSO/logout and denial on a second browser. A green deploy is not authenticated user acceptance. The initial local progress remains device-local; Mongo integration is a separate private origin rollout and must not gate the initial playable staging.
 
 No cloud changes occur on PRs. No actual deployment or provisioned credentials are claimed by this document.
+
+## Existing Atlas Identity activation boundary
+
+Provisioning the Tactical Vault entry is not equivalent to activating the
+running issuer. The existing Star Adventures release is deliberately pinned
+and its rollback configuration must remain untouched. The offline
+identity_staging_atlas_tactical_config.candidate_config contract derives a
+separate candidate from the **actual active Atlas config**, preserving its
+database connections, signing/TLS custody, and every existing consumer.
+A Vault map that differs by anything other than Tactical is rejected.
+
+Before activation, the trusted host operator still needs a reviewed candidate
+configuration path, release policy/rollback pair, installed host wrapper and
+a SHA/digest admitted by the existing protected Identity CI. No generic deploy,
+Star Adventures pin reuse, or in-place editing of an active config is approved
+by this PR. Verify live Tactical login and all existing audiences before
+declaring activation complete. This helper is offline only; it does not install
+or invoke host code.
