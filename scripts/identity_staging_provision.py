@@ -8,7 +8,7 @@ import os
 import urllib.parse
 
 from chronicles_api_provision import Cloudflare, ProvisionError, UUID_RE, resolve_vault
-from identity_staging_bundle import HOST, BundleError, generate, validate, enable_football, enable_pawn_action, enable_snooker, enable_staradvs, enable_bridgesquad, enable_admin_inventory
+from identity_staging_bundle import HOST, BundleError, generate, validate, enable_football, enable_pawn_action, enable_snooker, enable_staradvs, enable_bridgesquad, enable_tactical, enable_admin_inventory
 from oci_control_plane import config_from_env, resolve_existing_host
 
 TUNNEL_NAME = 'identity-staging'
@@ -119,6 +119,9 @@ def provision(sdk, env, cf):
     bridgesquad = env.get('IDENTITY_STAGING_BRIDGESQUAD', 'preserve')
     if bridgesquad not in {'preserve', 'enable'}:
         raise ProvisionError('Invalid Bridge Squad consumer opt-in')
+    tactical = env.get('IDENTITY_STAGING_TACTICAL', 'preserve')
+    if tactical not in {'preserve', 'enable'}:
+        raise ProvisionError('Invalid Tactical consumer opt-in')
     admin_inventory=env.get('IDENTITY_STAGING_ADMIN_INVENTORY','preserve')
     if admin_inventory not in {'preserve','enable'}:
         raise ProvisionError('Invalid administrative inventory opt-in')
@@ -141,6 +144,8 @@ def provision(sdk, env, cf):
         bundle = enable_staradvs(bundle)
     if bridgesquad == 'enable':
         bundle = enable_bridgesquad(bundle)
+    if tactical == 'enable':
+        bundle = enable_tactical(bundle)
     if admin_inventory == 'enable':
         bundle = enable_admin_inventory(bundle)
     validate(bundle)

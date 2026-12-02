@@ -221,7 +221,7 @@ func TestHTTPSNativeSignupLoginAndRecoveryUseCentralName(t *testing.T) {
 	var old []claims
 	var subject string
 	for origin, app := range consumers {
-		if app == issuance.CyberRadar {
+		if app == issuance.CyberRadar || app == issuance.Tactical {
 			f.request(t, f.web, "/api/identity/token", origin, "{}", 403)
 			continue
 		}
@@ -311,7 +311,7 @@ func TestHTTPSLoginAllAppsRefreshAndCentralLogout(t *testing.T) {
 	stale.Transport = &cookieTransport{base: stale.Transport, cookie: cookie}
 	var old []claims
 	for origin, app := range consumers {
-		if app == issuance.CyberRadar {
+		if app == issuance.CyberRadar || app == issuance.Tactical {
 			f.request(t, f.web, "/api/identity/token", origin, "{}", 403)
 			continue
 		}
@@ -348,7 +348,7 @@ func TestHTTPSLoginAllAppsRefreshAndCentralLogout(t *testing.T) {
 	}
 	var current []claims
 	for origin, app := range consumers {
-		if app == issuance.CyberRadar {
+		if app == issuance.CyberRadar || app == issuance.Tactical {
 			f.request(t, f.web, "/api/identity/token", origin, "{}", 403)
 			continue
 		}
@@ -370,7 +370,7 @@ func TestHTTPSLoginAllAppsRefreshAndCentralLogout(t *testing.T) {
 	}
 	for origin, app := range consumers {
 		want := 401
-		if app == issuance.CyberRadar {
+		if app == issuance.CyberRadar || app == issuance.Tactical {
 			want = 403
 		}
 		f.request(t, f.web, "/api/identity/token", origin, "{}", want)

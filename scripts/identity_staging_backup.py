@@ -11,7 +11,7 @@ LEGACY_COLLECTIONS={'pending_accounts','sessions','staging_cka_tokens'}
 ADMIN_COLLECTIONS={'admin_inventory_audit','staging_application_access_history'}
 COLLECTIONS=LEGACY_COLLECTIONS | ADMIN_COLLECTIONS
 APPLICATIONS=frozenset({'chess-studio','chronicles','cka-simulator','football','pawn-action',
-                        'snooker','staradvs','bridgesquad','cyberradar'})
+                        'snooker','staradvs','bridgesquad','cyberradar','tactical'})
 MAX_BYTES=16*1024*1024
 
 
