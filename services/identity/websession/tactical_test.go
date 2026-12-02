@@ -109,3 +109,16 @@ func TestTacticalLogoutRejectsForeignAndOpenRedirects(t *testing.T) {
 		}
 	}
 }
+
+func TestTacticalLegacyHandlerDeniesUnconfiguredOrigin(t *testing.T) {
+	h := &Handler{}
+	req := httptest.NewRequest(http.MethodOptions, StagingOrigin+"/api/identity/token", nil)
+	req.Header.Set("Origin", "https://staging.tactical.shadowops.dpdns.org")
+	req.Header.Set("Access-Control-Request-Method", "POST")
+	req.Header.Set("Access-Control-Request-Headers", "content-type")
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusForbidden || res.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatal("Tactical must require an explicit consumer even on a legacy handler")
+	}
+}
