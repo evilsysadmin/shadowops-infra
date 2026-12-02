@@ -12,7 +12,13 @@ import subprocess
 from identity_staging_atlas_lock import exclusive
 from identity_staging_atlas_admission import require_atlas_restore_evidence
 from shared_a1_host_guard import verify_shared_a1_containers
-from radar_atlas_activation import activate_radar, ActivationBlocked
+from radar_atlas_activation import activate_radar, ActivationBlocked, ORIGINS
+from identity_staging_atlas_activation import activate_consumer
+from identity_staging_atlas_consumer_config import candidate_config
+from identity_staging_atlas_release_pair import (
+    check_tactical_pair, guarded_tactical_release, TacticalReleaseCheckpoint,
+)
+from identity_staging_atlas_transition import TACTICAL_CONFIG
 from radar_atlas_connectivity import connectivity
 from radar_atlas_host_observation import HostObservation, run as observe_run
 from radar_atlas_private_config import PrivateConfig
@@ -53,6 +59,17 @@ def update(previous, candidate, *, prepare, release_helper, preflight, backup,
            vault_service, image_admitted=verify_image, lock=exclusive, check_shared=verify_shared_a1_containers,
            restore=require_atlas_restore_evidence, runner=observe_run,
            compose=compose_run, checkpoint=RadarCheckpoint):
+    return _update(previous, candidate, prepare=prepare, release_helper=release_helper,
+                   preflight=preflight, backup=backup, vault_service=vault_service,
+                   image_admitted=image_admitted, lock=lock, check_shared=check_shared,
+                   restore=restore, runner=runner, compose=compose, checkpoint=checkpoint,
+                   pair_policy=check_pair, activation=activate_radar,
+                   observation_factory=HostObservation, custody_factory=PrivateConfig)
+
+
+def _update(previous, candidate, *, prepare, release_helper, preflight, backup,
+            vault_service, image_admitted, lock, check_shared, restore, runner,
+            compose, checkpoint, pair_policy, activation, observation_factory, custody_factory):
     """Run only under explicit caller authority; no caller-provided shell commands.
 
     The default image verifier checks GitHub signed build provenance.
@@ -60,7 +77,7 @@ def update(previous, candidate, *, prepare, release_helper, preflight, backup,
     and derives service configuration in memory. image_admitted must independently
     verify the exact signed image/source identity, not just OCI labels.
     """
-    check_pair(previous, candidate)
+    pair_policy(previous, candidate)
     if not callable(image_admitted) or not callable(vault_service):
         raise ActivationBlocked("Independent admission and custody required")
     with lock(STATE):
@@ -72,10 +89,10 @@ def update(previous, candidate, *, prepare, release_helper, preflight, backup,
         if journal.path.exists() or journal.path.is_symlink():
             raise ActivationBlocked("Pending Atlas transition")
         check_shared()
-        observation = HostObservation(runner)
+        observation = observation_factory(runner)
         if observation.observe() != previous:
             raise ActivationBlocked("Expected previous release differs")
-        custody = PrivateConfig(prepare)
+        custody = custody_factory(prepare)
         active = custody.load(previous["config"])
         supplied = deepcopy(vault_service())
 
@@ -97,7 +114,7 @@ def update(previous, candidate, *, prepare, release_helper, preflight, backup,
             check_shared()
             compose(item, operation="activate")
 
-        return activate_radar(
+        return activation(
             previous, candidate, active=active, vault_service=supplied,
             journal=journal, restore_ready=restore_ready, custody_ready=custody_ready,
             image_admitted=image_admitted,
@@ -121,3 +138,47 @@ def update_from_vault(previous, candidate, *, vault, local_reader, **helpers):
             raise ActivationBlocked("Current Radar custody unavailable") from None
 
     return update(previous, candidate, vault_service=current, **helpers)
+
+# Fixed reviewed policies, not user-supplied paths or shell commands.
+TACTICAL_ORIGINS = {**ORIGINS, "tactical": "tactical"}
+
+
+def _activate_tactical(previous, candidate, **kwargs):
+    def derive(active, vault):
+        return candidate_config(active, vault, audience="tactical",
+                                registered=set(TACTICAL_ORIGINS), allow_dormant=True)
+
+    def callbacks(config):
+        consumers = config["consumers"]
+        if not consumers or not set(consumers) <= set(TACTICAL_ORIGINS):
+            raise ActivationBlocked("Unknown staging consumer")
+        return {app: "https://staging." + TACTICAL_ORIGINS[app] +
+                ".shadowops.dpdns.org/?shadowops=central" for app in consumers}
+
+    return activate_consumer(previous, candidate, check_pair=check_tactical_pair,
+                             candidate_config=derive, callbacks_for=callbacks,
+                             validate_compose=validate_compose,
+                             guarded_release=guarded_tactical_release, **kwargs)
+
+
+def update_tactical(previous, candidate, *, prepare, release_helper, preflight, backup,
+                    vault_service, image_admitted=verify_image, lock=exclusive,
+                    check_shared=verify_shared_a1_containers,
+                    restore=require_atlas_restore_evidence, runner=observe_run,
+                    compose=compose_run, checkpoint=TacticalReleaseCheckpoint):
+    """Reviewed Tactical adapter, sharing the existing locked host sequence."""
+    return _update(previous, candidate, prepare=prepare, release_helper=release_helper,
+                   preflight=preflight, backup=backup, vault_service=vault_service,
+                   image_admitted=image_admitted, lock=lock, check_shared=check_shared,
+                   restore=restore, runner=runner, compose=compose, checkpoint=checkpoint,
+                   pair_policy=check_tactical_pair, activation=_activate_tactical,
+                   observation_factory=lambda runner: HostObservation(runner, include_tactical=True),
+                   custody_factory=lambda prepare: PrivateConfig(prepare, candidate_source=TACTICAL_CONFIG))
+
+
+def update_project(project, previous, candidate, **kwargs):
+    """Select an explicitly reviewed adapter; never infer authority from a name."""
+    operators = {"cyberradar": update, "tactical-shadowops": update_tactical}
+    if not isinstance(project, str) or project not in operators:
+        raise ActivationBlocked("No reviewed staging operator for project")
+    return operators[project](previous, candidate, **kwargs)

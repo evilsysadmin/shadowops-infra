@@ -49,8 +49,11 @@ def run(args, *, timeout):
 
 
 class HostObservation:
-    def __init__(self, runner=run):
+    def __init__(self, runner=run, *, include_tactical=False):
         self.runner = runner
+        self.origins = dict(ORIGINS)
+        if include_tactical:
+            self.origins["tactical"] = "tactical"
 
     def observe(self):
         ids = self.runner(["docker", "ps", "-aq", "--filter",
@@ -81,10 +84,10 @@ class HostObservation:
         return data["source_sha"]
 
     def callbacks_ready(self, callbacks):
-        if not isinstance(callbacks, dict) or not callbacks or not set(callbacks) <= set(ORIGINS):
+        if not isinstance(callbacks, dict) or not callbacks or not set(callbacks) <= set(self.origins):
             raise ActivationBlocked("Unknown consumer")
         for app, expected in sorted(callbacks.items()):
-            pinned = "https://staging." + ORIGINS[app] + ".shadowops.dpdns.org/?shadowops=central"
+            pinned = "https://staging." + self.origins[app] + ".shadowops.dpdns.org/?shadowops=central"
             if expected != pinned:
                 raise ActivationBlocked("Untrusted callback")
             if not exact_callback(self._get("/login?app=" + app), pinned):
