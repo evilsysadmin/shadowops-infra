@@ -42,3 +42,13 @@ class DeliveryTests(unittest.TestCase):
    with self.assertRaises(RuntimeError):pub.plan_automatic_release(None,SHA,check_issuer=lambda:(_ for _ in ()).throw(RuntimeError()))
   with patch.object(pub.readiness,'inspect',return_value={**inventory,'project':'present'}):
    with self.assertRaises(pub.ProvisionError):pub.plan_automatic_release(None,SHA,check_issuer=lambda:None)
+
+ def test_static_art_is_allowed_but_active_content_is_not(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp);z=root/'source.zip'
+   receipt=archive(z,extra={'art/briefing/v1/background.webp':'image'})
+   pkg.prepare(z,receipt,SHA,root/'out')
+   self.assertTrue((root/'out'/'art/briefing/v1/background.webp').is_file())
+   for i,name in enumerate(['art/worker.js','art/x.html','art/x.svg','art/.hidden.webp','art/a/../../x.png']):
+    receipt=archive(z,extra={name:'unexpected'})
+    with self.assertRaises(pkg.PackageError):pkg.prepare(z,receipt,SHA,root/str(i))
