@@ -1,0 +1,44 @@
+import hashlib, io, json, sys, tempfile, unittest, zipfile
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
+import tactical_source_admission as src
+import tactical_release_package as pkg
+import tactical_staging_publish as pub
+from unittest.mock import patch
+
+SHA='a'*40
+class Reader:
+ def __init__(self):self.bad_step=False
+ def get(self,path):
+  if path.endswith('/commits/main'):return {'sha':SHA}
+  if '/workflows/' in path:return {'workflow_runs':[{'head_sha':SHA,'head_branch':'main','event':'push','status':'completed','conclusion':'success','id':42}]}
+  if '/jobs?' in path:return {'jobs':[{'name':'validate','status':'completed','conclusion':'success','completed_at':'now','steps':[{'name':name,'status':'completed','conclusion':'skipped' if self.bad_step and name=='Browser smoke' else 'success'} for name in src.REQUIRED_STEPS]}]}
+  if '/artifacts?' in path:return {'artifacts':[{'name':src.ARTIFACT+SHA,'expired':False,'id':5,'size_in_bytes':123,'digest':'sha256:'+'b'*64}]}
+  raise AssertionError(path)
+def archive(path,sha=SHA,extra=None):
+ with zipfile.ZipFile(path,'w') as z:
+  for name,data in {'index.html':'<html></html>','assets/app.js':'console.log(1)','release.json':json.dumps({'source_sha':sha}),**(extra or {})}.items():z.writestr(name,data)
+ return 'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()
+
+class DeliveryTests(unittest.TestCase):
+ def test_exact_green_private_source_and_required_steps(self):
+  r=Reader();self.assertEqual(src.admit(r,SHA)['artifact_id'],5)
+  r.bad_step=True
+  with self.assertRaises(src.AdmissionError):src.admit(r,SHA)
+ def test_package_protects_source_and_refuses_wrong_revision_or_worker(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp);z=root/'source.zip';receipt=archive(z)
+   result=pkg.prepare(z,receipt,SHA,root/'out')
+   self.assertEqual(result,pkg.verify(root/'out',SHA,receipt))
+   self.assertEqual(result['authentication']['audience'],'tactical')
+   self.assertEqual((root/'out'/'_worker.js').read_bytes(),pkg.EDGE.read_bytes())
+   for i,(sha,extra) in enumerate([('b'*40,None),(SHA,{'_worker.js':'evil'}),(SHA,{'../evil':'evil'})]):
+    receipt=archive(z,sha,extra)
+    with self.assertRaises(pkg.PackageError):pkg.prepare(z,receipt,SHA,root/str(i))
+ def test_first_activation_requires_absent_resources_and_live_issuer(self):
+  inventory={'project':'absent','domain':'absent','dns':'absent'}
+  with patch.object(pub.readiness,'inspect',return_value=inventory):
+   self.assertEqual(pub.plan_automatic_release(None,SHA,check_issuer=lambda:None),{'publish':True,'reason':'first-activation'})
+   with self.assertRaises(RuntimeError):pub.plan_automatic_release(None,SHA,check_issuer=lambda:(_ for _ in ()).throw(RuntimeError()))
+  with patch.object(pub.readiness,'inspect',return_value={**inventory,'project':'present'}):
+   with self.assertRaises(pub.ProvisionError):pub.plan_automatic_release(None,SHA,check_issuer=lambda:None)
