@@ -23,13 +23,16 @@ PROOF = re.compile(r"soc1_[A-Za-z0-9_-]{43}\Z")
 
 class ReadinessBlocked(ProvisionError):
     """Fixed diagnostic categories only; no provider messages or secret values."""
-    STAGES = frozenset({"identity-login-not-active", "identity-response-too-large", "identity-endpoint-unavailable", "identity-audience-not-active", "identity-proof-not-provisioned", "incomplete-staging-ownership", "identity-binding-missing", "pages-project-missing", "pages-alias-invalid", "pages-policy-invalid", "pages-deployment-missing"})
+    STAGES = frozenset({"identity-login-not-active", "identity-http-rejected", "identity-response-too-large", "identity-endpoint-unavailable", "identity-audience-not-active", "identity-proof-not-provisioned", "incomplete-staging-ownership", "identity-binding-missing", "pages-project-missing", "pages-alias-invalid", "pages-policy-invalid", "pages-deployment-missing"})
 
-    def __init__(self, stage):
+    def __init__(self, stage, http_status=None):
         if stage not in self.STAGES:
             raise ValueError("Invalid readiness stage")
+        if http_status is not None and (type(http_status) is not int or not 100 <= http_status <= 599):
+            raise ValueError("Invalid readiness HTTP status")
         super().__init__("Tactical staging readiness blocked")
         self.stage = stage
+        self.http_status = http_status
 
 
 class BindingBlocked(ProvisionError):
@@ -108,13 +111,16 @@ def issuer_ready(reader=None):
                 address, headers={"User-Agent": "ShadowOps-Tactical-Staging/1.0"})
             with urllib.request.urlopen(req, timeout=12) as response:
                 if response.status != 200:
-                    raise ReadinessBlocked("identity-login-not-active")
+                    raise ReadinessBlocked("identity-login-not-active", response.status)
                 raw = response.read(65537)
                 if len(raw) > 65536:
                     raise ReadinessBlocked("identity-response-too-large")
                 return raw
     try:
         raw = reader(url)
+    except urllib.error.HTTPError as exc:
+        status = exc.code if type(exc.code) is int and 100 <= exc.code <= 599 else None
+        raise ReadinessBlocked("identity-http-rejected", status) from None
     except (OSError, urllib.error.URLError):
         raise ReadinessBlocked("identity-endpoint-unavailable") from None
     if not isinstance(raw, bytes) or (
@@ -455,8 +461,10 @@ def main():
               + " observed=" + exc.observed, file=sys.stderr)
         return 1
     except ReadinessBlocked as exc:
-        print("TACTICAL_STAGING_BLOCKED type=ProvisionError stage=" + exc.stage,
-              file=sys.stderr)
+        marker = "TACTICAL_STAGING_BLOCKED type=ProvisionError stage=" + exc.stage
+        if exc.http_status is not None:
+            marker += " http_status=" + str(exc.http_status)
+        print(marker, file=sys.stderr)
         return 1
     except BindingBlocked as exc:
         # Only a finite categorical stage may leave the protected runner.
