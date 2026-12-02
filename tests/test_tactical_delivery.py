@@ -62,3 +62,13 @@ class DeliveryTests(unittest.TestCase):
    for i,name in enumerate(['audio/sfx/app.js','audio/sfx/.hidden.wav','audio/sfx/nested/x.mp3','audio/other/x.wav']):
     receipt=archive(z,extra={name:'unexpected'})
     with self.assertRaises(pkg.PackageError):pkg.prepare(z,receipt,SHA,root/str(i))
+
+ def test_audio_attribution_is_the_only_markdown_exception(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp);z=root/'source.zip'
+   receipt=archive(z,extra={'audio/sfx/SOURCES.md':'Attribution'})
+   pkg.prepare(z,receipt,SHA,root/'out')
+   self.assertEqual((root/'out/audio/sfx/SOURCES.md').read_text(),'Attribution')
+   for i,name in enumerate(['audio/sfx/OTHER.md','art/SOURCES.md','SOURCES.md']):
+    receipt=archive(z,extra={name:'unexpected'})
+    with self.assertRaises(pkg.PackageError):pkg.prepare(z,receipt,SHA,root/str(i))
