@@ -171,6 +171,9 @@ def verify_archive(path: Path, digest: str) -> dict:
                     or (2 <= len(p.parts) <= 6 and p.parts[0] == "art"
                         and all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", part) for part in p.parts[1:])
                         and p.suffix in {".png", ".webp", ".jpg", ".jpeg"})
+                    or (len(p.parts) == 3 and p.parts[:2] == ("audio", "sfx")
+                        and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", p.name)
+                        and p.suffix in {".wav", ".mp3"})
                 ):
                     raise AdmissionError("Unexpected file in source distribution")
                 names.add(name)
