@@ -129,3 +129,36 @@ class HostOperatorTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+class SharedHostAdapterTests(unittest.TestCase):
+    def test_tactical_selects_reviewed_policy_and_fixed_candidate(self):
+        from identity_staging_atlas_transition import TACTICAL_CONFIG
+        previous, candidate = pair(STARADVS_CONFIG), pair(TACTICAL_CONFIG, NEW, "d"*40)
+        helpers = dict(prepare=Mock(), release_helper=Mock(), preflight=Mock(),
+                       backup=Mock(), vault_service=Mock())
+        with patch.object(op, "_update", return_value={"source_sha":candidate["source_sha"]}) as update:
+            result = op.update_project("tactical-shadowops", previous, candidate, **helpers)
+            self.assertEqual(result["source_sha"], candidate["source_sha"])
+            kw = update.call_args.kwargs
+            self.assertIs(kw["pair_policy"], op.check_tactical_pair)
+            self.assertIs(kw["checkpoint"], op.TacticalReleaseCheckpoint)
+            self.assertIs(kw["activation"], op._activate_tactical)
+            self.assertEqual(kw["custody_factory"](helpers["prepare"]).candidate_source, TACTICAL_CONFIG)
+            self.assertEqual(kw["observation_factory"](Mock()).origins["tactical"], "tactical")
+            self.assertNotIn("tactical", op.HostObservation(Mock()).origins)
+        with self.assertRaises(op.ActivationBlocked):
+            op.update_project("unreviewed", previous, candidate, **helpers)
+        with self.assertRaises(AtlasTransitionBlocked):
+            op.update_tactical(previous, pair(RADAR_CONFIG), **helpers)
+
+    def test_tactical_private_candidate_scope_is_not_radar_scope(self):
+        from identity_staging_atlas_transition import TACTICAL_CONFIG
+        prepare = Mock()
+        custody = op.PrivateConfig(prepare, candidate_source=TACTICAL_CONFIG)
+        with self.assertRaises(op.ActivationBlocked):
+            custody.stage(RADAR_CONFIG, {"environment":"staging"})
+        with self.assertRaises(op.ActivationBlocked):
+            op.PrivateConfig(prepare).stage(TACTICAL_CONFIG, {"environment":"staging"})
+        prepare._write_new.assert_not_called()
+        with self.assertRaises(op.ActivationBlocked):
+            op.PrivateConfig(prepare, candidate_source="/tmp/unreviewed")

@@ -8,14 +8,17 @@ import stat
 
 from radar_atlas_activation import ActivationBlocked
 from radar_atlas_release_pair import RADAR_CONFIG
-from identity_staging_atlas_transition import ALLOWED_CONFIGS
+from identity_staging_atlas_transition import ALLOWED_CONFIGS, TACTICAL_CONFIG
 
 LIMIT = 131072
 
 
 class PrivateConfig:
-    def __init__(self, prepare):
+    def __init__(self, prepare, *, candidate_source=RADAR_CONFIG):
+        if candidate_source not in (RADAR_CONFIG, TACTICAL_CONFIG):
+            raise ActivationBlocked("Unreviewed candidate path")
         self.prepare = prepare
+        self.candidate_source = candidate_source
 
     def _path(self, source):
         if not isinstance(source, str) or source not in ALLOWED_CONFIGS | {RADAR_CONFIG}:
@@ -43,8 +46,8 @@ class PrivateConfig:
         return result
 
     def stage(self, source, config):
-        if source != RADAR_CONFIG or not isinstance(config, dict) or config.get("environment") != "staging":
-            raise ActivationBlocked("Only Radar staging candidate may be created")
+        if source != self.candidate_source or not isinstance(config, dict) or config.get("environment") != "staging":
+            raise ActivationBlocked("Only selected staging candidate may be created")
         path = self._path(source)
         try:
             path.lstat()

@@ -8,6 +8,10 @@ on:
       - 'scripts/identity_staging_atlas_consumer_config.py'
       - 'scripts/identity_staging_atlas_activation.py'
       - 'scripts/radar_atlas_activation.py'
+      - 'scripts/radar_atlas_host_operator.py'
+      - 'scripts/radar_atlas_private_config.py'
+      - 'scripts/radar_atlas_host_observation.py'
+      - 'tests/test_radar_atlas_host_operator.py'
       - 'tests/test_identity_staging_atlas_activation.py'
       - 'tests/test_radar_atlas_activation.py'
       - 'scripts/identity_staging_atlas_cyberradar_config.py'
@@ -28,6 +32,10 @@ on:
       - 'scripts/identity_staging_atlas_consumer_config.py'
       - 'scripts/identity_staging_atlas_activation.py'
       - 'scripts/radar_atlas_activation.py'
+      - 'scripts/radar_atlas_host_operator.py'
+      - 'scripts/radar_atlas_private_config.py'
+      - 'scripts/radar_atlas_host_observation.py'
+      - 'tests/test_radar_atlas_host_operator.py'
       - 'tests/test_identity_staging_atlas_activation.py'
       - 'tests/test_radar_atlas_activation.py'
       - 'scripts/identity_staging_atlas_cyberradar_config.py'
@@ -56,4 +64,5 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_cyberradar_identity_custody.py -v
       - run: python3 -m unittest discover -s tests -p test_identity_staging_atlas_activation.py -v
       - run: python3 -m unittest discover -s tests -p test_radar_atlas_activation.py -v
+      - run: python3 -m unittest discover -s tests -p test_radar_atlas_host_operator.py -v
       - run: python3 scripts/project_onboarding.py tactical-shadowops
