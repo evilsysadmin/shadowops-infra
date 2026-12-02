@@ -182,3 +182,23 @@ def update_project(project, previous, candidate, **kwargs):
     if not isinstance(project, str) or project not in operators:
         raise ActivationBlocked("No reviewed staging operator for project")
     return operators[project](previous, candidate, **kwargs)
+
+def update_project_from_vault(project, previous, candidate, *, vault, local_reader, **helpers):
+    """Reuse the reviewed custody reader; select only an admitted project."""
+    if project == "cyberradar":
+        return update_from_vault(previous, candidate, vault=vault, local_reader=local_reader, **helpers)
+    if project != "tactical-shadowops":
+        raise ActivationBlocked("No reviewed staging operator for project")
+    if not isinstance(vault, str) or not VAULT.fullmatch(vault):
+        raise ActivationBlocked("Invalid staging Vault reference")
+
+    def current():
+        try:
+            config = service_config(local_reader.read_bundle(vault))
+            if "tactical" not in config["consumers"]:
+                raise ActivationBlocked("Tactical custody not provisioned")
+            return config
+        except Exception:
+            raise ActivationBlocked("Current Tactical custody unavailable") from None
+
+    return update_project(project, previous, candidate, vault_service=current, **helpers)

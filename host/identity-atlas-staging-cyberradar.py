@@ -1,5 +1,5 @@
 #!/opt/shadowops/oci-venv/bin/python -I
-"""Explicit root-only Radar Atlas transition. No delegated sudo or automation."""
+"""Explicit root-only staging Atlas transition. No delegated sudo or automation."""
 import os
 import re
 import stat
@@ -16,6 +16,8 @@ PREDECESSORS = {"atlas": ROOT+"atlas-service.json",
                 "snooker": ROOT+"atlas-snooker-service.json",
                 "staradvs": ROOT+"atlas-staradvs-service.json"}
 RADAR = ROOT+"atlas-cyberradar-service.json"
+PROJECT_CANDIDATES = {"cyberradar": RADAR,
+                      "tactical-shadowops": ROOT+"atlas-tactical-service.json"}
 HELPERS = {"prepare":"shadowops-identity-atlas-prepare",
            "release_helper":"shadowops-identity-atlas-deploy",
            "preflight":"shadowops-identity-atlas-preflight",
@@ -60,6 +62,15 @@ def parse(argv):
             {"config":RADAR,"source_sha":new_sha,"digest":new_digest})
 
 
+def parse_project(argv):
+    if len(argv) != 8 or argv[0] != "deploy-project" or argv[1] not in PROJECT_CANDIDATES:
+        raise ValueError("Explicit reviewed project and release pair required")
+    project = argv[1]
+    vault, previous, candidate = parse(["deploy", *argv[2:]])
+    candidate["config"] = PROJECT_CANDIDATES[project]
+    return project, vault, previous, candidate
+
+
 def prepare_imports():
     trusted(LIB, directory=True)
     # All installed Python modules must be root-owned, regular and non-writable
@@ -84,10 +95,29 @@ def execute(argv, *, uid=os.geteuid, load=load_helper, update=installed_update):
     return update(previous, candidate, vault=vault, **helpers)
 
 
+def installed_project_update(project, previous, candidate, **kwargs):
+    prepare_imports()
+    from radar_atlas_host_operator import update_project_from_vault
+    return update_project_from_vault(project, previous, candidate, **kwargs)
+
+
+def execute_project(argv, *, uid=os.geteuid, load=load_helper, update=installed_project_update):
+    if uid() != 0:
+        raise ValueError("Root operator only")
+    project, vault, previous, candidate = parse_project(argv)
+    helpers = {name:load(name, SBIN / filename) for name, filename in HELPERS.items()}
+    return update(project, previous, candidate, vault=vault, **helpers)
+
+
 def main():
     try:
-        result = execute(sys.argv[1:])
-        print("IDENTITY_ATLAS_RADAR_DEPLOY_OK source_sha="+result["source_sha"]+" digest="+result["digest"])
+        if sys.argv[1:2] == ["deploy-project"]:
+            result = execute_project(sys.argv[1:])
+            marker = "IDENTITY_ATLAS_PROJECT_DEPLOY_OK"
+        else:
+            result = execute(sys.argv[1:])
+            marker = "IDENTITY_ATLAS_RADAR_DEPLOY_OK"
+        print(marker+" source_sha="+result["source_sha"]+" digest="+result["digest"])
         return 0
     except Exception:
         print("IDENTITY_ATLAS_RADAR_BLOCKED", file=sys.stderr)
