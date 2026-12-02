@@ -31,6 +31,7 @@ var consumers = map[string]issuance.Application{
 	"https://staging.snooker.shadowops.dpdns.org":      issuance.Snooker,
 	"https://staging.staradvs.shadowops.dpdns.org":     issuance.StarAdventures,
 	"https://staging.bridgesquad.shadowops.dpdns.org":  issuance.BridgeSquad,
+	"https://staging.tactical.shadowops.dpdns.org":     issuance.Tactical,
 	"https://staging.cyberradar.shadowops.dpdns.org":   issuance.CyberRadar,
 	"https://staging.chess-studio.shadowops.dpdns.org": issuance.ChessStudio,
 	"https://staging.chronicles.shadowops.dpdns.org":   issuance.Chronicles,
@@ -60,7 +61,7 @@ func NewStagingHandler(issuer *issuance.Issuer, seed []byte) (*Handler, error) {
 		}
 		h.signers[app] = signer
 		// Radar requires the explicit service credential path, even in the legacy browser constructor.
-		h.enabled[app] = app != issuance.CyberRadar
+		h.enabled[app] = app != issuance.CyberRadar && app != issuance.Tactical
 		if h.public == nil {
 			h.public, err = signer.JWKS()
 			if err != nil {
@@ -115,7 +116,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// including login CSRF. Fetch Metadata and SameSite are defense in depth.
 	origin := r.Header.Get("Origin")
 	app, product := consumers[origin]
-	if (h.enabled != nil || app == issuance.CyberRadar) && !h.enabled[app] {
+	if (h.enabled != nil || app == issuance.CyberRadar || app == issuance.Tactical) && !h.enabled[app] {
 		product = false
 	}
 	if len(r.Header.Values("Origin")) != 1 || (origin != StagingOrigin && !product) ||

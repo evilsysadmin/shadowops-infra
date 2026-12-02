@@ -79,6 +79,11 @@
           "status": "explicit-opt-in-required-not-activated"
         },
         {
+          "audience": "tactical",
+          "origin": "https://staging.tactical.shadowops.dpdns.org",
+          "status": "explicit-opt-in-required-not-activated"
+        },
+        {
           "audience": "cyberradar",
           "origin": "https://staging.cyberradar.shadowops.dpdns.org",
           "status": "explicit-opt-in-required-not-activated"

@@ -90,7 +90,7 @@ def validate(bundle: dict) -> None:
         raise BundleError('Invalid independent signing seed')
     consumers = bundle['consumers']
     if (not isinstance(consumers, dict) or 'chronicles' not in consumers
-            or not set(consumers) <= {'chronicles', 'cka-simulator', 'football', 'pawn-action', 'snooker', 'staradvs', 'bridgesquad', 'cyberradar'}
+            or not set(consumers) <= {'chronicles', 'cka-simulator', 'football', 'pawn-action', 'snooker', 'staradvs', 'bridgesquad', 'cyberradar', 'tactical'}
             or any(not isinstance(v, str) or not re.fullmatch('soc1_[A-Za-z0-9_-]{43}', v) for v in consumers.values())
             or len(set(consumers.values())) != len(consumers)
             or any(v[5:] in {bundle['signing_seed'], bundle['backup_key'].rstrip('=')} for v in consumers.values())):
@@ -208,5 +208,16 @@ def enable_cyberradar(bundle: dict) -> dict:
     result = deepcopy(bundle)
     if 'cyberradar' not in result['consumers']:
         result['consumers']['cyberradar'] = 'soc1_' + random32()
+    validate(result)
+    return result
+
+
+def enable_tactical(bundle: dict) -> dict:
+    """Opt-in staging Tactical proof once; preserve all other custody."""
+    validate(bundle)
+    result = dict(bundle)
+    result["consumers"] = dict(bundle["consumers"])
+    if "tactical" not in result["consumers"]:
+        result["consumers"]["tactical"] = "soc1_" + random32()
     validate(result)
     return result

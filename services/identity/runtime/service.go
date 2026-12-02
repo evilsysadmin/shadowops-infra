@@ -109,7 +109,7 @@ func (cfg ServiceConfig) validate(now time.Time) ([]byte, tls.Certificate, *tls.
 		}
 	}
 	for app, key := range cfg.Consumers {
-		if app != issuance.ChessStudio && app != issuance.Chronicles && app != issuance.CKASimulator && app != issuance.Football && app != issuance.PawnAction && app != issuance.Snooker && app != issuance.StarAdventures && app != issuance.BridgeSquad && app != issuance.CyberRadar {
+		if app != issuance.ChessStudio && app != issuance.Chronicles && app != issuance.CKASimulator && app != issuance.Football && app != issuance.PawnAction && app != issuance.Snooker && app != issuance.StarAdventures && app != issuance.BridgeSquad && app != issuance.CyberRadar && app != issuance.Tactical {
 			return bad()
 		}
 		if len(key) != 48 || !strings.HasPrefix(key, "soc1_") {

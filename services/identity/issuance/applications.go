@@ -13,11 +13,12 @@ const (
 	StarAdventures Application = "staradvs"
 	BridgeSquad    Application = "bridgesquad"
 	CyberRadar     Application = "cyberradar"
+	Tactical       Application = "tactical"
 )
 
 func (a Application) valid() bool {
 	switch a {
-	case ChessStudio, Chronicles, CKASimulator, Football, PawnAction, Snooker, StarAdventures, BridgeSquad, CyberRadar:
+	case ChessStudio, Chronicles, CKASimulator, Football, PawnAction, Snooker, StarAdventures, BridgeSquad, CyberRadar, Tactical:
 		return true
 	}
 	return false
