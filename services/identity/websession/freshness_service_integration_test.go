@@ -62,7 +62,7 @@ func TestTrustedFreshnessTransportBindsCallerToAudienceAndChecksLogout(t *testin
 	defer server.Close()
 	tokens := make(map[issuance.Application]claims)
 	for origin, app := range consumers {
-		if app == issuance.CyberRadar {
+		if app == issuance.CyberRadar || app == issuance.Tactical {
 			f.request(t, f.web, "/api/identity/token", origin, "{}", 403)
 			continue
 		}
@@ -230,4 +230,37 @@ func TestCyberRadarRealServiceCredentialAndFreshness(t *testing.T) {
 		t.Fatal(err)
 	}
 	evidenceRequest(t, server, radarKey, token, nil, 401)
+}
+
+func TestTacticalRealServiceCredentialAndFreshness(t *testing.T) {
+	f := setup(t)
+	cookie := f.login(t, f.web)
+	const origin = "https://staging.tactical.shadowops.dpdns.org"
+	f.request(t, f.web, "/api/identity/token", origin, "{}", 403)
+	chronicles := f.appClaims(t, f.web, "https://staging.chronicles.shadowops.dpdns.org")
+	tacticalKey := "soc1_" + base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x92}, 32))
+	chroniclesKey := testCredentials()[issuance.Chronicles]
+	service, err := NewStagingServiceHandler(t.Context(), f.issuer, testSeedForService(), ConsumerCredentials{
+		issuance.Tactical: tacticalKey, issuance.Chronicles: chroniclesKey,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewTLSServer(service)
+	defer server.Close()
+	web := *server.Client()
+	web.Transport = &cookieTransport{base: web.Transport, cookie: cookie}
+	explicit := *f
+	explicit.h, explicit.server, explicit.web = service.browser, server, &web
+	token := explicit.appClaims(t, &web, origin)
+	if token.Aud != "tactical" || token.Subject != chronicles.Subject {
+		t.Fatal("Tactical token must be audience-bound and preserve central subject")
+	}
+	evidenceRequest(t, server, tacticalKey, token, nil, 200)
+	evidenceRequest(t, server, chroniclesKey, token, nil, 401)
+	evidenceRequest(t, server, tacticalKey, chronicles, nil, 401)
+	if err := f.issuer.Logout(t.Context(), cookie.Value); err != nil {
+		t.Fatal(err)
+	}
+	evidenceRequest(t, server, tacticalKey, token, nil, 401)
 }
