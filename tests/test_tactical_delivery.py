@@ -52,3 +52,13 @@ class DeliveryTests(unittest.TestCase):
    for i,name in enumerate(['art/worker.js','art/x.html','art/x.svg','art/.hidden.webp','art/a/../../x.png']):
     receipt=archive(z,extra={name:'unexpected'})
     with self.assertRaises(pkg.PackageError):pkg.prepare(z,receipt,SHA,root/str(i))
+
+ def test_static_sfx_allowed_but_unexpected_audio_paths_are_not(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp);z=root/'source.zip'
+   receipt=archive(z,extra={'audio/sfx/step-hard-0.wav':'sound','audio/sfx/p226-tail-0.mp3':'sound'})
+   pkg.prepare(z,receipt,SHA,root/'out')
+   self.assertTrue((root/'out/audio/sfx/step-hard-0.wav').is_file())
+   for i,name in enumerate(['audio/sfx/app.js','audio/sfx/.hidden.wav','audio/sfx/nested/x.mp3','audio/other/x.wav']):
+    receipt=archive(z,extra={name:'unexpected'})
+    with self.assertRaises(pkg.PackageError):pkg.prepare(z,receipt,SHA,root/str(i))
