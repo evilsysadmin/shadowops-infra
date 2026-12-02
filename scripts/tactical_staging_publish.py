@@ -21,6 +21,17 @@ ALIAS = "tactical-staging.pages.dev"
 KEY = "SHADOWOPS_TACTICAL_SERVICE_CREDENTIAL"
 PROOF = re.compile(r"soc1_[A-Za-z0-9_-]{43}\Z")
 
+class ReadinessBlocked(ProvisionError):
+    """Fixed diagnostic categories only; no provider messages or secret values."""
+    STAGES = frozenset({"identity-login-not-active", "identity-response-too-large", "identity-endpoint-unavailable", "identity-audience-not-active", "identity-proof-not-provisioned", "incomplete-staging-ownership", "identity-binding-missing", "pages-project-missing", "pages-alias-invalid", "pages-policy-invalid", "pages-deployment-missing"})
+
+    def __init__(self, stage):
+        if stage not in self.STAGES:
+            raise ValueError("Invalid readiness stage")
+        super().__init__("Tactical staging readiness blocked")
+        self.stage = stage
+
+
 class BindingBlocked(ProvisionError):
     """A fixed, secret-free Pages binding failure stage."""
     STAGES = {
@@ -76,17 +87,17 @@ def project_path(client):
 def require_private(client):
     status = readiness.inspect(client)
     if status["project"] != "present":
-        raise ProvisionError("Tactical Pages project missing")
+        raise ReadinessBlocked("pages-project-missing")
     project = client.get(project_path(client))
     if not isinstance(project, dict) or not readiness.ALIAS_PATTERN.fullmatch(
             str(project.get("subdomain", ""))):
-        raise ProvisionError("Unknown Tactical Pages alias")
+        raise ReadinessBlocked("pages-alias-invalid")
     configs = project.get("deployment_configs") or {}
     for mode in ("production", "preview"):
         config = configs.get(mode) or {}
         if config.get("fail_open") is not False or "global_fetch_strictly_public" not in (
                 config.get("compatibility_flags") or []):
-            raise ProvisionError("Pages Functions may fail open")
+            raise ReadinessBlocked("pages-policy-invalid")
     return project
 
 def issuer_ready(reader=None):
@@ -97,19 +108,19 @@ def issuer_ready(reader=None):
                 address, headers={"User-Agent": "ShadowOps-Tactical-Staging/1.0"})
             with urllib.request.urlopen(req, timeout=12) as response:
                 if response.status != 200:
-                    raise ProvisionError("Identity login is not active")
+                    raise ReadinessBlocked("identity-login-not-active")
                 raw = response.read(65537)
                 if len(raw) > 65536:
-                    raise ProvisionError("Identity response exceeds bound")
+                    raise ReadinessBlocked("identity-response-too-large")
                 return raw
     try:
         raw = reader(url)
     except (OSError, urllib.error.URLError):
-        raise ProvisionError("Identity endpoint unavailable") from None
+        raise ReadinessBlocked("identity-endpoint-unavailable") from None
     if not isinstance(raw, bytes) or (
         b"https://staging.tactical.shadowops.dpdns.org/?shadowops=central" not in raw
     ):
-        raise ProvisionError("Deployed Identity does not recognize Tactical audience")
+        raise ReadinessBlocked("identity-audience-not-active")
 
 def current_proof():
     # Existing dedicated OCI Vault custody. Never print or export its full bundle.
@@ -123,7 +134,7 @@ def current_proof():
     bundle = load_existing(oci, config, vault, compartment)
     proof = (bundle or {}).get("consumers", {}).get("tactical")
     if not isinstance(proof, str) or not PROOF.fullmatch(proof):
-        raise ProvisionError("Tactical Identity has not been explicitly provisioned")
+        raise ReadinessBlocked("identity-proof-not-provisioned")
     return proof
 
 def bind(client, proof):
@@ -216,7 +227,7 @@ def actual_alias_hosts(project):
         hosts.add(parsed.hostname)
         found_deployment = True
     if not found_deployment:
-        raise ProvisionError("No confirmed deployed Pages Worker")
+        raise ReadinessBlocked("pages-deployment-missing")
     return sorted(hosts)
 
 
@@ -311,13 +322,13 @@ def plan_automatic_release(client, source_sha, *, read_status=probe, check_issue
         check_issuer()
         return {"publish": True, "reason": "first-activation"}
     if inventory["domain"] != "present" or inventory["dns"] != "present":
-        raise ProvisionError("Incomplete staging ownership; explicit recovery required")
+        raise ReadinessBlocked("incomplete-staging-ownership")
     project = require_private(client)
     vars_ = (project.get("deployment_configs") or {}).get("production", {}).get("env_vars") or {}
     if (not isinstance(vars_, dict) or set(vars_) != {KEY}
             or not isinstance(vars_[KEY], dict)
             or vars_[KEY].get("type") != "secret_text"):
-        raise ProvisionError("Automatic staging requires existing isolated Identity proof")
+        raise ReadinessBlocked("identity-binding-missing")
     # Check the existing guest denial and Identity callback *before* any cloud
     # mutation. A broken login or guest policy must not be overwritten blindly.
     check_issuer()
@@ -442,6 +453,10 @@ def main():
     except GuestDenialBlocked as exc:
         print("TACTICAL_STAGING_BLOCKED type=ProvisionError stage=guest-" + exc.stage
               + " observed=" + exc.observed, file=sys.stderr)
+        return 1
+    except ReadinessBlocked as exc:
+        print("TACTICAL_STAGING_BLOCKED type=ProvisionError stage=" + exc.stage,
+              file=sys.stderr)
         return 1
     except BindingBlocked as exc:
         # Only a finite categorical stage may leave the protected runner.

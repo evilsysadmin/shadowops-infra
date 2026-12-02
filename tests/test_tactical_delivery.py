@@ -79,3 +79,20 @@ class DeliveryTests(unittest.TestCase):
   with self.assertRaises(src.AdmissionError):src.admit(r,SHA)
   r.skip_preflight=False
   self.assertEqual(src.admit(r,SHA)['source_sha'],SHA)
+
+ def test_readiness_diagnostics_distinguish_inactive_identity_and_partial_resources(self):
+  with self.assertRaises(pub.ReadinessBlocked) as failure:
+   pub.issuer_ready(lambda _: b'unrelated login')
+  self.assertEqual(failure.exception.stage,'identity-audience-not-active')
+  with patch.object(pub.readiness,'inspect',return_value={'project':'present','domain':'absent','dns':'absent'}):
+   with self.assertRaises(pub.ReadinessBlocked) as failure:
+    pub.plan_automatic_release(None,SHA)
+  self.assertEqual(failure.exception.stage,'incomplete-staging-ownership')
+  with self.assertRaises(ValueError):pub.ReadinessBlocked('arbitrary provider data')
+
+ def test_readiness_cli_emits_only_fixed_stage(self):
+  from contextlib import redirect_stderr
+  output=io.StringIO()
+  with patch.object(sys,'argv',['publish','auto-plan',SHA]), patch.object(pub,'Client'), patch.object(pub,'plan_automatic_release',side_effect=pub.ReadinessBlocked('identity-audience-not-active')), redirect_stderr(output):
+   self.assertEqual(pub.main(),1)
+  self.assertEqual(output.getvalue().strip(),'TACTICAL_STAGING_BLOCKED type=ProvisionError stage=identity-audience-not-active')
