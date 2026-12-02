@@ -8,11 +8,11 @@ from unittest.mock import patch
 
 SHA='a'*40
 class Reader:
- def __init__(self):self.bad_step=False
+ def __init__(self):self.bad_step=False;self.skip_preflight=False
  def get(self,path):
   if path.endswith('/commits/main'):return {'sha':SHA}
   if '/workflows/' in path:return {'workflow_runs':[{'head_sha':SHA,'head_branch':'main','event':'push','status':'completed','conclusion':'success','id':42}]}
-  if '/jobs?' in path:return {'jobs':[{'name':'validate','status':'completed','conclusion':'success','completed_at':'now','steps':[{'name':name,'status':'completed','conclusion':'skipped' if self.bad_step and name=='Browser smoke' else 'success'} for name in src.REQUIRED_STEPS]}]}
+  if '/jobs?' in path:return {'jobs':[{'name':'validate','status':'completed','conclusion':'success','completed_at':'now','steps':[{'name':name,'status':'completed','conclusion':'skipped' if (self.bad_step and name=='Browser smoke') or (self.skip_preflight and name=='Verify protected staging distribution contract') else 'success'} for name in src.REQUIRED_STEPS]}]}
   if '/artifacts?' in path:return {'artifacts':[{'name':src.ARTIFACT+SHA,'expired':False,'id':5,'size_in_bytes':123,'digest':'sha256:'+'b'*64}]}
   raise AssertionError(path)
 def archive(path,sha=SHA,extra=None):
@@ -72,3 +72,10 @@ class DeliveryTests(unittest.TestCase):
    for i,name in enumerate(['audio/sfx/OTHER.md','art/SOURCES.md','SOURCES.md']):
     receipt=archive(z,extra={name:'unexpected'})
     with self.assertRaises(pkg.PackageError):pkg.prepare(z,receipt,SHA,root/str(i))
+
+ def test_distribution_preflight_is_mandatory_for_publication(self):
+  r=Reader()
+  r.skip_preflight=True
+  with self.assertRaises(src.AdmissionError):src.admit(r,SHA)
+  r.skip_preflight=False
+  self.assertEqual(src.admit(r,SHA)['source_sha'],SHA)
