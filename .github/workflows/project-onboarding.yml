@@ -5,6 +5,10 @@ on:
       - 'config/projects/**'
       - 'config/identity/platform-contract.json'
       - 'scripts/project_onboarding.py'
+      - 'scripts/staging_vault_locator.py'
+      - 'scripts/staging-vault-locate.sh'
+      - 'tests/test_staging_vault_locator.py'
+      - '.github/workflows/staging-vault-locator.yml'
       - 'scripts/identity_staging_atlas_consumer_config.py'
       - 'scripts/identity_staging_atlas_activation.py'
       - 'scripts/radar_atlas_activation.py'
@@ -29,6 +33,10 @@ on:
       - 'config/projects/**'
       - 'config/identity/platform-contract.json'
       - 'scripts/project_onboarding.py'
+      - 'scripts/staging_vault_locator.py'
+      - 'scripts/staging-vault-locate.sh'
+      - 'tests/test_staging_vault_locator.py'
+      - '.github/workflows/staging-vault-locator.yml'
       - 'scripts/identity_staging_atlas_consumer_config.py'
       - 'scripts/identity_staging_atlas_activation.py'
       - 'scripts/radar_atlas_activation.py'
@@ -65,4 +73,6 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_identity_staging_atlas_activation.py -v
       - run: python3 -m unittest discover -s tests -p test_radar_atlas_activation.py -v
       - run: python3 -m unittest discover -s tests -p test_radar_atlas_host_operator.py -v
+      - run: python3 -m unittest discover -s tests -p test_staging_vault_locator.py -v
+      - run: bash -n scripts/staging-vault-locate.sh
       - run: python3 scripts/project_onboarding.py tactical-shadowops
