@@ -45,3 +45,20 @@ or invoke host code.
   acceptance at the canonical hostname.
 
 Do not wait for the private Mongo backend to complete the first playable release.
+
+## Verify without redeploying
+
+After initial DNS/TLS provisioning, use the protected publisher's manual verify
+mode to test existing routing, guest denial on actual Pages aliases and the
+custom hostname, and canonical production source alignment without any cloud
+writes or new upload. Example:
+
+```bash
+gh workflow run tactical-staging.yml -R evilsysadmin/shadowops-infra --ref main \
+  -f mode=verify -f expected_sha=18b5e4659f61ce63e168241e88bdc6a172620c99
+````
+
+Omit expected_sha to require current Tactical main instead. A historical SHA
+can verify the existing release but does not establish that it is current.
+This mode does not prove signed-in gameplay or save persistence. The normal
+publish mode still requires current green main and never accepts expected_sha.
