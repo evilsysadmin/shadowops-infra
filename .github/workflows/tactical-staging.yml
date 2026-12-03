@@ -8,6 +8,17 @@ on:
   schedule:
     - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Publish current green main, or verify existing deployment without writes
+        type: choice
+        options: [publish, verify]
+        default: publish
+        required: true
+      expected_sha:
+        description: Optional deployed SHA for verify only (defaults to current Tactical main)
+        type: string
+        required: false
 permissions:
   contents: read
   actions: read
@@ -67,13 +78,29 @@ jobs:
       - id: decide
         name: Reconcile current staging or dedicated first activation
         env:
+          MODE: ${{ inputs.mode }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
           SOURCE_SHA: ${{ steps.source.outputs.sha }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$MODE" == "verify" ]]; then
+            echo 'publish=false' >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            test -z "$EXPECTED_SHA" || { echo "expected_sha is verify-only"; exit 1; }
             echo 'publish=true' >> "$GITHUB_OUTPUT"
           else
             python3 scripts/tactical_staging_publish.py auto-plan "$SOURCE_SHA"
           fi
+      - name: Verify existing protected deployment without writes
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'verify'
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          expected="${EXPECTED_SHA:-$SOURCE_SHA}"
+          [[ "$expected" =~ ^[a-f0-9]{40}$ ]]
+          python3 scripts/tactical_staging_publish.py smoke-guest
+          python3 scripts/tactical_staging_publish.py release-verify "$expected"
       - id: admit
         if: steps.decide.outputs.publish == 'true'
         name: Admit exact green main and immutable source artifact
