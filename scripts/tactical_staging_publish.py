@@ -237,46 +237,118 @@ def actual_alias_hosts(project):
     return sorted(hosts)
 
 
-def attach_domain(client, read_status=probe):
-    project = require_private(client)
-    vars_ = (project.get("deployment_configs") or {}).get("production", {}).get("env_vars") or {}
-    if set(vars_) != {KEY} or vars_[KEY].get("type") != "secret_text":
-        raise ProvisionError("Identity service proof not bound before domain exposure")
+class DomainBlocked(ProvisionError):
+    """Bounded stage/status/code diagnostics; never provider messages or secrets."""
+    STAGES = frozenset({
+        "preflight-project", "preflight-binding", "deployment-aliases",
+        "alias-guest", "domain-read", "domain-create", "domain-response",
+        "zone-read", "zone-ownership", "dns-read", "dns-ownership",
+        "dns-create", "ownership-convergence",
+    })
+
+    def __init__(self, stage, *, observed=None, http_status=None, provider_code=None):
+        if stage not in self.STAGES:
+            raise ValueError("Invalid domain diagnostic")
+        if observed is not None and not re.fullmatch(r"[1-5][0-9]{2}|unavailable|invalid", observed):
+            raise ValueError("Invalid domain observation")
+        if http_status is not None and not re.fullmatch(r"[1-5][0-9]{2}", http_status):
+            raise ValueError("Invalid domain HTTP status")
+        if provider_code is not None and not re.fullmatch(r"[1-9][0-9]{0,8}", provider_code):
+            raise ValueError("Invalid domain provider code")
+        super().__init__("Tactical domain blocked")
+        self.stage, self.observed = stage, observed
+        self.http_status, self.provider_code = http_status, provider_code
+
+
+def domain_call(stage, operation, *args):
+    try:
+        return operation(*args)
+    except (readiness.InventoryError, ProvisionError, OSError) as exc:
+        match = re.fullmatch(
+            r"Cloudflare (?:write rejected|GET failed) \(HTTP ([1-5][0-9]{2})\)(?: API ([1-9][0-9]{0,8}))?",
+            str(exc))
+        raise DomainBlocked(stage, http_status=match.group(1) if match else None,
+                            provider_code=match.group(2) if match else None) from None
+
+
+def domain_preflight(client, read_status, *, attempts=6, sleep=time.sleep):
+    """Read-only propagation window. No domain/DNS mutation until all aliases deny."""
+    if type(attempts) is not int or not 1 <= attempts <= 6:
+        raise ValueError("Invalid domain preflight attempts")
+    for attempt in range(attempts):
+        project = domain_call("preflight-project", require_private, client)
+        vars_ = (project.get("deployment_configs") or {}).get("production", {}).get("env_vars") or {}
+        if (not isinstance(vars_, dict) or set(vars_) != {KEY}
+                or not isinstance(vars_[KEY], dict)
+                or vars_[KEY].get("type") != "secret_text"):
+            raise DomainBlocked("preflight-binding")
+        try:
+            aliases = actual_alias_hosts(project)
+        except ReadinessBlocked as exc:
+            if exc.stage != "pages-deployment-missing" or attempt == attempts - 1:
+                raise DomainBlocked("deployment-aliases") from None
+            sleep(5)
+            continue
+        except (ProvisionError, ValueError):
+            raise DomainBlocked("deployment-aliases") from None
+        pending = None
+        for hostname in aliases:
+            for suffix in ("/", "/release.json"):
+                try:
+                    status = read_status("https://" + hostname + suffix)
+                except (ProvisionError, readiness.InventoryError, OSError):
+                    status = None
+                if status == 404:
+                    continue
+                observed = ("unavailable" if status is None else
+                            str(status) if type(status) is int and 100 <= status <= 599 else "invalid")
+                # A successful or redirected guest response is never treated as propagation.
+                if status not in (None, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526):
+                    raise DomainBlocked("alias-guest", observed=observed)
+                pending = observed
+        if pending is None:
+            return project
+        if attempt == attempts - 1:
+            raise DomainBlocked("alias-guest", observed=pending)
+        sleep(5)
+
+
+def attach_domain(client, read_status=probe, *, attempts=6, sleep=time.sleep):
+    project = domain_preflight(client, read_status, attempts=attempts, sleep=sleep)
     alias = project["subdomain"]
-    # The assigned project host AND actual immutable deployment aliases must
-    # deny. Never guess a generic pages.dev URL.
-    for hostname in actual_alias_hosts(project):
-        if read_status("https://" + hostname + "/") != 404:
-            raise ProvisionError("Pages alias is not fail-closed: refusing custom domain")
     project_url = project_path(client)
     domain_path = project_url + "/domains/" + urllib.parse.quote(HOST, safe="")
-    if client.get(domain_path) is None:
-        result = client.write("POST", project_url + "/domains", {"name": HOST})
+    if domain_call("domain-read", client.get, domain_path) is None:
+        result = domain_call("domain-create", client.write, "POST", project_url + "/domains", {"name": HOST})
         if not isinstance(result, dict) or result.get("name") != HOST:
-            raise ProvisionError("Foreign custom domain returned by Pages")
-    zones = client.get("/zones?" + urllib.parse.urlencode(
+            raise DomainBlocked("domain-response")
+    zones = domain_call("zone-read", client.get, "/zones?" + urllib.parse.urlencode(
         {"name": readiness.ZONE, "account.id": client.account}))
     matches = [x for x in zones or [] if isinstance(x, dict) and x.get("name") == readiness.ZONE]
     if len(matches) != 1 or not isinstance(matches[0].get("id"), str):
-        raise ProvisionError("Cannot resolve exact zone before DNS write")
+        raise DomainBlocked("zone-ownership")
     dns_base = "/zones/" + urllib.parse.quote(matches[0]["id"], safe="") + "/dns_records"
     query = urllib.parse.urlencode({"name": HOST, "per_page": 100})
-    existing = client.get(dns_base + "?" + query)
+    existing = domain_call("dns-read", client.get, dns_base + "?" + query)
     if not isinstance(existing, list) or len(existing) > 1:
-        raise ProvisionError("DNS inventory ambiguous")
+        raise DomainBlocked("dns-ownership")
     if existing:
         row = existing[0]
-        if (row.get("name") != HOST or row.get("type") != "CNAME" or
+        if (not isinstance(row, dict) or row.get("name") != HOST or row.get("type") != "CNAME" or
                 row.get("proxied") is not True or
                 str(row.get("content", "")).rstrip(".") != alias):
-            raise ProvisionError("Foreign DNS record; refusing mutation")
+            raise DomainBlocked("dns-ownership")
     else:
-        client.write("POST", dns_base, {"type": "CNAME", "name": HOST,
-                                       "content": alias, "proxied": True, "ttl": 1})
-    verified = readiness.inspect(client)
-    if verified["domain"] != "present" or verified["dns"] != "present":
-        raise ProvisionError("Tactical custom domain and DNS not converged")
-    return {"domain": "owned", "dns": "owned", "alias_guest": "denied"}
+        domain_call("dns-create", client.write, "POST", dns_base,
+                    {"type": "CNAME", "name": HOST, "content": alias, "proxied": True, "ttl": 1})
+    for attempt in range(attempts):
+        verified = domain_call("ownership-convergence", readiness.inspect, client)
+        if verified["domain"] == "present" and verified["dns"] == "present":
+            return {"domain": "owned", "dns": "owned", "alias_guest": "denied"}
+        if attempt < attempts - 1:
+            sleep(5)
+    raise DomainBlocked("ownership-convergence")
+
 
 def audit_canonical_release(client, expected_sha):
     """Check real Pages production deployment SHA, never latest preview.
@@ -464,6 +536,14 @@ def main():
         marker = "TACTICAL_STAGING_BLOCKED type=ProvisionError stage=" + exc.stage
         if exc.http_status is not None:
             marker += " http_status=" + str(exc.http_status)
+        print(marker, file=sys.stderr)
+        return 1
+    except DomainBlocked as exc:
+        marker = "TACTICAL_STAGING_BLOCKED type=ProvisionError stage=domain-" + exc.stage
+        for key in ("observed", "http_status", "provider_code"):
+            value = getattr(exc, key)
+            if value is not None:
+                marker += " " + key + "=" + value
         print(marker, file=sys.stderr)
         return 1
     except BindingBlocked as exc:
