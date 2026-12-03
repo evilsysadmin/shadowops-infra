@@ -1,0 +1,28 @@
+name: Identity registry provenance smoke
+on:
+  pull_request:
+    paths:
+      - 'scripts/radar_identity_image_admission.py'
+      - '.github/workflows/identity-registry-provenance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  signed-pair:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify published predecessor and candidate without GitHub API token
+        env:
+          GH_TOKEN: ''
+          GITHUB_TOKEN: ''
+          GH_CONFIG_DIR: ${{ runner.temp }}/identity-gh-empty
+          DOCKER_CONFIG: ${{ runner.temp }}/identity-docker-empty
+        run: |
+          mkdir -p "$GH_CONFIG_DIR" "$DOCKER_CONFIG"
+          gh --version
+          python3 scripts/radar_identity_image_admission.py 9c1c269dc42fe1430d5a0981ded9751aa360521a sha256:3cdbaf423208e82ca13364de100acfc7ba57f8f1302bc4537d59cf0f964de92e
+          python3 scripts/radar_identity_image_admission.py c8b725ae5c46d2e95b4cb5801d71a52139d573b3 sha256:6e1c62d95635271b6305cb3cff5688cda340d08585c474dd88a776b95f472cac

@@ -1,17 +1,20 @@
 """Verify Identity image provenance using GitHub's signed attestation verifier.
 
-Read-only. Requires a trusted gh executable and existing authorized registry/API
-access. No deployment, token acquisition, credential output or unsigned fallback.
+Read-only. Fetch signed bundles from the existing registry, not the GitHub API.
+No deployment, personal GitHub login, token forwarding or unsigned fallback.
 """
 import json
-import os
 import subprocess
 import sys
+import tempfile
 
 from radar_atlas_release_pair import _check_release
 from radar_atlas_activation import ActivationBlocked
 
 REPO = "evilsysadmin/shadowops-infra"
+# Independently reviewed immutable GitHub REST repository and owner IDs.
+REPO_ID = "1421049151"
+OWNER_ID = "12677236"
 IMAGE = "ghcr.io/evilsysadmin/shadowops-identity"
 SIGNER = REPO + "/.github/workflows/identity-service.yml"
 PROVENANCE = "https://slsa.dev/provenance/v1"
@@ -20,7 +23,7 @@ PROVENANCE = "https://slsa.dev/provenance/v1"
 def command(release):
     _check_release(release)
     return ["gh", "attestation", "verify", "oci://" + IMAGE + "@" + release["digest"],
-            "--repo", REPO, "--signer-workflow", SIGNER,
+            "--bundle-from-oci", "--repo", REPO, "--signer-workflow", SIGNER,
             "--source-ref", "refs/heads/main", "--source-digest", release["source_sha"],
             "--predicate-type", PROVENANCE, "--format", "json"]
 
@@ -29,10 +32,11 @@ def verify_image(release, *, runner=subprocess.run):
     args = command(release)
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "GH_HOST": "github.com",
            "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"}
-    if os.environ.get("GH_TOKEN"):
-        env["GH_TOKEN"] = os.environ["GH_TOKEN"]
     try:
-        result = runner(args, capture_output=True, text=True, timeout=90, env=env)
+        with tempfile.TemporaryDirectory(prefix="identity-verify-") as config:
+            env["GH_CONFIG_DIR"] = config
+            env["DOCKER_CONFIG"] = config
+            result = runner(args, capture_output=True, text=True, timeout=90, env=env)
         if result.returncode != 0 or not isinstance(result.stdout, str) or len(result.stdout) > 2*1024*1024:
             raise ActivationBlocked("Signed Identity image verification failed")
         records = json.loads(result.stdout)
@@ -42,6 +46,12 @@ def verify_image(release, *, runner=subprocess.run):
             if not isinstance(record, dict):
                 continue
             verified = record.get("verificationResult")
+            signature = verified.get("signature") if isinstance(verified, dict) else None
+            certificate = signature.get("certificate") if isinstance(signature, dict) else None
+            if (not isinstance(certificate, dict)
+                    or certificate.get("sourceRepositoryIdentifier") != REPO_ID
+                    or certificate.get("sourceRepositoryOwnerIdentifier") != OWNER_ID):
+                continue
             statement = verified.get("statement") if isinstance(verified, dict) else None
             if not isinstance(statement, dict) or statement.get("predicateType") != PROVENANCE:
                 continue
