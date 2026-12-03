@@ -29,5 +29,11 @@ If already supported, it skips package installation. Otherwise it installs gh
 using the official signed APT repository, with a pinned published keyring
 SHA256 and package-specific repository preference. If the keyring rotates,
 update the reviewed checksum; do not disable signature verification.
-The bootstrap never authenticates gh or transfers a personal token. Access to
-signed image attestations remains a separate authorized operation.
+The bootstrap never authenticates gh or transfers a personal token. The host
+verifier obtains signed attestations directly from GHCR using --bundle-from-oci,
+which avoids the GitHub attestation API login for publicly readable images.
+It retains the exact signer workflow, main ref, source SHA, predicate and
+subject digest checks and additionally pins the immutable source repository
+and owner IDs from the verified certificate. No unsigned fallback. Registry
+availability and public read access remain prerequisites; a private or missing
+bundle blocks activation. No custom trust roots are accepted.

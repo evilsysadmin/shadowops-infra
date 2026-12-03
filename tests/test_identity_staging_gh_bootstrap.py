@@ -13,7 +13,7 @@ class GhBootstrapTests(unittest.TestCase):
                               capture_output=True).returncode
 
     def test_requires_all_admission_flags(self):
-        flags = "--source-digest --source-ref --signer-workflow --predicate-type --format"
+        flags = "--bundle-from-oci --source-digest --source-ref --signer-workflow --predicate-type --format"
         self.assertEqual(self.probe(flags),0)
         for flag in flags.split():
             self.assertNotEqual(self.probe(flags.replace(flag,"")),0)

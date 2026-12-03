@@ -15,7 +15,9 @@ import radar_atlas_host_operator as operator
 
 
 def records(release, name=admission.IMAGE, predicate=admission.PROVENANCE):
-    return [{"verificationResult":{"statement":{"predicateType":predicate,
+    return [{"verificationResult":{"signature":{"certificate":{
+             "sourceRepositoryIdentifier":admission.REPO_ID,
+             "sourceRepositoryOwnerIdentifier":admission.OWNER_ID}}, "statement":{"predicateType":predicate,
              "subject":[{"name":name,"digest":{"sha256":release["digest"][7:]}}]}}}]
 
 
@@ -27,11 +29,13 @@ class ImageAdmissionTests(unittest.TestCase):
             self.assertTrue(admission.verify_image(release,runner=runner))
         args,kw=runner.call_args
         self.assertEqual(args[0],["gh","attestation","verify","oci://"+admission.IMAGE+"@"+release["digest"],
-                "--repo",admission.REPO,"--signer-workflow",admission.SIGNER,
+                "--bundle-from-oci","--repo",admission.REPO,"--signer-workflow",admission.SIGNER,
                 "--source-ref","refs/heads/main","--source-digest",release["source_sha"],
                 "--predicate-type",admission.PROVENANCE,"--format","json"])
         self.assertNotIn("synthetic-token",args[0])
         self.assertEqual(kw["env"]["GH_HOST"],"github.com")
+        self.assertNotIn("GH_TOKEN",kw["env"])
+        self.assertNotIn("GITHUB_TOKEN",kw["env"])
         self.assertEqual(kw["timeout"],90)
 
     def test_reject_wrong_subject_digest_type_or_failed_verifier(self):
@@ -48,6 +52,20 @@ class ImageAdmissionTests(unittest.TestCase):
         for error in (FileNotFoundError(),subprocess.TimeoutExpired("gh",90)):
             with self.assertRaises(ActivationBlocked):
                 admission.verify_image(release,runner=Mock(side_effect=error))
+
+    def test_registry_bundle_must_prove_immutable_repository_and_owner(self):
+        release=pair(RADAR_CONFIG)
+        for field in ("sourceRepositoryIdentifier","sourceRepositoryOwnerIdentifier"):
+            for value in (None,"999999"):
+                evidence=records(release)
+                cert=evidence[0]["verificationResult"]["signature"]["certificate"]
+                if value is None:
+                    cert.pop(field)
+                else:
+                    cert[field]=value
+                with self.assertRaises(ActivationBlocked):
+                    admission.verify_image(release,runner=Mock(return_value=NS(
+                        returncode=0,stdout=json.dumps(evidence))))
 
     def test_invalid_release_never_invokes_verifier_and_default_is_wired(self):
         runner=Mock()
