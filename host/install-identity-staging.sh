@@ -10,7 +10,7 @@ for path in /opt "$repo" "$repo/.git" "$repo/host" "$repo/scripts"; do
 done
 [[ "$(git -C "$repo" rev-parse HEAD)" == "$expected" ]] || exit 65
 [[ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ]] || exit 65
-for file in host/identity-staging-deploy.py host/identity-staging.sudoers scripts/identity_staging_bundle.py \
+for file in host/ensure-identity-staging-gh.sh host/identity-staging-deploy.py host/identity-staging.sudoers scripts/identity_staging_bundle.py \
             host/identity-staging-backup.py scripts/identity_staging_backup.py \
             host/identity-staging-backup.service host/identity-staging-backup.timer \
             scripts/shared_a1_host_guard.py compose.identity.staging.yaml \
@@ -41,6 +41,7 @@ for destination in /etc/shadowops/identity-staging /var/lib/shadowops/identity-s
                    /etc/systemd/system/identity-atlas-staging-backup.timer; do
   [[ ! -L "$destination" ]] || exit 66
 done
+bash "$repo/host/ensure-identity-staging-gh.sh"
 install -d -o root -g root -m 0755 /usr/local/lib/shadowops /opt/shadowops
 install -d -o root -g root -m 0700 /etc/shadowops/identity-staging /var/lib/shadowops/identity-staging
 readonly venv=/opt/shadowops/oci-venv

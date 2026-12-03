@@ -21,3 +21,13 @@ tracked in #837. Do not add a per-project privileged executable.
 The existing policy permits Tactical after the legacy, Snooker or StarAdvs
 Atlas mount; a different live predecessor blocks activation. No new sudoers
 rule is added.
+
+## Host dependency preflight
+
+The SSH bootstrap checks the actual GitHub CLI attestation verification flags.
+If already supported, it skips package installation. Otherwise it installs gh
+using the official signed APT repository, with a pinned published keyring
+SHA256 and package-specific repository preference. If the keyring rotates,
+update the reviewed checksum; do not disable signature verification.
+The bootstrap never authenticates gh or transfers a personal token. Access to
+signed image attestations remains a separate authorized operation.

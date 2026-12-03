@@ -6,6 +6,7 @@ on:
       - 'compose.identity.staging.atlas-evaluation.yaml'
       - 'compose.identity.atlas.staging.yaml'
       - 'host/*identity-staging*'
+      - 'host/ensure-identity-staging-gh.sh'
       - 'host/identity-atlas-staging-backup.py'
       - 'host/identity-atlas-staging-backup.service'
       - 'host/identity-atlas-staging-backup.timer'
@@ -40,6 +41,7 @@ on:
       - 'compose.identity.staging.atlas-evaluation.yaml'
       - 'compose.identity.atlas.staging.yaml'
       - 'host/*identity-staging*'
+      - 'host/ensure-identity-staging-gh.sh'
       - 'host/identity-atlas-staging-backup.py'
       - 'host/identity-atlas-staging-backup.service'
       - 'host/identity-atlas-staging-backup.timer'
@@ -147,6 +149,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -p 'test_identity_platform_contract.py' -v
       - run: bash -n host/install-identity-staging.sh && bash -n host/bootstrap-identity-staging-over-ssh.sh
       - run: bash -n host/install-shared-identity-staging.sh
+      - run: bash -n host/ensure-identity-staging-gh.sh
       - run: bash -n host/inspect-identity-atlas-snooker-audience-over-ssh.sh
       - run: sudo visudo -cf host/identity-staging.sudoers
       - name: Real isolated image + Mongo TLS persistence journey
