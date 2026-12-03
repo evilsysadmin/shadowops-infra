@@ -11,7 +11,7 @@ readonly key_sha=6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811
 gh_ready() {
   local help
   help="$(GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 gh attestation verify --help 2>/dev/null)" || return 1
-  for flag in --source-digest --source-ref --signer-workflow --predicate-type --format; do
+  for flag in --source-digest --source-ref --signer-workflow --predicate-type --format --bundle; do
     [[ "$help" == *"$flag"* ]] || return 1
   done
 }
