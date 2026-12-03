@@ -31,3 +31,18 @@ SHA256 and package-specific repository preference. If the keyring rotates,
 update the reviewed checksum; do not disable signature verification.
 The bootstrap never authenticates gh or transfers a personal token. Access to
 signed image attestations remains a separate authorized operation.
+
+## Verification without GitHub credentials on A1
+
+From the authenticated operator workstation, run
+`bash scripts/identity-attestation-bundles.sh PREVIOUS_DIGEST CANDIDATE_DIGEST`.
+It downloads the public signed bundles for exactly those image digests into a
+private temporary directory. Transfer only the two JSONL files over the existing
+trusted SSH connection. The root operator installs them under
+`/etc/shadowops/identity-staging/attestations/`, owned by root, directory mode
+0700 and file mode 0600; use the hex digest without the sha256 prefix as the
+filename. No custom trust root or unsigned receipt is accepted. A1 independently
+verifies GitHub's signatures, workflow, main ref, source SHA, repository ID and
+subject digest. Network access to the registry and signing trust infrastructure
+may still be required. If a local bundle is invalid, do not fall back to online
+verification. Without local evidence the existing online path is unchanged.

@@ -20,6 +20,11 @@ def records(release, name=admission.IMAGE, predicate=admission.PROVENANCE):
 
 
 class ImageAdmissionTests(unittest.TestCase):
+    def setUp(self):
+        self.bundle = patch.object(admission, "local_bundle", return_value=None)
+        self.mock_bundle = self.bundle.start()
+        self.addCleanup(self.bundle.stop)
+
     def test_exact_signed_workflow_main_sha_and_digest(self):
         release=pair(RADAR_CONFIG)
         runner=Mock(return_value=NS(returncode=0,stdout=json.dumps(records(release))))
@@ -57,6 +62,28 @@ class ImageAdmissionTests(unittest.TestCase):
         import inspect
         self.assertIs(inspect.signature(operator.update).parameters["image_admitted"].default,admission.verify_image)
 
+    def test_local_signed_bundle_needs_no_token_and_pins_repository_id(self):
+        release = pair(RADAR_CONFIG)
+        self.mock_bundle.return_value = Path("/fixed/bundle.jsonl")
+        response = records(release)
+        cert = {"sourceRepositoryIdentifier": admission.REPOSITORY_ID}
+        response[0]["verificationResult"]["signature"] = {"certificate": cert}
+        runner = Mock(return_value=NS(returncode=0,stdout=json.dumps(response)))
+        with patch.dict("os.environ",{"GH_TOKEN":"synthetic"}):
+            self.assertTrue(admission.verify_image(release,runner=runner))
+        args, kw = runner.call_args
+        self.assertEqual(args[0][-2:], ["--bundle", "/fixed/bundle.jsonl"])
+        self.assertNotIn("GH_TOKEN",kw["env"])
+        self.assertIn("--signer-workflow",args[0])
+        self.assertIn("--source-digest",args[0])
+        for bad in ("foreign", None):
+            cert["sourceRepositoryIdentifier"] = bad
+            runner.return_value = NS(returncode=0,stdout=json.dumps(response))
+            with self.assertRaises(ActivationBlocked):
+                admission.verify_image(release,runner=runner)
+        runner.return_value = NS(returncode=1,stdout=json.dumps(response))
+        with self.assertRaises(ActivationBlocked):
+            admission.verify_image(release,runner=runner)
 
 if __name__=="__main__":
     unittest.main()
