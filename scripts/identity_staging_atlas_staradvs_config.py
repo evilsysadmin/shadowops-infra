@@ -35,8 +35,12 @@ def candidate_config(active, vault_service):
            for x in (active, vault_service)):
         raise StarAdvsConfigBlocked("Staging custody required")
     old, new = _consumers(active), _consumers(vault_service)
-    if AUDIENCE in old or set(new) != set(old) | {AUDIENCE} or any(
-            new[k] != v for k, v in old.items()):
+    # Bridge Squad may already have its own staging proof in Vault while its
+    # edge/runtime activation is still pending. Never copy that dormant proof.
+    expected = set(old) | {AUDIENCE}
+    if (AUDIENCE in old or not expected <= set(new)
+            or not set(new) <= expected | {"bridgesquad"}
+            or any(new[k] != v for k, v in old.items())):
         raise StarAdvsConfigBlocked("Vault is not an exact single-consumer extension")
     if "snooker" not in old:
         raise StarAdvsConfigBlocked("Current Snooker custody is not established")
