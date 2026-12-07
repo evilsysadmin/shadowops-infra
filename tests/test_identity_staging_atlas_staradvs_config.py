@@ -45,6 +45,38 @@ class StarAdvsCandidateTests(unittest.TestCase):
         result["consumers"]["snooker"] = proof("x")
         self.assertEqual((active, vault), before)
 
+    def test_dormant_bridgesquad_is_not_activated_with_staradvs(self):
+        active, vault = fixture()
+        vault["consumers"]["bridgesquad"] = proof("g")
+        before = deepcopy((active, vault))
+        result = candidate_config(active, vault)
+        expected = deepcopy(active)
+        expected["consumers"]["staradvs"] = proof("s")
+        self.assertEqual(result, expected)
+        self.assertNotIn("bridgesquad", result["consumers"])
+        self.assertEqual((active, vault), before)
+
+    def test_active_bridgesquad_must_be_preserved(self):
+        active, vault = fixture()
+        active["consumers"]["bridgesquad"] = proof("g")
+        vault["consumers"]["bridgesquad"] = proof("g")
+        result = candidate_config(active, vault)
+        self.assertEqual(result["consumers"]["bridgesquad"], proof("g"))
+        for replacement in (None, proof("h")):
+            changed = deepcopy(vault)
+            if replacement is None:
+                changed["consumers"].pop("bridgesquad")
+            else:
+                changed["consumers"]["bridgesquad"] = replacement
+            with self.assertRaises(StarAdvsConfigBlocked):
+                candidate_config(active, changed)
+
+    def test_dormant_bridgesquad_cannot_reuse_another_proof(self):
+        active, vault = fixture()
+        vault["consumers"]["bridgesquad"] = proof("d")
+        with self.assertRaises(StarAdvsConfigBlocked):
+            candidate_config(active, vault)
+
     def test_unexpected_consumer_changes_block(self):
         for mutation in (
             lambda a, v: v["consumers"].pop("staradvs"),
