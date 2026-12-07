@@ -25,6 +25,7 @@ from radar_atlas_private_config import PrivateConfig
 from radar_identity_image_admission import verify_image
 from identity_staging_bundle import service_config
 from radar_atlas_release_pair import RadarCheckpoint, check_pair, _check_release, validate_compose
+import identity_staging_atlas_bridgesquad_release as bridge
 
 ROOT = Path("/etc/shadowops/identity-staging")
 STATE = Path("/var/lib/shadowops/identity-staging")
@@ -36,8 +37,8 @@ UP_COMMAND = ["up", "--detach", "--no-deps", "--wait", "--wait-timeout", "150",
               "--no-build", "--pull", "never", "--force-recreate", "identity"]
 
 
-def compose_run(release, *, operation, executor=subprocess.run):
-    _check_release(release)
+def compose_run(release, *, operation, executor=subprocess.run, include_bridgesquad=False):
+    (bridge.check_release if include_bridgesquad else _check_release)(release)
     if operation not in ("config", "activate"):
         raise ActivationBlocked("Invalid fixed Compose operation")
     command = CONFIG_COMMAND if operation == "config" else UP_COMMAND
@@ -69,7 +70,8 @@ def update(previous, candidate, *, prepare, release_helper, preflight, backup,
 
 def _update(previous, candidate, *, prepare, release_helper, preflight, backup,
             vault_service, image_admitted, lock, check_shared, restore, runner,
-            compose, checkpoint, pair_policy, activation, observation_factory, custody_factory):
+            compose, checkpoint, pair_policy, activation, observation_factory, custody_factory,
+            include_bridgesquad=False):
     """Run only under explicit caller authority; no caller-provided shell commands.
 
     The default image verifier checks GitHub signed build provenance.
@@ -104,13 +106,15 @@ def _update(previous, candidate, *, prepare, release_helper, preflight, backup,
             return True
 
         def probe(item):
+            options = {"include_bridgesquad": True} if include_bridgesquad else {}
             return connectivity(item, preflight=preflight, image_admitted=image_admitted,
-                                runner=lambda args, timeout=120: runner(args, timeout=timeout))
+                                runner=lambda args, timeout=120: runner(args, timeout=timeout), **options)
 
         def activate(item):
             # Revalidate the exact fixed Compose policy immediately before up,
             # including rollback. No build, pull, tunnel or other service restart.
-            validate_compose(compose(item, operation="config"), item)
+            policy = bridge.validate_compose if include_bridgesquad else validate_compose
+            policy(compose(item, operation="config"), item)
             check_shared()
             compose(item, operation="activate")
 
@@ -176,9 +180,48 @@ def update_tactical(previous, candidate, *, prepare, release_helper, preflight, 
                    custody_factory=lambda prepare: PrivateConfig(prepare, candidate_source=TACTICAL_CONFIG))
 
 
+def _activate_bridgesquad(previous, candidate, **kwargs):
+    def callbacks(config):
+        consumers = config["consumers"]
+        if not consumers or not set(consumers) <= set(bridge.STAGING_ORIGINS):
+            raise ActivationBlocked("Unknown staging consumer")
+        return {app: "https://staging." + bridge.STAGING_ORIGINS[app] +
+                ".shadowops.dpdns.org/?shadowops=central" for app in consumers}
+
+    return activate_consumer(previous, candidate, check_pair=bridge.check_pair,
+                             candidate_config=bridge.candidate_config, callbacks_for=callbacks,
+                             validate_compose=bridge.validate_compose,
+                             guarded_release=bridge.guarded_release, **kwargs)
+
+
+def _bridge_image(release):
+    return verify_image(release, include_bridgesquad=True)
+
+
+def _bridge_compose(release, *, operation):
+    return compose_run(release, operation=operation, include_bridgesquad=True)
+
+
+def update_bridgesquad(previous, candidate, *, prepare, release_helper, preflight, backup,
+                       vault_service, image_admitted=_bridge_image, lock=exclusive,
+                       check_shared=verify_shared_a1_containers,
+                       restore=require_atlas_restore_evidence, runner=observe_run,
+                       compose=_bridge_compose, checkpoint=bridge.BridgeSquadCheckpoint):
+    """Fixed Bridge Squad adapter using the same locked, verified host sequence."""
+    return _update(previous, candidate, prepare=prepare, release_helper=release_helper,
+                   preflight=preflight, backup=backup, vault_service=vault_service,
+                   image_admitted=image_admitted, lock=lock, check_shared=check_shared,
+                   restore=restore, runner=runner, compose=compose, checkpoint=checkpoint,
+                   pair_policy=bridge.check_pair, activation=_activate_bridgesquad,
+                   observation_factory=lambda runner: HostObservation(runner, include_bridgesquad=True),
+                   custody_factory=lambda prepare: PrivateConfig(prepare, candidate_source=bridge.BRIDGESQUAD_CONFIG),
+                   include_bridgesquad=True)
+
+
 def update_project(project, previous, candidate, **kwargs):
     """Select an explicitly reviewed adapter; never infer authority from a name."""
-    operators = {"cyberradar": update, "tactical-shadowops": update_tactical}
+    operators = {"cyberradar": update, "tactical-shadowops": update_tactical,
+                 "bridgesquad": update_bridgesquad}
     if not isinstance(project, str) or project not in operators:
         raise ActivationBlocked("No reviewed staging operator for project")
     return operators[project](previous, candidate, **kwargs)
@@ -187,7 +230,8 @@ def update_project_from_vault(project, previous, candidate, *, vault, local_read
     """Reuse the reviewed custody reader; select only an admitted project."""
     if project == "cyberradar":
         return update_from_vault(previous, candidate, vault=vault, local_reader=local_reader, **helpers)
-    if project != "tactical-shadowops":
+    audiences = {"tactical-shadowops": "tactical", "bridgesquad": "bridgesquad"}
+    if not isinstance(project, str) or project not in audiences:
         raise ActivationBlocked("No reviewed staging operator for project")
     if not isinstance(vault, str) or not VAULT.fullmatch(vault):
         raise ActivationBlocked("Invalid staging Vault reference")
@@ -195,10 +239,10 @@ def update_project_from_vault(project, previous, candidate, *, vault, local_read
     def current():
         try:
             config = service_config(local_reader.read_bundle(vault))
-            if "tactical" not in config["consumers"]:
-                raise ActivationBlocked("Tactical custody not provisioned")
+            if audiences[project] not in config["consumers"]:
+                raise ActivationBlocked("Requested staging custody not provisioned")
             return config
         except Exception:
-            raise ActivationBlocked("Current Tactical custody unavailable") from None
+            raise ActivationBlocked("Current project custody unavailable") from None
 
     return update_project(project, previous, candidate, vault_service=current, **helpers)
