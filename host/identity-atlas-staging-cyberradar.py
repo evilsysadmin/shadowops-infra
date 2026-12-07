@@ -17,7 +17,8 @@ PREDECESSORS = {"atlas": ROOT+"atlas-service.json",
                 "staradvs": ROOT+"atlas-staradvs-service.json"}
 RADAR = ROOT+"atlas-cyberradar-service.json"
 PROJECT_CANDIDATES = {"cyberradar": RADAR,
-                      "tactical-shadowops": ROOT+"atlas-tactical-service.json"}
+                      "tactical-shadowops": ROOT+"atlas-tactical-service.json",
+                      "bridgesquad": ROOT+"atlas-bridgesquad-service.json"}
 HELPERS = {"prepare":"shadowops-identity-atlas-prepare",
            "release_helper":"shadowops-identity-atlas-deploy",
            "preflight":"shadowops-identity-atlas-preflight",
@@ -49,16 +50,16 @@ def load_helper(name, path):
     return module
 
 
-def parse(argv):
+def parse(argv, *, predecessors=PREDECESSORS):
     if len(argv) != 7 or argv[0] != "deploy":
         raise ValueError("Explicit release pair required")
     _, vault, predecessor, old_sha, old_digest, new_sha, new_digest = argv
-    if (not VAULT.fullmatch(vault) or predecessor not in PREDECESSORS
+    if (not VAULT.fullmatch(vault) or predecessor not in predecessors
             or not SHA.fullmatch(old_sha) or not SHA.fullmatch(new_sha)
             or not DIGEST.fullmatch(old_digest) or not DIGEST.fullmatch(new_digest)
             or (old_digest == new_digest and old_sha != new_sha)):
         raise ValueError("Invalid release pair")
-    return (vault, {"config":PREDECESSORS[predecessor],"source_sha":old_sha,"digest":old_digest},
+    return (vault, {"config":predecessors[predecessor],"source_sha":old_sha,"digest":old_digest},
             {"config":RADAR,"source_sha":new_sha,"digest":new_digest})
 
 
@@ -66,7 +67,11 @@ def parse_project(argv):
     if len(argv) != 8 or argv[0] != "deploy-project" or argv[1] not in PROJECT_CANDIDATES:
         raise ValueError("Explicit reviewed project and release pair required")
     project = argv[1]
-    vault, previous, candidate = parse(["deploy", *argv[2:]])
+    predecessors = PREDECESSORS
+    if project == "bridgesquad":
+        predecessors = {**PREDECESSORS, "tactical": PROJECT_CANDIDATES["tactical-shadowops"],
+                        "cyberradar": RADAR}
+    vault, previous, candidate = parse(["deploy", *argv[2:]], predecessors=predecessors)
     candidate["config"] = PROJECT_CANDIDATES[project]
     return project, vault, previous, candidate
 
