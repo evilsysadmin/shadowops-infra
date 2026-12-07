@@ -4,7 +4,7 @@ Use the existing ShadowOps staging environment and OCI A1 Identity service. Stat
 
 1. Merge the source CI artifact PR and staging Identity consumer PR after green checks. Activate the **tactical** consumer using the existing protected Identity staging operator flow (unique Vault service proof); verify the real login callback for staging.tactical.shadowops.dpdns.org before Pages writes. Do not reuse a sibling credential.
 2. In Infra's protected staging environment, configure **TACTICAL_SOURCE_READ_TOKEN** with read-only Contents and Actions permissions restricted to the private evilsysadmin/tactical-shadowops repository. Do not make the game repo public and never commit or paste the token. Existing OCI/Cloudflare staging credentials are reused.
-3. The Tactical delivery workflow runs automatically on Infra delivery changes and every 15 minutes; manual dispatch recovers incomplete first activation. It admits the exact green game main push artifact, creates the dedicated project only if ownership is unambiguous, installs the reviewed Worker and unique proof, confirms Pages aliases deny access, binds only the exact domain/DNS, checks guest denial and exact canonical SHA. Source repository code is never executed in the privileged publisher.
+3. The Tactical delivery workflow runs on Infra delivery changes, on an immediate `mode=reconcile` dispatch after successful Tactical main CI, and on a scheduled 15-minute fallback (GitHub may delay schedules). Reconcile skips publication if current; manual `mode=publish` retains first-activation and force-publish behavior. It admits the exact green game main push artifact, creates the dedicated project only if ownership is unambiguous, installs the reviewed Worker and unique proof, confirms Pages aliases deny access, binds only the exact domain/DNS, checks guest denial and exact canonical SHA. Source repository code is never executed in the privileged publisher.
 4. Sign in with an existing staging account and exercise actual game load, F5, SSO/logout and denial on a second browser. A green deploy is not authenticated user acceptance. The initial local progress remains device-local; Mongo integration is a separate private origin rollout and must not gate the initial playable staging.
 
 No cloud changes occur on PRs. No actual deployment or provisioned credentials are claimed by this document.
@@ -62,3 +62,7 @@ Omit expected_sha to require current Tactical main instead. A historical SHA
 can verify the existing release but does not establish that it is current.
 This mode does not prove signed-in gameplay or save persistence. The normal
 publish mode still requires current green main and never accepts expected_sha.
+
+## Immediate source CI handoff
+
+The source repository signals only this staging workflow on `main` with `mode=reconcile`. Configure `SHADOWOPS_INFRA_ACTIONS_TOKEN` in the Tactical source repository using the same scoped Actions-write-on-Infra credential pattern as Football and Chronicles. No Cloudflare, OCI, or source-read credentials belong in the source signal. Infra independently admits the current exact green main artifact and retains all existing Identity, ownership and guest denial gates. Dispatch is not evidence of publication; inspect `TACTICAL_STAGING_PUBLISHED_SHA_VERIFIED`. The scheduled fallback remains active if the token is missing or the signal fails.
