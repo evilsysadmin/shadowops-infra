@@ -10,6 +10,7 @@ import tempfile
 
 from radar_atlas_release_pair import _check_release
 from radar_atlas_activation import ActivationBlocked
+from identity_staging_atlas_bridgesquad_release import check_release as check_bridge
 
 REPO = "evilsysadmin/shadowops-infra"
 # Independently reviewed immutable GitHub REST repository and owner IDs.
@@ -20,16 +21,16 @@ SIGNER = REPO + "/.github/workflows/identity-service.yml"
 PROVENANCE = "https://slsa.dev/provenance/v1"
 
 
-def command(release):
-    _check_release(release)
+def command(release, *, include_bridgesquad=False):
+    (check_bridge if include_bridgesquad else _check_release)(release)
     return ["gh", "attestation", "verify", "oci://" + IMAGE + "@" + release["digest"],
             "--bundle-from-oci", "--repo", REPO, "--signer-workflow", SIGNER,
             "--source-ref", "refs/heads/main", "--source-digest", release["source_sha"],
             "--predicate-type", PROVENANCE, "--format", "json"]
 
 
-def verify_image(release, *, runner=subprocess.run):
-    args = command(release)
+def verify_image(release, *, runner=subprocess.run, include_bridgesquad=False):
+    args = command(release, include_bridgesquad=True) if include_bridgesquad else command(release)
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "GH_HOST": "github.com",
            "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"}
     try:
