@@ -231,7 +231,7 @@ def update_project_from_vault(project, previous, candidate, *, vault, local_read
     if project == "cyberradar":
         return update_from_vault(previous, candidate, vault=vault, local_reader=local_reader, **helpers)
     audiences = {"tactical-shadowops": "tactical", "bridgesquad": "bridgesquad"}
-    if project not in audiences:
+    if not isinstance(project, str) or project not in audiences:
         raise ActivationBlocked("No reviewed staging operator for project")
     if not isinstance(vault, str) or not VAULT.fullmatch(vault):
         raise ActivationBlocked("Invalid staging Vault reference")
