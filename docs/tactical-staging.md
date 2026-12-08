@@ -66,3 +66,23 @@ publish mode still requires current green main and never accepts expected_sha.
 ## Immediate source CI handoff
 
 The source repository signals only this staging workflow on `main` with `mode=reconcile`. Configure `SHADOWOPS_INFRA_ACTIONS_TOKEN` in the Tactical source repository using the same scoped Actions-write-on-Infra credential pattern as Football and Chronicles. No Cloudflare, OCI, or source-read credentials belong in the source signal. Infra independently admits the current exact green main artifact and retains all existing Identity, ownership and guest denial gates. Dispatch is not evidence of publication; inspect `TACTICAL_STAGING_PUBLISHED_SHA_VERIFIED`. The scheduled fallback remains active if the token is missing or the signal fails.
+
+## Manual recovery when the source signal is unavailable
+
+For an already active staging environment, first confirm the current Tactical
+main push CI completed successfully and uploaded its exact-SHA candidate.
+Then request reconciliation, not a forced republish:
+
+```bash
+gh workflow run tactical-staging.yml -R evilsysadmin/shadowops-infra --ref main \\
+  -f mode=reconcile
+```
+
+This works independently of the source-side dispatch secret. The protected
+publisher independently resolves current source main and admits its artifact;
+it skips uploads when the canonical release already matches. If source main
+advances before admission, allow the new main CI to finish and reconcile again.
+Do not rerun an obsolete Infra revision: the publisher checks current Infra
+main before provider mutations. Confirm the publish job's exact canonical SHA
+receipt (or a current/no-op plan) rather than the workflow conclusion alone.
+Neither reconciliation nor verification requires editing DNS or Identity policy.
