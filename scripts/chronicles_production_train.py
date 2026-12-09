@@ -22,7 +22,8 @@ from chronicles_source_ci import RejectGithubRedirects
 from chronicles_production_admission import (INFRA, SHA, CandidateEvidenceError,
                                              PromotionError, admit, candidate_read,
                                              evidence_reason, verified_receipt)
-from chronicles_production_audit import (audit as public_audit, check_api, check_sso_jwks,
+from chronicles_production_audit import (AuditError, SAFE_AUDIT_STAGES,
+                                         audit as public_audit, check_api, check_sso_jwks,
                                          probe_https, probe_react_preview, read_release,
                                          read_live_api_build)
 
@@ -539,7 +540,7 @@ def main() -> int:
                            scheduled=automated, progress=progress, **mode))
         progress.update(result)
         return 0
-    except (TrainError, PromotionError, urllib.error.URLError, ValueError,
+    except (TrainError, AuditError, PromotionError, urllib.error.URLError, ValueError,
             TypeError, OSError, TimeoutError) as exc:
         # The error type/short message contains no API body, token or secret.
         progress["result"] = "blocked"
@@ -550,7 +551,16 @@ def main() -> int:
         elif isinstance(exc, TrainError):
             print("CHRONICLES_TRAIN_BLOCKED " + str(exc), file=sys.stderr)
         else:
-            print("CHRONICLES_TRAIN_BLOCKED provider evidence unavailable", file=sys.stderr)
+            reason, _ = evidence_reason(exc)
+            progress["evidence_reason"] = reason
+            if isinstance(exc, AuditError):
+                phase = str(exc)
+                progress["evidence_phase"] = phase if phase in SAFE_AUDIT_STAGES else "internal"
+                reason = "audit-rejected"
+                progress["evidence_reason"] = reason
+            phase = progress.get("evidence_phase", progress["stage"])
+            print(f"CHRONICLES_TRAIN_BLOCKED provider evidence unavailable "
+                  f"stage={progress['stage']} phase={phase} reason={reason}", file=sys.stderr)
         return 1
     finally:
         # upload-artifact has if: always(). Do not replace the original gate
