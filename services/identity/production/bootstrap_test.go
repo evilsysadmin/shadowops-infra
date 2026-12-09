@@ -118,3 +118,20 @@ func TestServerNeedsValidatedCertificate(t *testing.T){
  if err!=nil||srv.Addr!=":9443"||srv.TLSConfig.MinVersion!=tls.VersionTLS12{t.Fatal("wrong TLS server",err)}
  _=srv.Close()
 }
+
+func TestProductionBundleChroniclesExplicitOptIn(t *testing.T) {
+ b:=fixture(t)
+ b.Consumers[chroniclesAudience]="soc1_"+encoded(0x66)
+ if _,err:=b.Validate(time.Now());err!=nil{t.Fatal("valid explicit two-consumer bundle rejected",err)}
+ cases:=[]map[string]string{
+  {chroniclesAudience:b.Consumers[chroniclesAudience]},
+  {Audience:b.Consumers[Audience],chroniclesAudience:b.Consumers[Audience]},
+  {Audience:b.Consumers[Audience],chroniclesAudience:"soc1_"+b.SigningSeed},
+  {Audience:b.Consumers[Audience],chroniclesAudience:""},
+  {Audience:b.Consumers[Audience],chroniclesAudience:b.Consumers[chroniclesAudience],"football":"soc1_"+encoded(0x77)},
+ }
+ for _,consumers:=range cases{
+  x:=b;x.Consumers=consumers
+  if _,err:=x.Validate(time.Now());err==nil{t.Fatal("invalid consumer bundle admitted")}
+ }
+}

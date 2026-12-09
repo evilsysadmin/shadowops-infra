@@ -148,15 +148,26 @@ func NewProductionService(ctx context.Context,cfg Bundle)(*RunningProduction,err
  }
  accounts,err:=NewAccountAuthority(ctx,client)
  if err!=nil{return nil,ErrProductionUnavailable}
- tokens,err:=NewProductionAppTokens(ctx,accounts,seed)
- if err!=nil{return nil,ErrProductionUnavailable}
- proof:=cfg.Consumers[Audience]
- handler,err:=NewProductionBrowserHandler(accounts,tokens,proof)
+ handler,err:=newConfiguredProductionConsumers(ctx,accounts,seed,cfg.Consumers)
  if err!=nil{return nil,ErrProductionUnavailable}
  server,err:=newProductionHTTPServer(cert,client,handler)
  if err!=nil{return nil,ErrProductionUnavailable}
  opened=true
  return &RunningProduction{Server:server,Client:client,accounts:accounts},nil
+}
+
+// Called only after the production bundle, Mongo role and replica gates.
+// Existing single-consumer bundles retain identical public routing.
+func newConfiguredProductionConsumers(ctx context.Context,accounts *AccountAuthority,seed []byte,proofs map[string]string)(http.Handler,error){
+ if !validProductionConsumerProofs(proofs,seed){return nil,ErrProductionUnavailable}
+ bridge,err:=NewProductionAppTokens(ctx,accounts,seed)
+ if err!=nil{return nil,ErrProductionUnavailable}
+ if proof,enabled:=proofs[chroniclesAudience];enabled{
+  chron,err:=newProductionAppTokensForAudience(ctx,accounts,seed,chroniclesAudience)
+  if err!=nil{return nil,ErrProductionUnavailable}
+  return newProductionConsumers(accounts,bridge,chron,proofs[Audience],proof)
+ }
+ return NewProductionBrowserHandler(accounts,bridge,proofs[Audience])
 }
 
 // newProductionHTTPServer can be exercised using a disposable test Mongo

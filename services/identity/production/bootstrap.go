@@ -33,7 +33,7 @@ const (
 var ErrDenied = errors.New("production Identity bootstrap denied")
 
 // Bundle is a private, environment-specific and non-publicly sourced contract.
-// Only the Bridge Squad consumer is admitted in the initial production scope.
+// Bridge Squad is required; Chronicles is an explicit opt-in with a distinct proof.
 // The serve-unready bootstrap never uses Mongo or the service proof.
 // Explicit serve-ready validates and consumes both; this structure alone
 // does not establish production provisioning or authorize deployment.
@@ -84,25 +84,40 @@ func LoadBundle(path string) (Bundle, tls.Certificate, error) {
 	return b, cert, nil
 }
 
+// The only configurations are Bridge Squad alone or both known products.
+// No implicit consumer, unknown audience, shared proof or signing seed reuse.
+func validProductionConsumerProofs(consumers map[string]string, seed []byte) bool {
+	if len(seed) != ed25519.SeedSize || len(consumers) < 1 || len(consumers) > 2 {
+		return false
+	}
+	if _, ok := consumers[Audience]; !ok {
+		return false
+	}
+	seen := map[string]bool{}
+	for audience, credential := range consumers {
+		if _, ok := scopedCredentialHash(audience, credential); !ok {
+			return false
+		}
+		proof, _ := base64.RawURLEncoding.DecodeString(credential[5:])
+		if bytes.Equal(seed, proof) || seen[credential] {
+			return false
+		}
+		seen[credential] = true
+	}
+	return true
+}
+
 // Validate is offline and performs no DNS, Mongo or Cloudflare operations.
 // A successful validation is NOT permission to serve user credentials.
 func (b Bundle) Validate(now time.Time) (tls.Certificate, error) {
 	deny := func() (tls.Certificate, error) { return tls.Certificate{}, ErrDenied }
-	if b.Environment != "production" || len(b.Consumers) != 1 {
-		return deny()
-	}
-	cred, ok := b.Consumers[Audience]
-	if !ok || len(cred) != 48 || !strings.HasPrefix(cred, "soc1_") {
-		return deny()
-	}
-	proof, err := base64.RawURLEncoding.DecodeString(cred[5:])
-	if err != nil || len(proof) != 32 || base64.RawURLEncoding.EncodeToString(proof) != cred[5:] {
+	if b.Environment != "production" {
 		return deny()
 	}
 	seed, err := base64.RawURLEncoding.DecodeString(b.SigningSeed)
 	if err != nil || len(seed) != ed25519.SeedSize ||
 		base64.RawURLEncoding.EncodeToString(seed) != b.SigningSeed ||
-		bytes.Equal(seed, proof) {
+		!validProductionConsumerProofs(b.Consumers, seed) {
 		return deny()
 	}
 	id, err := core.New("production", seed)

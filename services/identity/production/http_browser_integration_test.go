@@ -6,6 +6,8 @@ import (
  "encoding/base64"
  "encoding/json"
  "errors"
+ "net/http"
+ "net/http/httptest"
  "testing"
  "time"
 )
@@ -83,4 +85,40 @@ func TestChroniclesBrowserMongoLoginTokenLogout(t *testing.T){
  logout.AddCookie(cookie)
  if w:=browserCall(h,logout);w.Code!=204{t.Fatal("Chronicles logout failed")}
  if _,err:=signer.Check(ctx,payload.Token);!errors.Is(err,ErrAccountDenied){t.Fatal("revoked Chronicles token accepted")}
+}
+
+func TestProductionConfiguredConsumersOptInAndSharedSession(t *testing.T){
+ accounts,_,subject,_:=productionTokenFixture(t)
+ ctx:=context.Background()
+ seed:=bytes.Repeat([]byte{0x55},32)
+ bridgeProof:=syntheticProof()
+ chronProof:="soc1_"+base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x66},32))
+ proofs:=map[string]string{Audience:bridgeProof}
+ bridgeOnly,err:=newConfiguredProductionConsumers(ctx,accounts,seed,proofs)
+ if err!=nil{t.Fatal(err)}
+ call:=func(h http.Handler,r *http.Request)*httptest.ResponseRecorder{
+  w:=httptest.NewRecorder();h.ServeHTTP(w,r);return w
+ }
+ if w:=call(bridgeOnly,requestBrowser("/login?app=chronicles","GET","",""));w.Code!=400{t.Fatal("implicit Chronicles activation")}
+ proofs[chroniclesAudience]=chronProof
+ both,err:=newConfiguredProductionConsumers(ctx,accounts,seed,proofs)
+ if err!=nil{t.Fatal(err)}
+ if w:=call(both,requestBrowser("/login?app=chronicles","GET","",""));w.Code!=200{t.Fatal("explicit Chronicles login absent")}
+ data,_:=json.Marshal(map[string]string{"username":"matthias","password":accountTestPass})
+ w:=call(both,requestBrowser(browserLoginPath,"POST",productionIssuer,string(data)))
+ if w.Code!=204||len(w.Result().Cookies())!=1{t.Fatal("shared login failed")}
+ cookie:=w.Result().Cookies()[0]
+ handler:=both.(*productionConsumers)
+ for _,tc:=range []struct{origin,audience string;tokens productionTokenIssuer}{
+  {Origin,Audience,handler.bridge.tokens},{chroniclesOrigin,chroniclesAudience,handler.chronicles.tokens},
+ }{
+  r:=requestBrowser(browserTokenPath,"POST",tc.origin,"{}")
+  r.AddCookie(cookie)
+  reply:=call(both,r)
+  var payload struct{Token string `json:"token"`}
+  if reply.Code!=200||json.Unmarshal(reply.Body.Bytes(),&payload)!=nil{t.Fatal("token exchange failed")}
+  signer:=tc.tokens.(*ProductionAppTokens)
+  claims,err:=signer.VerifySignature(payload.Token,time.Now())
+  if err!=nil||claims.Aud!=tc.audience||claims.Sub!=subject{t.Fatal("wrong scoped claims")}
+ }
 }
