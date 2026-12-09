@@ -1099,6 +1099,41 @@ class ReleaseTrainTests(unittest.TestCase):
             self.assertEqual(json.loads(out.read_text()),
                              {"stage": "api-running", "api_run": 101})
 
+    def test_main_attributes_provider_errors_without_leaking_details(self):
+        import contextlib
+        import io
+        for exc, reason, phase in (
+            (urllib.error.HTTPError("https://secret.invalid", 503, "secret-body", {}, None),
+             "http-503", "production-inspection"),
+            (train.AuditError("sso_jwks"), "audit-rejected", "sso_jwks"),
+            (train.AuditError("secret-body"), "audit-rejected", "internal"),
+        ):
+            with self.subTest(reason=reason, phase=phase), tempfile.TemporaryDirectory() as tmp:
+                environ = {
+                    "GITHUB_REPOSITORY": train.INFRA,
+                    "GITHUB_REF": "refs/heads/main",
+                    "GITHUB_EVENT_NAME": "workflow_dispatch",
+                    "GH_TOKEN": TOKEN,
+                    "RUNNER_TEMP": tmp,
+                    "CHRONICLES_TRAIN_DRY_RUN": "false",
+                    "CHRONICLES_TRAIN_AUTOMATED": "false",
+                    "CHRONICLES_TRAIN_PAGES_ONLY": "false",
+                    "CHRONICLES_TRAIN_DEDUPE_ENABLED": "false",
+                }
+                def fail(token, pinned, *, progress, scheduled):
+                    train.progress_stage(progress, "production-inspection", source_sha=SHA)
+                    raise exc
+                stderr = io.StringIO()
+                with patch.dict(os.environ, environ), patch.object(train, "run", side_effect=fail), contextlib.redirect_stderr(stderr):
+                    self.assertEqual(train.main(), 1)
+                state = json.loads((Path(tmp) / "chronicles-production-train.json").read_text())
+                self.assertEqual(state["evidence_reason"], reason)
+                self.assertEqual(state["stage"], "production-inspection")
+                self.assertIn("phase=" + phase, stderr.getvalue())
+                self.assertNotIn("secret", stderr.getvalue())
+                self.assertIsNone(state["api_run"])
+                self.assertIsNone(state["pages_run"])
+
     def test_main_persists_failed_journal_without_any_secrets(self):
         with tempfile.TemporaryDirectory() as tmp:
             environ = {
