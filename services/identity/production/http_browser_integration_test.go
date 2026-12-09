@@ -1,7 +1,9 @@
 package production
 
 import (
+ "bytes"
  "context"
+ "encoding/base64"
  "encoding/json"
  "errors"
  "testing"
@@ -53,4 +55,32 @@ func TestBrowserProductionConstructorRejectsMismatchedAuthorities(t *testing.T){
  if _,err:=NewProductionBrowserHandler(&foreign,tokens,syntheticProof());!errors.Is(err,ErrAccountDenied){
   t.Fatal("foreign signer and accounts mixed")
  }
+}
+
+func TestChroniclesBrowserMongoLoginTokenLogout(t *testing.T){
+ accounts,bridge,subject,_:=productionTokenFixture(t)
+ ctx:=context.Background()
+ signer,err:=newProductionAppTokensForAudience(ctx,accounts,bytes.Repeat([]byte{0x55},32),chroniclesAudience)
+ if err!=nil{t.Fatal(err)}
+ proof:="soc1_"+base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x66},32))
+ if _,err:=newChroniclesProductionBrowserHandler(accounts,bridge,proof,syntheticProof());!errors.Is(err,ErrAccountDenied){t.Fatal("wrong signer accepted")}
+ h,err:=newChroniclesProductionBrowserHandler(accounts,signer,proof,syntheticProof())
+ if err!=nil{t.Fatal(err)}
+ data,_:=json.Marshal(map[string]string{"username":"matthias","password":accountTestPass})
+ w:=browserCall(h,requestBrowser(browserLoginPath,"POST",productionIssuer,string(data)))
+ if w.Code!=204||len(w.Result().Cookies())!=1{t.Fatal("Chronicles login failed")}
+ cookie:=w.Result().Cookies()[0]
+ req:=requestBrowser(browserTokenPath,"POST",chroniclesOrigin,"{}")
+ req.AddCookie(cookie)
+ reply:=browserCall(h,req)
+ var payload struct{Token string `json:"token"`}
+ if reply.Code!=200||json.Unmarshal(reply.Body.Bytes(),&payload)!=nil{t.Fatal("Chronicles token missing")}
+ claims,err:=signer.VerifySignature(payload.Token,time.Now())
+ if err!=nil||claims.Sub!=subject||claims.Aud!=chroniclesAudience{t.Fatal("incorrect Chronicles token")}
+ if _,err:=bridge.VerifySignature(payload.Token,time.Now());!errors.Is(err,ErrAccountDenied){t.Fatal("Bridge accepted Chronicles token")}
+ if _,err:=signer.Check(ctx,payload.Token);err!=nil{t.Fatal(err)}
+ logout:=requestBrowser(browserLogoutPath,"POST",productionIssuer,"{}")
+ logout.AddCookie(cookie)
+ if w:=browserCall(h,logout);w.Code!=204{t.Fatal("Chronicles logout failed")}
+ if _,err:=signer.Check(ctx,payload.Token);!errors.Is(err,ErrAccountDenied){t.Fatal("revoked Chronicles token accepted")}
 }

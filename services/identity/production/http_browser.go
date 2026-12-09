@@ -24,6 +24,7 @@ const (
  browserAssetPath = "/assets/login-production.js"
  browserLogoutPagePath = "/logout"
  browserLogoutAssetPath = "/assets/logout-production.js"
+ chroniclesOrigin = "https://chronicles.shadowops.dpdns.org"
 )
 
 type productionLogin interface {
@@ -33,8 +34,30 @@ type productionLogin interface {
 type productionTokenIssuer interface {
  Issue(context.Context,string)(string,error)
 }
+// The only admitted scopes are compile-time constants, never URL inputs.
+// The Chronicles handler is internal and must not be mounted until the
+// runtime has one shared login throttle and independently sealed proofs.
+type browserScope struct {
+ app, origin, name, upperName, freshnessPath string
+}
+
+func bridgeBrowserScope() browserScope {
+ return browserScope{Audience,Origin,"Bridge Squad","BRIDGE SQUAD",ProductionFreshnessPath}
+}
+func chroniclesBrowserScope() browserScope {
+ return browserScope{chroniclesAudience,chroniclesOrigin,"Chronicles","CHRONICLES",chroniclesFreshnessPath}
+}
+func (s browserScope) valid() bool {
+ return s==bridgeBrowserScope() || s==chroniclesBrowserScope()
+}
+func (s browserScope) page(html string) string {
+ if s==bridgeBrowserScope(){return html}
+ return strings.NewReplacer(Origin,s.origin,"Bridge Squad",s.name,"BRIDGE SQUAD",s.upperName).Replace(html)
+}
+
 type ProductionBrowserHandler struct {
  accounts productionLogin
+ scope browserScope
  tokens productionTokenIssuer
  freshness http.Handler
  limits browserThrottle
@@ -50,7 +73,18 @@ func NewProductionBrowserHandler(accounts *AccountAuthority,tokens *ProductionAp
  }
  fresh,err:=NewProductionFreshnessHandler(tokens,secret)
  if err!=nil{return nil,err}
- return &ProductionBrowserHandler{accounts:accounts,tokens:tokens,freshness:fresh,kdf:make(chan struct{},2)},nil
+ return &ProductionBrowserHandler{accounts:accounts,scope:bridgeBrowserScope(),tokens:tokens,freshness:fresh,kdf:make(chan struct{},2)},nil
+}
+
+// No production listener mounts this constructor yet. A valid browser
+// session does not migrate any existing Chronicles profile or grant roles.
+func newChroniclesProductionBrowserHandler(accounts *AccountAuthority,tokens *ProductionAppTokens,secret,bridgeSecret string)(*ProductionBrowserHandler,error){
+ if accounts==nil || tokens==nil || tokens.accounts!=accounts {
+  return nil,ErrAccountDenied
+ }
+ fresh,err:=newChroniclesProductionFreshnessHandler(tokens,secret,bridgeSecret)
+ if err!=nil{return nil,err}
+ return &ProductionBrowserHandler{accounts:accounts,scope:chroniclesBrowserScope(),tokens:tokens,freshness:fresh,kdf:make(chan struct{},2)},nil
 }
 
 type browserCounter struct {minute time.Time; total,logins int}
@@ -120,18 +154,18 @@ func (h *ProductionBrowserHandler) ServeHTTP(w http.ResponseWriter,r *http.Reque
  if r==nil || r.TLS==nil || r.Host!=Host {
   productionFailure(w,http.StatusForbidden);return
  }
- if h==nil || h.accounts==nil || h.tokens==nil || h.freshness==nil {
+ if h==nil || h.accounts==nil || h.tokens==nil || h.freshness==nil || !h.scope.valid() {
   productionFailure(w,http.StatusServiceUnavailable);return
  }
- if r.URL.Path==ProductionFreshnessPath || r.URL.Path=="/api/identity/jwks"{
+ if r.URL.Path==h.scope.freshnessPath || r.URL.Path=="/api/identity/jwks"{
   h.freshness.ServeHTTP(w,r)
   return
  }
  if r.URL.Path=="/login" || r.URL.Path==browserAssetPath {
-  serveProductionLogin(w,r);return
+  serveProductionLogin(w,r,h.scope);return
  }
  if r.URL.Path==browserLogoutPagePath || r.URL.Path==browserLogoutAssetPath {
-  serveProductionLogout(w,r);return
+  serveProductionLogout(w,r,h.scope);return
  }
  if r.URL.Path=="/readyz" || r.URL.Path=="/api/identity/register" ||
   r.URL.Path=="/api/identity/recover" || r.URL.Path=="/api/identity/refresh" {
@@ -146,17 +180,17 @@ func (h *ProductionBrowserHandler) ServeHTTP(w http.ResponseWriter,r *http.Reque
  }
  origin:=r.Header.Values("Origin")
  allowed:=productionIssuer
- if r.URL.Path==browserTokenPath{allowed=Origin}
+ if r.URL.Path==browserTokenPath{allowed=h.scope.origin}
  // JSON-only POST + same-origin login/logout prevents CSRF. The Bridge
  // Squad token exchange requires CORS with credentials, never wildcard.
  if r.Method==http.MethodOptions && r.URL.Path==browserTokenPath{
-  if len(origin)!=1 || origin[0]!=Origin ||
+  if len(origin)!=1 || origin[0]!=h.scope.origin ||
    len(r.Header.Values("Cookie"))!=0 ||
    r.Header.Get("Access-Control-Request-Method")!="POST" ||
    !strings.EqualFold(strings.TrimSpace(r.Header.Get("Access-Control-Request-Headers")),"content-type") {
    productionFailure(w,http.StatusForbidden);return
   }
-  w.Header().Set("Access-Control-Allow-Origin",Origin)
+  w.Header().Set("Access-Control-Allow-Origin",h.scope.origin)
   w.Header().Set("Access-Control-Allow-Credentials","true")
   w.Header().Set("Access-Control-Allow-Methods","POST")
   w.Header().Set("Access-Control-Allow-Headers","Content-Type")
@@ -186,7 +220,7 @@ func (h *ProductionBrowserHandler) ServeHTTP(w http.ResponseWriter,r *http.Reque
   productionFailure(w,http.StatusUnsupportedMediaType);return
  }
  if r.URL.Path==browserTokenPath {
-  w.Header().Set("Access-Control-Allow-Origin",Origin)
+  w.Header().Set("Access-Control-Allow-Origin",h.scope.origin)
   w.Header().Set("Access-Control-Allow-Credentials","true")
  }
  ctx,cancel:=context.WithTimeout(r.Context(),5*time.Second)
@@ -286,7 +320,7 @@ form.addEventListener('submit',async event=>{
  finally{document.querySelector('#password').value='';submit.disabled=false;}
 });`
 
-func serveProductionLogin(w http.ResponseWriter,r *http.Request){
+func serveProductionLogin(w http.ResponseWriter,r *http.Request,scope browserScope){
  if r.Method!=http.MethodGet{
   w.Header().Set("Allow","GET")
   productionFailure(w,http.StatusMethodNotAllowed);return
@@ -295,11 +329,11 @@ func serveProductionLogin(w http.ResponseWriter,r *http.Request){
   "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; "+
    "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
  if r.URL.Path=="/login"{
-  if r.URL.RawQuery!="app=bridgesquad"{
+  if r.URL.RawQuery!="app="+scope.app{
    productionFailure(w,http.StatusBadRequest);return
   }
   w.Header().Set("Content-Type","text/html; charset=utf-8")
-  _,_=io.WriteString(w,productionLoginHTML);return
+  _,_=io.WriteString(w,scope.page(productionLoginHTML));return
  }
  if r.URL.RawQuery!=""{productionFailure(w,http.StatusBadRequest);return}
  w.Header().Set("Content-Type","text/javascript; charset=utf-8")
@@ -355,7 +389,7 @@ form.addEventListener('submit',async event=>{
  }finally{submit.disabled=false}
 });`
 
-func serveProductionLogout(w http.ResponseWriter,r *http.Request){
+func serveProductionLogout(w http.ResponseWriter,r *http.Request,scope browserScope){
  if r.Method!=http.MethodGet{
   w.Header().Set("Allow","GET")
   productionFailure(w,http.StatusMethodNotAllowed);return
@@ -364,11 +398,11 @@ func serveProductionLogout(w http.ResponseWriter,r *http.Request){
   "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; "+
    "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
  if r.URL.Path==browserLogoutPagePath{
-  if r.URL.RawQuery!="app=bridgesquad"{
+  if r.URL.RawQuery!="app="+scope.app{
    productionFailure(w,http.StatusBadRequest);return
   }
   w.Header().Set("Content-Type","text/html; charset=utf-8")
-  _,_=io.WriteString(w,productionLogoutHTML);return
+  _,_=io.WriteString(w,scope.page(productionLogoutHTML));return
  }
  if r.URL.RawQuery!=""{productionFailure(w,http.StatusBadRequest);return}
  w.Header().Set("Content-Type","text/javascript; charset=utf-8")
