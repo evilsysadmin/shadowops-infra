@@ -56,7 +56,7 @@ writes or new upload. Example:
 ```bash
 gh workflow run tactical-staging.yml -R evilsysadmin/shadowops-infra --ref main \
   -f mode=verify -f expected_sha=18b5e4659f61ce63e168241e88bdc6a172620c99
-````
+```
 
 Omit expected_sha to require current Tactical main instead. A historical SHA
 can verify the existing release but does not establish that it is current.
@@ -74,7 +74,7 @@ main push CI completed successfully and uploaded its exact-SHA candidate.
 Then request reconciliation, not a forced republish:
 
 ```bash
-gh workflow run tactical-staging.yml -R evilsysadmin/shadowops-infra --ref main \\
+gh workflow run tactical-staging.yml -R evilsysadmin/shadowops-infra --ref main \
   -f mode=reconcile
 ```
 
@@ -86,3 +86,21 @@ Do not rerun an obsolete Infra revision: the publisher checks current Infra
 main before provider mutations. Confirm the publish job's exact canonical SHA
 receipt (or a current/no-op plan) rather than the workflow conclusion alone.
 Neither reconciliation nor verification requires editing DNS or Identity policy.
+
+### Recovery without workflow-dispatch access
+
+A maintainer can re-run an existing protected reconciliation job from an
+eligible execution on the **current Infra main SHA** if the event and mode
+are suitable for reconciliation. Never re-run a force-publish or verify-only
+job as a substitute. Recheck that Tactical main is green before retrying,
+and confirm the canonical SHA receipt afterward. If Infra has advanced or
+no eligible run exists, use a fresh reconcile dispatch or the next scheduled
+execution; a reviewed change to this runbook also triggers the existing
+protected delivery workflow on merge. Do not add a temporary privileged
+workflow, bypass artifact admission, or change DNS to recover a release.
+
+A missing source-side `SHADOWOPS_INFRA_ACTIONS_TOKEN` is a handoff failure,
+not evidence that the staging publisher itself failed. Restore the scoped
+Actions-write credential separately; manual and scheduled reconciliation
+do not depend on it.
+
