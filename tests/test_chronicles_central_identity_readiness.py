@@ -11,7 +11,7 @@ import chronicles_central_identity_readiness as probe
 class CentralIdentityReadinessTests(unittest.TestCase):
     def reader(self, path):
         if path == probe.ROUTES["ready"]:
-            return 200, {"Content-Type": "application/json"}, b'{"ready":true}'
+            return 200, {"Content-Type": "text/plain; charset=utf-8"}, b"production identity ready\n"
         if path == probe.ROUTES["jwks"]:
             key = {"kty": "OKP", "crv": "Ed25519", "alg": "EdDSA", "use": "sig",
                    "kid": "test", "x": base64.urlsafe_b64encode(bytes(range(32))).decode().rstrip("=")}
@@ -53,6 +53,14 @@ class CentralIdentityReadinessTests(unittest.TestCase):
             status, headers, body = self.good(path)
             return status, dict(headers, **{"Set-Cookie": "secret"}), body
         self.assertEqual(probe.inspect(cookie)["ready"], "invalid-response")
+
+    def test_ready_body_is_exact_runtime_contract(self):
+        def wrong(path):
+            status, headers, body = self.good(path)
+            if path == probe.ROUTES["ready"]:
+                body = b"not ready"
+            return status, headers, body
+        self.assertEqual(probe.inspect(wrong)["ready"], "invalid-response")
 
     def test_fixed_routes(self):
         with self.assertRaises(ValueError):

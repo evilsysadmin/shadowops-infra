@@ -102,7 +102,7 @@ def inspect(reader=read_public):
                             else "transport" if status == "transport" else "unexpected")
             continue
         headers = {k.lower(): v for k, v in headers.items()}
-        content_type = "text/html" if name == "login" else "application/json"
+        content_type = {"login": "text/html", "jwks": "application/json", "ready": "text/plain"}[name]
         if (len(body) > LIMIT or "set-cookie" in headers
                 or headers.get("content-type", "").split(";")[0].strip().lower() != content_type):
             result[name] = "invalid-response"
@@ -111,11 +111,8 @@ def inspect(reader=read_public):
         elif name == "login" and not valid_login(body, headers):
             result[name] = "invalid-login-contract"
         elif name == "ready":
-            try:
-                payload = json.loads(body)
-                result[name] = "present" if isinstance(payload, dict) else "invalid-response"
-            except (ValueError, TypeError):
-                result[name] = "invalid-response"
+            result[name] = ("present" if body == b"production identity ready\n"
+                            else "invalid-response")
         else:
             result[name] = "present"
     result["public_surface"] = "present" if all(v == "present" for v in result.values()) else "not-ready"
