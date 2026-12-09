@@ -274,3 +274,51 @@ func TestChroniclesBrowserScopePinsOriginAndReturn(t *testing.T){
  h.scope.origin="https://example.invalid"
  if w:=browserCall(h,requestBrowser("/login?app=chronicles","GET","",""));w.Code!=503{t.Fatal("untrusted scope accepted")}
 }
+
+func TestProductionConsumerRouterPinsSelectorsAndSharesLimits(t *testing.T){
+ b,account,bt,bf:=setupBrowser()
+ c,_,ct,cf:=setupBrowser()
+ c.scope=chroniclesBrowserScope()
+ c.accounts=account
+ h,err:=composeProductionConsumers(b,c)
+ if err!=nil{t.Fatal(err)}
+ if b.kdf!=c.kdf||b.sharedLimits!=c.sharedLimits{t.Fatal("product-specific login budgets")}
+ call:=func(r *http.Request)*httptest.ResponseRecorder{
+  w:=httptest.NewRecorder();h.ServeHTTP(w,r);return w
+ }
+ for _,app:=range []string{"bridgesquad","chronicles"}{
+  for _,path:=range []string{"/login","/logout"}{
+   w:=call(requestBrowser(path+"?app="+app,"GET","",""))
+   if w.Code!=200{t.Fatal("approved app page failed")}
+  }
+ }
+ for _,query:=range []string{"?app=unknown","?app=chronicles&app=bridgesquad","?app=chronicles&next=https://evil.invalid"}{
+  if w:=call(requestBrowser("/login"+query,"GET","",""));w.Code!=400{t.Fatal("unapproved selector")}
+ }
+ for _,origin:=range []string{Origin,chroniclesOrigin}{
+  r:=requestBrowser(browserTokenPath,"POST",origin,"{}")
+  r.AddCookie(&http.Cookie{Name:ProductionCookieName,Value:account.handle})
+  if w:=call(r);w.Code!=200||w.Header().Get("Access-Control-Allow-Origin")!=origin{t.Fatal("exact token origin failed")}
+ }
+ if bt.calls!=1||ct.calls!=1{t.Fatal("wrong token scope")}
+ r:=requestBrowser(browserTokenPath,"POST",chroniclesOrigin,"{}")
+ r.Header.Add("Origin",Origin)
+ if w:=call(r);w.Code!=403||bt.calls!=1||ct.calls!=1{t.Fatal("multiple origins authorized")}
+ if w:=call(requestBrowser(ProductionFreshnessPath,"POST","","{}"));w.Code!=204||bf.calls!=1||cf.calls!=0{t.Fatal("wrong bridge freshness")}
+ if w:=call(requestBrowser(chroniclesFreshnessPath,"POST","","{}"));w.Code!=204||cf.calls!=1||bf.calls!=1{t.Fatal("wrong Chronicles freshness")}
+ // The two token exchanges consumed two requests from the same IP budget.
+ // Alternating product origins must not double the 120/minute limit.
+ for i:=0;i<118;i++{
+  origin:=Origin
+  if i%2==0{origin=chroniclesOrigin}
+  r:=requestBrowser(browserTokenPath,"POST",origin,"{}")
+  r.AddCookie(&http.Cookie{Name:ProductionCookieName,Value:account.handle})
+  if w:=call(r);w.Code!=200{t.Fatalf("shared limit prematurely exhausted at %d: %d",i,w.Code)}
+ }
+ for _,origin:=range []string{Origin,chroniclesOrigin}{
+  r:=requestBrowser(browserTokenPath,"POST",origin,"{}")
+  r.AddCookie(&http.Cookie{Name:ProductionCookieName,Value:account.handle})
+  if w:=call(r);w.Code!=429{t.Fatal("per-product throttle bypass")}
+ }
+ if _,err:=composeProductionConsumers(c,b);!errors.Is(err,ErrAccountDenied){t.Fatal("swapped scopes admitted")}
+}
