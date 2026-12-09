@@ -49,7 +49,7 @@ func credentialHash(secret string) ([32]byte,bool) {
 // only as a domain-separated digest; no staging credential is accepted by name
 // or inferred from frontend configuration. Never expose without TLS.
 func NewProductionFreshnessHandler(authority *ProductionAppTokens,secret string)(*ProductionFreshnessHandler,error){
- if authority==nil || authority.accounts==nil ||
+ if authority==nil || authority.audience!=Audience || authority.accounts==nil ||
   authority.tokens==nil || authority.identity==nil ||
   authority.identity.Issuer()!=productionIssuer ||
   len(authority.private)!=32+32 || len(authority.public)!=32 {
