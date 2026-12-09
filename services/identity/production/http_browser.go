@@ -61,6 +61,7 @@ type ProductionBrowserHandler struct {
  tokens productionTokenIssuer
  freshness http.Handler
  limits browserThrottle
+ sharedLimits *browserThrottle
  kdf chan struct{}
 }
 
@@ -206,8 +207,10 @@ func (h *ProductionBrowserHandler) ServeHTTP(w http.ResponseWriter,r *http.Reque
   productionFailure(w,http.StatusMethodNotAllowed);return
  }
  peer,_,err:=net.SplitHostPort(r.RemoteAddr)
+ limits:=&h.limits
+ if h.sharedLimits!=nil{limits=h.sharedLimits}
  if err!=nil || net.ParseIP(peer)==nil ||
-  !h.limits.allow(peer,r.URL.Path==browserLoginPath,time.Now()){
+  !limits.allow(peer,r.URL.Path==browserLoginPath,time.Now()){
   w.Header().Set("Retry-After","60")
   productionFailure(w,http.StatusTooManyRequests);return
  }
