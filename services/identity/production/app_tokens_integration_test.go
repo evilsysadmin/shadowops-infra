@@ -255,6 +255,9 @@ func TestProductionChroniclesTokenScopeIsInternalAndIsolated(t *testing.T) {
  ctx:=context.Background()
  chronicles,err:=newProductionAppTokensForAudience(ctx,accounts,bytes.Repeat([]byte{0x55},32),chroniclesAudience)
  if err!=nil{t.Fatal(err)}
+ proof:="soc1_"+base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x66},32))
+ if _,err:=NewProductionFreshnessHandler(chronicles,proof);!errors.Is(err,ErrAccountDenied){t.Fatal("Chronicles scope wired to Bridge Squad proof")}
+ if _,err:=NewProductionBrowserHandler(accounts,chronicles,proof);!errors.Is(err,ErrAccountDenied){t.Fatal("Chronicles scope wired to Bridge Squad browser")}
  if _,err:=newProductionAppTokensForAudience(ctx,accounts,bytes.Repeat([]byte{0x55},32),"unknown");!errors.Is(err,ErrAccountDenied){
   t.Fatal("unknown production audience admitted")
  }
