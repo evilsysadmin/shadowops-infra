@@ -1,0 +1,36 @@
+name: Chronicles · central production Identity readiness (read-only)
+on:
+  pull_request:
+    paths:
+      - 'scripts/chronicles_central_identity_readiness.py'
+      - 'tests/test_chronicles_central_identity_readiness.py'
+      - '.github/workflows/chronicles-central-identity-readiness.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/chronicles_central_identity_readiness.py'
+      - 'tests/test_chronicles_central_identity_readiness.py'
+      - '.github/workflows/chronicles-central-identity-readiness.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_chronicles_central_identity_readiness.py -v
+      - run: python3 -m py_compile scripts/chronicles_central_identity_readiness.py
+  public-readiness:
+    needs: contracts
+    if: github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/chronicles_central_identity_readiness.py
