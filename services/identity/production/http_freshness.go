@@ -20,6 +20,7 @@ import (
 
 const (
  ProductionFreshnessPath = "/api/identity/freshness"
+ chroniclesFreshnessPath = "/api/identity/freshness/chronicles"
  productionHTTPBodyLimit = 4096
 )
 
@@ -28,20 +29,27 @@ type boundFreshness interface {
  JWKS()([]byte,error)
 }
 
-// ProductionFreshnessHandler can only authorize the exact Bridge Squad
-// service; the audience is never selected by a JWT or incoming request.
+// ProductionFreshnessHandler is bound to an explicitly constructed service.
+// The audience is never selected by a JWT or incoming request.
 type ProductionFreshnessHandler struct {
  authority boundFreshness
+ audience string
+ path string
  secretHash [32]byte
 }
 
 func credentialHash(secret string) ([32]byte,bool) {
+ return scopedCredentialHash(Audience,secret)
+}
+
+func scopedCredentialHash(audience,secret string) ([32]byte,bool) {
+ if !validProductionTokenAudience(audience){return [32]byte{},false}
  if len(secret)!=48 || !strings.HasPrefix(secret,"soc1_"){return [32]byte{},false}
  raw,err:=base64.RawURLEncoding.DecodeString(secret[5:])
  if err!=nil || len(raw)!=32 || base64.RawURLEncoding.EncodeToString(raw)!=secret[5:] {
   return [32]byte{},false
  }
- return sha256.Sum256([]byte("shadowops-consumer-v1:production:bridgesquad:"+secret)),true
+ return sha256.Sum256([]byte("shadowops-consumer-v1:production:"+audience+":"+secret)),true
 }
 
 // NewProductionFreshnessHandler requires a real isolated production authority.
@@ -49,17 +57,32 @@ func credentialHash(secret string) ([32]byte,bool) {
 // only as a domain-separated digest; no staging credential is accepted by name
 // or inferred from frontend configuration. Never expose without TLS.
 func NewProductionFreshnessHandler(authority *ProductionAppTokens,secret string)(*ProductionFreshnessHandler,error){
- if authority==nil || authority.audience!=Audience || authority.accounts==nil ||
+ return newScopedProductionFreshnessHandler(authority,Audience,ProductionFreshnessPath,secret)
+}
+
+// Internal constructor only. The existing runtime does not mount this route.
+// Require both independently provisioned credentials and refuse reuse.
+func newChroniclesProductionFreshnessHandler(authority *ProductionAppTokens,secret,bridgeSecret string)(*ProductionFreshnessHandler,error){
+ if _,ok:=credentialHash(bridgeSecret);!ok || subtle.ConstantTimeCompare([]byte(secret),[]byte(bridgeSecret))==1{
+  return nil,ErrAccountDenied
+ }
+ return newScopedProductionFreshnessHandler(authority,chroniclesAudience,chroniclesFreshnessPath,secret)
+}
+
+func newScopedProductionFreshnessHandler(authority *ProductionAppTokens,audience,path,secret string)(*ProductionFreshnessHandler,error){
+ if !((audience==Audience && path==ProductionFreshnessPath) ||
+  (audience==chroniclesAudience && path==chroniclesFreshnessPath)) ||
+  authority==nil || authority.audience!=audience || authority.accounts==nil ||
   authority.tokens==nil || authority.identity==nil ||
   authority.identity.Issuer()!=productionIssuer ||
   len(authority.private)!=32+32 || len(authority.public)!=32 {
   return nil,ErrAccountDenied
  }
- digest,ok:=credentialHash(secret)
+ digest,ok:=scopedCredentialHash(audience,secret)
  if !ok{return nil,ErrAccountDenied}
  proof,_:=base64.RawURLEncoding.DecodeString(secret[5:])
  if bytes.Equal(proof,authority.private.Seed()){return nil,ErrAccountDenied}
- return &ProductionFreshnessHandler{authority:authority,secretHash:digest},nil
+ return &ProductionFreshnessHandler{authority:authority,audience:audience,path:path,secretHash:digest},nil
 }
 
 func productionHeaders(w http.ResponseWriter) {
@@ -82,13 +105,13 @@ func (h *ProductionFreshnessHandler) ServeHTTP(w http.ResponseWriter,r *http.Req
   productionFailure(w,http.StatusForbidden)
   return
  }
- if h==nil || h.authority==nil {
+ if h==nil || h.authority==nil || !validProductionTokenAudience(h.audience) || h.path=="" {
   productionFailure(w,http.StatusServiceUnavailable)
   return
  }
  if r.URL.Path=="/readyz" || r.URL.Path=="/login" ||
   (strings.HasPrefix(r.URL.Path,"/api/identity/") &&
-   r.URL.Path!="/api/identity/jwks" && r.URL.Path!=ProductionFreshnessPath) {
+   r.URL.Path!="/api/identity/jwks" && r.URL.Path!=h.path) {
   productionFailure(w,http.StatusServiceUnavailable)
   return
  }
@@ -111,7 +134,7 @@ func (h *ProductionFreshnessHandler) ServeHTTP(w http.ResponseWriter,r *http.Req
   _,_=w.Write(keys)
   return
  }
- if r.URL.Path!="/api/identity/freshness" {
+ if r.URL.Path!=h.path {
   if r.URL.Path=="/readyz" || r.URL.Path=="/login" ||
    strings.HasPrefix(r.URL.Path,"/api/identity/"){
    productionFailure(w,http.StatusServiceUnavailable)
@@ -141,7 +164,7 @@ func (h *ProductionFreshnessHandler) ServeHTTP(w http.ResponseWriter,r *http.Req
   return
  }
  credential,ok:=strings.CutPrefix(auth[0],"Bearer ")
- digest,canonical:=credentialHash(credential)
+ digest,canonical:=scopedCredentialHash(h.audience,credential)
  if !ok || !canonical || subtle.ConstantTimeCompare(digest[:],h.secretHash[:])!=1 {
   productionFailure(w,http.StatusUnauthorized)
   return
@@ -198,7 +221,7 @@ func (h *ProductionFreshnessHandler) ServeHTTP(w http.ResponseWriter,r *http.Req
   }
   return
  }
- if evidence.Issuer!=productionIssuer || evidence.Audience!=Audience ||
+ if evidence.Issuer!=productionIssuer || evidence.Audience!=h.audience ||
   evidence.Subject!=payload.Subject || evidence.SessionVersion!=payload.SessionVersion ||
   evidence.TokenJTI!=payload.TokenJTI || !evidence.AccountActive ||
   !evidence.SessionActive || !evidence.TokenActive ||
