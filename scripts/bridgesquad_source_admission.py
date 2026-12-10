@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
-import re
 import stat
 import sys
 import zipfile
@@ -36,8 +36,8 @@ POLICY = _registered_policy()
 WORKFLOW = POLICY.workflow
 JOBS = dict(POLICY.jobs)
 ARTIFACT_PREFIX = POLICY.artifact_prefix
-SHA = re.compile(r"[a-f0-9]{40}\Z")
-DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
+SHA = shared.SHA
+DIGEST = shared.DIGEST
 MAX_HTML = 2_000_000
 MAX_MANIFEST = 8192
 
@@ -73,15 +73,9 @@ def verify_archive(path: Path, digest: str, source_sha: str) -> dict:
     """Read-only ZIP validation. Never extract an untrusted artifact."""
     if not isinstance(source_sha, str) or not SHA.fullmatch(source_sha):
         raise AdmissionError("Exact lowercase source SHA required")
-    if not isinstance(digest, str) or not DIGEST.fullmatch(digest):
-        raise AdmissionError("Artifact SHA256 receipt required")
-    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= MAX_ZIP:
-        raise AdmissionError("Source artifact missing, linked or oversized")
-    data = path.read_bytes()
-    if hashlib.sha256(data).hexdigest() != digest.removeprefix("sha256:"):
-        raise AdmissionError("Source artifact ZIP digest mismatch")
+    data = shared.verified_archive_bytes(path, digest, MAX_ZIP)
     try:
-        with zipfile.ZipFile(path) as archive:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
             infos = archive.infolist()
             if len(infos) != 2 or {i.filename for i in infos} != {"index.html", "release.json"}:
                 raise AdmissionError("Expected exactly HTML and release manifest")
