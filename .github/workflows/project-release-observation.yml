@@ -52,14 +52,16 @@ jobs:
               except (OSError, ValueError):
                   out.write("No valid report produced. See the observation step.\n")
                   raise SystemExit(1)
-              out.write("| Project | Source | Staging | Protection | Proposed action |\n")
-              out.write("|---|---|---|---|---|\n")
+              out.write("| Project | Source | Staging | Protection | Proposed action | Diagnostic |\n")
+              out.write("|---|---|---|---|---|---|\n")
               actions = {p["project"]: p["action"] for p in report["plan"]["projects"]}
               for row in report["projects"]:
                   stage = row.get("staging", {})
                   values = (row["project"], row["status"], stage.get("status", "not-observed"),
                             stage.get("protection", {}).get("status", "not-observed"),
-                            actions[row["project"]])
+                            actions[row["project"]], "; ".join(
+                                reason for reason in (row.get("reason"), stage.get("reason"),
+                                    stage.get("protection", {}).get("reason")) if reason) or "-")
                   out.write("| " + " | ".join(values) + " |\n")
               out.write("\nNo publication authorized. Authenticated access and deployed bytes are not verified.\n")
           PY

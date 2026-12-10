@@ -237,3 +237,17 @@ dispatch. This is not a periodic schedule, source-triggered deployment or
 general push trigger. The read-only permissions and scoped credential boundary
 are unchanged. The actual summary block is tested with a mixed blocked/admitted
 report.
+
+### First live fleet observation and missing credentials
+
+Run 48654126492 (Infra 843a2272) admitted Bridge Squad source
+2100835989b5860686ac1821f3de91fdd2046e38 and retained the report on partial
+failure. Tactical source and Cloudflare inventory were blocked; both
+TACTICAL_SOURCE_READ_TOKEN and CLOUDFLARE_INVENTORY_READ_TOKEN arrived empty
+in this workflow. The account ID and Bridge workflow token were present.
+This does not establish whether the Tactical credential exists at another
+scope. Do not copy a deployment environment secret to repository scope
+without reviewing the access boundary. Provision only a dedicated inventory
+read credential (Pages read, zone/DNS read for the managed resources);
+never reuse a publishing token. Missing credentials now have fixed
+diagnostics and cause no provider calls. No credential value is reported.
