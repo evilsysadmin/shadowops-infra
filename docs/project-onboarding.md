@@ -274,3 +274,19 @@ still report other projects after successful offline contracts. Bridge Squad
 retains its existing public-source workflow token. This is a one-private-repo
 pilot, not yet a dynamic credential matrix or a publisher migration.
 Cloudflare inventory still needs its separate dedicated read-only credential.
+
+### Catalog-driven GitHub App matrix pilot
+
+The separate source-read matrix workflow discovers private staging release
+registrations from the validated catalog (maximum 25). It does not infer
+privacy from source-only token requirements; those entries remain excluded.
+Discovery needs no credentials and runs on trusted main changes to its
+own workflow or manual dispatch. The App jobs run only with explicit
+`SHADOWOPS_SOURCE_READ_AUTH=github-app`, use one repository-scoped read
+installation token per matrix job, and retain only strict metadata proofs.
+No token is placed in matrix output or artifacts. One failure does not
+cancel other jobs. There is no PAT fallback, Cloudflare access or deployment.
+The existing fleet observer remains unchanged until live App parity is proven.
+Registering another private staging source with a release profile makes it
+discoverable; actual access still requires explicit installation of the
+read-only App on that repository.

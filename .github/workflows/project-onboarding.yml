@@ -7,6 +7,9 @@ on:
       - 'config/identity/platform-contract.json'
       - 'scripts/project_onboarding.py'
       - 'scripts/project_release_reconcile.py'
+      - 'scripts/project_source_read_matrix.py'
+      - 'tests/test_project_source_read_matrix.py'
+      - '.github/workflows/project-source-read-matrix.yml'
       - '.github/workflows/project-release-observation.yml'
       - 'tests/test_project_release_observation_workflow.py'
       - 'scripts/project_staging_protection.py'
@@ -44,6 +47,9 @@ on:
       - 'config/identity/platform-contract.json'
       - 'scripts/project_onboarding.py'
       - 'scripts/project_release_reconcile.py'
+      - 'scripts/project_source_read_matrix.py'
+      - 'tests/test_project_source_read_matrix.py'
+      - '.github/workflows/project-source-read-matrix.yml'
       - '.github/workflows/project-release-observation.yml'
       - 'tests/test_project_release_observation_workflow.py'
       - 'scripts/project_staging_protection.py'
@@ -85,6 +91,7 @@ jobs:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -p test_project_onboarding.py -v
       - run: python3 -m unittest discover -s tests -p test_project_release_reconcile.py -v
+      - run: python3 -m unittest discover -s tests -p test_project_source_read_matrix.py -v
       - run: python3 -m unittest discover -s tests -p test_project_release_observation_workflow.py -v
       - run: python3 -m unittest discover -s tests -p test_project_staging_protection.py -v
       - run: python3 -m unittest discover -s tests -p test_project_pages_inventory.py -v
