@@ -206,3 +206,34 @@ test('same authenticated cookie survives synthetic release replacement and trans
  assert.equal((await handle(read('/api/tactical/session'),deployed(),f.options)).status,401);
  assert.equal((await handle(url('/release.json'),deployed(),f.options)).status,401);
 });
+
+
+test('public JWKS 401 is retryable without granting access; freshness 401 remains denial',async()=>{
+ const f=await signed(),cookie=COOKIE+'='+f.jwt;
+ let served=0,broken='jwks';
+ const request=f.options.request;
+ const options={...f.options,request:async(u,init)=>{
+  if(u.endsWith('/'+broken))return new Response('private upstream denial',{status:401});
+  return request(u,init);
+ }};
+ const read=path=>handle(url(path,{headers:{Cookie:cookie}}),env(()=>served++),options);
+ for(const path of ['/api/tactical/session','/release.json','/assets/game.js']){
+  const res=await read(path);
+  assert.equal(res.status,503,path);
+  assert.equal(res.headers.get('X-Tactical-Identity-Error'),'identity_keys');
+  assert.equal(res.headers.get('Set-Cookie'),null);
+  assert.deepEqual(await res.json(),{error:'access_unavailable'});
+ }
+ assert.equal((await read('/')).status,503);
+ assert.equal(served,0);
+ broken='freshness';
+ assert.equal((await read('/api/tactical/session')).status,401);
+ assert.equal((await read('/release.json')).status,401);
+ assert.equal(served,0);
+ broken='';
+ const recovered=await read('/api/tactical/session');
+ assert.equal(recovered.status,200);
+ assert.equal((await recovered.json()).subject,SUBJECT);
+ assert.equal((await read('/release.json')).status,200);
+ assert.equal(served,1);
+});
