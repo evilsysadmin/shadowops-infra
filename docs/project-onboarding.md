@@ -230,3 +230,10 @@ The run summary shows source, staging, protection and proposed action per
 project. The JSON report is retained for three days even on partial failure;
 the run remains failed when observation reports blocked. No schedule,
 deployment permissions, automatic dispatch, promotion or cloud mutation.
+
+The fleet observer also runs on a trusted main push changing its own workflow
+file only, so reviewed workflow changes can be validated live without manual
+dispatch. This is not a periodic schedule, source-triggered deployment or
+general push trigger. The read-only permissions and scoped credential boundary
+are unchanged. The actual summary block is tested with a mixed blocked/admitted
+report.
