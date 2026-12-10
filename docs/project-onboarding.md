@@ -74,3 +74,15 @@ A successful result is explicitly metadata-only; archive bytes and deployment
 remain unverified. No dispatch, upload, publish or credential retrieval occurs.
 A failed check exits nonzero. Keep the existing publisher until real parity
 has been demonstrated.
+
+### Tactical live parity observation
+
+During an actual Tactical staging publication, the existing legacy admission
+remains authoritative. Immediately after it, a temporary read-only shadow step
+runs strict descriptor admission for the same source SHA and compares the
+source SHA, run ID, artifact ID and digest. Only an exact match emits
+`STRICT_RELEASE_PARITY_OBSERVED`. Failures remain visible in the step log but
+do not authorize or block the existing legacy publisher. The strict result is
+not wired to any deployment inputs. Remove the shadow step and switch the
+authoritative metadata admission only after reviewing real parity evidence;
+preserve the existing archive verification, package and deployment gates.

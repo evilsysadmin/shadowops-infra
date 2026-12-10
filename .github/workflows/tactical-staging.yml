@@ -118,6 +118,34 @@ jobs:
               for key,value in proof.items():out.write(f'{key}={value}\n')
           PY
       - if: steps.decide.outputs.publish == 'true'
+        name: Observe strict descriptor admission parity (non-authoritative)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          LEGACY_RUN_ID: ${{ steps.admit.outputs.run_id }}
+          LEGACY_ARTIFACT_ID: ${{ steps.admit.outputs.artifact_id }}
+          LEGACY_DIGEST: ${{ steps.admit.outputs.artifact_digest }}
+        run: |
+          set -euo pipefail
+          python3 scripts/project_onboarding.py tactical-shadowops --admit-release "$SOURCE_SHA" > "$RUNNER_TEMP/tactical-strict-proof.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          result = json.loads((Path(os.environ["RUNNER_TEMP"]) / "tactical-strict-proof.json").read_text())
+          proof = result["proof"]
+          expected = {
+              "source_sha": os.environ["SOURCE_SHA"],
+              "run_id": int(os.environ["LEGACY_RUN_ID"]),
+              "artifact_id": int(os.environ["LEGACY_ARTIFACT_ID"]),
+              "artifact_digest": os.environ["LEGACY_DIGEST"],
+          }
+          if (result["admission"] != "metadata-only"
+                  or any(proof.get(key) != value for key, value in expected.items())):
+              raise SystemExit("STRICT_RELEASE_PARITY_BLOCKED: proof mismatch")
+          print("STRICT_RELEASE_PARITY_OBSERVED " + " ".join(f"{key}={value}" for key, value in expected.items()))
+          PY
+      - if: steps.decide.outputs.publish == 'true'
         run: python3 -m pip install --disable-pip-version-check 'oci==2.185.2'
       - if: steps.decide.outputs.publish == 'true'
         name: Require live isolated Identity before mutation
