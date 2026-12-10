@@ -23,10 +23,13 @@ async function upstream(request,url,init,stage){
  try{const response=await request(url,init);if(!response.ok)throw new Denied(response.status===401?401:503,stage);return response;}
  catch(error){if(error instanceof Denied)throw error;throw new Denied(503,stage);}
 }
-async function bounded(response,max=32768){
- if(!response.ok)throw new Denied(response.status===401?401:503);
- const text=await limitedBody(response.body,max,503);
- try{return JSON.parse(text);}catch{throw new Denied(503);}
+async function bounded(response,max=32768,stage='session'){
+ if(!response.ok)throw new Denied(response.status===401?401:503,stage);
+ try{
+  const value=JSON.parse(await limitedBody(response.body,max,503));
+  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('invalid upstream envelope');
+  return value;
+ }catch{throw new Denied(503,stage);}
 }
 export async function verifyIdentityToken(token,{request=publicRequest,now=Math.floor(Date.now()/1000),subtle=crypto.subtle}={}){
  if(typeof token!=='string'||token.length>8192)throw new Denied();
@@ -38,8 +41,8 @@ export async function verifyIdentityToken(token,{request=publicRequest,now=Math.
    ||typeof claims.jti!=='string'||!claims.jti||claims.jti.length>128
    ||![claims.iat,claims.nbf,claims.exp].every(Number.isSafeInteger)||claims.iat>now+5||claims.nbf>now+5
    ||claims.exp<=now||claims.exp<=claims.iat||claims.exp-claims.iat>120||claims.nbf<claims.iat-5)throw new Denied();
- const jwks=await bounded(await upstream(request,ISSUER+'/api/identity/jwks',{headers:{'Accept':'application/json','User-Agent':'ShadowOps-Tactical-Edge/1.0'},redirect:'manual',signal:AbortSignal.timeout(5000)},'identity_keys'));
- if(!Array.isArray(jwks.keys)||jwks.keys.length>20)throw new Denied(503);
+ const jwks=await bounded(await upstream(request,ISSUER+'/api/identity/jwks',{headers:{'Accept':'application/json','User-Agent':'ShadowOps-Tactical-Edge/1.0'},redirect:'manual',signal:AbortSignal.timeout(5000)},'identity_keys'),32768,'identity_keys');
+ if(!Array.isArray(jwks.keys)||jwks.keys.length>20||jwks.keys.some(key=>!key||typeof key!=='object'||Array.isArray(key)))throw new Denied(503,'identity_keys');
  const matches=jwks.keys.filter(key=>key.kid===header.kid&&key.kty==='OKP'&&key.crv==='Ed25519'&&key.use==='sig'&&!key.d);
  if(matches.length!==1)throw new Denied();
  try{
@@ -55,7 +58,7 @@ export async function authorize(token,env,{request=publicRequest,now=Math.floor(
  const response=await upstream(request,ISSUER+'/api/identity/freshness',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(5000),
   headers:{'Content-Type':'application/json','Authorization':'Bearer '+proof,'User-Agent':'ShadowOps-Tactical-Edge/1.0'},
   body:JSON.stringify({subject:claims.sub,session_version:claims.sv,token_jti:claims.jti})},'identity_freshness');
- const live=await bounded(response,8192);
+ const live=await bounded(response,8192,'identity_freshness');
  if(live.issuer!==ISSUER||live.audience!==AUDIENCE||live.subject!==claims.sub||live.session_version!==claims.sv||live.token_jti!==claims.jti
   ||live.account_active!==true||live.session_active!==true||live.token_active!==true||!Number.isSafeInteger(live.checked_at)
   ||live.checked_at>now+5||now-live.checked_at>5)throw new Denied();
@@ -100,7 +103,10 @@ export async function handle(request,env,options={}){
   const claims=await authorize(cookie(request),env,options);
   if(url.pathname==='/api/tactical/session')return json({subject:claims.sub,expires_at:claims.exp,identity:'tactical'});
   if(url.pathname.startsWith('/api/'))return json({error:'not_found'},404);
-  const response=await env.ASSETS.fetch(request);const next=new Response(response.body,response);
+  let response;
+  try{response=await env.ASSETS.fetch(request);}catch{throw new Denied(503,'edge_assets');}
+  if(response.status>=500)throw new Denied(503,'edge_assets');
+  const next=new Response(response.body,response);
   next.headers.set('Cache-Control','no-store');return next;
  }catch(error){
   const status=error instanceof Denied?error.status:503;
