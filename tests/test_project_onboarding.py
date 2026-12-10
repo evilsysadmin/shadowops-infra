@@ -33,6 +33,33 @@ class OnboardingTests(unittest.TestCase):
             seen.add(phase["id"])
         self.assertNotIn("backend", seen)
 
+    def test_fleet_plan_validates_all_descriptors_without_provider_calls(self):
+        with patch.object(onboarding.pages, "CloudflareClient") as cloudflare, \
+             patch.object(onboarding.releases, "GithubEvidenceReader") as github:
+            report = onboarding.fleet_plan()
+            self.assertEqual(report, onboarding.fleet_plan())
+            self.assertEqual(report["mode"], "plan-only")
+            self.assertEqual(report["live_state"], "unverified")
+            self.assertEqual([x["project"] for x in report["projects"]],
+                             sorted(onboarding.catalog()))
+            for item in report["projects"]:
+                self.assertEqual(item, onboarding.plan(item["project"]))
+            self.assertEqual([x["project"] for x in report["source_only"]],
+                             sorted(set(onboarding.release_catalog()) - set(onboarding.catalog())))
+            for item in report["source_only"]:
+                self.assertEqual(item["deployment"], "not-authorized")
+                self.assertEqual(item["staging"], "not-registered")
+            with patch.object(sys, "argv", ["project_onboarding.py", "--catalog"]), redirect_stdout(StringIO()) as out:
+                self.assertEqual(onboarding.main(), 0)
+                self.assertEqual(json.loads(out.getvalue()), report)
+            cloudflare.assert_not_called()
+            github.assert_not_called()
+
+    def test_fleet_plan_rejects_bad_release_catalog(self):
+        with patch.object(onboarding, "_release_catalog", side_effect=onboarding.OnboardingError("bad namespace")):
+            with self.assertRaises(onboarding.OnboardingError):
+                onboarding.fleet_plan()
+
     def test_invalid_inputs_fail_closed(self):
         for mutation in (
             lambda x: x.update(environment="production"),

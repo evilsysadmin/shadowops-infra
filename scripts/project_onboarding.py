@@ -128,7 +128,10 @@ def release_catalog(root=ROOT):
     Staging descriptors remain authoritative for their own release profiles.
     Additional source-only registrations cannot grant deployment authority.
     """
-    projects = catalog(root)
+    return _release_catalog(catalog(root), root)
+
+
+def _release_catalog(projects, root):
     result = {
         name: (_release_policy(item), item["source"]["access"] == "private")
         for name, item in projects.items() if "release" in item
@@ -200,7 +203,10 @@ def catalog(root=ROOT):
 def plan(project, root=ROOT):
     projects = catalog(root)
     require(project in projects, "Unknown project")
-    item = projects[project]
+    return _plan(project, projects[project])
+
+
+def _plan(project, item):
     return {
         "schema_version": 1,
         "mode": "plan-only",
@@ -221,6 +227,25 @@ def plan(project, root=ROOT):
             {"id": "verify-staging", "requires": ["publish-frontend"], "status": "not-executed"},
         ],
         "deferred": {key: item[key] for key in ("backend", "persistence") if item[key] is not None},
+    }
+
+ 
+def fleet_plan(root=ROOT):
+    """Validate all descriptors and release namespaces in one offline pass."""
+    projects = catalog(root)
+    registered = _release_catalog(projects, root)
+    return {
+        "schema_version": 1,
+        "mode": "plan-only",
+        "live_state": "unverified",
+        "projects": [_plan(name, projects[name]) for name in sorted(projects)],
+        "source_only": [
+            {"project": name, "repository": registered[name][0].repository,
+             "workflow": registered[name][0].workflow,
+             "artifact_prefix": registered[name][0].artifact_prefix,
+             "staging": "not-registered", "deployment": "not-authorized"}
+            for name in sorted(set(registered) - set(projects))
+        ],
     }
 
 
@@ -280,13 +305,21 @@ def pages_preflight(project, *, client, root=ROOT):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("project")
+    parser.add_argument("project", nargs="?")
     operation = parser.add_mutually_exclusive_group()
+    operation.add_argument("--catalog", action="store_true", help="Offline validated plan for every registered project")
     operation.add_argument("--inspect-pages", action="store_true", help="Read-only live Cloudflare inventory")
     operation.add_argument("--admit-release", metavar="SHA", help="Read-only strict exact-main metadata admission")
     operation.add_argument("--admit-current-release", action="store_true", help="Read-only strict current-main metadata admission")
     args = parser.parse_args()
+    if args.catalog and args.project is not None:
+        parser.error("--catalog cannot be combined with a project")
+    if not args.catalog and args.project is None:
+        parser.error("project is required unless --catalog is used")
     try:
+        if args.catalog:
+            print(json.dumps(fleet_plan(), indent=2, sort_keys=True))
+            return 0
         if args.admit_release is not None or args.admit_current_release:
             policy, token_required = release_registration(args.project)
             reader = releases.GithubEvidenceReader(
