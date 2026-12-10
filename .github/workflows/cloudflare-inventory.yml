@@ -4,6 +4,7 @@ on:
     paths:
       - '.github/workflows/cloudflare-inventory.yml'
       - 'scripts/cloudflare_control_plane.py'
+      - 'scripts/shadowops_tls_policy.py'
       - 'tests/test_cloudflare_control_plane.py'
       - 'docs/cloudflare-ownership.md'
   push:
@@ -11,6 +12,7 @@ on:
     paths:
       - '.github/workflows/cloudflare-inventory.yml'
       - 'scripts/cloudflare_control_plane.py'
+      - 'scripts/shadowops_tls_policy.py'
       - 'tests/test_cloudflare_control_plane.py'
       - 'docs/cloudflare-ownership.md'
   workflow_dispatch:
