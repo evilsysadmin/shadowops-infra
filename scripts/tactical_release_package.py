@@ -6,6 +6,7 @@ No rebuild, no external asset or worker from Tactical, and no Cloudflare writes.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
@@ -30,13 +31,13 @@ def prepare(zip_path: Path, zip_digest: str, sha: str, dest: Path) -> dict:
     if not HEX.fullmatch(sha):
         raise PackageError("Full immutable source SHA required")
     try:
-        source.verify_archive(zip_path, zip_digest)
+        _, snapshot = source.load_verified_archive(zip_path, zip_digest)
     except source.AdmissionError as exc:
         raise PackageError("Unverified source artifact: " + str(exc)) from None
     # Source CI writes this receipt only after the required tests and build.
     # It is checked against independently admitted GitHub metadata, then replaced
     # with the Infra-owned authenticated release manifest.
-    with zipfile.ZipFile(zip_path) as candidate:
+    with zipfile.ZipFile(io.BytesIO(snapshot)) as candidate:
         try:
             receipt = json.loads(candidate.read("release.json"))
         except (ValueError, KeyError):
@@ -50,11 +51,11 @@ def prepare(zip_path: Path, zip_digest: str, sha: str, dest: Path) -> dict:
         raise PackageError("Expected audited Tactical edge binding missing")
     if b"if(url.hostname!==HOST)" not in edge:
         raise PackageError("Pages aliases must be blocked by the trusted Worker")
-    # validate_archive has already bounded every entry and its CRC; extract only
+    # The validated snapshot has already bounded every entry and its CRC; extract only
     # original Vite bytes. The source ZIP may not supply _worker.js or release.json.
     manifest = {}
     dest.mkdir(parents=True, exist_ok=False)
-    with zipfile.ZipFile(zip_path) as archive:
+    with zipfile.ZipFile(io.BytesIO(snapshot)) as archive:
         for item in archive.infolist():
             if item.filename == "release.json":
                 continue
