@@ -96,3 +96,8 @@ The archive/package checks and delivery paths remain unchanged. The staging
 onboarding catalog still accepts only `protected-web-v1`: Bridge Squad's
 current production release is not a staging activation, and no new staging
 descriptor or Identity grant is implied by this profile extraction.
+
+Bridge Squad now uses the same bounded GitHub evidence reader as descriptor
+admission, with its existing mandatory read token and repository/workflow
+allowlist. Its compatibility entry point and ZIP/package checks remain intact.
+Artifact downloads stay outside this metadata transport.
