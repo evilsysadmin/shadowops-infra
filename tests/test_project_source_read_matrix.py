@@ -1,5 +1,6 @@
 """Offline matrix discovery and workflow boundary contracts."""
 from dataclasses import replace
+from types import SimpleNamespace
 from pathlib import Path
 import sys
 import unittest
@@ -34,9 +35,11 @@ class SourceReadMatrixTests(unittest.TestCase):
 
     def test_invalid_scope_fails_closed(self):
         policy, _ = onboarding.release_registration("tactical-shadowops")
-        for bad in (replace(policy, repository="foreign/tactical-shadowops"),
-                    replace(policy, require_head_repository=False),
-                    replace(policy, require_artifact_run=False)):
+        for changes in ({"repository": "foreign/tactical-shadowops"},
+                        {"require_head_repository": False},
+                        {"require_artifact_run": False}):
+            # Inject malformed upstream evidence without bypassing the real policy constructor.
+            bad = SimpleNamespace(**(vars(policy) | changes))
             with patch.object(onboarding, "release_catalog",
                               return_value={"tactical-shadowops": (bad, True)}):
                 with self.assertRaises(onboarding.OnboardingError):
