@@ -30,3 +30,15 @@ Use one approved operation, resume safely after failure, preserve existing
 consumers and reject ambiguous ownership. Do not copy another game-specific
 privileged operator. Keep production out of scope. Migrate earlier projects
 only after parity is demonstrated.
+
+## Central release discovery contract
+
+The shared `release_inventory(project, reader=...)` adapter observes the registered
+repository's exact current main and matching successful push runs. It is read-only,
+rechecks main after discovery, and never treats an arbitrary green workflow as
+artifact admission or deployment proof. The caller must supply a repository-scoped
+reader; existing Tactical admission remains authoritative. Next: explicit standard
+CI/artifact contract, common scoped credential provider and a bounded central
+reconciler. Prefer eliminating per-game long-lived dispatch PATs rather than copying
+the Tactical wakeup workflow. Issue #837 owns the migration. Keep existing delivery
+paths until a second project proves parity.
