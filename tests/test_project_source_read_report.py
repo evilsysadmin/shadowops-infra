@@ -83,3 +83,33 @@ class ReportTests(unittest.TestCase):
         self.assertNotIn("GH_TOKEN", block)
         self.assertNotIn("run-id:", block)
         self.assertNotIn("continue-on-error", block)
+
+    def test_load_consolidated_binds_run_attempt_catalog_and_proof(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.write(tmp, self.proof())
+            report = self.report(tmp)
+            path = Path(tmp) / "report.json"
+            path.write_text(json.dumps(report))
+            args = {"run_id": "123", "attempt": "2", "infra_sha": INFRA}
+            rows = reports.load_consolidated(path, **args)
+            self.assertEqual(rows[NAME]["status"], "metadata-observed")
+            for changes in ({"attempt": "1"}, {"run_id": "124"}, {"infra_sha": SHA}):
+                with self.assertRaises(onboarding.OnboardingError):
+                    reports.load_consolidated(path, **(args | changes))
+            report["projects"][0]["proof"]["artifact_name"] = "foreign"
+            path.write_text(json.dumps(report))
+            with self.assertRaises(onboarding.OnboardingError):
+                reports.load_consolidated(path, **args)
+
+    def test_load_rejects_missing_duplicate_or_authorizing_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.write(tmp, self.proof())
+            report = self.report(tmp)
+            path = Path(tmp) / "report.json"
+            args = {"run_id": "123", "attempt": "2", "infra_sha": INFRA}
+            for altered in (dict(report, projects=[]),
+                            dict(report, projects=report["projects"] * 2),
+                            dict(report, publish_authorized=True)):
+                path.write_text(json.dumps(altered))
+                with self.assertRaises(onboarding.OnboardingError):
+                    reports.load_consolidated(path, **args)

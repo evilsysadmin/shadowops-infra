@@ -9,6 +9,7 @@ import project_onboarding as onboarding
 import project_release_admission as releases
 import project_pages_inventory as pages
 import project_staging_protection as protection
+import project_source_read_report as source_reports
 
 MAX_PROJECTS = 25
 
@@ -22,7 +23,8 @@ class InventoryCredentialMissing(pages.InventoryError):
 
 
 def observations(*, reader_factory, projects=None, references=None,
-                 pages_client_factory=None, observe_protection=False, root=onboarding.ROOT):
+                 pages_client_factory=None, observe_protection=False,
+                 matrix_report_path=None, execution=None, root=onboarding.ROOT):
     """Compare admitted metadata with optional caller-supplied reference SHAs.
 
     References are not live deployment receipts. No result authorizes a write.
@@ -40,6 +42,11 @@ def observations(*, reader_factory, projects=None, references=None,
             or any(name not in names or not isinstance(sha, str)
                    or not releases.SHA.fullmatch(sha) for name, sha in references.items())):
         raise onboarding.OnboardingError("Invalid reconciliation reference SHA")
+    matrix_rows = {}
+    if matrix_report_path is not None:
+        if execution is None:
+            raise onboarding.OnboardingError("Matrix observation requires Infra execution identity")
+        matrix_rows = source_reports.load_consolidated(matrix_report_path, root=root, **execution)
     staging = onboarding.catalog(root) if pages_client_factory is not None else {}
     results = []
     for name in names:
@@ -49,20 +56,30 @@ def observations(*, reader_factory, projects=None, references=None,
                "reference_sha": ref, "reference_origin": "caller-supplied" if ref else None,
                "archive": "not-verified", "deployment": "not-verified",
                "publish_authorized": False}
-        try:
-            reader = reader_factory(name, policy, token_required)
-            sha = releases.current_sha(reader, policy)
-            row["source_sha"] = sha
-            proof = releases.admit(reader, sha, policy)
-        except SourceCredentialMissing:
-            row.update(status="blocked", reason="source-read-credential-missing")
-        except (releases.AdmissionError, OSError):
-            row.update(status="blocked", reason="strict-source-evidence-unavailable")
+        if name in matrix_rows:
+            observed = matrix_rows[name]
+            row["source_evidence"] = "same-run-matrix-report"
+            row["source_freshness"] = "not-rechecked"
+            if observed["status"] == "metadata-observed":
+                row.update(status="candidate-observed-in-matrix",
+                           source_sha=observed["proof"]["source_sha"], proof=observed["proof"])
+            else:
+                row.update(status="blocked", reason=observed["reason"])
         else:
-            row.update(status=("candidate-admitted" if ref is None else
-                               "candidate-matches-reference" if sha == ref else
-                               "candidate-differs-from-reference"),
-                       proof=proof)
+            try:
+                reader = reader_factory(name, policy, token_required)
+                sha = releases.current_sha(reader, policy)
+                row["source_sha"] = sha
+                proof = releases.admit(reader, sha, policy)
+            except SourceCredentialMissing:
+                row.update(status="blocked", reason="source-read-credential-missing")
+            except (releases.AdmissionError, OSError):
+                row.update(status="blocked", reason="strict-source-evidence-unavailable")
+            else:
+                row.update(status=("candidate-admitted" if ref is None else
+                                   "candidate-matches-reference" if sha == ref else
+                                   "candidate-differs-from-reference"),
+                           proof=proof)
         if pages_client_factory is not None:
             descriptor = staging.get(name)
             if descriptor is None:
@@ -107,7 +124,12 @@ def reconciliation_plan(report):
                     "candidate-matches-reference", "candidate-differs-from-reference"}
                     and isinstance(source_sha, str) and releases.SHA.fullmatch(source_sha)
                     and isinstance(proof, dict) and proof.get("source_sha") == source_sha)
-        if not admitted:
+        if row.get("status") == "candidate-observed-in-matrix":
+            if status == "blocked" or stage.get("protection", {}).get("status") == "blocked":
+                action, reason = "investigate-staging", "provider-evidence-incomplete"
+            else:
+                action, reason = "refresh-source-evidence", "matrix-head-not-rechecked"
+        elif not admitted:
             action, reason = "wait-for-source-evidence", "strict-admission-required"
         elif status == "not-registered":
             action, reason = "no-staging-action", "source-only-registration"
@@ -171,6 +193,7 @@ def main():
                         help="Observe guest denial and login entry; requires --observe-staging")
     parser.add_argument("--plan", action="store_true",
                         help="Include advisory next steps; never dispatch or deploy")
+    parser.add_argument("--matrix-report", help="Local same-run private source report; advisory only")
     args = parser.parse_args()
     try:
         if args.observe_protection and not args.observe_staging:
@@ -183,10 +206,16 @@ def main():
             refs[name] = sha
         def inventory_client():
             return inventory_client_from_env(os.environ)
+        matrix_options = {}
+        if args.matrix_report:
+            matrix_options = {"matrix_report_path": args.matrix_report, "execution": {
+                "run_id": os.environ.get("GITHUB_RUN_ID", ""),
+                "attempt": os.environ.get("GITHUB_RUN_ATTEMPT", ""),
+                "infra_sha": os.environ.get("GITHUB_SHA", "")}}
         result = observations(reader_factory=scoped_reader_factory(environ=os.environ),
                               projects=args.project, references=refs,
                               pages_client_factory=inventory_client if args.observe_staging else None,
-                              observe_protection=args.observe_protection)
+                              observe_protection=args.observe_protection, **matrix_options)
         if args.plan:
             result["plan"] = reconciliation_plan(result)
         print(json.dumps(result, indent=2, sort_keys=True))

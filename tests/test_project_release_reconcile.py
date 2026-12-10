@@ -204,6 +204,34 @@ class ReconcileTests(unittest.TestCase):
             client.assert_called_once_with({"CLOUDFLARE_ACCOUNT_ID": "a"*32,
                                            "CLOUDFLARE_API_TOKEN": "read-only"})
 
+    def test_matrix_observation_never_reuses_private_token_or_claims_current_head(self):
+        proof = {"source_sha": SHA}
+        factory = Mock()
+        with patch.object(reconcile.source_reports, "load_consolidated", return_value={
+                TACTICAL: {"status": "metadata-observed", "proof": proof}}), \
+             patch.object(reconcile.pages, "observe_canonical", return_value={
+                 "status": "canonical-observed", "canonical_sha": SHA}):
+            result = reconcile.observations(reader_factory=factory, projects=[TACTICAL],
+                pages_client_factory=Mock(), matrix_report_path="report.json", execution={})
+        factory.assert_not_called()
+        row = result["projects"][0]
+        self.assertEqual(row["status"], "candidate-observed-in-matrix")
+        self.assertEqual(row["source_freshness"], "not-rechecked")
+        self.assertEqual(row["staging_alignment"], "candidate-matches-canonical")
+        plan = reconcile.reconciliation_plan(result)["projects"][0]
+        self.assertEqual(plan["action"], "refresh-source-evidence")
+        self.assertFalse(plan["publish_authorized"])
+
+    def test_blocked_matrix_receipt_does_not_fall_back_to_private_token(self):
+        factory = Mock()
+        with patch.object(reconcile.source_reports, "load_consolidated", return_value={
+                TACTICAL: {"status": "blocked", "reason": "source-proof-missing"}}):
+            result = reconcile.observations(reader_factory=factory, projects=[TACTICAL],
+                matrix_report_path="report.json", execution={})
+        factory.assert_not_called()
+        self.assertEqual(result["projects"][0]["reason"], "source-proof-missing")
+        self.assertNotIn("proof", result["projects"][0])
+
     def test_cli_partial_failure_exits_nonzero_and_prints_report(self):
         with patch.object(sys, "argv", ["reconcile", "--project", TACTICAL]), \
              patch.object(reconcile, "scoped_reader_factory", return_value=Mock(
