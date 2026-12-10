@@ -247,9 +247,27 @@ def pages_preflight(project, *, client, root=ROOT):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project")
-    parser.add_argument("--inspect-pages", action="store_true", help="Read-only live Cloudflare inventory")
+    operation = parser.add_mutually_exclusive_group()
+    operation.add_argument("--inspect-pages", action="store_true", help="Read-only live Cloudflare inventory")
+    operation.add_argument("--admit-release", metavar="SHA", help="Read-only strict exact-main metadata admission")
+    operation.add_argument("--admit-current-release", action="store_true", help="Read-only strict current-main metadata admission")
     args = parser.parse_args()
     try:
+        if args.admit_release is not None or args.admit_current_release:
+            projects = catalog()
+            require(args.project in projects, "Unknown project")
+            item = projects[args.project]
+            policy = _release_policy(item)
+            reader = releases.GithubEvidenceReader(
+                policy, os.environ.get("GH_TOKEN", ""),
+                private=item["source"]["access"] == "private",
+            )
+            sha = releases.current_sha(reader, policy) if args.admit_current_release else args.admit_release
+            proof = releases.admit(reader, sha, policy)
+            print(json.dumps({"project": args.project, "admission": "metadata-only",
+                              "archive": "not-verified", "deployment": "not-verified",
+                              "proof": proof}, indent=2, sort_keys=True))
+            return 0
         if args.inspect_pages:
             plan(args.project)
             result = pages_preflight(args.project, client=pages.CloudflareClient(os.environ))
@@ -258,6 +276,9 @@ def main():
         print(json.dumps(plan(args.project), indent=2, sort_keys=True))
     except pages.InventoryError:
         print('ONBOARDING_PREFLIGHT_BLOCKED: inventory credential unavailable', file=sys.stderr)
+        return 1
+    except releases.AdmissionError as exc:
+        print("ONBOARDING_RELEASE_BLOCKED: " + str(exc), file=sys.stderr)
         return 1
     except OnboardingError as exc:
         print("ONBOARDING_PLAN_BLOCKED: " + str(exc), file=sys.stderr)

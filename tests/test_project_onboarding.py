@@ -1,5 +1,8 @@
 """Offline onboarding contracts; never contact providers."""
 from copy import deepcopy
+from contextlib import redirect_stdout, redirect_stderr
+from io import StringIO
+from unittest.mock import patch, MagicMock
 import json
 from pathlib import Path
 import sys
@@ -160,6 +163,52 @@ class OnboardingTests(unittest.TestCase):
         self.assertEqual(proof["artifact_id"], 9)
         with self.assertRaises(onboarding.releases.AdmissionError):
             onboarding.admit_project_release("tactical-shadowops", reader=Reader(False), expected_sha=sha)
+
+    def test_evidence_reader_is_bounded_and_repository_scoped(self):
+        policy = onboarding.release_policy("tactical-shadowops")
+        with self.assertRaises(onboarding.releases.AdmissionError):
+            onboarding.releases.GithubEvidenceReader(policy)
+        reader = onboarding.releases.GithubEvidenceReader(policy, "test-token")
+        with patch.object(reader.opener, "open") as request:
+            for path in ("/repos/evilsysadmin/other/commits/main",
+                         "/repos/" + policy.repository + "/../../user",
+                         "/repos/" + policy.repository + "/actions/runs/7/artifacts?per_page=99"):
+                with self.assertRaises(onboarding.releases.AdmissionError):
+                    reader.get(path)
+            request.assert_not_called()
+            response = MagicMock()
+            response.status = 200
+            response.read.return_value = b'{"sha":"abc"}'
+            request.return_value.__enter__.return_value = response
+            self.assertEqual(reader.get("/repos/" + policy.repository + "/commits/main"), {"sha": "abc"})
+            req = request.call_args.args[0]
+            self.assertEqual(req.get_method(), "GET")
+            self.assertEqual(req.full_url, "https://api.github.com/repos/" + policy.repository + "/commits/main")
+            response.read.assert_called_once_with(2_000_001)
+            response.read.return_value = b"x" * 2_000_001
+            with self.assertRaises(onboarding.releases.AdmissionError):
+                reader.get("/repos/" + policy.repository + "/commits/main")
+
+    def test_release_cli_never_claims_archive_or_deployment(self):
+        sha = "a" * 40
+        for args in (["--admit-release", sha], ["--admit-current-release"]):
+            with patch.object(sys, "argv", ["project_onboarding.py", "tactical-shadowops"] + args), \
+                 patch.object(onboarding.releases, "GithubEvidenceReader"), \
+                 patch.object(onboarding.releases, "current_sha", return_value=sha), \
+                 patch.object(onboarding.releases, "admit", return_value={"source_sha": sha}) as admit, \
+                 redirect_stdout(StringIO()) as out:
+                self.assertEqual(onboarding.main(), 0)
+                self.assertEqual(admit.call_args.args[1], sha)
+                result = json.loads(out.getvalue())
+                self.assertEqual(result["admission"], "metadata-only")
+                self.assertEqual(result["archive"], "not-verified")
+                self.assertEqual(result["deployment"], "not-verified")
+        with patch.object(sys, "argv", ["project_onboarding.py", "tactical-shadowops", "--admit-current-release"]), \
+             patch.object(onboarding.releases, "GithubEvidenceReader", side_effect=onboarding.releases.AdmissionError("blocked")), \
+             redirect_stderr(StringIO()) as err, redirect_stdout(StringIO()) as out:
+            self.assertEqual(onboarding.main(), 1)
+            self.assertIn("ONBOARDING_RELEASE_BLOCKED", err.getvalue())
+            self.assertEqual(out.getvalue(), "")
 
     def test_duplicate_json_keys_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

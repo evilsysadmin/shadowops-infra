@@ -4,8 +4,11 @@ Only Infra-owned policy may choose a repository, workflow, jobs and size limit.
 No source execution, credential access, ZIP extraction or deployment here.
 """
 from dataclasses import dataclass
+import json
 import re
+import urllib.error
 import urllib.parse
+import urllib.request
 
 SHA = re.compile(r"[a-f0-9]{40}\Z")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
@@ -36,6 +39,53 @@ class ReleasePolicy:
                 or len({name for name, _ in self.jobs}) != len(self.jobs)
                 or any(not name or not steps for name, steps in self.jobs)):
             raise AdmissionError("Invalid trusted release policy")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise AdmissionError("Unexpected GitHub evidence redirect")
+
+
+class GithubEvidenceReader:
+    """Bounded GET-only metadata reader for a validated release policy."""
+    def __init__(self, policy, token="", *, private=True):
+        if private and not token:
+            raise AdmissionError("GH_TOKEN required for private source evidence")
+        self.policy = policy
+        self.token = token
+        self.opener = urllib.request.build_opener(_NoRedirect())
+
+    def get(self, path):
+        prefix = "/repos/" + self.policy.repository
+        route = (
+            re.escape(prefix) + r"(?:/commits/main|/actions/workflows/"
+            + re.escape(self.policy.workflow)
+            + r"/runs\?head_sha=[a-f0-9]{40}&branch=main&event=push&per_page=50"
+            + r"|/actions/runs/[1-9][0-9]*/(?:jobs|artifacts)\?per_page=100)"
+        )
+        if not isinstance(path, str) or not re.fullmatch(route, path):
+            raise AdmissionError("GitHub evidence path outside allowlist")
+        headers = {"Accept": "application/vnd.github+json",
+                   "X-GitHub-Api-Version": "2022-11-28"}
+        if self.token:
+            headers["Authorization"] = "Bearer " + self.token
+        request = urllib.request.Request("https://api.github.com" + path,
+                                         headers=headers, method="GET")
+        try:
+            with self.opener.open(request, timeout=20) as response:
+                if response.status != 200:
+                    raise AdmissionError("Source API non-200")
+                raw = response.read(2_000_001)
+                if len(raw) > 2_000_000:
+                    raise AdmissionError("Source API response too large")
+                result = json.loads(raw)
+                if not isinstance(result, dict):
+                    raise AdmissionError("Source API response invalid")
+                return result
+        except AdmissionError:
+            raise
+        except (OSError, ValueError, UnicodeError) as exc:
+            raise AdmissionError("Source evidence unavailable: " + type(exc).__name__) from None
 
 
 def current_sha(reader, policy):
