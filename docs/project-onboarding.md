@@ -427,3 +427,12 @@ existing read-only workflow token; Cloudflare uses the dedicated inventory
 read credential only. The fleet report remains advisory and is retained
 for three days. This workflow does not replace the legacy fleet observer
 or change any publisher. The pilot remains opt-in pending live parity.
+
+### Tactical legacy transport cleanup
+
+The compatibility CLI now uses the same bounded GET-only metadata transport
+as Bridge Squad, with exact routes and redirect denial. Required protected-web
+steps and digest/SHA patterns are shared. Its legacy metadata policy and
+output shape are retained for existing callers; the authoritative Tactical
+publisher still uses strict catalog admission and immutable promotion.
+Neither archive validation nor deployment credentials are changed.

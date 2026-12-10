@@ -3,15 +3,11 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
 import sys
-import urllib.error
-import urllib.parse
-import urllib.request
 import zipfile
 
 import project_release_admission as shared
@@ -19,17 +15,10 @@ import project_release_admission as shared
 SOURCE = "evilsysadmin/tactical-shadowops"
 WORKFLOW = "ci.yml"
 JOB = "validate"
-REQUIRED_STEPS = {
-    "Test simulation",
-    "Build",
-    "Verify protected staging distribution contract",
-    "Browser smoke",
-    "Record source revision",
-    "Upload validated staging candidate",
-}
+REQUIRED_STEPS = set(shared.PROTECTED_WEB_STEPS)
 ARTIFACT = "tactical-staging-"
-SHA = re.compile(r"[a-f0-9]{40}\Z")
-DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
+SHA = shared.SHA
+DIGEST = shared.DIGEST
 MAX_ZIP = 30 * 1024 * 1024
 MAX_UNPACKED = 50 * 1024 * 1024
 
@@ -37,34 +26,10 @@ MAX_UNPACKED = 50 * 1024 * 1024
 AdmissionError = shared.AdmissionError
 
 
-class GithubReader:
+class GithubReader(shared.GithubEvidenceReader):
+    """Compatibility entry point using the shared bounded GET transport."""
     def __init__(self, token: str):
-        if not token:
-            raise AdmissionError("GH_TOKEN required for source evidence")
-        self.token = token
-
-    def get(self, path: str):
-        if not path.startswith("/repos/" + SOURCE + "/") or ".." in path or "://" in path:
-            raise AdmissionError("GitHub source path outside allowlist")
-        request = urllib.request.Request(
-            "https://api.github.com" + path,
-            headers={"Authorization": "Bearer " + self.token,
-                     "Accept": "application/vnd.github+json",
-                     "X-GitHub-Api-Version": "2022-11-28"},
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=20) as response:
-                if response.status != 200:
-                    raise AdmissionError("Source API non-200")
-                raw = response.read(2_000_001)
-                if len(raw) > 2_000_000:
-                    raise AdmissionError("Source API response too large")
-                result = json.loads(raw)
-                if not isinstance(result, dict):
-                    raise AdmissionError("Source API response invalid")
-                return result
-        except (urllib.error.URLError, ValueError, UnicodeError) as exc:
-            raise AdmissionError("Source CI evidence unavailable: " + type(exc).__name__) from None
+        super().__init__(POLICY, token, private=True)
 
 
 POLICY = shared.ReleasePolicy(SOURCE, WORKFLOW, ((JOB, frozenset(REQUIRED_STEPS)),),
