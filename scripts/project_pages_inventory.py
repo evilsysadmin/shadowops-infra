@@ -143,7 +143,7 @@ def inspect(client, *, project_name, hostname) -> dict[str, str]:
     return inventory
 
 
-def observe_canonical(client, *, project_name, hostname):
+def observe_canonical(client, *, project_name, hostname, protection_observer=None):
     """Observe provider metadata only; never attest access policy or deployed bytes."""
     inventory, project = _inspect(client, project_name=project_name, hostname=hostname)
     states = [inventory[k] for k in ("project", "domain", "dns")]
@@ -169,6 +169,9 @@ def observe_canonical(client, *, project_name, hostname):
             or metadata.get("commit_dirty") is not False
             or not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{40}", sha)):
         return dict(result, status="blocked", reason="canonical-invalid")
-    return dict(result, status="canonical-observed", canonical_sha=sha)
+    result.update(status="canonical-observed", canonical_sha=sha)
+    if protection_observer is not None:
+        result["protection"] = protection_observer(project)
+    return result
 
 

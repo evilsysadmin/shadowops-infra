@@ -199,3 +199,16 @@ of health; a difference recommends candidate review, not a deployment.
 Caller-supplied reference SHAs cannot substitute for canonical observations.
 All actions are advisory and explicitly deny publication authority; archive,
 Identity and deployment verification are still separate gates.
+
+### Public protection observation
+
+With the existing dedicated inventory read credential, run
+`python3 scripts/project_release_reconcile.py --observe-staging --observe-protection --plan`.
+This optional check uses the same canonical Pages snapshot, verifies fail-closed
+production and preview metadata, probes only exact project/deployment aliases
+and the registered staging host, and checks the registered Identity login
+entry marker. Public requests send no token and follow no redirects. A failed
+observation recommends investigation even if the source and canonical SHA
+match. Guest denial and login entry are observations, not authenticated
+access, full Identity verification, archive integrity or deployment authority.
+No cloud writes, additional credentials or automatic publication are introduced.

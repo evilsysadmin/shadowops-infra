@@ -8,17 +8,20 @@ import sys
 import project_onboarding as onboarding
 import project_release_admission as releases
 import project_pages_inventory as pages
+import project_staging_protection as protection
 
 MAX_PROJECTS = 25
 
 
 def observations(*, reader_factory, projects=None, references=None,
-                 pages_client_factory=None, root=onboarding.ROOT):
+                 pages_client_factory=None, observe_protection=False, root=onboarding.ROOT):
     """Compare admitted metadata with optional caller-supplied reference SHAs.
 
     References are not live deployment receipts. No result authorizes a write.
     Validate the entire selection before any provider request.
     """
+    if observe_protection and pages_client_factory is None:
+        raise onboarding.OnboardingError("Protection observation requires staging inventory")
     registered = onboarding.release_catalog(root)
     names = sorted(registered) if projects is None else sorted(projects)
     references = {} if references is None else references
@@ -57,9 +60,14 @@ def observations(*, reader_factory, projects=None, references=None,
             else:
                 frontend = descriptor["frontend"]
                 try:
+                    kwargs = {}
+                    if observe_protection:
+                        kwargs["protection_observer"] = lambda project: protection.observe(
+                            project, project_name=frontend["project"], hostname=frontend["hostname"],
+                            audience=descriptor["identity"]["audience"])
                     observed = pages.observe_canonical(
                         pages_client_factory(), project_name=frontend["project"],
-                        hostname=frontend["hostname"])
+                        hostname=frontend["hostname"], **kwargs)
                 except (pages.InventoryError, OSError):
                     observed = {"status": "blocked", "reason": "provider-evidence-unavailable",
                                 "deployment": "not-verified"}
@@ -92,6 +100,8 @@ def reconciliation_plan(report):
             action, reason = "no-staging-action", "source-only-registration"
         elif status == "absent":
             action, reason = "review-first-activation", "staging-resources-absent"
+        elif stage.get("protection", {}).get("status") == "blocked":
+            action, reason = "investigate-staging", "protection-evidence-blocked"
         elif status == "canonical-observed" and isinstance(canonical_sha, str) and releases.SHA.fullmatch(canonical_sha):
             if source_sha == canonical_sha:
                 action, reason = "verify-existing-release", "canonical-sha-matches"
@@ -132,10 +142,14 @@ def main():
                         help="Caller-supplied comparison SHA, not a verified deployment")
     parser.add_argument("--observe-staging", action="store_true",
                         help="Read canonical Pages metadata with a dedicated inventory read token")
+    parser.add_argument("--observe-protection", action="store_true",
+                        help="Observe guest denial and login entry; requires --observe-staging")
     parser.add_argument("--plan", action="store_true",
                         help="Include advisory next steps; never dispatch or deploy")
     args = parser.parse_args()
     try:
+        if args.observe_protection and not args.observe_staging:
+            raise onboarding.OnboardingError("Protection observation requires staging inventory")
         refs = {}
         for value in args.reference:
             name, sep, sha = value.partition("=")
@@ -149,12 +163,14 @@ def main():
             })
         result = observations(reader_factory=scoped_reader_factory(environ=os.environ),
                               projects=args.project, references=refs,
-                              pages_client_factory=inventory_client if args.observe_staging else None)
+                              pages_client_factory=inventory_client if args.observe_staging else None,
+                              observe_protection=args.observe_protection)
         if args.plan:
             result["plan"] = reconciliation_plan(result)
         print(json.dumps(result, indent=2, sort_keys=True))
         return 1 if any(row["status"] == "blocked"
                         or row.get("staging", {}).get("status") == "blocked"
+                        or row.get("staging", {}).get("protection", {}).get("status") == "blocked"
                         for row in result["projects"]) else 0
     except onboarding.OnboardingError as exc:
         print("RELEASE_OBSERVATION_BLOCKED: " + str(exc), file=sys.stderr)
