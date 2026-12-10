@@ -92,15 +92,17 @@ class GithubEvidenceReader:
         self.token = token
         self.opener = urllib.request.build_opener(_NoRedirect())
 
-    def get(self, path):
+    def _allowed_route(self):
         prefix = "/repos/" + self.policy.repository
-        route = (
+        return (
             re.escape(prefix) + r"(?:/commits/main|/actions/workflows/"
             + re.escape(self.policy.workflow)
             + r"/runs\?head_sha=[a-f0-9]{40}&branch=main&event=push&per_page=50"
             + r"|/actions/runs/[1-9][0-9]*/(?:jobs|artifacts)\?per_page=100)"
         )
-        if not isinstance(path, str) or not re.fullmatch(route, path):
+
+    def get(self, path):
+        if not isinstance(path, str) or not re.fullmatch(self._allowed_route(), path):
             raise AdmissionError("GitHub evidence path outside allowlist")
         headers = {"Accept": "application/vnd.github+json",
                    "X-GitHub-Api-Version": "2022-11-28"}
@@ -138,6 +140,14 @@ def admit(reader, expected_sha, policy):
         raise AdmissionError("Exact lowercase 40-hex source main SHA required")
     if current_sha(reader, policy) != expected_sha:
         raise AdmissionError("Source main has advanced or does not match")
+    proof = _admit_evidence(reader, expected_sha, policy)
+    if current_sha(reader, policy) != expected_sha:
+        raise AdmissionError("Source main advanced during admission")
+    return proof
+
+
+def _admit_evidence(reader, expected_sha, policy):
+    """Validate immutable CI and artifact provenance; caller must fence lineage."""
     prefix = "/repos/" + policy.repository
     query = urllib.parse.urlencode({
         "head_sha": expected_sha, "branch": "main", "event": "push", "per_page": 50,
@@ -205,8 +215,6 @@ def admit(reader, expected_sha, policy):
             if (not isinstance(origin, dict) or origin.get("id") != run_id
                     or origin.get("head_sha") != expected_sha or origin.get("head_branch") != "main"):
                 raise AdmissionError("Source artifact run provenance mismatch")
-        if current_sha(reader, policy) != expected_sha:
-            raise AdmissionError("Source main advanced during admission")
         return {"source_sha": expected_sha, "run_id": run_id, "artifact_id": item["id"],
                 "artifact_digest": item["digest"], "artifact_name": name}
     raise AdmissionError("No green exact-main source CI push run")
