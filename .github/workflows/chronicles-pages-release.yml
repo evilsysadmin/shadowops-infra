@@ -11,6 +11,7 @@ on:
       - 'scripts/chronicles_pages_manual_target.py'
       - 'tests/test_chronicles_pages_manual_target.py'
       - 'scripts/chronicles_pages_candidate.sh'
+      - 'scripts/github_read_retry.sh'
       - 'tests/test_chronicles_pages_candidate.py'
       - 'tests/test_chronicles_source_ci.py'
       - 'scripts/chronicles_staging_receipt.py'
@@ -107,7 +108,7 @@ jobs:
         run: python3 scripts/chronicles_pages_manual_target.py
       - run: python3 -m unittest discover -s tests -p 'test_chronicles_pages_manual_target.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_chronicles_pages_candidate.py' -v
-      - run: bash -n scripts/chronicles_pages_candidate.sh
+      - run: bash -n scripts/chronicles_pages_candidate.sh && bash -n scripts/github_read_retry.sh
       - run: python3 -m unittest discover -s tests -p 'test_pages_owner_admission.py' -v
       - run: python3 scripts/run_chronicles_shared_contracts.py
       - run: python3 -m unittest discover -s tests -p 'test_chronicles_pages_target.py' -v
