@@ -1,0 +1,69 @@
+name: ShadowOps · fleet release observation (read-only)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: shadowops-fleet-release-observation
+  cancel-in-progress: false
+jobs:
+  observe:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Validate observer contracts without credentials
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests -p test_project_release_reconcile.py -v
+          python3 -m unittest discover -s tests -p test_project_staging_protection.py -v
+          python3 -m unittest discover -s tests -p test_project_pages_inventory.py -v
+          python3 -m unittest discover -s tests -p test_project_release_observation_workflow.py -v
+      - id: observe
+        name: Observe registered sources and protected staging
+        env:
+          TACTICAL_SOURCE_READ_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+          MATTHIAS_BRIDGE_SQUAD_SOURCE_READ_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/project_release_reconcile.py --observe-staging --observe-protection --plan > "$RUNNER_TEMP/fleet-release-report.json"
+      - name: Summarize read-only observations, including blocked projects
+        if: always() && (steps.observe.outcome == 'success' || steps.observe.outcome == 'failure')
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          path = Path(os.environ["RUNNER_TEMP"]) / "fleet-release-report.json"
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              out.write("## Fleet release observation (advisory only)\n\n")
+              try:
+                  report = json.loads(path.read_text())
+              except (OSError, ValueError):
+                  out.write("No valid report produced. See the observation step.\n")
+                  raise SystemExit(1)
+              out.write("| Project | Source | Staging | Protection | Proposed action |\n")
+              out.write("|---|---|---|---|---|\n")
+              actions = {p["project"]: p["action"] for p in report["plan"]["projects"]}
+              for row in report["projects"]:
+                  stage = row.get("staging", {})
+                  values = (row["project"], row["status"], stage.get("status", "not-observed"),
+                            stage.get("protection", {}).get("status", "not-observed"),
+                            actions[row["project"]])
+                  out.write("| " + " | ".join(values) + " |\n")
+              out.write("\nNo publication authorized. Authenticated access and deployed bytes are not verified.\n")
+          PY
+      - name: Retain observation report
+        if: always() && (steps.observe.outcome == 'success' || steps.observe.outcome == 'failure')
+        uses: actions/upload-artifact@v4
+        with:
+          name: fleet-release-observation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fleet-release-report.json
+          if-no-files-found: error
+          retention-days: 3
