@@ -71,6 +71,34 @@ class OnboardingTests(unittest.TestCase):
         with self.assertRaises(onboarding.OnboardingError):
             onboarding.plan("unknown")
 
+    def test_release_inventory_is_read_only_and_exact_main(self):
+        sha = "a" * 40
+        green = {"head_sha": sha, "head_branch": "main", "event": "push",
+                 "status": "completed", "conclusion": "success"}
+        class Reader:
+            def __init__(self, runs, final=sha):
+                self.runs, self.final, self.calls = runs, final, []
+            def get(self, path):
+                self.calls.append(path)
+                if "/actions/runs?" in path:
+                    return {"workflow_runs": self.runs}
+                return {"sha": sha if len(self.calls) == 1 else self.final}
+        for runs, expected in (([green], "green-push-observed"),
+                               ([dict(green, head_sha="b"*40)], "awaiting-green-push"),
+                               ([dict(green, event="pull_request")], "awaiting-green-push"),
+                               ([dict(green, conclusion="failure")], "awaiting-green-push"),
+                               ([], "awaiting-green-push")):
+            reader = Reader(runs)
+            result = onboarding.release_inventory("tactical-shadowops", reader=reader)
+            self.assertEqual(result["status"], expected)
+            self.assertEqual(result["admission"], "not-checked")
+            self.assertEqual(result["deployment"], "not-verified")
+            self.assertEqual(len(reader.calls), 3)
+            self.assertTrue(all(p.startswith("/repos/evilsysadmin/tactical-shadowops/")
+                                for p in reader.calls))
+        self.assertEqual(onboarding.release_inventory(
+            "tactical-shadowops", reader=Reader([green], "b"*40))["reason"], "main-advanced")
+
     def test_duplicate_json_keys_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "descriptor.json"

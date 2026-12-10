@@ -152,6 +152,41 @@ def plan(project, root=ROOT):
     }
 
 
+def release_inventory(project, *, reader, root=ROOT):
+    """Observe exact-main CI readiness; never dispatch or admit an artifact."""
+    projects = catalog(root)
+    require(project in projects, "Unknown project")
+    source = projects[project]["source"]["repository"]
+    prefix = "/repos/" + source
+    def blocked(reason):
+        return {"project": project, "phase": "source-preflight",
+                "status": "blocked", "reason": reason, "deployment": "not-verified"}
+    try:
+        main = reader.get(prefix + "/commits/main")
+        sha = main.get("sha") if isinstance(main, dict) else None
+        if not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{40}", sha):
+            return blocked("main-unverified")
+        query = "?head_sha=" + sha + "&branch=main&event=push&per_page=50"
+        result = reader.get(prefix + "/actions/runs" + query)
+        runs = result.get("workflow_runs") if isinstance(result, dict) else None
+        if not isinstance(runs, list):
+            return blocked("ci-inventory-unverified")
+        # Discovery only: a green push is not an admitted release candidate.
+        matches = [r for r in runs if isinstance(r, dict)
+                   and r.get("head_sha") == sha and r.get("head_branch") == "main"
+                   and r.get("event") == "push"]
+        current = reader.get(prefix + "/commits/main")
+        if not isinstance(current, dict) or current.get("sha") != sha:
+            return blocked("main-advanced")
+        status = "green-push-observed" if any(
+            r.get("status") == "completed" and r.get("conclusion") == "success"
+            for r in matches) else "awaiting-green-push"
+        return {"project": project, "phase": "source-preflight", "status": status,
+                "source_sha": sha, "admission": "not-checked", "deployment": "not-verified"}
+    except (OSError, ValueError, TypeError):
+        return blocked("source-evidence-unavailable")
+
+
 def pages_preflight(project, *, client, root=ROOT):
     projects = catalog(root)
     require(project in projects, "Unknown project")
