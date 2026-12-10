@@ -529,6 +529,7 @@ def main():
                 raise ProvisionError("Automatic release plan requires Actions output")
             with open(output, "a", encoding="utf-8") as stream:
                 stream.write("publish=" + str(decision["publish"]).lower() + "\n")
+                stream.write("reason=" + decision["reason"] + "\n")
             print("TACTICAL_STAGING_AUTO_PLAN status=" + decision["reason"]
                   + " publish=" + str(decision["publish"]).lower()
                   + " source=" + source_sha[:12])

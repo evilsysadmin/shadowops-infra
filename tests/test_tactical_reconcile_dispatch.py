@@ -79,7 +79,7 @@ class ReconcileDispatchTests(unittest.TestCase):
                     if failure == "none":
                         exec(compile(script, "admit", "exec"), {})
                         self.assertIn("TACTICAL_STRICT_RELEASE_ADMITTED", stdout.getvalue())
-                        self.assertEqual(output.read_text(), "admitted=true\n" + "".join(f"{k}={v}\n" for k,v in proof.items()))
+                        self.assertEqual(output.read_text(), "admitted=true\npromotion=false\n" + "".join(f"{k}={v}\n" for k,v in proof.items()))
                         new.admit.assert_called_once_with(new.GithubEvidenceReader.return_value,
                                                           proof["source_sha"], policy)
                     elif failure in ("pending", "superseded"):

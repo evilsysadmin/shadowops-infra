@@ -103,21 +103,20 @@ jobs:
           [[ "$expected" =~ ^[a-f0-9]{40}$ ]]
           python3 scripts/tactical_staging_publish.py smoke-guest
           python3 scripts/tactical_staging_publish.py release-verify "$expected"
-      - name: Observe immutable promotion candidate (advisory only)
-        if: steps.decide.outputs.publish == 'true'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
-        run: python3 scripts/tactical_promotion_shadow.py
       - id: admit
         if: steps.decide.outputs.publish == 'true'
-        name: Admit exact green main through strict catalog policy
+        name: Admit immutable forward candidate or exact-main activation
         env:
-          MODE: ${{ inputs.mode }}
           GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
           SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          PLAN_REASON: ${{ steps.decide.outputs.reason }}
+          MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
+          if [[ "$PLAN_REASON" == "source-mismatch" ]]; then
+            python3 scripts/tactical_promotion_publish.py select
+            exit 0
+          fi
           python3 - <<'PY'
           import os, sys
           sys.path.insert(0, "scripts")
@@ -143,7 +142,7 @@ jobs:
           keys = ("source_sha", "run_id", "artifact_id", "artifact_digest")
           outputs = "".join(f"{key}={proof[key]}\n" for key in keys)
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              out.write("admitted=true\n" + outputs)
+              out.write("admitted=true\npromotion=false\n" + outputs)
           print("TACTICAL_STRICT_RELEASE_ADMITTED " + " ".join(f"{key}={proof[key]}" for key in keys))
           PY
       - if: steps.admit.outputs.admitted == 'true'
@@ -155,15 +154,20 @@ jobs:
         name: Package exact verified artifact with Infra-owned Worker
         env:
           GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
-          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          SOURCE_SHA: ${{ steps.admit.outputs.source_sha }}
           ARTIFACT_ID: ${{ steps.admit.outputs.artifact_id }}
           DIGEST: ${{ steps.admit.outputs.artifact_digest }}
+          PROMOTION: ${{ steps.admit.outputs.promotion }}
         run: |
           set -euo pipefail
           [[ "$ARTIFACT_ID" =~ ^[0-9]+$ && "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
           gh api "repos/evilsysadmin/tactical-shadowops/actions/artifacts/$ARTIFACT_ID/zip" > "$RUNNER_TEMP/tactical.zip"
           python3 scripts/tactical_release_package.py prepare "$RUNNER_TEMP/tactical.zip" "$DIGEST" "$SOURCE_SHA" "$RUNNER_TEMP/tactical-pages"
-          test "$(gh api repos/evilsysadmin/tactical-shadowops/commits/main --jq .sha)" = "$SOURCE_SHA"
+          case "$PROMOTION" in
+            true) python3 scripts/tactical_promotion_publish.py fence ;;
+            false) test "$(gh api repos/evilsysadmin/tactical-shadowops/commits/main --jq .sha)" = "$SOURCE_SHA" ;;
+            *) exit 1 ;;
+          esac
       - if: steps.admit.outputs.admitted == 'true'
         name: Recheck trusted Infra revision
         env:
@@ -177,13 +181,20 @@ jobs:
         name: Publish reviewed protected candidate
         env:
           GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
-          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          SOURCE_SHA: ${{ steps.admit.outputs.source_sha }}
           DIGEST: ${{ steps.admit.outputs.artifact_digest }}
+          PROMOTION: ${{ steps.admit.outputs.promotion }}
+          INFRA_GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           python3 scripts/tactical_release_package.py verify "$RUNNER_TEMP/tactical-pages" "$SOURCE_SHA" "$DIGEST"
-          test "$(gh api repos/evilsysadmin/tactical-shadowops/commits/main --jq .sha)" = "$SOURCE_SHA"
-          unset GH_TOKEN
+          case "$PROMOTION" in
+            true) python3 scripts/tactical_promotion_publish.py fence ;;
+            false) test "$(gh api repos/evilsysadmin/tactical-shadowops/commits/main --jq .sha)" = "$SOURCE_SHA" ;;
+            *) exit 1 ;;
+          esac
+          test "$(GH_TOKEN="$INFRA_GH_TOKEN" gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          unset GH_TOKEN INFRA_GH_TOKEN
           npx --yes wrangler@4.127.1 pages deploy "$RUNNER_TEMP/tactical-pages" --project-name tactical-staging --branch main --commit-hash "$SOURCE_SHA" --commit-dirty=false
       - if: steps.admit.outputs.admitted == 'true'
         run: python3 scripts/tactical_staging_publish.py domain
@@ -194,5 +205,5 @@ jobs:
         run: python3 scripts/tactical_staging_publish.py smoke-guest
       - if: steps.admit.outputs.admitted == 'true'
         env:
-          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          SOURCE_SHA: ${{ steps.admit.outputs.source_sha }}
         run: python3 scripts/tactical_staging_publish.py release-verify "$SOURCE_SHA"
