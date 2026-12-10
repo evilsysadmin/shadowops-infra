@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Read-only multiproject release observation; never dispatch or deploy."""
+import argparse
+import json
+import os
+import sys
+
+import project_onboarding as onboarding
+import project_release_admission as releases
+
+MAX_PROJECTS = 25
+
+
+def observations(*, reader_factory, projects=None, references=None, root=onboarding.ROOT):
+    """Compare admitted metadata with optional caller-supplied reference SHAs.
+
+    References are not live deployment receipts. No result authorizes a write.
+    Validate the entire selection before any provider request.
+    """
+    registered = onboarding.release_catalog(root)
+    names = sorted(registered) if projects is None else sorted(projects)
+    references = {} if references is None else references
+    if (not names or len(names) > MAX_PROJECTS or len(names) != len(set(names))
+            or any(name not in registered for name in names)):
+        raise onboarding.OnboardingError("Invalid reconciliation project selection")
+    if (not isinstance(references, dict)
+            or any(name not in names or not isinstance(sha, str)
+                   or not releases.SHA.fullmatch(sha) for name, sha in references.items())):
+        raise onboarding.OnboardingError("Invalid reconciliation reference SHA")
+    results = []
+    for name in names:
+        policy, token_required = registered[name]
+        ref = references.get(name)
+        row = {"project": name, "repository": policy.repository,
+               "reference_sha": ref, "reference_origin": "caller-supplied" if ref else None,
+               "archive": "not-verified", "deployment": "not-verified",
+               "publish_authorized": False}
+        try:
+            reader = reader_factory(name, policy, token_required)
+            sha = releases.current_sha(reader, policy)
+            row["source_sha"] = sha
+            proof = releases.admit(reader, sha, policy)
+        except (releases.AdmissionError, OSError):
+            row.update(status="blocked", reason="strict-source-evidence-unavailable")
+        else:
+            row.update(status=("candidate-admitted" if ref is None else
+                               "candidate-matches-reference" if sha == ref else
+                               "candidate-differs-from-reference"),
+                       proof=proof)
+        results.append(row)
+    return {"schema_version": 1, "mode": "read-only", "projects": results,
+            "deployment": "not-verified", "publish_authorized": False}
+
+
+def scoped_reader_factory(*, environ, root=onboarding.ROOT):
+    """Use the registered private secret name or a project-specific env name.
+
+    No shared GH_TOKEN fallback across repositories; never retrieve credentials.
+    """
+    projects = onboarding.catalog(root)
+
+    def reader(name, policy, token_required):
+        descriptor = projects.get(name)
+        secret = descriptor["source"]["read_secret"] if descriptor else None
+        env_name = secret or name.upper().replace("-", "_") + "_SOURCE_READ_TOKEN"
+        return releases.GithubEvidenceReader(policy, environ.get(env_name, ""),
+                                             private=token_required)
+    return reader
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--project", action="append", help="Repeat to select projects; default all")
+    parser.add_argument("--reference", action="append", default=[], metavar="PROJECT=SHA",
+                        help="Caller-supplied comparison SHA, not a verified deployment")
+    args = parser.parse_args()
+    try:
+        refs = {}
+        for value in args.reference:
+            name, sep, sha = value.partition("=")
+            if not sep or name in refs:
+                raise onboarding.OnboardingError("Invalid or duplicate reference")
+            refs[name] = sha
+        result = observations(reader_factory=scoped_reader_factory(environ=os.environ),
+                              projects=args.project, references=refs)
+        print(json.dumps(result, indent=2, sort_keys=True))
+        return 1 if any(row["status"] == "blocked" for row in result["projects"]) else 0
+    except onboarding.OnboardingError as exc:
+        print("RELEASE_OBSERVATION_BLOCKED: " + str(exc), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
