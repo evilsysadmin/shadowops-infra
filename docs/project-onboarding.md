@@ -436,3 +436,13 @@ steps and digest/SHA patterns are shared. Its legacy metadata policy and
 output shape are retained for existing callers; the authoritative Tactical
 publisher still uses strict catalog admission and immutable promotion.
 Neither archive validation nor deployment credentials are changed.
+
+### Shared artifact byte integrity
+
+Tactical and Bridge Squad now use one bounded digest-verification helper,
+rejecting empty, linked, oversized or digest-mismatched input. Both inspect
+the verified byte snapshot rather than reopening the path inside their ZIP
+validators. Game-specific entry allowlists, expanded budgets and manifest
+checks remain in their respective adapters. Tactical also explicitly rejects
+encrypted entries. Packaging and publisher orchestration are unchanged;
+this is not a claim that subsequent package preparation shares the snapshot.

@@ -2,7 +2,7 @@
 """Exact-source admissibility for Tactical staging. Read-only, no Pages deploy."""
 from __future__ import annotations
 
-import hashlib
+import io
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -48,22 +48,17 @@ def admit(reader, expected_sha: str) -> dict:
 
 
 def verify_archive(path: Path, digest: str) -> dict:
-    if not DIGEST.fullmatch(digest):
-        raise AdmissionError("Artifact SHA256 receipt required")
-    if not path.is_file() or path.stat().st_size > MAX_ZIP:
-        raise AdmissionError("Source artifact missing or oversized")
-    if hashlib.sha256(path.read_bytes()).hexdigest() != digest.removeprefix("sha256:"):
-        raise AdmissionError("Source artifact ZIP digest mismatch")
+    data = shared.verified_archive_bytes(path, digest, MAX_ZIP)
     names = set()
     total = 0
     try:
-        with zipfile.ZipFile(path) as archive:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
             infos = archive.infolist()
             if not 2 <= len(infos) <= 300:
                 raise AdmissionError("Unexpected Tactical distribution entry count")
             for item in infos:
                 p = PurePosixPath(item.filename)
-                if (item.is_dir() or p.is_absolute() or ".." in p.parts or
+                if (item.is_dir() or item.flag_bits & 1 or p.is_absolute() or ".." in p.parts or
                         "\\" in item.filename or ":" in item.filename or
                         stat.S_ISLNK(item.external_attr >> 16) or
                         item.file_size > 25 * 1024 * 1024):
@@ -92,7 +87,7 @@ def verify_archive(path: Path, digest: str) -> dict:
                 raise AdmissionError("Tactical distribution missing HTML or runtime JS")
             if archive.testzip() is not None:
                 raise AdmissionError("Source artifact CRC mismatch")
-    except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile):
+    except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError):
         raise AdmissionError("Unreadable source distribution ZIP") from None
     return {"files": len(names), "unpacked_bytes": total}
 

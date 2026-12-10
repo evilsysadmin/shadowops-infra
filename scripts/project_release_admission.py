@@ -4,7 +4,9 @@ Only Infra-owned policy may choose a repository, workflow, jobs and size limit.
 No source execution, credential access, ZIP extraction or deployment here.
 """
 from dataclasses import dataclass
+import hashlib
 import json
+from pathlib import Path
 import re
 import urllib.error
 import urllib.parse
@@ -16,6 +18,26 @@ DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
 
 class AdmissionError(ValueError):
     pass
+
+
+def verified_archive_bytes(path: Path, digest: str, max_zip: int) -> bytes:
+    """Return bounded, digest-verified bytes, without extracting or trusting ZIP contents."""
+    if not isinstance(digest, str) or not DIGEST.fullmatch(digest):
+        raise AdmissionError("Artifact SHA256 receipt required")
+    if type(max_zip) is not int or not 0 < max_zip <= 50 * 1024 * 1024:
+        raise AdmissionError("Invalid archive byte budget")
+    try:
+        if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= max_zip:
+            raise AdmissionError("Source artifact missing, linked or oversized")
+        with path.open("rb") as stream:
+            data = stream.read(max_zip + 1)
+    except OSError:
+        raise AdmissionError("Source artifact unreadable") from None
+    if not 0 < len(data) <= max_zip:
+        raise AdmissionError("Source artifact missing, linked or oversized")
+    if hashlib.sha256(data).hexdigest() != digest.removeprefix("sha256:"):
+        raise AdmissionError("Source artifact ZIP digest mismatch")
+    return data
 
 
 class AdmissionDeferred(AdmissionError):
