@@ -37,7 +37,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: bridgesquad-locked-alias-guest-watchdog
+  # Offline PR contracts must not wait on a protected live audit.
+  group: ${{ github.event_name == 'pull_request' && format('bridgesquad-alias-watchdog-pr-{0}', github.event.pull_request.number) || 'bridgesquad-locked-alias-guest-watchdog' }}
   cancel-in-progress: false
 jobs:
   contracts:
