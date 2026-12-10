@@ -4,9 +4,11 @@ Existing exact-head publishers remain unchanged. A plan is not a write permit:
 the eventual publisher must re-read canonical, recheck lineage and verify ZIP.
 """
 import re
+from datetime import datetime, timezone, timedelta
 import project_release_admission as admission
 
 MAX_RUNS = 20
+MAX_CANDIDATE_AGE = timedelta(hours=48)
 
 class PromotionReader(admission.GithubEvidenceReader):
     """Same bounded GET-only reader, two additional repository-local routes."""
@@ -14,6 +16,7 @@ class PromotionReader(admission.GithubEvidenceReader):
         prefix = re.escape("/repos/" + self.policy.repository)
         return ("(?:" + super()._allowed_route() + "|" + prefix
                 + r"/compare/[a-f0-9]{40}\.\.\.[a-f0-9]{40}|"
+                + prefix + r"/actions/runs/[1-9][0-9]*|"
                 + prefix + "/actions/workflows/" + re.escape(self.policy.workflow)
                 + r"/runs\?branch=main&event=push&status=success&per_page=20)")
 
@@ -102,3 +105,60 @@ def plan_promotion(reader, policy, canonical):
     return {**report, "status": "candidate-admitted",
             "source_sha": candidate, "latest_head_sha": latest,
             "proof": proof}
+
+
+def revalidate_promotion(reader, policy, plan, observe_canonical, *, now=None):
+    """Recheck a pinned candidate, never select another one or authorize writes.
+
+    A future serialized publisher must still verify the archive, maintain
+    trusted Infra revision and execute this fence immediately before writes.
+    """
+    if not policy.require_head_repository or not policy.require_artifact_run:
+        raise admission.AdmissionError("Promotion requires strict provenance")
+    if (not isinstance(plan, dict) or plan.get("status") != "candidate-admitted"
+            or plan.get("publish_authorized") is not False):
+        raise admission.AdmissionError("Invalid pinned promotion plan")
+    canonical = require_sha(plan.get("canonical_sha"))
+    candidate = require_sha(plan.get("source_sha"))
+    proof = plan.get("proof")
+    if not isinstance(proof, dict) or proof.get("source_sha") != candidate:
+        raise admission.AdmissionError("Invalid pinned artifact proof")
+    run_id = proof.get("run_id")
+    if type(run_id) is not int or run_id <= 0:
+        raise admission.AdmissionError("Invalid pinned run ID")
+    if observe_canonical() != canonical:
+        raise admission.AdmissionError("Canonical release changed since selection")
+    current = admission._admit_evidence(reader, candidate, policy)
+    if current != proof:
+        raise admission.AdmissionError("Pinned artifact proof changed")
+    run = reader.get(f"/repos/{policy.repository}/actions/runs/{run_id}")
+    if not isinstance(run, dict):
+        raise admission.AdmissionError("Pinned run evidence missing")
+    repo = run.get("head_repository")
+    if (run.get("id") != run_id or run.get("head_sha") != candidate
+            or run.get("head_branch") != "main" or run.get("event") != "push"
+            or run.get("status") != "completed" or run.get("conclusion") != "success"
+            or not isinstance(repo, dict) or repo.get("full_name") != policy.repository
+            or run.get("path") != ".github/workflows/" + policy.workflow):
+        raise admission.AdmissionError("Pinned run provenance changed")
+    created = run.get("created_at")
+    try:
+        if not isinstance(created, str) or not re.fullmatch(
+                r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", created):
+            raise ValueError()
+        started = datetime.fromisoformat(created.replace("Z", "+00:00"))
+        clock = datetime.now(timezone.utc) if now is None else now
+        if not isinstance(clock, datetime) or clock.tzinfo is None:
+            raise ValueError()
+        age = clock - started
+    except (ValueError, TypeError, OverflowError):
+        raise admission.AdmissionError("Pinned run age unavailable") from None
+    if not timedelta(0) <= age <= MAX_CANDIDATE_AGE:
+        raise admission.AdmissionError("Pinned candidate outside promotion age window")
+    head = admission.current_sha(reader, policy)
+    require_forward(reader, policy, canonical, candidate, head)
+    if observe_canonical() != canonical:
+        raise admission.AdmissionError("Canonical release changed during revalidation")
+    return {"status": "candidate-revalidated", "source_sha": candidate,
+            "canonical_sha": canonical, "observed_head_sha": head,
+            "proof": current, "archive": "not-verified", "publish_authorized": False}
