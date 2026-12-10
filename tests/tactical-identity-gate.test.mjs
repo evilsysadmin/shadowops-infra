@@ -157,3 +157,52 @@ test('signed-in release is protected end to end; logout and live revocation deny
  assert.equal(cleared.status,401);
  assert.equal(assetsFetched,1,'logout clears browser cookie; no guest asset leak');
 });
+
+test('same authenticated cookie survives synthetic release replacement and transient dependency outages',async()=>{
+ const f=await signed(),cookie=COOKIE+'='+f.jwt;
+ let revision='a'.repeat(40),served=0,brokenAssets=false;
+ const deployed=()=>({...env(),ASSETS:{fetch:async()=>{
+  served++;
+  if(brokenAssets)throw Error('private asset diagnostic');
+  return Response.json({source_sha:revision});
+ }}});
+ const read=path=>url(path,{headers:{Cookie:cookie}});
+ const old=await handle(read('/release.json'),deployed(),f.options);
+ assert.equal((await old.json()).source_sha,revision);
+ const request=f.options.request;
+ for(const [path,stage] of [['jwks','identity_keys'],['freshness','identity_freshness']]){
+  for(const failure of ['http','network','json','null','oversized']){
+   const options={...f.options,request:async(u,init)=>{
+    if(!u.endsWith('/'+path))return request(u,init);
+    if(failure==='http')return new Response('private provider text',{status:503});
+    if(failure==='network')throw Error('private network text');
+    if(failure==='json')return new Response('<html>maintenance</html>');
+    if(failure==='null')return Response.json(null);
+    return new Response('x'.repeat(32769));
+   }};
+   const before=served;
+   const res=await handle(read('/api/tactical/session'),deployed(),options);
+   assert.equal(res.status,503,path+' '+failure);
+   assert.equal(res.headers.get('X-Tactical-Identity-Error'),stage);
+   assert.equal(res.headers.get('Set-Cookie'),null);
+   assert.deepEqual(await res.json(),{error:'access_unavailable'});
+   const blocked=await handle(read('/release.json'),deployed(),options);
+   assert.equal(blocked.status,503);
+   assert.equal(served,before);
+  }
+ }
+ brokenAssets=true;
+ const missing=await handle(read('/release.json'),deployed(),f.options);
+ assert.equal(missing.status,503);
+ assert.equal(missing.headers.get('X-Tactical-Identity-Error'),'edge_assets');
+ brokenAssets=false;
+ revision='b'.repeat(40);
+ const recovered=await handle(read('/api/tactical/session'),deployed(),f.options);
+ assert.equal(recovered.status,200);
+ assert.equal((await recovered.json()).subject,SUBJECT);
+ const current=await handle(read('/release.json'),deployed(),f.options);
+ assert.equal((await current.json()).source_sha,revision);
+ f.revoke();
+ assert.equal((await handle(read('/api/tactical/session'),deployed(),f.options)).status,401);
+ assert.equal((await handle(url('/release.json'),deployed(),f.options)).status,401);
+});
