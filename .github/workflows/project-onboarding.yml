@@ -8,6 +8,8 @@ on:
       - 'scripts/project_onboarding.py'
       - 'scripts/project_release_reconcile.py'
       - 'scripts/project_source_read_matrix.py'
+      - 'scripts/project_source_read_report.py'
+      - 'tests/test_project_source_read_report.py'
       - 'tests/test_project_source_read_matrix.py'
       - '.github/workflows/project-source-read-matrix.yml'
       - '.github/workflows/project-release-observation.yml'
@@ -48,6 +50,8 @@ on:
       - 'scripts/project_onboarding.py'
       - 'scripts/project_release_reconcile.py'
       - 'scripts/project_source_read_matrix.py'
+      - 'scripts/project_source_read_report.py'
+      - 'tests/test_project_source_read_report.py'
       - 'tests/test_project_source_read_matrix.py'
       - '.github/workflows/project-source-read-matrix.yml'
       - '.github/workflows/project-release-observation.yml'
@@ -92,6 +96,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_project_onboarding.py -v
       - run: python3 -m unittest discover -s tests -p test_project_release_reconcile.py -v
       - run: python3 -m unittest discover -s tests -p test_project_source_read_matrix.py -v
+      - run: python3 -m unittest discover -s tests -p test_project_source_read_report.py -v
       - run: python3 -m unittest discover -s tests -p test_project_release_observation_workflow.py -v
       - run: python3 -m unittest discover -s tests -p test_project_staging_protection.py -v
       - run: python3 -m unittest discover -s tests -p test_project_pages_inventory.py -v
