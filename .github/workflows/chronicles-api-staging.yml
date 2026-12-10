@@ -27,6 +27,7 @@ on:
       - 'tests/test_chronicles_identity_activation.py'
       - 'tests/test_chronicles_api_cd_workflow.py'
       - 'scripts/chronicles_source_ci.py'
+      - 'scripts/github_evidence_retry.py'
       - 'scripts/chronicles_api_candidate.sh'
       - 'scripts/chronicles_api_current_sha.sh'
       - 'tests/test_chronicles_api_current_sha.py'

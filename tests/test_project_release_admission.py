@@ -66,5 +66,30 @@ class SharedPolicyTests(unittest.TestCase):
             with self.assertRaises(shared.AdmissionError):
                 shared.ReleasePolicy(*bad)
 
+    def test_shared_reader_retries_transient_http_without_weakening_admission(self):
+        import io
+        import urllib.error
+        from unittest.mock import MagicMock, patch
+        import github_evidence_retry as retry
+        reader = shared.GithubEvidenceReader(tactical.POLICY, "synthetic")
+        path = "/repos/" + tactical.POLICY.repository + "/commits/main"
+        error = lambda: urllib.error.HTTPError("https://api.github.com" + path, 503, "test", {}, None)
+        response = MagicMock()
+        response.status = 200
+        response.read.return_value = b'{"sha": "' + b'a' * 40 + b'"}'
+        context = MagicMock()
+        context.__enter__.return_value = response
+        reader.opener = MagicMock()
+        reader.opener.open.side_effect = [error(), context]
+        with patch.object(retry.time, "sleep"):
+            self.assertEqual(shared.current_sha(reader, tactical.POLICY), "a" * 40)
+        self.assertEqual(reader.opener.open.call_count, 2)
+        reader.opener.reset_mock()
+        reader.opener.open.side_effect = [error() for _ in range(5)]
+        with patch.object(retry.time, "sleep"):
+            with self.assertRaisesRegex(shared.AdmissionError, "GITHUB_UPSTREAM_UNAVAILABLE"):
+                shared.current_sha(reader, tactical.POLICY)
+        self.assertEqual(reader.opener.open.call_count, 5)
+
 if __name__ == "__main__":
     unittest.main()
