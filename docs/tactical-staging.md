@@ -4,7 +4,7 @@ Use the existing ShadowOps staging environment and OCI A1 Identity service. Stat
 
 1. Merge the source CI artifact PR and staging Identity consumer PR after green checks. Activate the **tactical** consumer using the existing protected Identity staging operator flow (unique Vault service proof); verify the real login callback for staging.tactical.shadowops.dpdns.org before Pages writes. Do not reuse a sibling credential.
 2. In Infra's protected staging environment, configure **TACTICAL_SOURCE_READ_TOKEN** with read-only Contents and Actions permissions restricted to the private evilsysadmin/tactical-shadowops repository. Do not make the game repo public and never commit or paste the token. Existing OCI/Cloudflare staging credentials are reused.
-3. The Tactical delivery workflow runs on Infra delivery changes, on an immediate `mode=reconcile` dispatch after successful Tactical main CI, and on a scheduled 15-minute fallback (GitHub may delay schedules). Reconcile skips publication if current; manual `mode=publish` retains first-activation and force-publish behavior. It admits the exact green game main push artifact, creates the dedicated project only if ownership is unambiguous, installs the reviewed Worker and unique proof, confirms Pages aliases deny access, binds only the exact domain/DNS, checks guest denial and exact canonical SHA. Source repository code is never executed in the privileged publisher.
+3. The Tactical delivery workflow runs on Infra delivery changes, on an immediate `mode=reconcile` dispatch after successful Tactical main CI, and on a scheduled 15-minute fallback (GitHub may delay schedules). Reconcile skips publication if current; manual `mode=publish` retains first-activation and force-publish behavior. For existing staging, reconcile selects the closest eligible green main ancestor strictly forward from the deployed SHA. First activation and explicit force-publish retain exact green main admission. It creates the dedicated project only if ownership is unambiguous, installs the reviewed Worker and unique proof, confirms Pages aliases deny access, binds only the exact domain/DNS, checks guest denial and exact canonical SHA. Source repository code is never executed in the privileged publisher.
 4. Sign in with an existing staging account and exercise actual game load, F5, SSO/logout and denial on a second browser. A green deploy is not authenticated user acceptance. The initial local progress remains device-local; Mongo integration is a separate private origin rollout and must not gate the initial playable staging.
 
 No cloud changes occur on PRs. No actual deployment or provisioned credentials are claimed by this document.
@@ -65,13 +65,12 @@ publish mode still requires current green main and never accepts expected_sha.
 
 ## Immediate source CI handoff
 
-The source repository signals only this staging workflow on `main` with `mode=reconcile`. Configure `SHADOWOPS_INFRA_ACTIONS_TOKEN` in the Tactical source repository using the same scoped Actions-write-on-Infra credential pattern as Football and Chronicles. No Cloudflare, OCI, or source-read credentials belong in the source signal. Infra independently admits the current exact green main artifact and retains all existing Identity, ownership and guest denial gates. Dispatch is not evidence of publication; inspect `TACTICAL_STAGING_PUBLISHED_SHA_VERIFIED`. The scheduled fallback remains active if the token is missing or the signal fails.
+The source repository signals only this staging workflow on `main` with `mode=reconcile`. Configure `SHADOWOPS_INFRA_ACTIONS_TOKEN` in the Tactical source repository using the same scoped Actions-write-on-Infra credential pattern as Football and Chronicles. No Cloudflare, OCI, or source-read credentials belong in the source signal. Infra independently admits an immutable forward candidate from successful main push CI and retains all existing Identity, ownership and guest denial gates. Dispatch is not evidence of publication; inspect `TACTICAL_STAGING_PUBLISHED_SHA_VERIFIED`. The scheduled fallback remains active if the token is missing or the signal fails.
 
 ## Manual recovery when the source signal is unavailable
 
-For an already active staging environment, first confirm the current Tactical
-main push CI completed successfully and uploaded its exact-SHA candidate.
-Then request reconciliation, not a forced republish:
+For existing staging, request reconciliation, not a forced republish. An eligible
+green ancestor ahead of canonical is sufficient, even when HEAD CI is pending:
 
 ```bash
 gh workflow run tactical-staging.yml -R evilsysadmin/shadowops-infra --ref main \
@@ -79,11 +78,11 @@ gh workflow run tactical-staging.yml -R evilsysadmin/shadowops-infra --ref main 
 ```
 
 This works independently of the source-side dispatch secret. The protected
-publisher independently resolves current source main and admits its artifact;
-it skips uploads when the canonical release already matches. If source main
-advances before admission, allow the new main CI to finish and reconcile again.
-Do not rerun an obsolete Infra revision: the publisher checks current Infra
-main before provider mutations. Confirm the publish job's exact canonical SHA
+publisher resolves current main and pins the eligible forward candidate SHA,
+run, artifact and digest. No eligible forward candidate means no upload;
+invalid evidence remains fail-closed. Source main may advance. The original
+CI run must be within 48 hours. Use current Infra revision for retries; the
+publisher tolerates only proven Markdown-only advancement under docs/. Confirm the publish job's exact canonical SHA
 receipt (or a current/no-op plan) rather than the workflow conclusion alone.
 Neither reconciliation nor verification requires editing DNS or Identity policy.
 
@@ -92,8 +91,8 @@ Neither reconciliation nor verification requires editing DNS or Identity policy.
 A maintainer can re-run an existing protected reconciliation job from an
 eligible execution on the **current Infra main SHA** if the event and mode
 are suitable for reconciliation. Never re-run a force-publish or verify-only
-job as a substitute. Recheck that Tactical main is green before retrying,
-and confirm the canonical SHA receipt afterward. If Infra has advanced or
+job as a substitute. An eligible green forward candidate is sufficient;
+confirm the canonical SHA receipt afterward. If Infra has advanced or
 no eligible run exists, use a fresh reconcile dispatch or the next scheduled
 execution; a reviewed change to this runbook also triggers the existing
 protected delivery workflow on merge. Do not add a temporary privileged
@@ -112,7 +111,7 @@ Chronicles/Football delivery on the same Infra revision is not a Tactical
 publication receipt and must not be retried for Tactical. When dispatch is
 unavailable, a reviewed Tactical runbook change can trigger the existing
 path-filtered main push workflow without introducing a second publisher.
-Check the admitted Tactical main artifact and the canonical release receipt;
+Check the admitted Tactical candidate artifact and the canonical release receipt;
 record the exact source SHA and whether the operation was a publish or no-op.
 
 ## Central source admission
@@ -121,4 +120,14 @@ The publish step uses the Infra-owned `protected-web-v1` catalog policy.
 Repository and artifact-run provenance are mandatory; missing evidence stops
 publication without a legacy fallback. Existing package and deployment gates
 remain in force. A successful strict metadata admission is logged as
-`TACTICAL_STRICT_RELEASE_ADMITTED`; it is not itself proof of a deployment.
+`TACTICAL_STRICT_RELEASE_ADMITTED` (exact-main) or `TACTICAL_PROMOTION_SELECTION`
+(forward promotion). Neither proves deployment. Require matching source and
+deployed SHA in `TACTICAL_STAGING_PUBLISHED_SHA_VERIFIED`. A no-op is not a new release.
+
+## First verified forward promotion
+
+Run [48661280558](https://github.com/evilsysadmin/shadowops-infra/actions/runs/48661280558)
+promoted `ac63df4acd21f7cab7b587d35276e0645e3789c1` on 2026-12-10 while main
+was `7e07b91f0262d079fbca0aecd07c0270c9ec4c67`. Both Infra fences, guest denial,
+public Identity login/JWKS and canonical verification passed. Authenticated
+continuity was not tested; see #889 and [promotion contract](immutable-release-promotion.md).
