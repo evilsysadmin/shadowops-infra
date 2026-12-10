@@ -104,6 +104,7 @@ def ensure(client):
     if not isinstance(configs, dict):
         raise ProvisionError("Unexpected Pages environment configuration")
     settings = {}
+    needs_patch = False
     for mode in ("production", "preview"):
         original = configs.get(mode) or {}
         if not isinstance(original, dict):
@@ -117,8 +118,12 @@ def ensure(client):
             "fail_open": False,
             "compatibility_flags": sorted(set(flags) | {"global_fetch_strictly_public"}),
         }
+        if original.get("fail_open") is not False or "global_fetch_strictly_public" not in flags:
+            needs_patch = True
     # The same fail-closed flags apply to every preview branch deployment.
-    client.write("PATCH", path, {"deployment_configs": settings})
+    # An already converged project requires no write.
+    if needs_patch:
+        client.write("PATCH", path, {"deployment_configs": settings})
     updated = client.get(path)
     if not isinstance(updated, dict):
         raise ProvisionError("Cannot verify post-write project")
@@ -127,7 +132,7 @@ def ensure(client):
         cfg = current.get(mode) or {}
         if cfg.get("fail_open") is not False or (
             "global_fetch_strictly_public" not in (cfg.get("compatibility_flags") or [])
-        ):
+        ) or "global_fetch_private_origin" in (cfg.get("compatibility_flags") or []):
             raise ProvisionError("Pages identity policy did not converge")
     # Reclassify ownership after patch; NEVER assign domain/DNS or publish assets.
     after = readiness.inspect(client)

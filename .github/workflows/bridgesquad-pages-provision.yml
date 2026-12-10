@@ -19,7 +19,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: shadowops-bridgesquad-empty-project
+  group: ${{ github.event_name == 'pull_request' && format('bridgesquad-pages-provision-pr-{0}', github.event.pull_request.number) || 'shadowops-bridgesquad-empty-project' }}
   cancel-in-progress: false
 jobs:
   contracts:
@@ -72,5 +72,5 @@ jobs:
               assert conf.get('fail_open') is False
               assert 'global_fetch_strictly_public' in conf.get('compatibility_flags',[])
           print('BRIDGESQUAD_PRIVATE_PAGES_VERIFIED project='+PROJECT+
-                ' fail_open=false custom_domain=not_assigned deployed=false')
+                ' fail_open=false dns_mutated=false deployment_performed=false')
           PY

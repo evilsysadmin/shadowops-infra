@@ -63,12 +63,38 @@ class ProvisionTests(unittest.TestCase):
             self.assertIn("global_fetch_strictly_public",
                           cloud.project["deployment_configs"][key]["compatibility_flags"])
 
-    def test_idempotent_project_does_not_get_created_again(self):
+    def test_converged_project_performs_no_writes(self):
+        cloud = Fake()
+        before = provision.ensure(cloud)
+        cloud.writes.clear()
+        cloud.project["deployment_configs"]["production"]["compatibility_flags"].append("other_existing_flag")
+        self.assertEqual(provision.ensure(cloud), before)
+        self.assertEqual(cloud.writes, [])
+
+    def test_drift_repairs_only_existing_project_and_preserves_flags(self):
         cloud = Fake()
         provision.ensure(cloud)
         cloud.writes.clear()
+        cloud.project["deployment_configs"]["preview"]["fail_open"] = True
+        cloud.project["deployment_configs"]["preview"]["compatibility_flags"].append("other_existing_flag")
         provision.ensure(cloud)
         self.assertEqual([w[0] for w in cloud.writes], ["PATCH"])
+        self.assertIs(cloud.project["deployment_configs"]["preview"]["fail_open"], False)
+        self.assertIn("other_existing_flag", cloud.project["deployment_configs"]["preview"]["compatibility_flags"])
+        cloud.writes.clear()
+        provision.ensure(cloud)
+        self.assertEqual(cloud.writes, [])
+
+    def test_workflow_pr_contracts_do_not_share_live_concurrency(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/bridgesquad-pages-provision.yml").read_text()
+        contracts, live = workflow.split("\n  create-private-project:\n", 1)
+        self.assertIn("format('bridgesquad-pages-provision-pr-{0}', github.event.pull_request.number)", contracts)
+        self.assertIn("|| 'shadowops-bridgesquad-empty-project'", contracts)
+        self.assertIn("cancel-in-progress: false", contracts)
+        self.assertNotIn("secrets.", contracts)
+        self.assertIn("github.ref == 'refs/heads/main'", live)
+        self.assertIn("environment:\n      name: staging", live)
+        self.assertNotIn("github.event_name == 'pull_request'", live)
 
     def test_foreign_project_and_orphan_dns_rejected_before_any_write(self):
         for cloud in (Fake(foreign=True), Fake(orphan=True), Fake(bad_flags=True)):
