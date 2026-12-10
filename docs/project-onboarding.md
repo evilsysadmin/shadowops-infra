@@ -125,3 +125,16 @@ python3 scripts/project_onboarding.py matthias-bridge-squad --admit-current-rele
 
 The existing Bridge Squad publisher remains unchanged; source-only admission
 is not evidence that the ZIP or any deployed environment is verified.
+
+### Tactical authoritative cutover
+
+Real shadow parity was observed in Infra run 48645434832 for source
+`b9c3e7f86630c87434c6c8e4b81b3dcc5000d303`, run 48642409733 and artifact
+16452934443, with matching SHA-256 digest. The protected Tactical publisher
+now obtains its admission outputs from the strict descriptor policy only.
+There is no permissive fallback; a rejected proof stops publication before
+Identity or Pages mutations. The temporary shadow comparison is removed.
+No-op and historical verify modes retain their existing behavior. ZIP,
+package, source rechecks, Identity and deployed release checks are unchanged.
+The legacy module remains available for compatibility and archive verification
+pending a separate cleanup.

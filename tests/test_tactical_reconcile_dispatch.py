@@ -40,35 +40,46 @@ class ReconcileDispatchTests(unittest.TestCase):
             self.assertNotEqual(code, 0)
             self.assertEqual(output, "")
 
-    def test_parity_observes_noop_without_writing_deployment_outputs(self):
-        block = WORKFLOW.read_text().split("        name: Observe strict descriptor admission parity", 1)[1]
+    def test_authoritative_gate_uses_strict_catalog_and_fails_closed(self):
+        block = WORKFLOW.read_text().split("      - id: admit\n", 1)[1]
         block = block.split("      - if:", 1)[0]
-        self.assertIn("continue-on-error: true", block)
+        self.assertIn("if: steps.decide.outputs.publish == 'true'", block)
+        self.assertNotIn("continue-on-error", block)
+        self.assertNotIn("tactical_source_admission", block)
+        self.assertNotIn("Observe strict descriptor admission parity", WORKFLOW.read_text())
         python = block.split("          python3 - <<'PY'\n", 1)[1].split("          PY", 1)[0]
         script = "\n".join(line[10:] for line in python.splitlines())
         proof = {"source_sha": "a"*40, "run_id": 7, "artifact_id": 9,
                  "artifact_digest": "sha256:" + "b"*64}
-        for decision in ("true", "false"):
-            for mismatch in (False, True):
-                old = SimpleNamespace(admit=Mock(return_value=proof), GithubReader=Mock())
-                new = SimpleNamespace(admit=Mock(return_value=dict(proof, artifact_id=10) if mismatch else proof),
-                                      GithubEvidenceReader=Mock())
-                catalog = SimpleNamespace(release_policy=Mock(return_value=object()))
-                with self.subTest(decision=decision, mismatch=mismatch), tempfile.TemporaryDirectory() as tmp:
-                    output = Path(tmp) / "output"
-                    env = dict(SOURCE_SHA=proof["source_sha"], GH_TOKEN="test-token",
-                               PUBLISH=decision, LEGACY_RUN_ID="7", LEGACY_ARTIFACT_ID="9",
-                               LEGACY_DIGEST=proof["artifact_digest"], GITHUB_OUTPUT=str(output))
-                    with patch.dict(os.environ, env), patch.dict(sys.modules, {
-                        "project_onboarding": catalog, "project_release_admission": new,
-                        "tactical_source_admission": old,
-                    }), patch.object(sys, "path", list(sys.path)), redirect_stdout(StringIO()) as stdout:
-                        if mismatch:
-                            with self.assertRaisesRegex(SystemExit, "proof mismatch"):
-                                exec(compile(script, "parity", "exec"), {})
-                        else:
-                            exec(compile(script, "parity", "exec"), {})
-                            self.assertIn("STRICT_RELEASE_PARITY_OBSERVED", stdout.getvalue())
-                    self.assertEqual(old.admit.call_count, int(decision == "false"))
-                    new.admit.assert_called_once()
-                    self.assertFalse(output.exists())
+        for failure in ("none", "provenance", "repository", "prefix", "token", "admission"):
+            policy = SimpleNamespace(
+                repository="other/repo" if failure == "repository" else "evilsysadmin/tactical-shadowops",
+                artifact_prefix="wrong-" if failure == "prefix" else "tactical-staging-",
+                require_head_repository=failure != "provenance", require_artifact_run=True,
+            )
+            new = SimpleNamespace(admit=Mock(return_value=proof), GithubEvidenceReader=Mock())
+            if failure == "admission":
+                new.admit.side_effect = ValueError("strict evidence rejected")
+            catalog = SimpleNamespace(release_registration=Mock(return_value=(policy, failure != "token")))
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "output"
+                env = dict(SOURCE_SHA=proof["source_sha"], GH_TOKEN="test-token",
+                           GITHUB_OUTPUT=str(output))
+                with patch.dict(os.environ, env), patch.dict(sys.modules, {
+                    "project_onboarding": catalog, "project_release_admission": new,
+                }), patch.object(sys, "path", list(sys.path)), redirect_stdout(StringIO()) as stdout:
+                    if failure == "none":
+                        exec(compile(script, "admit", "exec"), {})
+                        self.assertIn("TACTICAL_STRICT_RELEASE_ADMITTED", stdout.getvalue())
+                        self.assertEqual(output.read_text(), "".join(f"{k}={v}\n" for k,v in proof.items()))
+                        new.admit.assert_called_once_with(new.GithubEvidenceReader.return_value,
+                                                          proof["source_sha"], policy)
+                    elif failure == "admission":
+                        with self.assertRaisesRegex(ValueError, "strict evidence rejected"):
+                            exec(compile(script, "admit", "exec"), {})
+                        self.assertFalse(output.exists())
+                    else:
+                        with self.assertRaisesRegex(SystemExit, "unexpected publisher policy"):
+                            exec(compile(script, "admit", "exec"), {})
+                        new.admit.assert_not_called()
+                        self.assertFalse(output.exists())

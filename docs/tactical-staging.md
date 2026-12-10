@@ -114,3 +114,11 @@ unavailable, a reviewed Tactical runbook change can trigger the existing
 path-filtered main push workflow without introducing a second publisher.
 Check the admitted Tactical main artifact and the canonical release receipt;
 record the exact source SHA and whether the operation was a publish or no-op.
+
+## Central source admission
+
+The publish step uses the Infra-owned `protected-web-v1` catalog policy.
+Repository and artifact-run provenance are mandatory; missing evidence stops
+publication without a legacy fallback. Existing package and deployment gates
+remain in force. A successful strict metadata admission is logged as
+`TACTICAL_STRICT_RELEASE_ADMITTED`; it is not itself proof of a deployment.
