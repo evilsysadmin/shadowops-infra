@@ -47,7 +47,8 @@ def admit(reader, expected_sha: str) -> dict:
     return proof
 
 
-def verify_archive(path: Path, digest: str) -> dict:
+def load_verified_archive(path: Path, digest: str) -> tuple[dict, bytes]:
+    """Return the receipt and exact validated ZIP snapshot for packaging."""
     data = shared.verified_archive_bytes(path, digest, MAX_ZIP)
     names = set()
     total = 0
@@ -89,7 +90,12 @@ def verify_archive(path: Path, digest: str) -> dict:
                 raise AdmissionError("Source artifact CRC mismatch")
     except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError):
         raise AdmissionError("Unreadable source distribution ZIP") from None
-    return {"files": len(names), "unpacked_bytes": total}
+    return {"files": len(names), "unpacked_bytes": total}, data
+
+
+def verify_archive(path: Path, digest: str) -> dict:
+    receipt, _ = load_verified_archive(path, digest)
+    return receipt
 
 
 def main():

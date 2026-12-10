@@ -446,3 +446,12 @@ validators. Game-specific entry allowlists, expanded budgets and manifest
 checks remain in their respective adapters. Tactical also explicitly rejects
 encrypted entries. Packaging and publisher orchestration are unchanged;
 this is not a claim that subsequent package preparation shares the snapshot.
+
+### Package preparation from verified snapshots
+
+The game-specific validators expose their validated byte snapshots to the
+packagers without changing existing verify-archive CLI receipts. Tactical
+reads its source receipt and copies Vite entries from the verified in-memory
+ZIP; Bridge Squad uses the exact verified HTML directly. Replacing the input
+path after validation cannot change the packaged source bytes. This does not
+replace later output-manifest verification or the protected publish fences.

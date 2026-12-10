@@ -66,6 +66,21 @@ class DeliveryTests(unittest.TestCase):
    for i,(sha,extra) in enumerate([('b'*40,None),(SHA,{'_worker.js':'evil'}),(SHA,{'../evil':'evil'})]):
     receipt=archive(z,sha,extra)
     with self.assertRaises(pkg.PackageError):pkg.prepare(z,receipt,SHA,root/str(i))
+ def test_package_uses_verified_snapshot_even_if_original_zip_changes(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp);z=root/'source.zip';receipt=archive(z)
+   original=src.load_verified_archive
+   def replace_after_validation(path,digest):
+    result=original(path,digest)
+    archive(path,extra={'assets/app.js':'unverified bytes','_worker.js':'unexpected worker'})
+    return result
+   with patch.object(src,'load_verified_archive',side_effect=replace_after_validation) as load:
+    result=pkg.prepare(z,receipt,SHA,root/'out')
+    load.assert_called_once_with(z,receipt)
+   self.assertEqual((root/'out'/'assets/app.js').read_bytes(),b'console.log(1)')
+   self.assertEqual((root/'out'/'_worker.js').read_bytes(),pkg.EDGE.read_bytes())
+   self.assertEqual(pkg.verify(root/'out',SHA,receipt),result)
+
  def test_first_activation_requires_absent_resources_and_live_issuer(self):
   inventory={'project':'absent','domain':'absent','dns':'absent'}
   with patch.object(pub.readiness,'inspect',return_value=inventory):
