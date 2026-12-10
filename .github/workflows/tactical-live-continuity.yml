@@ -1,0 +1,67 @@
+name: Tactical · authenticated release continuity
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/tactical-live-continuity.yml'
+      - 'scripts/tactical_live_continuity.mjs'
+      - 'tests/test_tactical_live_continuity.py'
+  schedule:
+    # Observe the normal :07 / :22 reconcile windows without dispatching
+    # another publisher. Schedules are not a synchronization guarantee.
+    - cron: '4 6 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: tactical-live-continuity-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'staging' }}
+  cancel-in-progress: false
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check scripts/tactical_live_continuity.mjs
+      - run: python3 -m unittest discover -s tests -p test_tactical_live_continuity.py -v
+  observe:
+    needs: contracts
+    if: >-
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request' &&
+      vars.TACTICAL_CANARY_ENABLED == 'true' &&
+      (github.event_name == 'workflow_dispatch' || vars.TACTICAL_CANARY_SCHEDULE_ENABLED == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment:
+      name: tactical-continuity
+      url: https://staging.tactical.shadowops.dpdns.org/
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned browser dependency before accessing account credentials
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/tactical-canary"
+          npm install --prefix "$RUNNER_TEMP/tactical-canary" --ignore-scripts --no-audit --no-fund --save-exact playwright@1.56.1
+          node "$RUNNER_TEMP/tactical-canary/node_modules/playwright/cli.js" install --with-deps chromium
+          cp scripts/tactical_live_continuity.mjs "$RUNNER_TEMP/tactical-canary/probe.mjs"
+      - name: Observe live synthetic session across normal release
+        env:
+          TACTICAL_CANARY_ENABLED: ${{ vars.TACTICAL_CANARY_ENABLED }}
+          TACTICAL_CANARY_USERNAME: ${{ secrets.TACTICAL_CANARY_USERNAME }}
+          TACTICAL_CANARY_PASSWORD: ${{ secrets.TACTICAL_CANARY_PASSWORD }}
+          TACTICAL_CANARY_SUBJECT: ${{ secrets.TACTICAL_CANARY_SUBJECT }}
+          TACTICAL_CANARY_SECONDS: '900'
+          DEBUG: ''
+          PWDEBUG: '0'
+        run: node "$RUNNER_TEMP/tactical-canary/probe.mjs"
