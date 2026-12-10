@@ -119,3 +119,9 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_radar_atlas_host_operator.py' -v
           python3 -m unittest discover -s tests -p 'test_radar_identity_image_admission.py' -v
           python3 -m unittest discover -s tests -p 'test_radar_atlas_entrypoint.py' -v
+
+      - name: Shared game release admission parity (offline)
+        run: |
+          python3 -m unittest discover -s tests -p test_tactical_delivery.py -v
+          python3 -m unittest discover -s tests -p test_bridgesquad_source_admission.py -v
+          python3 -m unittest discover -s tests -p test_project_release_admission.py -v

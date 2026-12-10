@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'scripts/bridgesquad_source_admission.py'
+      - 'scripts/project_release_admission.py'
       - 'scripts/bridgesquad_source_snapshot.py'
       - 'tests/test_bridgesquad_source_snapshot.py'
       - 'scripts/bridgesquad_sealed_candidate_dedupe.py'
@@ -20,6 +21,7 @@ on:
     branches: [main]
     paths:
       - 'scripts/bridgesquad_source_admission.py'
+      - 'scripts/project_release_admission.py'
       - 'scripts/bridgesquad_sealed_candidate_dedupe.py'
       - 'tests/test_bridgesquad_source_admission.py'
       - 'tests/test_bridgesquad_sealed_candidate_dedupe.py'

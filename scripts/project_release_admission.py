@@ -1,0 +1,125 @@
+"""Shared read-only CI/artifact metadata admission. Packaging remains game-specific.
+
+Only Infra-owned policy may choose a repository, workflow, jobs and size limit.
+No source execution, credential access, ZIP extraction or deployment here.
+"""
+from dataclasses import dataclass
+import re
+import urllib.parse
+
+SHA = re.compile(r"[a-f0-9]{40}\Z")
+DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
+
+
+class AdmissionError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class ReleasePolicy:
+    repository: str
+    workflow: str
+    jobs: tuple
+    artifact_prefix: str
+    max_zip: int
+    # Tactical's legacy metadata contract does not require these fields.
+    # New consumers must retain the strict defaults.
+    require_head_repository: bool = True
+    require_artifact_run: bool = True
+
+    def __post_init__(self):
+        if (not re.fullmatch(r"evilsysadmin/[a-z0-9][a-z0-9-]*", self.repository)
+                or not re.fullmatch(r"[a-zA-Z0-9_-]+\.ya?ml", self.workflow)
+                or not re.fullmatch(r"[a-z0-9-]+-", self.artifact_prefix)
+                or type(self.max_zip) is not int or not 0 < self.max_zip <= 50 * 1024 * 1024
+                or not self.jobs
+                or len({name for name, _ in self.jobs}) != len(self.jobs)
+                or any(not name or not steps for name, steps in self.jobs)):
+            raise AdmissionError("Invalid trusted release policy")
+
+
+def current_sha(reader, policy):
+    data = reader.get(f"/repos/{policy.repository}/commits/main")
+    sha = data.get("sha") if isinstance(data, dict) else None
+    if not isinstance(sha, str) or not SHA.fullmatch(sha):
+        raise AdmissionError("Cannot establish current source main")
+    return sha
+
+
+def admit(reader, expected_sha, policy):
+    if not isinstance(expected_sha, str) or not SHA.fullmatch(expected_sha):
+        raise AdmissionError("Exact lowercase 40-hex source main SHA required")
+    if current_sha(reader, policy) != expected_sha:
+        raise AdmissionError("Source main has advanced or does not match")
+    prefix = "/repos/" + policy.repository
+    query = urllib.parse.urlencode({
+        "head_sha": expected_sha, "branch": "main", "event": "push", "per_page": 50,
+    })
+    result = reader.get(f"{prefix}/actions/workflows/{policy.workflow}/runs?" + query)
+    runs = result.get("workflow_runs") if isinstance(result, dict) else None
+    if not isinstance(runs, list):
+        raise AdmissionError("Source CI run inventory unavailable")
+    for run in runs:
+        if not isinstance(run, dict) or any((
+            run.get("head_sha") != expected_sha,
+            run.get("head_branch") != "main",
+            run.get("event") != "push",
+            run.get("status") != "completed",
+            run.get("conclusion") != "success",
+        )):
+            continue
+        if policy.require_head_repository and (
+            not isinstance(run.get("head_repository"), dict)
+            or run["head_repository"].get("full_name") != policy.repository
+        ):
+            continue
+        run_id = run.get("id")
+        if type(run_id) is not int or run_id <= 0:
+            raise AdmissionError("Source CI run ID invalid")
+        result = reader.get(f"{prefix}/actions/runs/{run_id}/jobs?per_page=100")
+        jobs = result.get("jobs") if isinstance(result, dict) else None
+        if not isinstance(jobs, list):
+            raise AdmissionError("Source CI job evidence missing")
+        for job_name, required in policy.jobs:
+            matches = [job for job in jobs if isinstance(job, dict)
+                       and job.get("name") == job_name]
+            if len(matches) != 1:
+                raise AdmissionError("Unique source job required: " + job_name)
+            job = matches[0]
+            if (job.get("status") != "completed" or job.get("conclusion") != "success"
+                    or not job.get("completed_at")):
+                raise AdmissionError("Source CI job not green")
+            steps = job.get("steps")
+            if not isinstance(steps, list):
+                raise AdmissionError("Source CI step evidence unavailable")
+            passed = {step.get("name") for step in steps if isinstance(step, dict)
+                      and step.get("status") == "completed"
+                      and step.get("conclusion") == "success"}
+            if not required.issubset(passed):
+                raise AdmissionError("Required source CI step skipped")
+        result = reader.get(f"{prefix}/actions/runs/{run_id}/artifacts?per_page=100")
+        artifacts = result.get("artifacts") if isinstance(result, dict) else None
+        if not isinstance(artifacts, list):
+            raise AdmissionError("Source artifacts unavailable")
+        name = policy.artifact_prefix + expected_sha
+        matches = [a for a in artifacts if isinstance(a, dict) and a.get("name") == name]
+        if len(matches) != 1:
+            raise AdmissionError("Unique source dist artifact required")
+        item = matches[0]
+        if (item.get("expired") is not False
+                or type(item.get("id")) is not int or item["id"] <= 0
+                or type(item.get("size_in_bytes")) is not int
+                or not 0 < item["size_in_bytes"] <= policy.max_zip
+                or not isinstance(item.get("digest"), str)
+                or not DIGEST.fullmatch(item["digest"])):
+            raise AdmissionError("Source artifact missing SHA256, expired or oversized")
+        if policy.require_artifact_run:
+            origin = item.get("workflow_run")
+            if (not isinstance(origin, dict) or origin.get("id") != run_id
+                    or origin.get("head_sha") != expected_sha or origin.get("head_branch") != "main"):
+                raise AdmissionError("Source artifact run provenance mismatch")
+        if current_sha(reader, policy) != expected_sha:
+            raise AdmissionError("Source main advanced during admission")
+        return {"source_sha": expected_sha, "run_id": run_id, "artifact_id": item["id"],
+                "artifact_digest": item["digest"], "artifact_name": name}
+    raise AdmissionError("No green exact-main source CI push run")
