@@ -53,7 +53,8 @@ class DeliveryTests(unittest.TestCase):
    with self.assertRaises(src.AdmissionError) as failure:src.current_sha(reader)
    self.assertNotIn('synthetic-secret-detail',str(failure.exception))
   request=src.shared.urllib.request.Request('https://api.github.com')
-  self.assertIsNone(src.shared._NoRedirect().redirect_request(request,None,302,'Found',{},'https://example.invalid'))
+  with self.assertRaisesRegex(src.AdmissionError,'Unexpected GitHub evidence redirect'):
+   src.shared._NoRedirect().redirect_request(request,None,302,'Found',{},'https://example.invalid')
 
  def test_package_protects_source_and_refuses_wrong_revision_or_worker(self):
   with tempfile.TemporaryDirectory() as tmp:
