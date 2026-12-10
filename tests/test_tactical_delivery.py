@@ -25,6 +25,37 @@ class DeliveryTests(unittest.TestCase):
   r=Reader();self.assertEqual(src.admit(r,SHA)['artifact_id'],5)
   r.bad_step=True
   with self.assertRaises(src.AdmissionError):src.admit(r,SHA)
+ def test_legacy_reader_reuses_bounded_metadata_transport(self):
+  from unittest.mock import MagicMock
+  from urllib.error import HTTPError
+  with self.assertRaises(src.AdmissionError):
+   src.GithubReader('')
+  reader=src.GithubReader('synthetic-read-token')
+  self.assertIsInstance(reader,src.shared.GithubEvidenceReader)
+  self.assertEqual(reader.policy,src.POLICY)
+  opener=MagicMock()
+  response=opener.open.return_value.__enter__.return_value
+  response.status=200
+  response.read.return_value=json.dumps({'sha':SHA}).encode()
+  with patch.object(reader,'opener',opener):
+   self.assertEqual(src.current_sha(reader),SHA)
+   request=opener.open.call_args.args[0]
+   self.assertEqual(request.full_url,'https://api.github.com/repos/'+src.SOURCE+'/commits/main')
+   self.assertEqual(request.get_method(),'GET')
+   self.assertEqual(request.get_header('Authorization'),'Bearer synthetic-read-token')
+   response.read.assert_called_once_with(2_000_001)
+   for path in ('/repos/'+src.SOURCE+'/actions/artifacts/5/zip',
+                '/repos/'+src.SOURCE+'/contents/index.html',
+                '/repos/evilsysadmin/other/commits/main'):
+    with self.assertRaises(src.AdmissionError):reader.get(path)
+   self.assertEqual(opener.open.call_count,1)
+   opener.open.side_effect=HTTPError(request.full_url,302,'synthetic-secret-detail',{},None)
+   with self.assertRaises(src.AdmissionError) as failure:src.current_sha(reader)
+   self.assertNotIn('synthetic-secret-detail',str(failure.exception))
+  request=src.shared.urllib.request.Request('https://api.github.com')
+  with self.assertRaisesRegex(src.AdmissionError,'Unexpected GitHub evidence redirect'):
+   src.shared._NoRedirect().redirect_request(request,None,302,'Found',{},'https://example.invalid')
+
  def test_package_protects_source_and_refuses_wrong_revision_or_worker(self):
   with tempfile.TemporaryDirectory() as tmp:
    root=Path(tmp);z=root/'source.zip';receipt=archive(z)
