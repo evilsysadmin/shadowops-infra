@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 import cloudflare_control_plane as c
+from shadowops_tls_policy import require_flat_hostname, validate_tunnel_ingress
 
 
 class FakeCF:
@@ -26,6 +27,8 @@ class FakeCF:
             return 200, [] if self.missing_zone else [{"name": c.ZONE, "id": "test-zone"}]
         if path.startswith("/zones/test-zone/dns_records?"):
             host = parse_qs(urlparse(path).query)["name"][0]
+            if host.startswith(("chess-studio-api.", "chess-studio-api-staging.")):
+                return 200, [{"name": host, "type": "CNAME", "proxied": True, "content": "tunnel-test.cfargotunnel.com"}]
             if host.startswith(("staging.chess-studio.", "api-staging.chess-studio.")):
                 row = {"name": host, "type": "CNAME", "proxied": True}
                 return 200, [row, row] if self.duplicate_dns else [row]
@@ -37,6 +40,8 @@ class FakeCF:
                 {"hostname": "api-staging.chess-studio.shadowops.dpdns.org", "service": "http://127.0.0.1:4000", "originRequest": {}},
                 {"hostname": "api.chess-studio.shadowops.dpdns.org", "service": "http://127.0.0.1:4100", "originRequest": {}},
                 {"hostname": "ssh-chess-studio-staging.shadowops.dpdns.org", "service": "ssh://127.0.0.1:22", "originRequest": {}},
+                {"hostname": "chess-studio-api.shadowops.dpdns.org", "service": "http://127.0.0.1:4100", "originRequest": {}},
+                {"hostname": "chess-studio-api-staging.shadowops.dpdns.org", "service": "http://127.0.0.1:4000", "originRequest": {}},
                 {"service": "http_status:404"}]}}
         if "/pages/projects/chess-studio-staging/domains/" in path:
             return 200, {"name": c.PROJECTS["chess-studio-staging"], "status": "active"}
@@ -61,6 +66,9 @@ class CloudflareInventoryTests(unittest.TestCase):
         self.assertEqual(result["tunnel:chess-studio-staging"], "present")
         self.assertEqual(result["tunnel-config:recovery-ingress"], "exact-match")
         self.assertEqual(result["tunnel-config:other-options"], "none")
+        self.assertEqual(result["tunnel-config:tls-hostname-policy"], "passed")
+        for host in ("chess-studio-api", "chess-studio-api-staging"):
+            self.assertEqual(result["tunnel-dns:" + host + "." + c.ZONE], "matches")
         self.assertEqual(result["pages:chess-studio-staging"], "active")
         self.assertEqual(result["pages:chronicles-staging"], "pending")
         self.assertEqual(result["dns:staging.chronicles.shadowops.dpdns.org"], "absent")
@@ -71,9 +79,38 @@ class CloudflareInventoryTests(unittest.TestCase):
             def get(self, path, *, allow_missing=False):
                 status, result = super().get(path, allow_missing=allow_missing)
                 if path.endswith("/cfd_tunnel/tunnel-test/configurations"):
-                    result["config"]["ingress"].insert(0, {"hostname": "extra.example", "service": "http://127.0.0.1:9999"})
+                    result["config"]["ingress"].insert(0, {"hostname": "extra.shadowops.dpdns.org", "service": "http://127.0.0.1:9999"})
                 return status, result
         self.assertEqual(c.inspect(ExtraRoute())["tunnel-config:recovery-ingress"], "different")
+
+    def test_universal_ssl_depth_and_legacy_pairs(self):
+        for host in ("chess-studio-api", "chess-studio-api-staging", "new-api"):
+            require_flat_hostname(host + "." + c.ZONE)
+        for host in ("api.new-game." + c.ZONE, "*." + c.ZONE,
+                     "-invalid." + c.ZONE, "a" * 64 + "." + c.ZONE,
+                     "extra.example", c.ZONE, "api." + c.ZONE + "."):
+            with self.subTest(host=host), self.assertRaises(ValueError):
+                require_flat_hostname(host)
+        legacy = {"hostname": "api.chess-studio." + c.ZONE, "service": "http://127.0.0.1:4100"}
+        deny = {"service": "http_status:404"}
+        validate_tunnel_ingress([legacy, deny], allow_legacy_chess=True)
+        for rules, allow in (([legacy, deny], False),
+                             ([dict(legacy, service="http://127.0.0.1:4000"), deny], True),
+                             ([legacy, legacy, deny], True),
+                             ([legacy], True),
+                             ([{"hostname": "api.new-game." + c.ZONE, "service": legacy["service"]}, deny], True)):
+            with self.assertRaises(ValueError):
+                validate_tunnel_ingress(rules, allow_legacy_chess=allow)
+
+    def test_observed_nested_route_blocks_inventory(self):
+        class NestedRoute(FakeCF):
+            def get(self, path, *, allow_missing=False):
+                status, result = super().get(path, allow_missing=allow_missing)
+                if path.endswith("/cfd_tunnel/tunnel-test/configurations"):
+                    result["config"]["ingress"].insert(0, {"hostname": "api.new-game." + c.ZONE, "service": "http://127.0.0.1:4000"})
+                return status, result
+        with self.assertRaises(c.InventoryError):
+            c.inspect(NestedRoute())
 
     def test_fails_closed_on_ambiguous_or_invalid_resources(self):
         for change in (
