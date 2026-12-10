@@ -42,3 +42,12 @@ CI/artifact contract, common scoped credential provider and a bounded central
 reconciler. Prefer eliminating per-game long-lived dispatch PATs rather than copying
 the Tactical wakeup workflow. Issue #837 owns the migration. Keep existing delivery
 paths until a second project proves parity.
+
+### Shared admission core
+
+Tactical and Bridge Squad use `project_release_admission` for exact-main CI and
+artifact metadata evidence, with their existing workflow/job/artifact names,
+size ceilings and package verifiers preserved. Bridge Squad retains strict
+repository and artifact-run binding; Tactical retains its existing metadata
+compatibility until real evidence supports stricter binding. New profiles use
+strict defaults. This is not a shared publisher or a credential migration.

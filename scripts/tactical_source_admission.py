@@ -14,6 +14,8 @@ import urllib.parse
 import urllib.request
 import zipfile
 
+import project_release_admission as shared
+
 SOURCE = "evilsysadmin/tactical-shadowops"
 WORKFLOW = "ci.yml"
 JOB = "validate"
@@ -32,8 +34,7 @@ MAX_ZIP = 30 * 1024 * 1024
 MAX_UNPACKED = 50 * 1024 * 1024
 
 
-class AdmissionError(ValueError):
-    pass
+AdmissionError = shared.AdmissionError
 
 
 class GithubReader:
@@ -66,81 +67,19 @@ class GithubReader:
             raise AdmissionError("Source CI evidence unavailable: " + type(exc).__name__) from None
 
 
+POLICY = shared.ReleasePolicy(SOURCE, WORKFLOW, ((JOB, frozenset(REQUIRED_STEPS)),),
+                              ARTIFACT, MAX_ZIP, require_head_repository=False,
+                              require_artifact_run=False)
+
+
 def current_sha(reader) -> str:
-    data = reader.get(f"/repos/{SOURCE}/commits/main")
-    sha = data.get("sha") if isinstance(data, dict) else None
-    if not isinstance(sha, str) or not SHA.fullmatch(sha):
-        raise AdmissionError("Cannot establish current Tactical main")
-    return sha
+    return shared.current_sha(reader, POLICY)
 
 
 def admit(reader, expected_sha: str) -> dict:
-    if not isinstance(expected_sha, str) or not SHA.fullmatch(expected_sha):
-        raise AdmissionError("Exact lowercase 40-hex Tactical main SHA required")
-    if current_sha(reader) != expected_sha:
-        raise AdmissionError("Tactical source main has advanced or does not match")
-    query = urllib.parse.urlencode({
-        "head_sha": expected_sha, "branch": "main", "event": "push", "per_page": 50,
-    })
-    result = reader.get(f"/repos/{SOURCE}/actions/workflows/{WORKFLOW}/runs?" + query)
-    runs = result.get("workflow_runs") if isinstance(result, dict) else None
-    if not isinstance(runs, list):
-        raise AdmissionError("Source CI run inventory unavailable")
-    for run in runs:
-        if not isinstance(run, dict) or any((
-            run.get("head_sha") != expected_sha,
-            run.get("head_branch") != "main",
-            run.get("event") != "push",
-            run.get("status") != "completed",
-            run.get("conclusion") != "success",
-        )):
-            continue
-        run_id = run.get("id")
-        if type(run_id) is not int or run_id <= 0:
-            raise AdmissionError("Source CI run ID invalid")
-        jobs_result = reader.get(f"/repos/{SOURCE}/actions/runs/{run_id}/jobs?per_page=100")
-        jobs = jobs_result.get("jobs") if isinstance(jobs_result, dict) else None
-        if not isinstance(jobs, list):
-            raise AdmissionError("Source CI job evidence missing")
-        matches = [job for job in jobs if isinstance(job, dict) and job.get("name") == JOB]
-        if len(matches) != 1:
-            raise AdmissionError("Unique Tactical CI job required")
-        job = matches[0]
-        if (job.get("status") != "completed" or job.get("conclusion") != "success"
-                or not job.get("completed_at")):
-            raise AdmissionError("Source CI job not complete")
-        steps = job.get("steps")
-        if not isinstance(steps, list):
-            raise AdmissionError("Source CI step evidence unavailable")
-        passed = {step.get("name") for step in steps if isinstance(step, dict)
-                  and step.get("status") == "completed"
-                  and step.get("conclusion") == "success"}
-        if not REQUIRED_STEPS.issubset(passed):
-            raise AdmissionError("Build / simulation / distribution preflight / Chromium / artifact step skipped")
-        artifacts_result = reader.get(f"/repos/{SOURCE}/actions/runs/{run_id}/artifacts?per_page=100")
-        artifacts = artifacts_result.get("artifacts") if isinstance(artifacts_result, dict) else None
-        if not isinstance(artifacts, list):
-            raise AdmissionError("Source artifacts unavailable")
-        matches = [a for a in artifacts if isinstance(a, dict) and a.get("name") == ARTIFACT + expected_sha]
-        if len(matches) != 1:
-            raise AdmissionError("Unique Tactical dist artifact required")
-        item = matches[0]
-        if (item.get("expired") is not False
-                or type(item.get("id")) is not int or item["id"] <= 0
-                or type(item.get("size_in_bytes")) is not int
-                or not 0 < item["size_in_bytes"] <= MAX_ZIP
-                or not isinstance(item.get("digest"), str)
-                or not DIGEST.fullmatch(item["digest"])):
-            raise AdmissionError("Source artifact missing SHA256, expired or oversized")
-        if current_sha(reader) != expected_sha:
-            raise AdmissionError("Source main advanced during admission")
-        return {
-            "source_sha": expected_sha,
-            "run_id": run_id,
-            "artifact_id": item["id"],
-            "artifact_digest": item["digest"],
-        }
-    raise AdmissionError("No green exact-main source CI push run")
+    proof = shared.admit(reader, expected_sha, POLICY)
+    proof.pop("artifact_name")
+    return proof
 
 
 def verify_archive(path: Path, digest: str) -> dict:
