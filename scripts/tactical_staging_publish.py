@@ -23,7 +23,7 @@ PROOF = re.compile(r"soc1_[A-Za-z0-9_-]{43}\Z")
 
 class ReadinessBlocked(ProvisionError):
     """Fixed diagnostic categories only; no provider messages or secret values."""
-    STAGES = frozenset({"identity-login-not-active", "identity-http-rejected", "identity-response-too-large", "identity-endpoint-unavailable", "identity-audience-not-active", "identity-proof-not-provisioned", "incomplete-staging-ownership", "identity-binding-missing", "pages-project-missing", "pages-alias-invalid", "pages-policy-invalid", "pages-deployment-missing"})
+    STAGES = frozenset({"identity-jwks-http-rejected", "identity-jwks-unavailable", "identity-jwks-invalid", "identity-login-not-active", "identity-http-rejected", "identity-response-too-large", "identity-endpoint-unavailable", "identity-audience-not-active", "identity-proof-not-provisioned", "incomplete-staging-ownership", "identity-binding-missing", "pages-project-missing", "pages-alias-invalid", "pages-policy-invalid", "pages-deployment-missing"})
 
     def __init__(self, stage, http_status=None):
         if stage not in self.STAGES:
@@ -127,6 +127,50 @@ def issuer_ready(reader=None):
         b"https://staging.tactical.shadowops.dpdns.org/?shadowops=central" not in raw
     ):
         raise ReadinessBlocked("identity-audience-not-active")
+
+def issuer_keys_ready(reader=None):
+    """Read-only check of the public verification dependency; no token or proof."""
+    url = ISSUER + "/api/identity/jwks"
+    if reader is None:
+        def reader(address):
+            req = urllib.request.Request(address, headers={
+                "User-Agent": "ShadowOps-Tactical-Staging/1.0",
+                "Accept": "application/json", "Cache-Control": "no-cache",
+            })
+            with urllib.request.build_opener(_NoRedirect()).open(req, timeout=12) as response:
+                if response.status != 200:
+                    raise ReadinessBlocked("identity-jwks-http-rejected", response.status)
+                return response.read(32769)
+    try:
+        raw = reader(url)
+    except urllib.error.HTTPError as exc:
+        status = exc.code if type(exc.code) is int and 100 <= exc.code <= 599 else None
+        raise ReadinessBlocked("identity-jwks-http-rejected", status) from None
+    except (OSError, urllib.error.URLError):
+        raise ReadinessBlocked("identity-jwks-unavailable") from None
+    if not isinstance(raw, bytes) or len(raw) > 32768:
+        raise ReadinessBlocked("identity-jwks-invalid")
+    try:
+        value = json.loads(raw)
+        keys = value.get("keys") if isinstance(value, dict) else None
+        if not isinstance(keys, list) or not 1 <= len(keys) <= 20:
+            raise ValueError()
+        if not any(isinstance(key, dict) and key.get("kty") == "OKP"
+                   and key.get("crv") == "Ed25519" and key.get("use") == "sig"
+                   and isinstance(key.get("kid"), str) and 0 < len(key["kid"]) <= 128
+                   and isinstance(key.get("x"), str) and re.fullmatch(r"[A-Za-z0-9_-]{43}", key["x"])
+                   and "d" not in key for key in keys):
+            raise ValueError()
+    except (ValueError, UnicodeError, RecursionError):
+        raise ReadinessBlocked("identity-jwks-invalid") from None
+
+def identity_public_probe():
+    started = time.monotonic()
+    issuer_ready()
+    issuer_keys_ready()
+    elapsed_ms = max(0, round((time.monotonic() - started) * 1000))
+    print("TACTICAL_IDENTITY_PUBLIC_READY login=ok jwks=ok elapsed_ms=" + str(elapsed_ms)
+          + " authenticated_session=not-tested")
 
 def current_proof():
     # Existing dedicated OCI Vault custody. Never print or export its full bundle.
@@ -464,8 +508,10 @@ def main():
     try:
         if sys.argv[1:] == ["identity-ready"]:
             current_proof()
-            issuer_ready()
+            identity_public_probe()
             print("TACTICAL_IDENTITY_READY audience=tactical proof_logged=false")
+        elif sys.argv[1:] == ["identity-probe"]:
+            identity_public_probe()
         elif sys.argv[1:] == ["bind"]:
             issuer_ready()
             bind(Client(os.environ), current_proof())
@@ -519,7 +565,7 @@ def main():
             smoke_guest(aliases=actual_alias_hosts(project))
             print("TACTICAL_STAGING_GUEST_DENIAL_VERIFIED")
         else:
-            raise ProvisionError("Usage: identity-ready | bind | domain | smoke-guest | smoke-audit | release-audit | release-verify SHA | auto-plan SHA")
+            raise ProvisionError("Usage: identity-ready | identity-probe | bind | domain | smoke-guest | smoke-audit | release-audit | release-verify SHA | auto-plan SHA")
         return 0
     except ReleaseAlignmentBlocked as exc:
         marker = ("TACTICAL_STAGING_RELEASE_ALIGNMENT status=blocked"
