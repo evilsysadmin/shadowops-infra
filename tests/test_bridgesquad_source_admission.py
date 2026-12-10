@@ -242,6 +242,38 @@ class SharedReaderTests(unittest.TestCase):
                 None, None, 302, "Found", {}, "https://example.invalid")
 
 
+class CatalogAuthorityTests(unittest.TestCase):
+    def test_metadata_policy_is_catalog_authoritative(self):
+        from dataclasses import replace
+        narrower = replace(source.POLICY, max_zip=1000)
+        with patch.object(source.onboarding, "release_registration",
+                          return_value=(narrower, True)) as registration:
+            self.assertIs(source._registered_policy(), narrower)
+            registration.assert_called_once_with("matthias-bridge-squad")
+        self.assertEqual(source.MAX_ZIP, 2_000_000)
+
+    def test_missing_or_unexpected_catalog_policy_fails_closed(self):
+        from dataclasses import replace
+        for policy, required in (
+            (replace(source.POLICY, repository="evilsysadmin/other"), True),
+            (replace(source.POLICY, artifact_prefix="other-"), True),
+            (replace(source.POLICY, workflow="ci.yml"), True),
+            (replace(source.POLICY, max_zip=2_000_001), True),
+            (replace(source.POLICY, require_head_repository=False), True),
+            (replace(source.POLICY, require_artifact_run=False), True),
+            (source.POLICY, False),
+        ):
+            with self.subTest(policy=policy, required=required):
+                with patch.object(source.onboarding, "release_registration",
+                                  return_value=(policy, required)):
+                    with self.assertRaises(source.AdmissionError):
+                        source._registered_policy()
+        with patch.object(source.onboarding, "release_registration",
+                          side_effect=source.onboarding.OnboardingError("missing")):
+            with self.assertRaises(source.AdmissionError):
+                source._registered_policy()
+
+
 class ProfileRegistryTests(unittest.TestCase):
     def test_sealed_html_profile_preserves_legacy_contract(self):
         policy = source.POLICY

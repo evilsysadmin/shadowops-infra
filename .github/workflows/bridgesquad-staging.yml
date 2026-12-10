@@ -2,6 +2,12 @@ name: Bridge Squad · staging behind ShadowOps ID (one-click)
 on:
   pull_request:
     paths:
+      - 'scripts/project_onboarding.py'
+      - 'scripts/project_release_admission.py'
+      - 'scripts/project_pages_inventory.py'
+      - 'config/projects/**'
+      - 'config/release-sources/**'
+      - 'config/identity/platform-contract.json'
       - '.github/workflows/bridgesquad-staging.yml'
       - 'scripts/bridgesquad_staging.py'
       - 'scripts/bridgesquad_source_admission.py'
