@@ -7,6 +7,7 @@ on:
       - 'scripts/chronicles_pages.py'
       - 'scripts/pages_owner_admission.py'
       - 'scripts/chronicles_source_ci.py'
+      - 'scripts/github_evidence_retry.py'
       - 'scripts/chronicles_production_admission.py'
       - 'scripts/chronicles_pages_manual_target.py'
       - 'tests/test_chronicles_pages_manual_target.py'

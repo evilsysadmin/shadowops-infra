@@ -14,6 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Callable, Mapping
+from github_evidence_retry import GithubUpstreamUnavailable, open_github_get
 
 SOURCE = "evilsysadmin/chronicles-of-matthias"
 SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -50,14 +51,16 @@ def github_runs(sha: str, token: str) -> Mapping:
         # urllib follows 301/302/307/308 by default. This is an authenticated
         # admission read: neither a foreign origin nor an unrelated GitHub
         # endpoint may receive the Authorization header or supply CI evidence.
-        with urllib.request.build_opener(RejectGithubRedirects()).open(
-                req, timeout=20) as response:
+        with open_github_get(urllib.request.build_opener(RejectGithubRedirects()),
+                             req, timeout=20) as response:
             if response.status != 200 or response.geturl() != req.full_url:
                 raise AdmissionError("Unexpected source CI response URL or status")
             raw = response.read(2_000_001)
             if len(raw) > 2_000_000:
                 raise AdmissionError("Source CI response too large")
             data = json.loads(raw)
+    except GithubUpstreamUnavailable as exc:
+        raise AdmissionError(str(exc)) from None
     except urllib.error.HTTPError as exc:
         raise AdmissionError("Source CI query HTTP " + str(exc.code)) from None
     except (urllib.error.URLError, TimeoutError, ValueError):
