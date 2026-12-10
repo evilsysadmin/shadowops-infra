@@ -39,12 +39,9 @@ class ShadowTests(unittest.TestCase):
         self.assertEqual(stdout.getvalue().strip(),
                          "TACTICAL_PROMOTION_SHADOW status=blocked publish_authorized=false")
 
-    def test_shadow_is_not_authoritative_and_has_no_step_output(self):
+    def test_shadow_is_not_invoked_by_authoritative_workflow(self):
         workflow = (Path(__file__).resolve().parents[1]/".github/workflows/tactical-staging.yml").read_text()
-        block = workflow.split("      - name: Observe immutable promotion candidate",1)[1].split("      - id: admit",1)[0]
-        self.assertIn("continue-on-error: true",block)
-        self.assertNotIn("GITHUB_OUTPUT",block)
-        self.assertNotIn("steps.promotion",workflow)
+        self.assertNotIn("tactical_promotion_shadow.py",workflow)
         self.assertIn("proof = shared.admit(reader, os.environ",workflow)
 
 if __name__ == "__main__":
