@@ -316,3 +316,16 @@ with canonical staging, but is marked not rechecked and the advisory
 plan requests fresh source evidence before release review. No publisher
 consumes the report and no action is authorized. The existing workflows
 are unchanged until the input contract has passed CI.
+
+### Same-run advisory fleet workflow
+
+In opt-in GitHub App mode the source-read matrix now finishes with a fleet
+reconciliation job. It accepts the consolidated report only from the same
+workflow run and attempt, and validates the report against the checked-out
+Infra revision. A failed matrix can still produce a partial report; if
+the report is absent or invalid, the fleet job fails closed. No private
+source tokens or App private key reach this job. Bridge Squad uses its
+existing read-only workflow token; Cloudflare uses the dedicated inventory
+read credential only. The fleet report remains advisory and is retained
+for three days. This workflow does not replace the legacy fleet observer
+or change any publisher. The pilot remains opt-in pending live parity.

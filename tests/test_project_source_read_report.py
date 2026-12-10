@@ -75,7 +75,7 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(self.report(tmp)["projects"][0]["reason"], "source-proof-invalid")
 
     def test_workflow_consolidator_has_no_credentials_and_same_run_download(self):
-        block = WORKFLOW.read_text().split("  consolidate:\n", 1)[1]
+        block = WORKFLOW.read_text().split("  consolidate:\n", 1)[1].split("  fleet:\n", 1)[0]
         self.assertIn("needs: [discover, observe]", block)
         self.assertIn("pattern: source-read-proof-*-\u0024{{ github.run_id }}-\u0024{{ github.run_attempt }}", block)
         self.assertIn("steps.report-contracts.outcome == 'success'", block)
@@ -113,3 +113,23 @@ class ReportTests(unittest.TestCase):
                 path.write_text(json.dumps(altered))
                 with self.assertRaises(onboarding.OnboardingError):
                     reports.load_consolidated(path, **args)
+
+    def test_fleet_consumes_exact_same_run_report_without_private_credentials(self):
+        block = WORKFLOW.read_text().split("  fleet:\n", 1)[1]
+        self.assertIn("needs: [discover, consolidate]", block)
+        self.assertIn("needs.consolidate.result == 'failure'", block)
+        self.assertIn("needs.consolidate.result == 'success'", block)
+        self.assertIn("vars.SHADOWOPS_SOURCE_READ_AUTH == 'github-app'", block)
+        self.assertIn("github.ref == 'refs/heads/main'", block)
+        self.assertIn("name: source-read-report-${{ github.run_id }}-${{ github.run_attempt }}", block)
+        self.assertIn('--matrix-report "$RUNNER_TEMP/matrix-report/source-read-report.json" --observe-staging --observe-protection --plan', block)
+        self.assertIn("MATTHIAS_BRIDGE_SQUAD_SOURCE_READ_TOKEN: ${{ github.token }}", block)
+        self.assertIn("CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}", block)
+        self.assertNotIn("TACTICAL_SOURCE_READ_TOKEN", block)
+        self.assertNotIn("SHADOWOPS_SOURCE_READ_APP_PRIVATE_KEY", block)
+        self.assertNotIn("CLOUDFLARE_API_TOKEN:", block)
+        self.assertNotIn("GH_TOKEN:", block)
+        self.assertNotIn("run-id:", block)
+        self.assertNotIn("continue-on-error", block)
+        self.assertNotIn("environment:", block)
+        self.assertIn("if: always() && (steps.reconcile.outcome == 'success' || steps.reconcile.outcome == 'failure')", block)
