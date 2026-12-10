@@ -413,7 +413,9 @@ class ParallelReactPagesTest(unittest.TestCase):
                   / "scripts/chronicles_pages_manifest_wait.py").read_text()
         for guard in ("CHRONICLES_PUBLIC_RELEASE_MANIFEST_OK",
                       'manifest.get("build") == sha',
-                      "from chronicles_pages_verified_receipt import ORIGIN, read_manifest"):
+                      "from chronicles_pages_verified_receipt import (ORIGIN, PRODUCTION_ORIGIN,",
+                      "read_manifest, read_production_manifest",
+                      'environment="staging"', 'environment="production" if production else "staging"'):
             self.assertIn(guard, helper)
         gate = (pathlib.Path(__file__).resolve().parents[1]
                 / "scripts/chronicles_pages_api_gate.sh").read_text(encoding="utf-8")
