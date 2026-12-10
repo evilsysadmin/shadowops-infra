@@ -44,3 +44,30 @@ class SharedPagesTests(unittest.TestCase):
             receipt = onboarding.pages_preflight("tactical-shadowops", client=None)
         self.assertEqual(receipt["reason"], "inventory-unverified")
         self.assertNotIn("synthetic private detail", str(receipt))
+
+    def test_canonical_observation_ignores_preview_and_requires_exact_metadata(self):
+        host = "staging.tactical.shadowops.dpdns.org"
+        deployment = {"environment": "production", "is_skipped": False,
+                      "latest_stage": {"status": "success"},
+                      "deployment_trigger": {"type": "ad_hoc", "metadata": {
+                          "branch": "main", "commit_dirty": False, "commit_hash": "a"*40}}}
+        project = dict(own_project(), canonical_deployment=deployment,
+                       latest_deployment={"environment": "preview"})
+        def observe(p):
+            return pages.observe_canonical(
+                inventory(p, {"name": host, "status": "active"}, [own_record()]),
+                project_name="tactical-staging", hostname=host)
+        result = observe(project)
+        self.assertEqual(result["canonical_sha"], "a"*40)
+        self.assertEqual(result["status"], "canonical-observed")
+        self.assertEqual(result["deployment"], "not-verified")
+        self.assertEqual(result["identity_gate"], "not-verified")
+        for bad in (None, dict(deployment, environment="preview"),
+                    dict(deployment, is_skipped=True),
+                    dict(deployment, latest_stage={"status": "failure"}),
+                    dict(deployment, deployment_trigger={"type": "ad_hoc", "metadata": {
+                        "branch": "main", "commit_dirty": True, "commit_hash": "a"*40}})):
+            with self.subTest(bad=bad):
+                result = observe(dict(project, canonical_deployment=bad))
+                self.assertEqual(result["status"], "blocked")
+                self.assertNotIn("canonical_sha", result)

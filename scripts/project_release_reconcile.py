@@ -7,11 +7,13 @@ import sys
 
 import project_onboarding as onboarding
 import project_release_admission as releases
+import project_pages_inventory as pages
 
 MAX_PROJECTS = 25
 
 
-def observations(*, reader_factory, projects=None, references=None, root=onboarding.ROOT):
+def observations(*, reader_factory, projects=None, references=None,
+                 pages_client_factory=None, root=onboarding.ROOT):
     """Compare admitted metadata with optional caller-supplied reference SHAs.
 
     References are not live deployment receipts. No result authorizes a write.
@@ -27,6 +29,7 @@ def observations(*, reader_factory, projects=None, references=None, root=onboard
             or any(name not in names or not isinstance(sha, str)
                    or not releases.SHA.fullmatch(sha) for name, sha in references.items())):
         raise onboarding.OnboardingError("Invalid reconciliation reference SHA")
+    staging = onboarding.catalog(root) if pages_client_factory is not None else {}
     results = []
     for name in names:
         policy, token_required = registered[name]
@@ -47,6 +50,24 @@ def observations(*, reader_factory, projects=None, references=None, root=onboard
                                "candidate-matches-reference" if sha == ref else
                                "candidate-differs-from-reference"),
                        proof=proof)
+        if pages_client_factory is not None:
+            descriptor = staging.get(name)
+            if descriptor is None:
+                row["staging"] = {"status": "not-registered", "deployment": "not-verified"}
+            else:
+                frontend = descriptor["frontend"]
+                try:
+                    observed = pages.observe_canonical(
+                        pages_client_factory(), project_name=frontend["project"],
+                        hostname=frontend["hostname"])
+                except (pages.InventoryError, OSError):
+                    observed = {"status": "blocked", "reason": "provider-evidence-unavailable",
+                                "deployment": "not-verified"}
+                row["staging"] = observed
+                if observed["status"] == "canonical-observed" and "proof" in row:
+                    row["staging_alignment"] = (
+                        "candidate-matches-canonical" if row["source_sha"] == observed["canonical_sha"]
+                        else "candidate-differs-from-canonical")
         results.append(row)
     return {"schema_version": 1, "mode": "read-only", "projects": results,
             "deployment": "not-verified", "publish_authorized": False}
@@ -73,6 +94,8 @@ def main():
     parser.add_argument("--project", action="append", help="Repeat to select projects; default all")
     parser.add_argument("--reference", action="append", default=[], metavar="PROJECT=SHA",
                         help="Caller-supplied comparison SHA, not a verified deployment")
+    parser.add_argument("--observe-staging", action="store_true",
+                        help="Read canonical Pages metadata with a dedicated inventory read token")
     args = parser.parse_args()
     try:
         refs = {}
@@ -81,10 +104,18 @@ def main():
             if not sep or name in refs:
                 raise onboarding.OnboardingError("Invalid or duplicate reference")
             refs[name] = sha
+        def inventory_client():
+            return pages.CloudflareClient({
+                "CLOUDFLARE_ACCOUNT_ID": os.environ.get("CLOUDFLARE_ACCOUNT_ID", ""),
+                "CLOUDFLARE_API_TOKEN": os.environ.get("CLOUDFLARE_INVENTORY_READ_TOKEN", ""),
+            })
         result = observations(reader_factory=scoped_reader_factory(environ=os.environ),
-                              projects=args.project, references=refs)
+                              projects=args.project, references=refs,
+                              pages_client_factory=inventory_client if args.observe_staging else None)
         print(json.dumps(result, indent=2, sort_keys=True))
-        return 1 if any(row["status"] == "blocked" for row in result["projects"]) else 0
+        return 1 if any(row["status"] == "blocked"
+                        or row.get("staging", {}).get("status") == "blocked"
+                        for row in result["projects"]) else 0
     except onboarding.OnboardingError as exc:
         print("RELEASE_OBSERVATION_BLOCKED: " + str(exc), file=sys.stderr)
         return 1
