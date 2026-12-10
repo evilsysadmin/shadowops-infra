@@ -20,17 +20,30 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Validate observer contracts without credentials
+      - id: contracts
+        name: Validate observer contracts without credentials
         run: |
           set -euo pipefail
           python3 -m unittest discover -s tests -p test_project_release_reconcile.py -v
           python3 -m unittest discover -s tests -p test_project_staging_protection.py -v
           python3 -m unittest discover -s tests -p test_project_pages_inventory.py -v
           python3 -m unittest discover -s tests -p test_project_release_observation_workflow.py -v
+      - id: tactical-app-token
+        name: Mint Tactical-only read installation token (opt-in)
+        if: vars.SHADOWOPS_SOURCE_READ_AUTH == 'github-app'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          client-id: ${{ vars.SHADOWOPS_SOURCE_READ_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SHADOWOPS_SOURCE_READ_APP_PRIVATE_KEY }}
+          owner: evilsysadmin
+          repositories: tactical-shadowops
+          permission-contents: read
+          permission-actions: read
       - id: observe
         name: Observe registered sources and protected staging
+        if: ${{ !cancelled() && steps.contracts.outcome == 'success' }}
         env:
-          TACTICAL_SOURCE_READ_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+          TACTICAL_SOURCE_READ_TOKEN: ${{ (vars.SHADOWOPS_SOURCE_READ_AUTH == 'github-app' && steps.tactical-app-token.outputs.token) || ((vars.SHADOWOPS_SOURCE_READ_AUTH == '' || vars.SHADOWOPS_SOURCE_READ_AUTH == 'legacy') && secrets.TACTICAL_SOURCE_READ_TOKEN) || '' }}
           MATTHIAS_BRIDGE_SQUAD_SOURCE_READ_TOKEN: ${{ github.token }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}

@@ -25,12 +25,26 @@ class FleetWorkflowTests(unittest.TestCase):
         source = WORKFLOW.read_text()
         self.assertEqual(set(re.findall(r"secrets\.([A-Z_]+)", source)),
                          {"TACTICAL_SOURCE_READ_TOKEN", "CLOUDFLARE_ACCOUNT_ID",
-                          "CLOUDFLARE_INVENTORY_READ_TOKEN"})
+                          "CLOUDFLARE_INVENTORY_READ_TOKEN",
+                          "SHADOWOPS_SOURCE_READ_APP_PRIVATE_KEY"})
         self.assertIn("MATTHIAS_BRIDGE_SQUAD_SOURCE_READ_TOKEN: ${{ github.token }}", source)
         self.assertEqual(source.count("        env:\n"), 1)
         self.assertNotIn("GH_TOKEN:", source)
         self.assertNotIn("CLOUDFLARE_API_TOKEN:", source)
         self.assertNotIn("environment:", source)
+
+    def test_app_mode_pins_repository_permissions_and_never_falls_back(self):
+        source = WORKFLOW.read_text()
+        block = source.split("      - id: tactical-app-token\n", 1)[1].split("      - id: observe\n", 1)[0]
+        self.assertIn("if: vars.SHADOWOPS_SOURCE_READ_AUTH == 'github-app'", block)
+        self.assertIn("uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc", block)
+        self.assertIn("client-id: ${{ vars.SHADOWOPS_SOURCE_READ_APP_CLIENT_ID }}", block)
+        self.assertIn("private-key: ${{ secrets.SHADOWOPS_SOURCE_READ_APP_PRIVATE_KEY }}", block)
+        self.assertIn("owner: evilsysadmin\n          repositories: tactical-shadowops\n          permission-contents: read\n          permission-actions: read", block)
+        self.assertNotIn("skip-token-revoke", block)
+        self.assertNotIn("permission-", block.replace("permission-contents: read", "").replace("permission-actions: read", ""))
+        self.assertIn("TACTICAL_SOURCE_READ_TOKEN: ${{ (vars.SHADOWOPS_SOURCE_READ_AUTH == 'github-app' && steps.tactical-app-token.outputs.token) || ((vars.SHADOWOPS_SOURCE_READ_AUTH == '' || vars.SHADOWOPS_SOURCE_READ_AUTH == 'legacy') && secrets.TACTICAL_SOURCE_READ_TOKEN) || '' }}", source)
+        self.assertIn("if: ${{ !cancelled() && steps.contracts.outcome == 'success' }}", source)
 
     def test_partial_failure_remains_failure_but_report_retained(self):
         source = WORKFLOW.read_text()

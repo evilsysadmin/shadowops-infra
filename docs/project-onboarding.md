@@ -251,3 +251,26 @@ without reviewing the access boundary. Provision only a dedicated inventory
 read credential (Pages read, zone/DNS read for the managed resources);
 never reuse a publishing token. Missing credentials now have fixed
 diagnostics and cause no provider calls. No credential value is reported.
+
+### Opt-in GitHub App source-read pilot
+
+Use a dedicated **read-only** GitHub App rather than expanding personal PATs.
+Install it only on approved source repositories; repository permissions are
+Contents: read, Actions: read (plus GitHub's mandatory Metadata: read).
+No administration, write, deployment, workflow dispatch or secret permissions.
+For the initial Tactical pilot, set the repository variable
+`SHADOWOPS_SOURCE_READ_APP_CLIENT_ID` and secret
+`SHADOWOPS_SOURCE_READ_APP_PRIVATE_KEY`, then explicitly set
+`SHADOWOPS_SOURCE_READ_AUTH=github-app`. The pinned official token action
+requests only tactical-shadowops and the two read permissions, and revokes
+the temporary token at job completion. The App private key never reaches the
+observer environment. Keep the App itself read-only, not merely its tokens.
+No App is created or installed by this PR.
+
+Unset or `legacy` selects the existing scoped Tactical read credential.
+App mode never falls back to a PAT; unknown modes give an empty credential.
+If token issuance fails, the workflow remains failed but the observer can
+still report other projects after successful offline contracts. Bridge Squad
+retains its existing public-source workflow token. This is a one-private-repo
+pilot, not yet a dynamic credential matrix or a publisher migration.
+Cloudflare inventory still needs its separate dedicated read-only credential.
