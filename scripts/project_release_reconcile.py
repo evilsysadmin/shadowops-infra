@@ -13,6 +13,14 @@ import project_staging_protection as protection
 MAX_PROJECTS = 25
 
 
+class SourceCredentialMissing(releases.AdmissionError):
+    pass
+
+
+class InventoryCredentialMissing(pages.InventoryError):
+    pass
+
+
 def observations(*, reader_factory, projects=None, references=None,
                  pages_client_factory=None, observe_protection=False, root=onboarding.ROOT):
     """Compare admitted metadata with optional caller-supplied reference SHAs.
@@ -46,6 +54,8 @@ def observations(*, reader_factory, projects=None, references=None,
             sha = releases.current_sha(reader, policy)
             row["source_sha"] = sha
             proof = releases.admit(reader, sha, policy)
+        except SourceCredentialMissing:
+            row.update(status="blocked", reason="source-read-credential-missing")
         except (releases.AdmissionError, OSError):
             row.update(status="blocked", reason="strict-source-evidence-unavailable")
         else:
@@ -68,6 +78,9 @@ def observations(*, reader_factory, projects=None, references=None,
                     observed = pages.observe_canonical(
                         pages_client_factory(), project_name=frontend["project"],
                         hostname=frontend["hostname"], **kwargs)
+                except InventoryCredentialMissing:
+                    observed = {"status": "blocked", "reason": "inventory-read-credential-missing",
+                                "deployment": "not-verified"}
                 except (pages.InventoryError, OSError):
                     observed = {"status": "blocked", "reason": "provider-evidence-unavailable",
                                 "deployment": "not-verified"}
@@ -130,9 +143,21 @@ def scoped_reader_factory(*, environ, root=onboarding.ROOT):
         descriptor = projects.get(name)
         secret = descriptor["source"]["read_secret"] if descriptor else None
         env_name = secret or name.upper().replace("-", "_") + "_SOURCE_READ_TOKEN"
-        return releases.GithubEvidenceReader(policy, environ.get(env_name, ""),
-                                             private=token_required)
+        token = environ.get(env_name, "").strip()
+        if token_required and not token:
+            raise SourceCredentialMissing("Required source read credential unavailable")
+        return releases.GithubEvidenceReader(policy, token, private=token_required)
     return reader
+
+
+def inventory_client_from_env(environ):
+    token = environ.get("CLOUDFLARE_INVENTORY_READ_TOKEN", "").strip()
+    if not token:
+        raise InventoryCredentialMissing("Required inventory read credential unavailable")
+    return pages.CloudflareClient({
+        "CLOUDFLARE_ACCOUNT_ID": environ.get("CLOUDFLARE_ACCOUNT_ID", ""),
+        "CLOUDFLARE_API_TOKEN": token,
+    })
 
 
 def main():
@@ -157,10 +182,7 @@ def main():
                 raise onboarding.OnboardingError("Invalid or duplicate reference")
             refs[name] = sha
         def inventory_client():
-            return pages.CloudflareClient({
-                "CLOUDFLARE_ACCOUNT_ID": os.environ.get("CLOUDFLARE_ACCOUNT_ID", ""),
-                "CLOUDFLARE_API_TOKEN": os.environ.get("CLOUDFLARE_INVENTORY_READ_TOKEN", ""),
-            })
+            return inventory_client_from_env(os.environ)
         result = observations(reader_factory=scoped_reader_factory(environ=os.environ),
                               projects=args.project, references=refs,
                               pages_client_factory=inventory_client if args.observe_staging else None,

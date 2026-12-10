@@ -49,7 +49,8 @@ class FleetWorkflowTests(unittest.TestCase):
         script = "\n".join(line[10:] for line in python.splitlines())
         report = {"projects": [
             {"project": "tactical-shadowops", "status": "blocked",
-             "staging": {"status": "blocked"}},
+             "reason": "source-read-credential-missing",
+             "staging": {"status": "blocked", "reason": "inventory-read-credential-missing"}},
             {"project": "matthias-bridge-squad", "status": "candidate-admitted",
              "staging": {"status": "not-registered"}}],
             "plan": {"projects": [
@@ -62,6 +63,6 @@ class FleetWorkflowTests(unittest.TestCase):
             with patch.dict(os.environ, {"RUNNER_TEMP": tmp, "GITHUB_STEP_SUMMARY": str(summary)}):
                 exec(compile(script, "summary", "exec"), {})
             output = summary.read_text()
-            self.assertIn("| tactical-shadowops | blocked | blocked | not-observed | wait-for-source-evidence |", output)
-            self.assertIn("| matthias-bridge-squad | candidate-admitted | not-registered | not-observed | no-staging-action |", output)
+            self.assertIn("| tactical-shadowops | blocked | blocked | not-observed | wait-for-source-evidence | source-read-credential-missing; inventory-read-credential-missing |", output)
+            self.assertIn("| matthias-bridge-squad | candidate-admitted | not-registered | not-observed | no-staging-action | - |", output)
             self.assertIn("No publication authorized.", output)

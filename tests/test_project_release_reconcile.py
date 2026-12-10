@@ -177,6 +177,33 @@ class ReconcileTests(unittest.TestCase):
             self.assertEqual(reconcile.main(), 1)
             self.assertTrue(observe.call_args.kwargs["observe_protection"])
 
+
+    def test_missing_credentials_are_classified_without_provider_calls(self):
+        env = {"GH_TOKEN": "unscoped", "CLOUDFLARE_API_TOKEN": "publisher",
+               "CLOUDFLARE_ACCOUNT_ID": "a"*32, "TACTICAL_SOURCE_READ_TOKEN": " "}
+        factory = reconcile.scoped_reader_factory(environ=env)
+        with patch.object(releases, "GithubEvidenceReader") as github, \
+             patch.object(reconcile.pages, "CloudflareClient") as cloudflare:
+            result = reconcile.observations(reader_factory=factory, projects=[TACTICAL],
+                pages_client_factory=lambda: reconcile.inventory_client_from_env(env))
+            github.assert_not_called()
+            cloudflare.assert_not_called()
+        row = result["projects"][0]
+        self.assertEqual(row["reason"], "source-read-credential-missing")
+        self.assertEqual(row["staging"]["reason"], "inventory-read-credential-missing")
+        self.assertFalse(row["publish_authorized"])
+        self.assertNotIn("publisher", json.dumps(result))
+        self.assertNotIn("unscoped", json.dumps(result))
+
+    def test_inventory_uses_only_dedicated_token(self):
+        with patch.object(reconcile.pages, "CloudflareClient") as client:
+            reconcile.inventory_client_from_env({
+                "CLOUDFLARE_ACCOUNT_ID": "a"*32,
+                "CLOUDFLARE_INVENTORY_READ_TOKEN": "read-only",
+                "CLOUDFLARE_API_TOKEN": "publisher"})
+            client.assert_called_once_with({"CLOUDFLARE_ACCOUNT_ID": "a"*32,
+                                           "CLOUDFLARE_API_TOKEN": "read-only"})
+
     def test_cli_partial_failure_exits_nonzero_and_prints_report(self):
         with patch.object(sys, "argv", ["reconcile", "--project", TACTICAL]), \
              patch.object(reconcile, "scoped_reader_factory", return_value=Mock(
