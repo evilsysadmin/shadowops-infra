@@ -113,6 +113,7 @@ jobs:
         if: steps.decide.outputs.publish == 'true'
         name: Admit exact green main through strict catalog policy
         env:
+          MODE: ${{ inputs.mode }}
           GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
           SOURCE_SHA: ${{ steps.source.outputs.sha }}
         run: |
@@ -130,19 +131,27 @@ jobs:
                   or not policy.require_artifact_run):
               raise SystemExit("TACTICAL_RELEASE_BLOCKED: unexpected publisher policy")
           reader = shared.GithubEvidenceReader(policy, os.environ["GH_TOKEN"])
-          proof = shared.admit(reader, os.environ["SOURCE_SHA"], policy)
+          try:
+              proof = shared.admit(reader, os.environ["SOURCE_SHA"], policy)
+          except shared.AdmissionDeferred as exc:
+              if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and os.environ.get("MODE") == "publish":
+                  raise
+              print("TACTICAL_RELEASE_DEFERRED " + type(exc).__name__ + ": " + str(exc))
+              with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                  out.write("admitted=false\n")
+              sys.exit(0)
           keys = ("source_sha", "run_id", "artifact_id", "artifact_digest")
           outputs = "".join(f"{key}={proof[key]}\n" for key in keys)
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              out.write(outputs)
+              out.write("admitted=true\n" + outputs)
           print("TACTICAL_STRICT_RELEASE_ADMITTED " + " ".join(f"{key}={proof[key]}" for key in keys))
           PY
-      - if: steps.decide.outputs.publish == 'true'
+      - if: steps.admit.outputs.admitted == 'true'
         run: python3 -m pip install --disable-pip-version-check 'oci==2.185.2'
-      - if: steps.decide.outputs.publish == 'true'
+      - if: steps.admit.outputs.admitted == 'true'
         name: Require live isolated Identity before mutation
         run: python3 scripts/tactical_staging_publish.py identity-ready
-      - if: steps.decide.outputs.publish == 'true'
+      - if: steps.admit.outputs.admitted == 'true'
         name: Package exact verified artifact with Infra-owned Worker
         env:
           GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
@@ -155,16 +164,16 @@ jobs:
           gh api "repos/evilsysadmin/tactical-shadowops/actions/artifacts/$ARTIFACT_ID/zip" > "$RUNNER_TEMP/tactical.zip"
           python3 scripts/tactical_release_package.py prepare "$RUNNER_TEMP/tactical.zip" "$DIGEST" "$SOURCE_SHA" "$RUNNER_TEMP/tactical-pages"
           test "$(gh api repos/evilsysadmin/tactical-shadowops/commits/main --jq .sha)" = "$SOURCE_SHA"
-      - if: steps.decide.outputs.publish == 'true'
+      - if: steps.admit.outputs.admitted == 'true'
         name: Recheck trusted Infra revision
         env:
           GH_TOKEN: ${{ github.token }}
         run: test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
-      - if: steps.decide.outputs.publish == 'true'
+      - if: steps.admit.outputs.admitted == 'true'
         run: python3 scripts/tactical_pages_provision.py project
-      - if: steps.decide.outputs.publish == 'true'
+      - if: steps.admit.outputs.admitted == 'true'
         run: python3 scripts/tactical_staging_publish.py bind
-      - if: steps.decide.outputs.publish == 'true'
+      - if: steps.admit.outputs.admitted == 'true'
         name: Publish reviewed protected candidate
         env:
           GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
@@ -176,14 +185,14 @@ jobs:
           test "$(gh api repos/evilsysadmin/tactical-shadowops/commits/main --jq .sha)" = "$SOURCE_SHA"
           unset GH_TOKEN
           npx --yes wrangler@4.127.1 pages deploy "$RUNNER_TEMP/tactical-pages" --project-name tactical-staging --branch main --commit-hash "$SOURCE_SHA" --commit-dirty=false
-      - if: steps.decide.outputs.publish == 'true'
+      - if: steps.admit.outputs.admitted == 'true'
         run: python3 scripts/tactical_staging_publish.py domain
-      - if: steps.decide.outputs.publish == 'true'
+      - if: steps.admit.outputs.admitted == 'true'
         name: Recheck public Identity after Pages publication
         run: python3 scripts/tactical_staging_publish.py identity-probe
-      - if: steps.decide.outputs.publish == 'true'
+      - if: steps.admit.outputs.admitted == 'true'
         run: python3 scripts/tactical_staging_publish.py smoke-guest
-      - if: steps.decide.outputs.publish == 'true'
+      - if: steps.admit.outputs.admitted == 'true'
         env:
           SOURCE_SHA: ${{ steps.source.outputs.sha }}
         run: python3 scripts/tactical_staging_publish.py release-verify "$SOURCE_SHA"
