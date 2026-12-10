@@ -55,3 +55,22 @@ strict defaults. This is not a shared publisher or a credential migration.
 ### Standard protected-web-v1 release profile
 
 The optional descriptor `release` field now supports `{"profile": "protected-web-v1", "max_zip": 31457280}`. The profile fixes the source workflow (`ci.yml`), job (`validate`), six required steps (simulation, build, distribution validation, browser smoke, source revision and artifact upload), and derives the artifact prefix from the registered Pages project. Descriptors cannot disable repository or artifact-run provenance checks or remove required jobs/steps. The exact-main metadata admission function is read-only and does not attest ZIP bytes or live delivery. Tactical is the first descriptor; its existing publisher is unchanged until strict live parity is verified. No credentials or new permissions are introduced.
+
+### Read-only live metadata admission
+
+With an already-authorized repository-scoped read token in `GH_TOKEN` (required
+for private sources), run:
+
+```sh
+python3 scripts/project_onboarding.py tactical-shadowops --admit-current-release
+python3 scripts/project_onboarding.py tactical-shadowops --admit-release EXACT_40_HEX_SHA
+```
+
+These commands use the registered profile, not the legacy publisher's policy.
+They require the exact current main, green required workflow steps, and strict
+run/repository/artefact provenance. The reader permits only the necessary
+repository-scoped GET routes, rejects redirects and bounds response sizes.
+A successful result is explicitly metadata-only; archive bytes and deployment
+remain unverified. No dispatch, upload, publish or credential retrieval occurs.
+A failed check exits nonzero. Keep the existing publisher until real parity
+has been demonstrated.
