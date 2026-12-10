@@ -726,19 +726,9 @@ jobs:
           EXPECTED_SHA: ${{ steps.source.outputs.sha }}
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error --location --retry 3 --retry-delay 2 --max-time 20 \
-            --user-agent 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/154.0.0.0 Safari/537.36' \
-            -H 'Accept: application/json' -H 'Cache-Control: no-cache' \
-            "https://chronicles.shadowops.dpdns.org/release.json?ts=$GITHUB_RUN_ID" \
-            -o "$RUNNER_TEMP/chronicles-production-release.json"
-          python3 - <<'PY'
-          import json, os, pathlib
-          path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "chronicles-production-release.json"
-          data = json.loads(path.read_text(encoding="utf-8"))
-          if not isinstance(data, dict) or data.get("build") != os.environ["EXPECTED_SHA"]:
-              raise SystemExit("CHRONICLES_PRODUCTION_MANIFEST_MISMATCH")
-          print("CHRONICLES_PAGES_PRODUCTION_SHA_OK")
-          PY
+          # A successful Pages publish is not proof of custom-domain convergence.
+          python3 scripts/chronicles_pages_manifest_wait.py --production
+          echo CHRONICLES_PAGES_PRODUCTION_SHA_OK
       - name: Recheck live API SHA before certifying production Pages
         shell: bash
         env:
