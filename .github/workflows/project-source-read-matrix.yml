@@ -1,0 +1,68 @@
+name: ShadowOps · GitHub App source-read matrix (pilot)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/project-source-read-matrix.yml'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: shadowops-source-read-matrix
+  cancel-in-progress: false
+jobs:
+  discover:
+    if: github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      count: ${{ steps.matrix.outputs.count }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_project_source_read_matrix.py -v
+      - id: matrix
+        run: |
+          set -euo pipefail
+          matrix="$(python3 scripts/project_source_read_matrix.py)"
+          count="$(python3 -c 'import json,sys; print(len(json.loads(sys.argv[1])["include"]))' "$matrix")"
+          printf 'matrix=%s\ncount=%s\n' "$matrix" "$count" >> "$GITHUB_OUTPUT"
+  observe:
+    needs: discover
+    if: github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && vars.SHADOWOPS_SOURCE_READ_AUTH == 'github-app' && needs.discover.outputs.count != '0'
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - id: source-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          client-id: ${{ vars.SHADOWOPS_SOURCE_READ_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SHADOWOPS_SOURCE_READ_APP_PRIVATE_KEY }}
+          owner: evilsysadmin
+          repositories: ${{ matrix.repository }}
+          permission-contents: read
+          permission-actions: read
+      - name: Admit exact current source metadata
+        env:
+          GH_TOKEN: ${{ steps.source-token.outputs.token }}
+          PROJECT: ${{ matrix.project }}
+        run: |
+          set -euo pipefail
+          python3 scripts/project_onboarding.py "$PROJECT" --admit-current-release > "$RUNNER_TEMP/source-proof.json"
+      - name: Retain source metadata proof
+        uses: actions/upload-artifact@v4
+        with:
+          name: source-read-proof-${{ matrix.project }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/source-proof.json
+          retention-days: 3
+          if-no-files-found: error
