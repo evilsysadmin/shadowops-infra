@@ -152,6 +152,31 @@ class ReconcileTests(unittest.TestCase):
                     self.assertEqual(data["plan"]["projects"][0]["action"], "observe-staging")
                     self.assertFalse(data["plan"]["publish_authorized"])
 
+
+    def test_blocked_protection_overrides_matching_canonical_sha(self):
+        row = {"project": TACTICAL, "status": "candidate-admitted",
+               "source_sha": SHA, "proof": {"source_sha": SHA},
+               "staging": {"status": "canonical-observed", "canonical_sha": SHA,
+                           "protection": {"status": "blocked"}}}
+        result = reconcile.reconciliation_plan({"projects": [row]})
+        self.assertEqual(result["projects"][0]["action"], "investigate-staging")
+        self.assertFalse(result["publish_authorized"])
+
+    def test_protection_flag_requires_inventory_and_reports_blocked(self):
+        with patch.object(sys, "argv", ["reconcile", "--observe-protection"]), \
+             patch.object(reconcile, "observations") as observe, redirect_stderr(StringIO()):
+            self.assertEqual(reconcile.main(), 1)
+            observe.assert_not_called()
+        report = {"projects": [{"status": "candidate-admitted",
+                                "staging": {"status": "canonical-observed",
+                                            "protection": {"status": "blocked"}}}]}
+        with patch.object(sys, "argv", ["reconcile", "--observe-staging", "--observe-protection"]), \
+             patch.object(reconcile, "scoped_reader_factory"), \
+             patch.object(reconcile, "observations", return_value=report) as observe, \
+             redirect_stdout(StringIO()):
+            self.assertEqual(reconcile.main(), 1)
+            self.assertTrue(observe.call_args.kwargs["observe_protection"])
+
     def test_cli_partial_failure_exits_nonzero_and_prints_report(self):
         with patch.object(sys, "argv", ["reconcile", "--project", TACTICAL]), \
              patch.object(reconcile, "scoped_reader_factory", return_value=Mock(
