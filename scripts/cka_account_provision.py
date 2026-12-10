@@ -7,6 +7,7 @@ import ssl
 import urllib.parse
 import urllib.error
 import urllib.request
+from chronicles_api_provision import validate_tunnel_plan, validate_tunnel_dns
 from chronicles_api_provision import Cloudflare, ProvisionError, UUID_RE, resolve_vault
 from oci_control_plane import config_from_env, resolve_existing_host
 from identity_staging_provision import load_existing
@@ -35,6 +36,8 @@ def desired_ingress():
         {'service':'http_status:404'}]}}
 
 def provision(sdk,env,cf,keys_reader=read_keys):
+    validate_tunnel_plan(desired_ingress())
+    validate_tunnel_dns(HOST)
     config=config_from_env(sdk,env);compartment,_=resolve_existing_host(sdk,config)
     vault,key,_=resolve_vault(sdk,config,compartment)
     identity=load_existing(sdk,config,vault,compartment)

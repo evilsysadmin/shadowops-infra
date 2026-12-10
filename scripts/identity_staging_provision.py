@@ -7,6 +7,7 @@ import json
 import os
 import urllib.parse
 
+from chronicles_api_provision import validate_tunnel_plan, validate_tunnel_dns
 from chronicles_api_provision import Cloudflare, ProvisionError, UUID_RE, resolve_vault
 from identity_staging_bundle import HOST, BundleError, generate, validate, enable_football, enable_pawn_action, enable_snooker, enable_staradvs, enable_bridgesquad, enable_tactical, enable_admin_inventory
 from oci_control_plane import config_from_env, resolve_existing_host
@@ -101,6 +102,8 @@ def store(sdk, config, compartment, vault, key, bundle):
 
 
 def provision(sdk, env, cf):
+    validate_tunnel_plan(desired_ingress())
+    validate_tunnel_dns(HOST)
     mode = env.get('IDENTITY_STAGING_CKA', 'preserve')
     if mode != 'preserve':
         raise ProvisionError('Invalid CKA consumer opt-in')
