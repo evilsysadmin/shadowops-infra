@@ -17,22 +17,13 @@ import zipfile
 import project_release_admission as shared
 
 SOURCE = "evilsysadmin/matthias-bridge-squad"
-WORKFLOW = "pages.yml"
-JOBS = {
-    "smoke": {
-        "Test private release packaging contract (offline)",
-        "Verify desktop, mobile and 12 levels",
-    },
-    "package-private-candidate": {
-        "Verify source-pinned release package policy (offline)",
-        "Build immutable private candidate for Infra admission",
-        "Upload exact SHA-bound candidate; never deploy publicly",
-    },
-}
-ARTIFACT_PREFIX = "bridgesquad-private-release-"
+MAX_ZIP = 2_000_000
+POLICY = shared.profile_policy("sealed-html-v1", SOURCE, "bridgesquad", MAX_ZIP)
+WORKFLOW = POLICY.workflow
+JOBS = dict(POLICY.jobs)
+ARTIFACT_PREFIX = POLICY.artifact_prefix
 SHA = re.compile(r"[a-f0-9]{40}\Z")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
-MAX_ZIP = 2_000_000
 MAX_HTML = 2_000_000
 MAX_MANIFEST = 8192
 
@@ -68,11 +59,6 @@ class GithubReader:
                 return result
         except (urllib.error.URLError, ValueError, UnicodeError) as exc:
             raise AdmissionError("Source CI evidence unavailable: " + type(exc).__name__) from None
-
-
-POLICY = shared.ReleasePolicy(SOURCE, WORKFLOW,
-                              tuple((name, frozenset(steps)) for name, steps in JOBS.items()),
-                              ARTIFACT_PREFIX, MAX_ZIP)
 
 
 def current_sha(reader) -> str:

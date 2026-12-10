@@ -86,3 +86,13 @@ do not authorize or block the existing legacy publisher. The strict result is
 not wired to any deployment inputs. Remove the shadow step and switch the
 authoritative metadata admission only after reviewing real parity evidence;
 preserve the existing archive verification, package and deployment gates.
+
+### Central metadata profile registry
+
+The shared admission module owns both `protected-web-v1` and
+`sealed-html-v1`. Bridge Squad uses the latter with its existing two required
+jobs, exact private-release artifact prefix and 2,000,000-byte ZIP ceiling.
+The archive/package checks and delivery paths remain unchanged. The staging
+onboarding catalog still accepts only `protected-web-v1`: Bridge Squad's
+current production release is not a staging activation, and no new staging
+descriptor or Identity grant is implied by this profile extraction.
