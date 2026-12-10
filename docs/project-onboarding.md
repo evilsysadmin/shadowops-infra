@@ -101,3 +101,10 @@ Bridge Squad now uses the same bounded GitHub evidence reader as descriptor
 admission, with its existing mandatory read token and repository/workflow
 allowlist. Its compatibility entry point and ZIP/package checks remain intact.
 Artifact downloads stay outside this metadata transport.
+
+The shadow comparison also runs on a successful no-op reconciliation, using
+fresh read-only legacy and strict evidence for the same SHA. This removes
+the dependency on a new deployment for parity observation. Manual historical
+verify mode stays unchanged. The shadow step cannot write deployment outputs
+and remains non-authoritative; a failed observation must not be interpreted
+as a successful parity result.
