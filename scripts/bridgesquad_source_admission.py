@@ -12,10 +12,27 @@ import sys
 import zipfile
 
 import project_release_admission as shared
+import project_onboarding as onboarding
 
 SOURCE = "evilsysadmin/matthias-bridge-squad"
+# Independent archive safety ceiling; catalog may only narrow it.
 MAX_ZIP = 2_000_000
-POLICY = shared.profile_policy("sealed-html-v1", SOURCE, "bridgesquad", MAX_ZIP)
+
+
+def _registered_policy():
+    try:
+        policy, token_required = onboarding.release_registration("matthias-bridge-squad")
+    except onboarding.OnboardingError as exc:
+        raise shared.AdmissionError("Bridge Squad release registration invalid") from exc
+    if (policy.repository != SOURCE or policy.artifact_prefix != "bridgesquad-private-release-"
+            or policy.workflow != "pages.yml" or policy.max_zip > MAX_ZIP
+            or not token_required or not policy.require_head_repository
+            or not policy.require_artifact_run):
+        raise shared.AdmissionError("Unexpected Bridge Squad publisher policy")
+    return policy
+
+
+POLICY = _registered_policy()
 WORKFLOW = POLICY.workflow
 JOBS = dict(POLICY.jobs)
 ARTIFACT_PREFIX = POLICY.artifact_prefix

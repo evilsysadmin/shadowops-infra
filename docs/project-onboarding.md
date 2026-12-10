@@ -138,3 +138,14 @@ No-op and historical verify modes retain their existing behavior. ZIP,
 package, source rechecks, Identity and deployed release checks are unchanged.
 The legacy module remains available for compatibility and archive verification
 pending a separate cleanup.
+
+### Bridge Squad authoritative catalog
+
+Bridge Squad's existing metadata admission entry points now resolve the
+source-only catalog registration instead of constructing a separate policy.
+The compatibility adapter pins repository, artifact namespace, workflow,
+mandatory token and strict provenance, and refuses a catalog ZIP budget
+above the independent archive safety ceiling. Missing or invalid catalog
+evidence fails closed; no fallback is available. The sealed HTML archive
+and manifest checks, read-only sealing, and explicit staging/production
+approval gates are unchanged. CI also watches the catalog dependencies.
