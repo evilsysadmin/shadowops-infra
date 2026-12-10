@@ -149,3 +149,25 @@ above the independent archive safety ceiling. Missing or invalid catalog
 evidence fails closed; no fallback is available. The sealed HTML archive
 and manifest checks, read-only sealing, and explicit staging/production
 approval gates are unchanged. CI also watches the catalog dependencies.
+
+### Read-only multiproject reconciliation
+
+`scripts/project_release_reconcile.py` observes strict metadata admission for
+all registered sources (maximum 25 per invocation), or a repeated
+`--project` selection. Supply each existing authorized read token through
+its own environment variable: Tactical uses `TACTICAL_SOURCE_READ_TOKEN`,
+Bridge Squad uses `MATTHIAS_BRIDGE_SQUAD_SOURCE_READ_TOKEN`. There is no
+cross-repository `GH_TOKEN` fallback and no automatic secret retrieval.
+
+```sh
+python3 scripts/project_release_reconcile.py
+python3 scripts/project_release_reconcile.py --project tactical-shadowops \
+  --reference tactical-shadowops=EXACT_40_HEX_SHA
+```
+
+A reference is caller-supplied, not an observed deployment. The result
+distinguishes admitted metadata, matching/differing references and blocked
+source evidence; a blocked project does not prevent reporting the others.
+Every row explicitly denies publication authority and leaves archive and
+deployment unverified. Any blocked row exits nonzero. No scheduled workflow,
+dispatch, deployment, new token or cloud access is introduced in this slice.

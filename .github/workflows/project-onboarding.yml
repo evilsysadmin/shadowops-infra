@@ -6,6 +6,8 @@ on:
       - 'config/release-sources/**'
       - 'config/identity/platform-contract.json'
       - 'scripts/project_onboarding.py'
+      - 'scripts/project_release_reconcile.py'
+      - 'tests/test_project_release_reconcile.py'
       - 'scripts/project_release_admission.py'
       - 'scripts/tactical_source_admission.py'
       - 'scripts/staging_vault_locator.py'
@@ -37,6 +39,8 @@ on:
       - 'config/release-sources/**'
       - 'config/identity/platform-contract.json'
       - 'scripts/project_onboarding.py'
+      - 'scripts/project_release_reconcile.py'
+      - 'tests/test_project_release_reconcile.py'
       - 'scripts/project_release_admission.py'
       - 'scripts/tactical_source_admission.py'
       - 'scripts/staging_vault_locator.py'
@@ -72,6 +76,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -p test_project_onboarding.py -v
+      - run: python3 -m unittest discover -s tests -p test_project_release_reconcile.py -v
       - run: python3 -m unittest discover -s tests -p test_project_pages_inventory.py -v
       - run: python3 -m unittest discover -s tests -p test_tactical_pages_readiness.py -v
       - run: python3 -m unittest discover -s tests -p test_identity_staging_atlas_consumer_config.py -v
