@@ -290,3 +290,16 @@ The existing fleet observer remains unchanged until live App parity is proven.
 Registering another private staging source with a release profile makes it
 discoverable; actual access still requires explicit installation of the
 read-only App on that repository.
+
+### Same-run private source evidence consolidation
+
+The App matrix adds an unprivileged aggregation job that downloads only
+source proof artifacts from the same workflow run and attempt. It rebuilds
+the expected project list from the checked-out catalog, validates each
+metadata receipt and its exact artifact name, digest and source run IDs,
+and reports absent/invalid evidence as blocked. No tokens or provider
+credentials enter this job. The consolidated JSON includes Infra revision,
+run and attempt, and is retained even on partial failure. It is an
+observation, not a signed deployment authorization or a substitute for
+fresh admission at publish time. Previous run attempts are not reused.
+The existing fleet observer is unchanged.
