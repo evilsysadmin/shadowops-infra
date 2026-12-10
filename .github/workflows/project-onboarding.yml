@@ -7,6 +7,8 @@ on:
       - 'config/identity/platform-contract.json'
       - 'scripts/project_onboarding.py'
       - 'scripts/project_release_reconcile.py'
+      - '.github/workflows/project-release-observation.yml'
+      - 'tests/test_project_release_observation_workflow.py'
       - 'scripts/project_staging_protection.py'
       - 'tests/test_project_staging_protection.py'
       - 'tests/test_project_release_reconcile.py'
@@ -42,6 +44,8 @@ on:
       - 'config/identity/platform-contract.json'
       - 'scripts/project_onboarding.py'
       - 'scripts/project_release_reconcile.py'
+      - '.github/workflows/project-release-observation.yml'
+      - 'tests/test_project_release_observation_workflow.py'
       - 'scripts/project_staging_protection.py'
       - 'tests/test_project_staging_protection.py'
       - 'tests/test_project_release_reconcile.py'
@@ -81,6 +85,7 @@ jobs:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -p test_project_onboarding.py -v
       - run: python3 -m unittest discover -s tests -p test_project_release_reconcile.py -v
+      - run: python3 -m unittest discover -s tests -p test_project_release_observation_workflow.py -v
       - run: python3 -m unittest discover -s tests -p test_project_staging_protection.py -v
       - run: python3 -m unittest discover -s tests -p test_project_pages_inventory.py -v
       - run: python3 -m unittest discover -s tests -p test_tactical_pages_readiness.py -v

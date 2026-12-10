@@ -212,3 +212,21 @@ observation recommends investigation even if the source and canonical SHA
 match. Guest denial and login entry are observations, not authenticated
 access, full Identity verification, archive integrity or deployment authority.
 No cloud writes, additional credentials or automatic publication are introduced.
+
+### Manual fleet observation workflow
+
+From trusted Infra main, use Actions > ShadowOps · fleet release observation
+(read-only), or `gh workflow run project-release-observation.yml --ref main`.
+The observer runs offline contracts first, then reads all registered sources
+and registered staging metadata/protection, with an advisory plan. It uses
+the existing Tactical source read credential, the read-only workflow token
+for the public Bridge Squad source (as in its existing workflow), and the
+dedicated Cloudflare inventory read token. Secrets must be available to this
+workflow at repository or organization scope; it intentionally does not enter
+a deployment environment. Missing access reports blocked, never falls back
+to publishing credentials. No credential is created or copied here.
+
+The run summary shows source, staging, protection and proposed action per
+project. The JSON report is retained for three days even on partial failure;
+the run remains failed when observation reports blocked. No schedule,
+deployment permissions, automatic dispatch, promotion or cloud mutation.
