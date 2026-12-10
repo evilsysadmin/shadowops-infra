@@ -252,7 +252,105 @@ read credential (Pages read, zone/DNS read for the managed resources);
 never reuse a publishing token. Missing credentials now have fixed
 diagnostics and cause no provider calls. No credential value is reported.
 
-### Opt-in GitHub App source-read pilot
+### Operator runbook: activate the read-only fleet observer
+
+This is the remaining owner-side setup for issue #837, not another deployment
+workflow. Run the following from the L14 with the correct authenticated
+GitHub CLI account. The observer never needs a publishing token.
+
+1. In [GitHub App settings](https://github.com/settings/apps), create or reuse a
+   private dedicated read-only App. Use the existing ShadowOps homepage,
+   disable webhooks and user OAuth authorization if unused, request only
+   repository Contents and Actions read (Metadata read is implicit), and
+   install on selected repositories, initially only tactical-shadowops.
+   Generate a private key locally; use the **Client ID**, not a client secret.
+2. In [Cloudflare API tokens](https://dash.cloudflare.com/profile/api-tokens),
+   create a dedicated token with Account Cloudflare Pages read for the
+   managed account and Zone read/DNS read for the managed zone only.
+   Do not grant Edit or use the existing publication credential.
+3. Set the repository configuration. The following commands intentionally
+   prompt for values or read the PEM directly rather than placing secrets in
+   command-line arguments. Do not enable shell tracing. Keep the PEM outside
+   the repository with restrictive permissions and follow local key custody.
+
+```bash
+REPO=evilsysadmin/shadowops-infra
+gh auth status --hostname github.com
+# Client ID is not a secret.
+gh variable set SHADOWOPS_SOURCE_READ_APP_CLIENT_ID --repo "$REPO"
+# Replace with your actual local PEM path; never commit the file.
+gh secret set SHADOWOPS_SOURCE_READ_APP_PRIVATE_KEY --repo "$REPO" < "$HOME/path/to/source-read-app.private-key.pem"
+# Enter the new read-only token at the interactive prompt.
+gh secret set CLOUDFLARE_INVENTORY_READ_TOKEN --repo "$REPO"
+```
+
+Check repository-level configuration without printing any credential or
+variable value. This checks presence only, not validity, permissions,
+organization/environment secrets or installation scope. API access failures
+are not interpreted as missing secrets.
+
+```bash
+(
+  set -euo pipefail
+  REPO=evilsysadmin/shadowops-infra
+  names="$(gh secret list --repo "$REPO" --json name --jq '.[].name')"
+  missing=0
+  for name in SHADOWOPS_SOURCE_READ_APP_PRIVATE_KEY CLOUDFLARE_INVENTORY_READ_TOKEN CLOUDFLARE_ACCOUNT_ID; do
+    if grep -Fxq "$name" <<< "$names"; then
+      printf '%s: present\n' "$name"
+    else
+      printf '%s: absent at repository scope\n' "$name"
+      missing=1
+    fi
+  done
+  client="$(gh variable list --repo "$REPO" --json name,value --jq '.[] | select(.name == "SHADOWOPS_SOURCE_READ_APP_CLIENT_ID") | .value')"
+  if [[ -n "$client" ]]; then
+    echo "SHADOWOPS_SOURCE_READ_APP_CLIENT_ID: present"
+  else
+    echo "SHADOWOPS_SOURCE_READ_APP_CLIENT_ID: missing"
+    missing=1
+  fi
+  mode="$(gh variable list --repo "$REPO" --json name,value --jq '.[] | select(.name == "SHADOWOPS_SOURCE_READ_AUTH") | .value')"
+  if [[ "$mode" == github-app ]]; then
+    echo "App mode: enabled"
+  else
+    echo "App mode: not enabled"
+  fi
+  exit "$missing"
+)
+```
+
+Only after confirming the App installation and the inventory token's scopes:
+
+```bash
+REPO=evilsysadmin/shadowops-infra
+gh variable set SHADOWOPS_SOURCE_READ_AUTH --body github-app --repo "$REPO"
+gh workflow run project-source-read-matrix.yml --ref main --repo "$REPO"
+gh run list --workflow project-source-read-matrix.yml --branch main --limit 5 --repo "$REPO"
+# Substitute the newly triggered run ID, not an earlier attempt:
+gh run view RUN_ID --repo "$REPO"
+gh run download RUN_ID --repo "$REPO" --pattern 'matrix-fleet-report-*' --dir ./fleet-observation
+```
+
+Acceptance: discover, observe, consolidate and fleet jobs actually run;
+Tactical and Bridge source metadata are observed/admitted; Tactical canonical
+Pages and public protection evidence are available. Review drift and pending
+source CI separately from credential failures. A green run with skipped jobs
+does not count. An admitted matrix SHA is not a fresh publish authorization,
+and authenticated access and deployed bytes remain unverified.
+
+If activation fails, retain the diagnostics, disable App mode explicitly with
+`gh variable set SHADOWOPS_SOURCE_READ_AUTH --body legacy --repo evilsysadmin/shadowops-infra`,
+and leave the protected publishers untouched. Legacy mode may still lack
+observer credentials; it is not a bypass. Revoke a suspected compromised App
+key or token in its owning provider rather than copying privileged secrets.
+Only retire duplicate observer paths after live parity.
+
+References: [GitHub App registration](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app),
+[GitHub CLI secret set](https://cli.github.com/manual/gh_secret_set),
+[Cloudflare token permissions](https://developers.cloudflare.com/fundamentals/api/reference/permissions/).
+
+### Opt-in GitHub App source-read pilot (implementation notes)
 
 Use a dedicated **read-only** GitHub App rather than expanding personal PATs.
 Install it only on approved source repositories; repository permissions are
