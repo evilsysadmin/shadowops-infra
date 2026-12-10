@@ -133,3 +133,4 @@ class ReportTests(unittest.TestCase):
         self.assertNotIn("continue-on-error", block)
         self.assertNotIn("environment:", block)
         self.assertIn("if: always() && (steps.reconcile.outcome == 'success' || steps.reconcile.outcome == 'failure')", block)
+        self.assertIn('python3 scripts/project_release_summary.py "$RUNNER_TEMP/matrix-fleet-report.json"', block)
