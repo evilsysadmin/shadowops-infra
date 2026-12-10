@@ -210,6 +210,57 @@ class OnboardingTests(unittest.TestCase):
             self.assertIn("ONBOARDING_RELEASE_BLOCKED", err.getvalue())
             self.assertEqual(out.getvalue(), "")
 
+    def test_source_only_bridge_registration_does_not_activate_staging(self):
+        policy, token_required = onboarding.release_registration("matthias-bridge-squad")
+        self.assertTrue(token_required)
+        self.assertEqual(policy.repository, "evilsysadmin/matthias-bridge-squad")
+        self.assertEqual(policy.workflow, "pages.yml")
+        self.assertEqual(policy.artifact_prefix, "bridgesquad-private-release-")
+        self.assertEqual(policy.max_zip, 2_000_000)
+        self.assertTrue(policy.require_head_repository and policy.require_artifact_run)
+        self.assertNotIn("matthias-bridge-squad", onboarding.catalog())
+        with self.assertRaises(onboarding.OnboardingError):
+            onboarding.plan("matthias-bridge-squad")
+        with patch.object(sys, "argv", ["project_onboarding.py", "matthias-bridge-squad", "--admit-release", "a"*40]), \
+             patch.object(onboarding.releases, "GithubEvidenceReader") as reader, \
+             patch.object(onboarding.releases, "admit", return_value={"source_sha": "a"*40}) as admit, \
+             redirect_stdout(StringIO()) as out:
+            self.assertEqual(onboarding.main(), 0)
+            self.assertTrue(reader.call_args.kwargs["private"])
+            self.assertEqual(admit.call_args.args[2], policy)
+            self.assertEqual(json.loads(out.getvalue())["deployment"], "not-verified")
+
+    def test_source_only_catalog_rejects_conflicts_and_policy_overrides(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "config/identity").mkdir(parents=True)
+            (root / "config/projects").mkdir()
+            (root / "config/release-sources").mkdir()
+            (root / "config/identity/platform-contract.json").write_text(json.dumps(self.identity))
+            (root / "config/projects/tactical-shadowops.json").write_text(json.dumps(self.item))
+            source = {"schema_version": 1, "project": "another-game",
+                      "profile": "sealed-html-v1", "artifact_namespace": "another",
+                      "max_zip": 1000}
+            for mutation in (
+                {"schema_version": True}, {"project": "tactical-shadowops"},
+                {"profile": "unknown"}, {"max_zip": 2_000_001},
+                {"artifact_namespace": "../another"}, {"require_artifact_run": False},
+                {"profile": "protected-web-v1", "artifact_namespace": "tactical-staging"},
+            ):
+                candidate = dict(source, **mutation)
+                path = root / "config/release-sources" / (candidate["project"] + ".json")
+                path.write_text(json.dumps(candidate))
+                with self.subTest(mutation=mutation), self.assertRaises(onboarding.OnboardingError):
+                    onboarding.release_catalog(root)
+                path.unlink()
+            path = root / "config/release-sources/another-game.json"
+            path.write_text(json.dumps(source))
+            self.assertIn("another-game", onboarding.release_catalog(root))
+            (root / "config/release-sources/other-game.json").write_text(
+                json.dumps(dict(source, project="other-game")))
+            with self.assertRaisesRegex(onboarding.OnboardingError, "Duplicate release artifact namespace"):
+                onboarding.release_catalog(root)
+
     def test_duplicate_json_keys_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "descriptor.json"

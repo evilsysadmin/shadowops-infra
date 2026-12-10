@@ -122,10 +122,48 @@ def _release_policy(item):
         raise OnboardingError("Invalid project release policy") from exc
 
 
-def release_policy(project, root=ROOT):
+def release_catalog(root=ROOT):
+    """Metadata-only registrations, independent of environment activation.
+
+    Staging descriptors remain authoritative for their own release profiles.
+    Additional source-only registrations cannot grant deployment authority.
+    """
     projects = catalog(root)
-    require(project in projects, "Unknown project")
-    return _release_policy(projects[project])
+    result = {
+        name: (_release_policy(item), item["source"]["access"] == "private")
+        for name, item in projects.items() if "release" in item
+    }
+    prefixes = {policy.artifact_prefix for policy, _ in result.values()}
+    require(len(prefixes) == len(result), "Duplicate release artifact namespace")
+    for path in sorted((root / "config/release-sources").glob("*.json")):
+        item = load_json(path)
+        fields(item, ("schema_version", "project", "profile", "artifact_namespace", "max_zip"))
+        require(type(item["schema_version"]) is int and item["schema_version"] == 1,
+                "Unsupported release source descriptor version")
+        name = item["project"]
+        require(matches(SLUG, name) and path.stem == name and name not in projects
+                and name not in result, "Duplicate or invalid release source identity")
+        require(matches(SLUG, item["artifact_namespace"]), "Invalid release artifact namespace")
+        try:
+            policy = releases.profile_policy(item["profile"], "evilsysadmin/" + name,
+                                             item["artifact_namespace"], item["max_zip"])
+        except releases.AdmissionError as exc:
+            raise OnboardingError("Invalid source-only release policy") from exc
+        require(policy.artifact_prefix not in prefixes, "Duplicate release artifact namespace")
+        prefixes.add(policy.artifact_prefix)
+        # Source-only registrations always require an explicitly supplied read token.
+        result[name] = (policy, True)
+    return result
+
+
+def release_registration(project, root=ROOT):
+    registered = release_catalog(root)
+    require(project in registered, "Unknown or unconfigured release project")
+    return registered[project]
+
+
+def release_policy(project, root=ROOT):
+    return release_registration(project, root)[0]
 
 
 def admit_project_release(project, *, reader, expected_sha, root=ROOT):
@@ -250,13 +288,9 @@ def main():
     args = parser.parse_args()
     try:
         if args.admit_release is not None or args.admit_current_release:
-            projects = catalog()
-            require(args.project in projects, "Unknown project")
-            item = projects[args.project]
-            policy = _release_policy(item)
+            policy, token_required = release_registration(args.project)
             reader = releases.GithubEvidenceReader(
-                policy, os.environ.get("GH_TOKEN", ""),
-                private=item["source"]["access"] == "private",
+                policy, os.environ.get("GH_TOKEN", ""), private=token_required,
             )
             sha = releases.current_sha(reader, policy) if args.admit_current_release else args.admit_release
             proof = releases.admit(reader, sha, policy)

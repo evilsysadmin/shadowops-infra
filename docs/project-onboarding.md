@@ -108,3 +108,20 @@ the dependency on a new deployment for parity observation. Manual historical
 verify mode stays unchanged. The shadow step cannot write deployment outputs
 and remains non-authoritative; a failed observation must not be interpreted
 as a successful parity result.
+
+### Source-only release registrations
+
+`config/release-sources/` adds metadata-only registrations for projects whose
+current release contract is independent of staging activation. Bridge Squad
+uses `sealed-html-v1` there. The repository is derived from the validated
+project filename/identity; the profile owns workflow, jobs and provenance.
+Source-only entries require an explicitly supplied read token and cannot
+shadow a staging descriptor or reuse another registered artifact prefix.
+They do not register Identity, Pages, DNS, backend, or deployment authority.
+
+```sh
+python3 scripts/project_onboarding.py matthias-bridge-squad --admit-current-release
+```
+
+The existing Bridge Squad publisher remains unchanged; source-only admission
+is not evidence that the ZIP or any deployed environment is verified.
