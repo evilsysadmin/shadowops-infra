@@ -99,6 +99,68 @@ class OnboardingTests(unittest.TestCase):
         self.assertEqual(onboarding.release_inventory(
             "tactical-shadowops", reader=Reader([green], "b"*40))["reason"], "main-advanced")
 
+    def test_standard_release_profile_matches_pilot_contract_but_is_strict(self):
+        import tactical_source_admission as tactical
+        policy = onboarding.release_policy("tactical-shadowops")
+        self.assertEqual(policy.repository, tactical.SOURCE)
+        self.assertEqual(policy.workflow, tactical.WORKFLOW)
+        self.assertEqual(dict(policy.jobs), {tactical.JOB: tactical.REQUIRED_STEPS})
+        self.assertEqual(policy.artifact_prefix, tactical.ARTIFACT)
+        self.assertEqual(policy.max_zip, tactical.MAX_ZIP)
+        self.assertTrue(policy.require_head_repository)
+        self.assertTrue(policy.require_artifact_run)
+        self.assertEqual(onboarding.plan("tactical-shadowops")["release"], self.item["release"])
+
+    def test_profile_cannot_override_trust_or_skip_required_checks(self):
+        for config in (None, {}, {"profile": "other", "max_zip": 1000},
+                       {"profile": "protected-web-v1", "max_zip": True},
+                       {"profile": "protected-web-v1", "max_zip": 0},
+                       {"profile": "protected-web-v1", "max_zip": 51 * 1024 * 1024},
+                       {"profile": "protected-web-v1", "max_zip": 1000, "jobs": []},
+                       {"profile": "protected-web-v1", "max_zip": 1000,
+                        "require_artifact_run": False}):
+            item = deepcopy(self.item)
+            item["release"] = config
+            with self.subTest(config=config), self.assertRaises(onboarding.OnboardingError):
+                onboarding.validate(item, self.identity)
+        item = deepcopy(self.item)
+        del item["release"]
+        self.assertEqual(onboarding.validate(item, self.identity), item)
+        with self.assertRaises(onboarding.OnboardingError):
+            onboarding._release_policy(item)
+
+    def test_descriptor_driven_admission_uses_strict_provenance(self):
+        policy = onboarding.release_policy("tactical-shadowops")
+        sha = "a" * 40
+        class Reader:
+            def __init__(self, strict=True):
+                self.strict = strict
+            def get(self, path):
+                self.assert_path(path)
+                if path.endswith("/commits/main"):
+                    return {"sha": sha}
+                if "/workflows/" in path:
+                    return {"workflow_runs": [{"id": 7, "head_sha": sha,
+                        "head_branch": "main", "event": "push", "status": "completed",
+                        "conclusion": "success", "head_repository": {"full_name": policy.repository}}]}
+                if "/jobs?" in path:
+                    return {"jobs": [{"name": name, "status": "completed",
+                        "conclusion": "success", "completed_at": "now",
+                        "steps": [{"name": step, "status": "completed", "conclusion": "success"}
+                                  for step in steps]} for name, steps in policy.jobs]}
+                if "/artifacts?" in path:
+                    return {"artifacts": [{"id": 9, "name": policy.artifact_prefix + sha,
+                        "expired": False, "size_in_bytes": 100, "digest": "sha256:" + "b"*64,
+                        "workflow_run": {"id": 7 if self.strict else 8,
+                                         "head_sha": sha, "head_branch": "main"}}]}
+                raise AssertionError(path)
+            def assert_path(self, path):
+                assert path.startswith("/repos/" + policy.repository + "/")
+        proof = onboarding.admit_project_release("tactical-shadowops", reader=Reader(), expected_sha=sha)
+        self.assertEqual(proof["artifact_id"], 9)
+        with self.assertRaises(onboarding.releases.AdmissionError):
+            onboarding.admit_project_release("tactical-shadowops", reader=Reader(False), expected_sha=sha)
+
     def test_duplicate_json_keys_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "descriptor.json"

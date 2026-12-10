@@ -51,3 +51,7 @@ size ceilings and package verifiers preserved. Bridge Squad retains strict
 repository and artifact-run binding; Tactical retains its existing metadata
 compatibility until real evidence supports stricter binding. New profiles use
 strict defaults. This is not a shared publisher or a credential migration.
+
+### Standard protected-web-v1 release profile
+
+The optional descriptor `release` field now supports `{"profile": "protected-web-v1", "max_zip": 31457280}`. The profile fixes the source workflow (`ci.yml`), job (`validate`), six required steps (simulation, build, distribution validation, browser smoke, source revision and artifact upload), and derives the artifact prefix from the registered Pages project. Descriptors cannot disable repository or artifact-run provenance checks or remove required jobs/steps. The exact-main metadata admission function is read-only and does not attest ZIP bytes or live delivery. Tactical is the first descriptor; its existing publisher is unchanged until strict live parity is verified. No credentials or new permissions are introduced.

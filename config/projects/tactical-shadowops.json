@@ -23,5 +23,9 @@
     "provider": "mongodb",
     "database": "shadowops_tactical_staging",
     "rollout": "deferred"
+  },
+  "release": {
+    "profile": "protected-web-v1",
+    "max_zip": 31457280
   }
 }
