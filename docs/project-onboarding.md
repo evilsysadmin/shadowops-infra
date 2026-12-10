@@ -303,3 +303,16 @@ run and attempt, and is retained even on partial failure. It is an
 observation, not a signed deployment authorization or a substitute for
 fresh admission at publish time. Previous run attempts are not reused.
 The existing fleet observer is unchanged.
+
+### Advisory matrix report input
+
+The reconciler supports `--matrix-report PATH` for a local consolidated
+report from the same Infra run, attempt and revision, validated against
+the complete private source catalog. This is a local metadata contract,
+not cryptographic authentication of a report. Matrix projects never fall
+back to private source tokens; missing or invalid rows block. Other
+sources retain normal live read behavior. The matrix SHA can be compared
+with canonical staging, but is marked not rechecked and the advisory
+plan requests fresh source evidence before release review. No publisher
+consumes the report and no action is authorized. The existing workflows
+are unchanged until the input contract has passed CI.
