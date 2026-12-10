@@ -205,5 +205,35 @@ class BridgeSquadAdmissionTests(unittest.TestCase):
             verify_bytes(archive([("index.html",HTML),("release.json",b" "*10000)]))
 
 
+class ProfileRegistryTests(unittest.TestCase):
+    def test_sealed_html_profile_preserves_legacy_contract(self):
+        policy = source.POLICY
+        self.assertEqual(policy.repository, "evilsysadmin/matthias-bridge-squad")
+        self.assertEqual(policy.workflow, "pages.yml")
+        self.assertEqual(policy.artifact_prefix, "bridgesquad-private-release-")
+        self.assertEqual(policy.max_zip, 2_000_000)
+        self.assertTrue(policy.require_head_repository)
+        self.assertTrue(policy.require_artifact_run)
+        self.assertEqual(dict(policy.jobs), {
+            "smoke": {"Test private release packaging contract (offline)",
+                      "Verify desktop, mobile and 12 levels"},
+            "package-private-candidate": {
+                "Verify source-pinned release package policy (offline)",
+                "Build immutable private candidate for Infra admission",
+                "Upload exact SHA-bound candidate; never deploy publicly",
+            },
+        })
+
+    def test_profile_rejects_untrusted_inputs_and_larger_sealed_budget(self):
+        for profile, namespace, budget in (
+                ("unknown", "bridgesquad", 1),
+                ("sealed-html-v1", "../bridgesquad", 1),
+                ("sealed-html-v1", "bridgesquad", 2_000_001),
+                ("sealed-html-v1", "bridgesquad", True)):
+            with self.subTest(profile=profile, namespace=namespace, budget=budget):
+                with self.assertRaises(source.AdmissionError):
+                    source.shared.profile_policy(profile, source.SOURCE, namespace, budget)
+
+
 if __name__ == "__main__":
     unittest.main()

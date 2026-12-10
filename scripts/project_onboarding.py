@@ -13,10 +13,7 @@ import project_release_admission as releases
 ROOT = Path(__file__).resolve().parents[1]
 SLUG = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
 SECRET_NAME = re.compile(r"[A-Z][A-Z0-9_]*_SOURCE_READ_TOKEN\Z")
-PROTECTED_WEB_STEPS = frozenset({
-    "Test simulation", "Build", "Verify protected staging distribution contract",
-    "Browser smoke", "Record source revision", "Upload validated staging candidate",
-})
+PROTECTED_WEB_STEPS = releases.PROTECTED_WEB_STEPS
 DATABASE = re.compile(r"shadowops_[a-z][a-z0-9_]*_staging\Z")
 
 
@@ -117,10 +114,9 @@ def validate(item, identity):
 def _release_policy(item):
     require("release" in item, "Project release profile not configured")
     try:
-        return releases.ReleasePolicy(
-            item["source"]["repository"], "ci.yml",
-            (("validate", PROTECTED_WEB_STEPS),),
-            item["frontend"]["project"] + "-", item["release"]["max_zip"],
+        return releases.profile_policy(
+            item["release"]["profile"], item["source"]["repository"],
+            item["frontend"]["project"], item["release"]["max_zip"],
         )
     except releases.AdmissionError as exc:
         raise OnboardingError("Invalid project release policy") from exc

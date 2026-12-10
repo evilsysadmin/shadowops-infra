@@ -41,6 +41,43 @@ class ReleasePolicy:
             raise AdmissionError("Invalid trusted release policy")
 
 
+# Infra-owned named profiles. Consumers supply identity and budget, not jobs,
+# workflow filenames or provenance flags.
+PROTECTED_WEB_STEPS = frozenset({
+    "Test simulation", "Build", "Verify protected staging distribution contract",
+    "Browser smoke", "Record source revision", "Upload validated staging candidate",
+})
+SEALED_HTML_JOBS = (
+    ("smoke", frozenset({
+        "Test private release packaging contract (offline)",
+        "Verify desktop, mobile and 12 levels",
+    })),
+    ("package-private-candidate", frozenset({
+        "Verify source-pinned release package policy (offline)",
+        "Build immutable private candidate for Infra admission",
+        "Upload exact SHA-bound candidate; never deploy publicly",
+    })),
+)
+SEALED_HTML_MAX_ZIP = 2_000_000
+
+
+def profile_policy(profile, repository, artifact_namespace, max_zip):
+    """Build a strict metadata policy from an Infra-owned release profile."""
+    if not isinstance(artifact_namespace, str) or not re.fullmatch(
+            r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", artifact_namespace):
+        raise AdmissionError("Invalid artifact namespace")
+    if profile == "protected-web-v1":
+        return ReleasePolicy(repository, "ci.yml",
+                             (("validate", PROTECTED_WEB_STEPS),),
+                             artifact_namespace + "-", max_zip)
+    if profile == "sealed-html-v1":
+        if type(max_zip) is not int or not 0 < max_zip <= SEALED_HTML_MAX_ZIP:
+            raise AdmissionError("Sealed HTML artifact budget exceeded")
+        return ReleasePolicy(repository, "pages.yml", SEALED_HTML_JOBS,
+                             artifact_namespace + "-private-release-", max_zip)
+    raise AdmissionError("Unknown trusted release profile")
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise AdmissionError("Unexpected GitHub evidence redirect")
