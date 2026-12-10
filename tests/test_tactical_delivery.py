@@ -119,3 +119,35 @@ class DeliveryTests(unittest.TestCase):
   with patch.object(sys,'argv',['publish','auto-plan',SHA]), patch.object(pub,'Client'), patch.object(pub,'plan_automatic_release',side_effect=pub.ReadinessBlocked('identity-http-rejected',400)), redirect_stderr(output):
    self.assertEqual(pub.main(),1)
   self.assertEqual(output.getvalue().strip(),'TACTICAL_STAGING_BLOCKED type=ProvisionError stage=identity-http-rejected http_status=400')
+
+ def test_jwks_probe_requires_usable_public_key_and_bounded_json(self):
+  key={'kty':'OKP','crv':'Ed25519','use':'sig','kid':'key-1','x':'A'*43}
+  pub.issuer_keys_ready(lambda url: json.dumps({'keys':[key]}).encode())
+  for value in [b'not-json',b'x'*32769,b'null',b'{"keys":[]}',
+                json.dumps({'keys':[{**key,'d':'private'}]}).encode(),
+                json.dumps({'keys':[key]*21}).encode()]:
+   with self.assertRaises(pub.ReadinessBlocked) as failure:
+    pub.issuer_keys_ready(lambda _:value)
+   self.assertEqual(failure.exception.stage,'identity-jwks-invalid')
+
+ def test_jwks_probe_distinguishes_http_and_transport_without_payload(self):
+  import urllib.error
+  def reject(url):
+   raise urllib.error.HTTPError(url,503,'private provider detail',{},None)
+  with self.assertRaises(pub.ReadinessBlocked) as failure:
+   pub.issuer_keys_ready(reject)
+  self.assertEqual((failure.exception.stage,failure.exception.http_status),('identity-jwks-http-rejected',503))
+  def unavailable(url):
+   raise urllib.error.URLError('synthetic network failure')
+  with self.assertRaises(pub.ReadinessBlocked) as failure:
+   pub.issuer_keys_ready(unavailable)
+  self.assertEqual(failure.exception.stage,'identity-jwks-unavailable')
+
+ def test_public_probe_receipt_does_not_claim_authenticated_acceptance(self):
+  from contextlib import redirect_stdout
+  output=io.StringIO()
+  with patch.object(pub,'issuer_ready') as login, patch.object(pub,'issuer_keys_ready') as keys, redirect_stdout(output):
+   pub.identity_public_probe()
+  login.assert_called_once_with()
+  keys.assert_called_once_with()
+  self.assertIn('authenticated_session=not-tested',output.getvalue())
