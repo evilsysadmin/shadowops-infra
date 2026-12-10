@@ -8,10 +8,15 @@ import re
 import sys
 
 import project_pages_inventory as pages
+import project_release_admission as releases
 
 ROOT = Path(__file__).resolve().parents[1]
 SLUG = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
 SECRET_NAME = re.compile(r"[A-Z][A-Z0-9_]*_SOURCE_READ_TOKEN\Z")
+PROTECTED_WEB_STEPS = frozenset({
+    "Test simulation", "Build", "Verify protected staging distribution contract",
+    "Browser smoke", "Record source revision", "Upload validated staging candidate",
+})
 DATABASE = re.compile(r"shadowops_[a-z][a-z0-9_]*_staging\Z")
 
 
@@ -49,8 +54,9 @@ def load_json(path):
 
 
 def validate(item, identity):
-    fields(item, ("schema_version", "project", "environment", "source",
-                  "identity", "frontend", "backend", "persistence"))
+    required = ("schema_version", "project", "environment", "source",
+                "identity", "frontend", "backend", "persistence")
+    fields(item, required + ("release",) if isinstance(item, dict) and "release" in item else required)
     require(type(item["schema_version"]) is int and item["schema_version"] == 1,
             "Unsupported descriptor version")
     require(item["environment"] == "staging", "Only staging onboarding is supported")
@@ -98,7 +104,38 @@ def validate(item, identity):
                 and matches(DATABASE, persistence["database"])
                 and persistence["database"] != stage["database"],
                 "Dedicated deferred application database required")
+    if "release" in item:
+        config = item["release"]
+        fields(config, ("profile", "max_zip"))
+        require(config["profile"] == "protected-web-v1", "Unsupported release profile")
+        require(type(config["max_zip"]) is int and 0 < config["max_zip"] <= 50 * 1024 * 1024,
+                "Invalid release artifact budget")
+        _release_policy(item)
     return item
+
+
+def _release_policy(item):
+    require("release" in item, "Project release profile not configured")
+    try:
+        return releases.ReleasePolicy(
+            item["source"]["repository"], "ci.yml",
+            (("validate", PROTECTED_WEB_STEPS),),
+            item["frontend"]["project"] + "-", item["release"]["max_zip"],
+        )
+    except releases.AdmissionError as exc:
+        raise OnboardingError("Invalid project release policy") from exc
+
+
+def release_policy(project, root=ROOT):
+    projects = catalog(root)
+    require(project in projects, "Unknown project")
+    return _release_policy(projects[project])
+
+
+def admit_project_release(project, *, reader, expected_sha, root=ROOT):
+    """Strict metadata admission only. Does not verify ZIP bytes or deploy."""
+    policy = release_policy(project, root)
+    return releases.admit(reader, expected_sha, policy)
 
 
 def catalog(root=ROOT):
@@ -139,6 +176,7 @@ def plan(project, root=ROOT):
         "source": item["source"],
         "identity": item["identity"],
         "frontend": item["frontend"],
+        **({"release": item["release"]} if "release" in item else {}),
         "phases": [
             {"id": "source-preflight", "requires": [], "status": "not-checked"},
             {"id": "identity-preflight", "requires": [], "status": "not-checked"},
