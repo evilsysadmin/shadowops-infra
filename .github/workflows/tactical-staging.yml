@@ -1,10 +1,10 @@
 name: Tactical ShadowOps · protected staging delivery
 on:
   pull_request:
-    paths: ['.github/workflows/tactical-staging.yml', 'scripts/tactical_*.py', 'scripts/project_release_admission.py', 'scripts/project_onboarding.py', 'config/projects/**', 'config/release-sources/**', 'config/identity/platform-contract.json', 'scripts/project_pages_inventory.py', 'edge/tactical-identity-gate.mjs', 'tests/*tactical*', 'docs/tactical-staging.md']
+    paths: ['.github/workflows/tactical-staging.yml', 'scripts/tactical_*.py', 'scripts/project_release_admission.py', 'scripts/project_release_promotion.py', 'tests/test_project_release_promotion.py', 'scripts/project_onboarding.py', 'config/projects/**', 'config/release-sources/**', 'config/identity/platform-contract.json', 'scripts/project_pages_inventory.py', 'edge/tactical-identity-gate.mjs', 'tests/*tactical*', 'docs/tactical-staging.md']
   push:
     branches: [main]
-    paths: ['.github/workflows/tactical-staging.yml', 'scripts/tactical_*.py', 'scripts/project_release_admission.py', 'scripts/project_onboarding.py', 'config/projects/**', 'config/release-sources/**', 'config/identity/platform-contract.json', 'scripts/project_pages_inventory.py', 'edge/tactical-identity-gate.mjs', 'tests/*tactical*', 'docs/tactical-staging.md']
+    paths: ['.github/workflows/tactical-staging.yml', 'scripts/tactical_*.py', 'scripts/project_release_admission.py', 'scripts/project_release_promotion.py', 'tests/test_project_release_promotion.py', 'scripts/project_onboarding.py', 'config/projects/**', 'config/release-sources/**', 'config/identity/platform-contract.json', 'scripts/project_pages_inventory.py', 'edge/tactical-identity-gate.mjs', 'tests/*tactical*', 'docs/tactical-staging.md']
   schedule:
     - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
@@ -37,6 +37,7 @@ jobs:
         with:
           node-version: '22'
       - run: python3 -m unittest discover -s tests -p 'test_tactical*.py' -v
+      - run: python3 -m unittest discover -s tests -p test_project_release_promotion.py -v
       - run: node --test tests/tactical-identity-gate.test.mjs
   publish:
     needs: contracts
@@ -102,6 +103,12 @@ jobs:
           [[ "$expected" =~ ^[a-f0-9]{40}$ ]]
           python3 scripts/tactical_staging_publish.py smoke-guest
           python3 scripts/tactical_staging_publish.py release-verify "$expected"
+      - name: Observe immutable promotion candidate (advisory only)
+        if: steps.decide.outputs.publish == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+        run: python3 scripts/tactical_promotion_shadow.py
       - id: admit
         if: steps.decide.outputs.publish == 'true'
         name: Admit exact green main through strict catalog policy

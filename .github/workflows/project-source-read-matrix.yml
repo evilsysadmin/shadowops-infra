@@ -66,3 +66,34 @@ jobs:
           path: ${{ runner.temp }}/source-proof.json
           retention-days: 3
           if-no-files-found: error
+  consolidate:
+    needs: [discover, observe]
+    if: ${{ !cancelled() && needs.discover.result == 'success' && github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && vars.SHADOWOPS_SOURCE_READ_AUTH == 'github-app' && needs.discover.outputs.count != '0' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - id: report-contracts
+        run: python3 -m unittest discover -s tests -p test_project_source_read_report.py -v
+      - id: download
+        name: Download only this run and attempt's source proofs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: source-read-proof-*-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/source-proofs
+      - id: report
+        name: Consolidate metadata receipts even on matrix failure
+        if: ${{ !cancelled() && steps.report-contracts.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/project_source_read_report.py "$RUNNER_TEMP/source-proofs" > "$RUNNER_TEMP/source-read-report.json"
+      - name: Retain consolidated metadata report
+        if: always() && (steps.report.outcome == 'success' || steps.report.outcome == 'failure')
+        uses: actions/upload-artifact@v4
+        with:
+          name: source-read-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/source-read-report.json
+          retention-days: 3
+          if-no-files-found: error
