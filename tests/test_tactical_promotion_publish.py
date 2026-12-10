@@ -25,7 +25,7 @@ class PromotionPublisherTests(unittest.TestCase):
                 output = adapter.select("reader","policy",observe,pin)
             self.assertEqual(json.loads(pin.read_text()),PLAN)
             verify.assert_called_once_with("reader","policy",PLAN,observe)
-            self.assertEqual(output,{"publish":"true","promotion":"true","source_sha":B,
+            self.assertEqual(output,{"admitted":"true","promotion":"true","source_sha":B,
                                     "run_id":12,"artifact_id":34,"artifact_digest":DIGEST})
 
     def test_no_candidate_is_noop_without_pin(self):
@@ -34,7 +34,7 @@ class PromotionPublisherTests(unittest.TestCase):
             with patch.object(adapter.promotion,"plan_promotion",return_value={
                 "status":"no-forward-green-candidate"}), \
                  patch.object(adapter.promotion,"revalidate_promotion") as verify:
-                self.assertEqual(adapter.select(None,None,lambda:A,pin),{"publish":"false"})
+                self.assertEqual(adapter.select(None,None,lambda:A,pin),{"admitted":"false"})
             verify.assert_not_called()
             self.assertFalse(pin.exists())
 
@@ -68,7 +68,7 @@ class PromotionPublisherTests(unittest.TestCase):
         self.assertIn('if [[ "$PLAN_REASON" == "source-mismatch" ]]',block)
         self.assertIn("tactical_promotion_publish.py select",block)
         self.assertIn("proof = shared.admit",block)
-        writes = block.split("      - if: steps.admit.outputs.publish == 'true'",1)[1]
+        writes = block.split("      - if: steps.admit.outputs.admitted == 'true'",1)[1]
         self.assertNotIn("steps.decide.outputs.publish",writes)
         self.assertNotIn("steps.source.outputs.sha",writes)
         self.assertEqual(writes.count("tactical_promotion_publish.py fence"),2)

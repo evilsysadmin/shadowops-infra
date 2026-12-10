@@ -28,13 +28,13 @@ def select(reader, policy, observe, pin):
     canonical = observe()
     plan = promotion.plan_promotion(reader, policy, canonical)
     if plan["status"] == "no-forward-green-candidate":
-        return {"publish": "false"}
+        return {"admitted": "false"}
     if plan["status"] != "candidate-admitted":
         raise admission.AdmissionError("Unexpected promotion plan")
     promotion.revalidate_promotion(reader, policy, plan, observe)
     pin.write_text(json.dumps(plan), encoding="utf-8")
     proof = plan["proof"]
-    return {"publish": "true", "promotion": "true", **{
+    return {"admitted": "true", "promotion": "true", **{
         key: proof[key] for key in ("source_sha", "run_id", "artifact_id", "artifact_digest")}}
 
 def fence(reader, policy, observe, pin, source_sha, digest):

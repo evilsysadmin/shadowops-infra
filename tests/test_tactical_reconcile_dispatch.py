@@ -9,6 +9,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import project_release_admission as shared
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/tactical-staging.yml"
 
@@ -51,29 +53,45 @@ class ReconcileDispatchTests(unittest.TestCase):
         script = "\n".join(line[10:] for line in python.splitlines())
         proof = {"source_sha": "a"*40, "run_id": 7, "artifact_id": 9,
                  "artifact_digest": "sha256:" + "b"*64}
-        for failure in ("none", "provenance", "repository", "prefix", "token", "admission"):
+        for failure in ("none", "provenance", "repository", "prefix", "token", "admission", "pending", "superseded", "forced-pending"):
             policy = SimpleNamespace(
                 repository="other/repo" if failure == "repository" else "evilsysadmin/tactical-shadowops",
                 artifact_prefix="wrong-" if failure == "prefix" else "tactical-staging-",
                 require_head_repository=failure != "provenance", require_artifact_run=True,
             )
-            new = SimpleNamespace(admit=Mock(return_value=proof), GithubEvidenceReader=Mock())
+            new = SimpleNamespace(admit=Mock(return_value=proof), GithubEvidenceReader=Mock(),
+                                  AdmissionDeferred=shared.AdmissionDeferred)
             if failure == "admission":
                 new.admit.side_effect = ValueError("strict evidence rejected")
+            elif failure in ("pending", "forced-pending"):
+                new.admit.side_effect = shared.SourceCIPending("CI pending")
+            elif failure == "superseded":
+                new.admit.side_effect = shared.SourceSuperseded("main advanced")
             catalog = SimpleNamespace(release_registration=Mock(return_value=(policy, failure != "token")))
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:
                 output = Path(tmp) / "output"
                 env = dict(SOURCE_SHA=proof["source_sha"], GH_TOKEN="test-token",
-                           GITHUB_OUTPUT=str(output))
+                           GITHUB_OUTPUT=str(output), GITHUB_EVENT_NAME="workflow_dispatch",
+                           MODE="publish" if failure == "forced-pending" else "reconcile")
                 with patch.dict(os.environ, env), patch.dict(sys.modules, {
                     "project_onboarding": catalog, "project_release_admission": new,
                 }), patch.object(sys, "path", list(sys.path)), redirect_stdout(StringIO()) as stdout:
                     if failure == "none":
                         exec(compile(script, "admit", "exec"), {})
                         self.assertIn("TACTICAL_STRICT_RELEASE_ADMITTED", stdout.getvalue())
-                        self.assertEqual(output.read_text(), "".join(f"{k}={v}\n" for k,v in proof.items()) + "publish=true\npromotion=false\n")
+                        self.assertEqual(output.read_text(), "admitted=true\npromotion=false\n" + "".join(f"{k}={v}\n" for k,v in proof.items()))
                         new.admit.assert_called_once_with(new.GithubEvidenceReader.return_value,
                                                           proof["source_sha"], policy)
+                    elif failure in ("pending", "superseded"):
+                        with self.assertRaises(SystemExit) as exited:
+                            exec(compile(script, "admit", "exec"), {})
+                        self.assertEqual(exited.exception.code, 0)
+                        self.assertEqual(output.read_text(), "admitted=false\n")
+                        self.assertIn("TACTICAL_RELEASE_DEFERRED", stdout.getvalue())
+                    elif failure == "forced-pending":
+                        with self.assertRaises(shared.SourceCIPending):
+                            exec(compile(script, "admit", "exec"), {})
+                        self.assertFalse(output.exists())
                     elif failure == "admission":
                         with self.assertRaisesRegex(ValueError, "strict evidence rejected"):
                             exec(compile(script, "admit", "exec"), {})
@@ -83,3 +101,10 @@ class ReconcileDispatchTests(unittest.TestCase):
                             exec(compile(script, "admit", "exec"), {})
                         new.admit.assert_not_called()
                         self.assertFalse(output.exists())
+
+    def test_every_post_admission_step_requires_positive_proof(self):
+        block = WORKFLOW.read_text().split("      - id: admit\n", 1)[1]
+        downstream = block.split("          PY\n", 1)[1]
+        steps = [line.strip() for line in downstream.splitlines() if line.startswith("      - ")]
+        self.assertTrue(steps)
+        self.assertTrue(all(step == "- if: steps.admit.outputs.admitted == 'true'" for step in steps))

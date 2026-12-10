@@ -46,7 +46,7 @@ class SourceReadMatrixTests(unittest.TestCase):
                     matrix.matrix()
 
     def test_workflow_uses_opt_in_per_repository_ephemeral_read_tokens(self):
-        source = WORKFLOW.read_text()
+        source = WORKFLOW.read_text().split("  fleet:\n", 1)[0]
         self.assertIn("permissions:\n  contents: read\n  actions: read", source)
         self.assertIn("vars.SHADOWOPS_SOURCE_READ_AUTH == 'github-app'", source)
         self.assertIn("needs.discover.outputs.count != '0'", source)

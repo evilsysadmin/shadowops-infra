@@ -18,6 +18,18 @@ class AdmissionError(ValueError):
     pass
 
 
+class AdmissionDeferred(AdmissionError):
+    """Transient source state; never an admission proof."""
+
+
+class SourceSuperseded(AdmissionDeferred):
+    pass
+
+
+class SourceCIPending(AdmissionDeferred):
+    pass
+
+
 @dataclass(frozen=True)
 class ReleasePolicy:
     repository: str
@@ -139,10 +151,10 @@ def admit(reader, expected_sha, policy):
     if not isinstance(expected_sha, str) or not SHA.fullmatch(expected_sha):
         raise AdmissionError("Exact lowercase 40-hex source main SHA required")
     if current_sha(reader, policy) != expected_sha:
-        raise AdmissionError("Source main has advanced or does not match")
+        raise SourceSuperseded("Source main has advanced or does not match")
     proof = _admit_evidence(reader, expected_sha, policy)
     if current_sha(reader, policy) != expected_sha:
-        raise AdmissionError("Source main advanced during admission")
+        raise SourceSuperseded("Source main advanced during admission")
     return proof
 
 
@@ -156,6 +168,11 @@ def _admit_evidence(reader, expected_sha, policy):
     runs = result.get("workflow_runs") if isinstance(result, dict) else None
     if not isinstance(runs, list):
         raise AdmissionError("Source CI run inventory unavailable")
+    # Only an absent or explicitly pending exact-source CI is transient.
+    # Invalid provenance, failed/cancelled CI and invalid proof stay hard errors.
+    matching = [run for run in runs if isinstance(run, dict)
+                and run.get("head_sha") == expected_sha
+                and run.get("head_branch") == "main" and run.get("event") == "push"]
     for run in runs:
         if not isinstance(run, dict) or any((
             run.get("head_sha") != expected_sha,
@@ -217,4 +234,14 @@ def _admit_evidence(reader, expected_sha, policy):
                 raise AdmissionError("Source artifact run provenance mismatch")
         return {"source_sha": expected_sha, "run_id": run_id, "artifact_id": item["id"],
                 "artifact_digest": item["digest"], "artifact_name": name}
+    if not matching and not runs:
+        raise SourceCIPending("Exact-main source CI push run not visible yet")
+    if matching and len(matching) == len(runs) and all(
+            (not policy.require_head_repository or
+             isinstance(run.get("head_repository"), dict) and
+             run["head_repository"].get("full_name") == policy.repository)
+            and run.get("status") in {"queued", "in_progress", "requested", "waiting", "pending"}
+            and run.get("conclusion") is None
+            for run in matching):
+        raise SourceCIPending("Exact-main source CI push run pending")
     raise AdmissionError("No green exact-main source CI push run")
