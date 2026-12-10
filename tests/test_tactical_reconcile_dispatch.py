@@ -83,7 +83,9 @@ class ReconcileDispatchTests(unittest.TestCase):
                         new.admit.assert_called_once_with(new.GithubEvidenceReader.return_value,
                                                           proof["source_sha"], policy)
                     elif failure in ("pending", "superseded"):
-                        exec(compile(script, "admit", "exec"), {})
+                        with self.assertRaises(SystemExit) as exited:
+                            exec(compile(script, "admit", "exec"), {})
+                        self.assertEqual(exited.exception.code, 0)
                         self.assertEqual(output.read_text(), "admitted=false\n")
                         self.assertIn("TACTICAL_RELEASE_DEFERRED", stdout.getvalue())
                     elif failure == "forced-pending":
