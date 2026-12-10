@@ -172,6 +172,9 @@ jobs:
       - if: steps.decide.outputs.publish == 'true'
         run: python3 scripts/tactical_staging_publish.py domain
       - if: steps.decide.outputs.publish == 'true'
+        name: Recheck public Identity after Pages publication
+        run: python3 scripts/tactical_staging_publish.py identity-probe
+      - if: steps.decide.outputs.publish == 'true'
         run: python3 scripts/tactical_staging_publish.py smoke-guest
       - if: steps.decide.outputs.publish == 'true'
         env:
