@@ -104,5 +104,65 @@ class PromotionTests(unittest.TestCase):
         self.assertIsNone(re.fullmatch(regex, prefix + "/compare/main..." + B))
         self.assertIsNone(re.fullmatch(admission.GithubEvidenceReader(POLICY, private=False)._allowed_route(), prefix + "/compare/" + A + "..." + B))
 
+class PinnedReader(Reader):
+    def __init__(self):
+        super().__init__()
+        self.created = "2026-12-10T12:00:00Z"
+        self.run_path = ".github/workflows/ci.yml"
+    def get(self, path):
+        if path.endswith("/actions/runs/9"):
+            return {**self.run(B), "path": self.run_path, "created_at": self.created}
+        return super().get(path)
+
+class PinnedPromotionTests(unittest.TestCase):
+    def setUp(self):
+        from datetime import datetime, timezone
+        self.reader = PinnedReader()
+        self.plan = promotion.plan_promotion(self.reader, POLICY, A)
+        self.now = datetime(2026, 12, 10, 13, tzinfo=timezone.utc)
+
+    def verify(self, canonical=lambda: A):
+        return promotion.revalidate_promotion(self.reader, POLICY, self.plan,
+                                             canonical, now=self.now)
+
+    def test_pinned_candidate_valid_after_head_advances(self):
+        receipt = self.verify()
+        self.assertEqual(receipt["source_sha"], B)
+        self.assertEqual(receipt["observed_head_sha"], D)
+        self.assertEqual(receipt["proof"], self.plan["proof"])
+        self.assertFalse(receipt["publish_authorized"])
+
+    def test_newer_canonical_prevents_rollback(self):
+        with self.assertRaisesRegex(admission.AdmissionError, "Canonical release changed"):
+            self.verify(lambda: C)
+        snapshots = iter([A, C])
+        with self.assertRaisesRegex(admission.AdmissionError, "during revalidation"):
+            self.verify(lambda: next(snapshots))
+
+    def test_pinned_proof_cannot_be_substituted(self):
+        self.plan["proof"]["artifact_id"] = 99
+        with self.assertRaisesRegex(admission.AdmissionError, "proof changed"):
+            self.verify()
+
+    def test_reject_stale_future_or_missing_run_timestamp(self):
+        for timestamp in ("2026-12-07T12:00:00Z", "2026-12-11T12:00:00Z", None):
+            self.reader.created = timestamp
+            with self.subTest(timestamp=timestamp):
+                with self.assertRaisesRegex(admission.AdmissionError, "age"):
+                    self.verify()
+
+    def test_wrong_workflow_path_fails_closed(self):
+        self.reader.run_path = ".github/workflows/other.yml"
+        with self.assertRaisesRegex(admission.AdmissionError, "provenance changed"):
+            self.verify()
+
+    def test_pinned_run_reader_route(self):
+        import re
+        reader = promotion.PromotionReader(POLICY, private=False)
+        self.assertIsNotNone(re.fullmatch(reader._allowed_route(),
+            "/repos/evilsysadmin/example/actions/runs/9"))
+        self.assertIsNone(re.fullmatch(reader._allowed_route(),
+            "/repos/evilsysadmin/other/actions/runs/9"))
+
 if __name__ == "__main__":
     unittest.main()
