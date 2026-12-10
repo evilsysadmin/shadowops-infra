@@ -2,7 +2,8 @@
 # Read-only candidate selection for the Chronicles Pages reconciler.
 # Keep the exact source CI and verified live receipt gates in this order.
 set -euo pipefail
-sha="$(gh api repos/evilsysadmin/chronicles-of-matthias/commits/main --jq .sha)"
+source "$(dirname "${BASH_SOURCE[0]}")/github_read_retry.sh"
+sha="$(shadowops_github_read repos/evilsysadmin/chronicles-of-matthias/commits/main --jq .sha)"
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 64
 echo "source_sha=$sha" >> "$GITHUB_OUTPUT"
 # An automatic source dispatch is never allowed to deploy a newer
