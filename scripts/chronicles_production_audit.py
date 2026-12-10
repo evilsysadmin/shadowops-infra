@@ -10,6 +10,8 @@ import base64
 import json
 import os
 import re
+import socket
+import ssl
 import sys
 import time
 import urllib.error
@@ -154,15 +156,41 @@ def check_sso_jwks() -> bool:
     return bool(trusted_kids)
 
 
+def sso_failure_reason(exc: Exception) -> str:
+    """Fixed diagnostic vocabulary; never include exception text or URLs."""
+    if isinstance(exc, urllib.error.HTTPError):
+        code = exc.code
+        return f"http-{code}" if type(code) is int and 100 <= code <= 599 else "http-error"
+    if isinstance(exc, urllib.error.URLError):
+        exc = exc.reason
+    if isinstance(exc, ssl.SSLCertVerificationError):
+        return "tls-certificate"
+    if isinstance(exc, ssl.SSLError):
+        return "tls-handshake"
+    if isinstance(exc, socket.gaierror):
+        return "dns"
+    if isinstance(exc, TimeoutError):
+        return "timeout"
+    if isinstance(exc, OSError):
+        return "network"
+    if isinstance(exc, (ValueError, TypeError)):
+        return "invalid-response"
+    return "unavailable"
+
+
 def audit_phase(stage: str, check):
     """Return a fixed-phase result; never expose provider errors or payloads."""
     try:
         value = check()
-    except Exception:
-        # Even non-network evidence errors must not print HTTP bodies, tokens
-        # or arbitrary GitHub / Cloudflare response strings.
+    except Exception as exc:
+        # Only the allowlisted diagnostic category may be logged for SSO.
+        if stage == "sso_jwks":
+            print("CHRONICLES_LEGACY_SSO_BLOCKED reason=" + sso_failure_reason(exc),
+                  file=sys.stderr)
         raise AuditError(stage) from None
     if not value:
+        if stage == "sso_jwks":
+            print("CHRONICLES_LEGACY_SSO_BLOCKED reason=invalid-response", file=sys.stderr)
         raise AuditError(stage)
     return value
 

@@ -4,6 +4,9 @@ import io
 from contextlib import redirect_stderr
 import json
 import os
+import socket
+import ssl
+import urllib.error
 from pathlib import Path
 import sys
 import unittest
@@ -346,6 +349,33 @@ class ProductionAuditTests(unittest.TestCase):
         with patch.object(audit.urllib.request, "urlopen",
                           return_value=Response(url, data=b" " * 65537)):
             self.assertFalse(audit.check_sso_jwks())
+
+    def test_sso_failure_classifies_transport_without_leaking_provider_text(self):
+        secret = "private-token-must-not-leak"
+        cases = (
+            (urllib.error.URLError(ssl.SSLError(secret)), "tls-handshake"),
+            (urllib.error.URLError(ssl.SSLCertVerificationError(secret)), "tls-certificate"),
+            (urllib.error.URLError(socket.gaierror(secret)), "dns"),
+            (urllib.error.URLError(TimeoutError(secret)), "timeout"),
+            (urllib.error.URLError(OSError(secret)), "network"),
+            (urllib.error.HTTPError("https://example.invalid/" + secret, 503, secret, {}, None), "http-503"),
+            (ValueError(secret), "invalid-response"),
+            (RuntimeError(secret), "unavailable"),
+        )
+        for exc, reason in cases:
+            with self.subTest(reason=reason):
+                output = io.StringIO()
+                def fail():
+                    raise exc
+                with redirect_stderr(output), self.assertRaisesRegex(audit.AuditError, "^sso_jwks$"):
+                    audit.audit_phase("sso_jwks", fail)
+                self.assertEqual(output.getvalue().strip(),
+                                 "CHRONICLES_LEGACY_SSO_BLOCKED reason=" + reason)
+                self.assertNotIn(secret, output.getvalue())
+        output = io.StringIO()
+        with redirect_stderr(output), self.assertRaisesRegex(audit.AuditError, "^sso_jwks$"):
+            audit.audit_phase("sso_jwks", lambda: False)
+        self.assertIn("reason=invalid-response", output.getvalue())
 
     def test_api_checks_are_get_only_except_cors_options(self):
         url = audit.API + "/api/health"
