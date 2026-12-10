@@ -103,6 +103,55 @@ class ReconcileTests(unittest.TestCase):
         self.assertNotIn("staging_alignment", row)
         self.assertNotIn("private detail", json.dumps(row))
 
+    def test_advisory_plan_distinguishes_all_observation_states(self):
+        for source_status, staging, expected in (
+            ("blocked", {"status": "canonical-observed", "canonical_sha": SHA}, "wait-for-source-evidence"),
+            ("candidate-admitted", {}, "observe-staging"),
+            ("candidate-admitted", {"status": "not-registered"}, "no-staging-action"),
+            ("candidate-admitted", {"status": "absent"}, "review-first-activation"),
+            ("candidate-admitted", {"status": "blocked"}, "investigate-staging"),
+            ("candidate-admitted", {"status": "canonical-observed", "canonical_sha": SHA}, "verify-existing-release"),
+            ("candidate-admitted", {"status": "canonical-observed", "canonical_sha": "b"*40}, "review-release-candidate"),
+            ("candidate-admitted", {"status": "canonical-observed", "canonical_sha": "bad"}, "investigate-staging"),
+        ):
+            row = {"project": TACTICAL, "source_sha": SHA, "status": source_status,
+                   "reference_sha": SHA, "proof": {"source_sha": SHA}, "staging": staging}
+            original = json.dumps(row, sort_keys=True)
+            with self.subTest(staging=staging, source_status=source_status):
+                result = reconcile.reconciliation_plan({"projects": [row]})
+                item = result["projects"][0]
+                self.assertEqual(item["action"], expected)
+                self.assertFalse(item["publish_authorized"])
+                self.assertFalse(result["publish_authorized"])
+                self.assertEqual(item["deployment"], "not-verified")
+                self.assertEqual(item["identity"], "not-verified")
+                self.assertEqual(item["archive"], "not-verified")
+                self.assertEqual(json.dumps(row, sort_keys=True), original)
+
+    def test_reference_and_unbound_proof_cannot_authorize_candidate(self):
+        row = {"project": TACTICAL, "source_sha": SHA, "reference_sha": SHA,
+               "status": "candidate-matches-reference", "proof": {"source_sha": "b"*40},
+               "staging": {"status": "canonical-observed", "canonical_sha": SHA}}
+        item = reconcile.reconciliation_plan({"projects": [row]})["projects"][0]
+        self.assertEqual(item["action"], "wait-for-source-evidence")
+        self.assertFalse(item["publish_authorized"])
+
+    def test_cli_plan_is_optional_and_read_only(self):
+        row = {"project": TACTICAL, "status": "candidate-admitted",
+               "source_sha": SHA, "proof": {"source_sha": SHA}}
+        for flag in ([], ["--plan"]):
+            report = {"projects": [row], "publish_authorized": False}
+            with patch.object(sys, "argv", ["reconcile"] + flag), \
+                 patch.object(reconcile, "scoped_reader_factory"), \
+                 patch.object(reconcile, "observations", return_value=report), \
+                 redirect_stdout(StringIO()) as out:
+                self.assertEqual(reconcile.main(), 0)
+                data = json.loads(out.getvalue())
+                self.assertEqual("plan" in data, bool(flag))
+                if flag:
+                    self.assertEqual(data["plan"]["projects"][0]["action"], "observe-staging")
+                    self.assertFalse(data["plan"]["publish_authorized"])
+
     def test_cli_partial_failure_exits_nonzero_and_prints_report(self):
         with patch.object(sys, "argv", ["reconcile", "--project", TACTICAL]), \
              patch.object(reconcile, "scoped_reader_factory", return_value=Mock(

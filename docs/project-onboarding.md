@@ -184,3 +184,18 @@ yield a canonical SHA; latest previews are ignored. Source-only projects
 remain not registered for staging. The output distinguishes canonical SHA
 alignment from verified deployment, archive integrity or Identity access.
 No observation grants publication authority.
+
+### Advisory reconciliation plan
+
+```sh
+python3 scripts/project_release_reconcile.py --observe-staging --plan
+```
+
+The optional plan is derived from the same observation report and does not
+perform additional provider calls. It distinguishes missing source evidence,
+source-only registrations, absent or invalid staging resources, canonical
+SHA matches and differences. A match recommends verification, not a claim
+of health; a difference recommends candidate review, not a deployment.
+Caller-supplied reference SHAs cannot substitute for canonical observations.
+All actions are advisory and explicitly deny publication authority; archive,
+Identity and deployment verification are still separate gates.

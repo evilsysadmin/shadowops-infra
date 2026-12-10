@@ -73,6 +73,42 @@ def observations(*, reader_factory, projects=None, references=None,
             "deployment": "not-verified", "publish_authorized": False}
 
 
+def reconciliation_plan(report):
+    """Derive advisory next steps from observations, never a deployment permit."""
+    plans = []
+    for row in report["projects"]:
+        stage = row.get("staging", {})
+        status = stage.get("status")
+        source_sha = row.get("source_sha")
+        canonical_sha = stage.get("canonical_sha")
+        proof = row.get("proof")
+        admitted = (row.get("status") in {"candidate-admitted",
+                    "candidate-matches-reference", "candidate-differs-from-reference"}
+                    and isinstance(source_sha, str) and releases.SHA.fullmatch(source_sha)
+                    and isinstance(proof, dict) and proof.get("source_sha") == source_sha)
+        if not admitted:
+            action, reason = "wait-for-source-evidence", "strict-admission-required"
+        elif status == "not-registered":
+            action, reason = "no-staging-action", "source-only-registration"
+        elif status == "absent":
+            action, reason = "review-first-activation", "staging-resources-absent"
+        elif status == "canonical-observed" and isinstance(canonical_sha, str) and releases.SHA.fullmatch(canonical_sha):
+            if source_sha == canonical_sha:
+                action, reason = "verify-existing-release", "canonical-sha-matches"
+            else:
+                action, reason = "review-release-candidate", "canonical-sha-differs"
+        elif status == "blocked" or status == "canonical-observed":
+            action, reason = "investigate-staging", "provider-evidence-incomplete"
+        else:
+            action, reason = "observe-staging", "canonical-evidence-required"
+        plans.append({"project": row["project"], "action": action, "reason": reason,
+                      "source_sha": source_sha, "canonical_sha": canonical_sha,
+                      "archive": "not-verified", "deployment": "not-verified",
+                      "identity": "not-verified", "publish_authorized": False})
+    return {"schema_version": 1, "mode": "advisory-only", "projects": plans,
+            "publish_authorized": False}
+
+
 def scoped_reader_factory(*, environ, root=onboarding.ROOT):
     """Use the registered private secret name or a project-specific env name.
 
@@ -96,6 +132,8 @@ def main():
                         help="Caller-supplied comparison SHA, not a verified deployment")
     parser.add_argument("--observe-staging", action="store_true",
                         help="Read canonical Pages metadata with a dedicated inventory read token")
+    parser.add_argument("--plan", action="store_true",
+                        help="Include advisory next steps; never dispatch or deploy")
     args = parser.parse_args()
     try:
         refs = {}
@@ -112,6 +150,8 @@ def main():
         result = observations(reader_factory=scoped_reader_factory(environ=os.environ),
                               projects=args.project, references=refs,
                               pages_client_factory=inventory_client if args.observe_staging else None)
+        if args.plan:
+            result["plan"] = reconciliation_plan(result)
         print(json.dumps(result, indent=2, sort_keys=True))
         return 1 if any(row["status"] == "blocked"
                         or row.get("staging", {}).get("status") == "blocked"
