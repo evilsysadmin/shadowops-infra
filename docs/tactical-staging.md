@@ -104,3 +104,13 @@ not evidence that the staging publisher itself failed. Restore the scoped
 Actions-write credential separately; manual and scheduled reconciliation
 do not depend on it.
 
+### Reconciliation evidence when several projects share Infra
+
+Before selecting a retry, check both the workflow identity (Tactical protected
+staging delivery, job `publish`) and its Infra head SHA. A successful scheduled
+Chronicles/Football delivery on the same Infra revision is not a Tactical
+publication receipt and must not be retried for Tactical. When dispatch is
+unavailable, a reviewed Tactical runbook change can trigger the existing
+path-filtered main push workflow without introducing a second publisher.
+Check the admitted Tactical main artifact and the canonical release receipt;
+record the exact source SHA and whether the operation was a publish or no-op.
