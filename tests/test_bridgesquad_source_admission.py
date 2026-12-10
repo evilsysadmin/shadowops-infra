@@ -5,6 +5,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch, MagicMock
 import zipfile
 from pathlib import Path
 from urllib.parse import urlencode
@@ -203,6 +204,42 @@ class BridgeSquadAdmissionTests(unittest.TestCase):
                 verify_bytes(zipped(html=html))
         with self.assertRaises(source.AdmissionError):
             verify_bytes(archive([("index.html",HTML),("release.json",b" "*10000)]))
+
+
+class SharedReaderTests(unittest.TestCase):
+    def test_existing_bridge_reader_uses_shared_bounded_transport(self):
+        with self.assertRaises(source.AdmissionError):
+            source.GithubReader("")
+        reader = source.GithubReader("test-token")
+        self.assertIsInstance(reader, source.shared.GithubEvidenceReader)
+        data = evidence()
+        def open_evidence(req, **kwargs):
+            self.assertEqual(req.get_method(), "GET")
+            self.assertEqual(kwargs["timeout"], 20)
+            self.assertEqual(req.get_header("Authorization"), "Bearer test-token")
+            url = req.full_url
+            self.assertTrue(url.startswith("https://api.github.com"))
+            path = url.removeprefix("https://api.github.com")
+            response = MagicMock()
+            response.status = 200
+            response.read.return_value = json.dumps(data[path]).encode()
+            response.__enter__.return_value = response
+            return response
+        with patch.object(reader.opener, "open", side_effect=open_evidence) as request:
+            self.assertEqual(source.admit(reader, SHA)["artifact_id"], 88)
+            self.assertEqual(request.call_count, 5)
+            for path in (ROOT + "/actions/artifacts/88/zip",
+                         ROOT + "/contents/index.html",
+                         ROOT + "/actions/runs/19/jobs?per_page=101",
+                         "/repos/evilsysadmin/other/commits/main"):
+                with self.subTest(path=path), self.assertRaises(source.AdmissionError):
+                    reader.get(path)
+            self.assertEqual(request.call_count, 5)
+
+    def test_redirect_is_rejected(self):
+        with self.assertRaises(source.AdmissionError):
+            source.shared._NoRedirect().redirect_request(
+                None, None, 302, "Found", {}, "https://example.invalid")
 
 
 class ProfileRegistryTests(unittest.TestCase):
