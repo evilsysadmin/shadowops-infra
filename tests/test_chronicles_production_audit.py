@@ -305,7 +305,7 @@ class ProductionAuditTests(unittest.TestCase):
     def test_production_sso_issuer_jwks_public_ed25519_only(self):
         url = audit.SSO_JWKS
         self.assertEqual(
-            url, "https://api.chess-studio.shadowops.dpdns.org/api/identity/jwks")
+            url, "https://chess-studio-api.shadowops.dpdns.org/api/identity/jwks")
         x = base64.urlsafe_b64encode(bytes(range(32))).decode().rstrip("=")
         good = {"keys": [{"kty": "OKP", "crv": "Ed25519",
                           "kid": "prod-current", "alg": "EdDSA", "x": x}]}

@@ -23,7 +23,8 @@ from chronicles_production_admission import verified_receipt
 ORIGIN = "https://chronicles.shadowops.dpdns.org"
 API = "https://chronicles-api.shadowops.dpdns.org"
 API_RELEASE = API + "/api/release"
-SSO_JWKS = "https://api.chess-studio.shadowops.dpdns.org/api/identity/jwks"
+# Transport alias of the same legacy signing authority; signed iss is unchanged.
+SSO_JWKS = "https://chess-studio-api.shadowops.dpdns.org/api/identity/jwks"
 SHA = re.compile(r"[0-9a-f]{40}")
 
 
