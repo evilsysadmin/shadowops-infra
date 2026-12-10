@@ -75,6 +75,34 @@ class ReconcileTests(unittest.TestCase):
         with self.assertRaises(releases.AdmissionError):
             factory(TACTICAL, *onboarding.release_registration(TACTICAL))
 
+    def test_staging_observation_is_separate_and_source_only_is_not_activated(self):
+        client = Mock()
+        factory = Mock(return_value=client)
+        with patch.object(releases, "current_sha", return_value=SHA), \
+             patch.object(releases, "admit", return_value={"source_sha": SHA}), \
+             patch.object(reconcile.pages, "observe_canonical", return_value={
+                 "status": "canonical-observed", "canonical_sha": "b"*40,
+                 "deployment": "not-verified"}) as observe:
+            result = reconcile.observations(reader_factory=Mock(), pages_client_factory=factory)
+        bridge, tactical = result["projects"]
+        self.assertEqual(bridge["staging"]["status"], "not-registered")
+        self.assertEqual(tactical["staging_alignment"], "candidate-differs-from-canonical")
+        self.assertEqual(tactical["deployment"], "not-verified")
+        self.assertFalse(tactical["publish_authorized"])
+        observe.assert_called_once_with(client, project_name="tactical-staging",
+                                       hostname="staging.tactical.shadowops.dpdns.org")
+        factory.assert_called_once()
+
+    def test_staging_provider_failure_is_reported_without_claiming_alignment(self):
+        with patch.object(releases, "current_sha", return_value=SHA), \
+             patch.object(releases, "admit", return_value={"source_sha": SHA}):
+            result = reconcile.observations(reader_factory=Mock(), projects=[TACTICAL],
+                pages_client_factory=Mock(side_effect=reconcile.pages.InventoryError("private detail")))
+        row = result["projects"][0]
+        self.assertEqual(row["staging"]["status"], "blocked")
+        self.assertNotIn("staging_alignment", row)
+        self.assertNotIn("private detail", json.dumps(row))
+
     def test_cli_partial_failure_exits_nonzero_and_prints_report(self):
         with patch.object(sys, "argv", ["reconcile", "--project", TACTICAL]), \
              patch.object(reconcile, "scoped_reader_factory", return_value=Mock(

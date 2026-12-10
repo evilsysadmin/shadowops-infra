@@ -171,3 +171,16 @@ source evidence; a blocked project does not prevent reporting the others.
 Every row explicitly denies publication authority and leaves archive and
 deployment unverified. Any blocked row exits nonzero. No scheduled workflow,
 dispatch, deployment, new token or cloud access is introduced in this slice.
+
+### Canonical staging metadata observation
+
+Add `--observe-staging` to the batch CLI to inspect registered staging
+Pages projects using the existing GET-only inventory client and a dedicated
+`CLOUDFLARE_INVENTORY_READ_TOKEN` plus `CLOUDFLARE_ACCOUNT_ID`. The usual
+Cloudflare publishing token is deliberately not a fallback. No new credential
+is provisioned by this change. Only exact ownership and a successful, clean,
+ad-hoc main canonical production deployment of the staging Pages project
+yield a canonical SHA; latest previews are ignored. Source-only projects
+remain not registered for staging. The output distinguishes canonical SHA
+alignment from verified deployment, archive integrity or Identity access.
+No observation grants publication authority.

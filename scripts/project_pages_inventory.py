@@ -63,8 +63,8 @@ class CloudflareClient:
         return data.get("result")
 
 
-def inspect(client, *, project_name, hostname) -> dict[str, str]:
-    """Classify only the exact requested staging identity; fail on foreign assets."""
+def _inspect(client, *, project_name, hostname):
+    """Classify exact staging identity and retain the same project snapshot."""
     if (not isinstance(project_name, str) or not re.fullmatch(r"[a-z][a-z0-9-]*-staging", project_name)
             or not isinstance(hostname, str) or not re.fullmatch(r"staging\.[a-z][a-z0-9-]*\.shadowops\.dpdns\.org", hostname)):
         raise InventoryError("Invalid staging resource identity")
@@ -134,5 +134,41 @@ def inspect(client, *, project_name, hostname) -> dict[str, str]:
         # Inventory alone can never demonstrate authentication or authorization.
         "identity_gate": "not-verified",
         "deployment": "not-verified",
-    }
+    }, project
+
+
+def inspect(client, *, project_name, hostname) -> dict[str, str]:
+    """Classify only the exact requested staging identity; fail on foreign assets."""
+    inventory, _ = _inspect(client, project_name=project_name, hostname=hostname)
+    return inventory
+
+
+def observe_canonical(client, *, project_name, hostname):
+    """Observe provider metadata only; never attest access policy or deployed bytes."""
+    inventory, project = _inspect(client, project_name=project_name, hostname=hostname)
+    states = [inventory[k] for k in ("project", "domain", "dns")]
+    result = {"provider": "cloudflare-pages", "environment": "staging",
+              "project": project_name, "hostname": hostname,
+              "identity_gate": "not-verified", "deployment": "not-verified"}
+    if all(state == "absent" for state in states):
+        return dict(result, status="absent")
+    if any(state != "present" for state in states):
+        return dict(result, status="blocked", reason="partial-ownership")
+    deployment = project.get("canonical_deployment")
+    if not isinstance(deployment, dict):
+        return dict(result, status="blocked", reason="canonical-unavailable")
+    trigger = deployment.get("deployment_trigger")
+    metadata = trigger.get("metadata") if isinstance(trigger, dict) else None
+    latest = deployment.get("latest_stage")
+    sha = metadata.get("commit_hash") if isinstance(metadata, dict) else None
+    if (deployment.get("environment") != "production"
+            or deployment.get("is_skipped") is not False
+            or not isinstance(latest, dict) or latest.get("status") != "success"
+            or not isinstance(trigger, dict) or trigger.get("type") != "ad_hoc"
+            or not isinstance(metadata, dict) or metadata.get("branch") != "main"
+            or metadata.get("commit_dirty") is not False
+            or not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{40}", sha)):
+        return dict(result, status="blocked", reason="canonical-invalid")
+    return dict(result, status="canonical-observed", canonical_sha=sha)
+
 
