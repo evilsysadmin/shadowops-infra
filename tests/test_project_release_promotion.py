@@ -164,5 +164,73 @@ class PinnedPromotionTests(unittest.TestCase):
         self.assertIsNone(re.fullmatch(reader._allowed_route(),
             "/repos/evilsysadmin/other/actions/runs/9"))
 
+class PromotionPinTests(unittest.TestCase):
+    UUID = "55555555-5555-4555-8555-555555555555"
+
+    def setUp(self):
+        import tempfile
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name) / "pin.json"
+        self.plan = promotion.plan_promotion(Reader(), POLICY, A)
+        self.digest = self.plan["proof"]["artifact_digest"]
+
+    def test_roundtrip_is_read_only_and_write_once(self):
+        pin = promotion.write_pin(self.path, POLICY, self.plan, self.UUID)
+        self.assertEqual(promotion.load_pin(self.path, POLICY, B, self.digest), pin)
+        self.assertEqual(pin["repository"], POLICY.repository)
+        self.assertEqual(pin["canonical_deployment_id"], self.UUID)
+        self.assertFalse(pin["plan"]["publish_authorized"])
+        original = self.path.read_bytes()
+        with self.assertRaises(admission.AdmissionError):
+            promotion.write_pin(self.path, POLICY, self.plan, self.UUID)
+        self.assertEqual(self.path.read_bytes(), original)
+
+    def test_rejects_foreign_policy_substituted_package_and_unsafe_paths(self):
+        promotion.write_pin(self.path, POLICY, self.plan, self.UUID)
+        other = admission.ReleasePolicy("evilsysadmin/other", "ci.yml",
+            POLICY.jobs, POLICY.artifact_prefix, POLICY.max_zip)
+        for policy, sha, digest in ((other, B, self.digest), (POLICY, C, self.digest),
+                                    (POLICY, B, "sha256:"+"e"*64)):
+            with self.assertRaises(admission.AdmissionError):
+                promotion.load_pin(self.path, policy, sha, digest)
+        link = self.path.with_name("linked.json")
+        link.symlink_to(self.path)
+        with self.assertRaises(admission.AdmissionError):
+            promotion.load_pin(link, POLICY, B, self.digest)
+        with self.assertRaises(admission.AdmissionError):
+            promotion.write_pin(link, POLICY, self.plan, self.UUID)
+        with self.assertRaises(admission.AdmissionError):
+            promotion.load_pin(self.path.parent, POLICY, B, self.digest)
+
+    def test_rejects_duplicate_oversized_and_noncanonical_pin_fields(self):
+        import copy
+        import json
+        pin = promotion.write_pin(self.path, POLICY, self.plan, self.UUID)
+        variants = []
+        for field, value in (("schema_version", True), ("canonical_deployment_id", "alias"),
+                             ("workflow", "other.yml"), ("repository", "evilsysadmin/other")):
+            variants.append({**pin, field: value})
+        for field, value in (("publish_authorized", True), ("archive", "verified"),
+                             ("source_sha", A), ("latest_head_sha", None)):
+            variant = copy.deepcopy(pin)
+            variant["plan"][field] = value
+            variants.append(variant)
+        for field, value in (("run_id", True), ("artifact_id", 0), ("artifact_name", "foreign"),
+                             ("artifact_digest", "bad")):
+            variant = copy.deepcopy(pin)
+            variant["plan"]["proof"][field] = value
+            variants.append(variant)
+        for variant in variants:
+            self.path.write_text(json.dumps(variant))
+            with self.assertRaises(admission.AdmissionError):
+                promotion.load_pin(self.path, POLICY, B, self.digest)
+        for raw in (b"x" * (promotion.MAX_PIN_BYTES + 1),
+                    ('{"schema_version":1,' + json.dumps(pin)[1:]).encode()):
+            self.path.write_bytes(raw)
+            with self.assertRaises(admission.AdmissionError):
+                promotion.load_pin(self.path, POLICY, B, self.digest)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -3,9 +3,11 @@
 Existing exact-head publishers remain unchanged. A plan is not a write permit:
 the eventual publisher must re-read canonical, recheck lineage and verify ZIP.
 """
+import json
 import re
 from datetime import datetime, timezone, timedelta
 import project_release_admission as admission
+import project_pages_inventory as pages
 
 MAX_RUNS = 20
 MAX_CANDIDATE_AGE = timedelta(hours=48)
@@ -162,3 +164,89 @@ def revalidate_promotion(reader, policy, plan, observe_canonical, *, now=None):
     return {"status": "candidate-revalidated", "source_sha": candidate,
             "canonical_sha": canonical, "observed_head_sha": head,
             "proof": current, "archive": "not-verified", "publish_authorized": False}
+
+
+MAX_PIN_BYTES = 16 * 1024
+
+
+def _unique_pin_pairs(pairs):
+    row = {}
+    for key, value in pairs:
+        if key in row:
+            raise admission.AdmissionError("Duplicate promotion pin field")
+        row[key] = value
+    return row
+
+
+def validate_pin(pin, policy):
+    """Validate the local immutable selection contract, never grant write authority."""
+    if (not policy.require_head_repository or not policy.require_artifact_run
+            or not isinstance(pin, dict) or set(pin) != {
+                "schema_version", "repository", "workflow", "canonical_deployment_id", "plan"}
+            or type(pin["schema_version"]) is not int or pin["schema_version"] != 1
+            or pin["repository"] != policy.repository or pin["workflow"] != policy.workflow):
+        raise admission.AdmissionError("Invalid promotion pin identity")
+    try:
+        pages.canonical_deployment_id(pin["canonical_deployment_id"])
+    except pages.InventoryError:
+        raise admission.AdmissionError("Invalid promotion pin deployment ID") from None
+    plan = pin["plan"]
+    if (not isinstance(plan, dict) or set(plan) != {
+            "status", "canonical_sha", "observed_head_sha", "latest_head_sha",
+            "publish_authorized", "archive", "source_sha", "proof"}
+            or plan["status"] != "candidate-admitted"
+            or plan["publish_authorized"] is not False or plan["archive"] != "not-verified"):
+        raise admission.AdmissionError("Invalid promotion pin plan")
+    for key in ("canonical_sha", "observed_head_sha", "latest_head_sha", "source_sha"):
+        require_sha(plan[key])
+    candidate = plan["source_sha"]
+    if candidate == plan["canonical_sha"]:
+        raise admission.AdmissionError("Promotion pin cannot target current canonical")
+    proof = plan["proof"]
+    if (not isinstance(proof, dict) or set(proof) != {
+            "source_sha", "run_id", "artifact_id", "artifact_digest", "artifact_name"}
+            or proof["source_sha"] != candidate
+            or proof["artifact_name"] != policy.artifact_prefix + candidate
+            or any(type(proof[key]) is not int or proof[key] <= 0 for key in ("run_id", "artifact_id"))
+            or not isinstance(proof["artifact_digest"], str)
+            or not admission.DIGEST.fullmatch(proof["artifact_digest"])):
+        raise admission.AdmissionError("Invalid promotion pin artifact proof")
+    return pin
+
+
+def write_pin(path, policy, plan, deployment_id):
+    """Write once in the trusted runner directory; never replace an existing pin."""
+    pin = validate_pin({"schema_version": 1, "repository": policy.repository,
+                        "workflow": policy.workflow, "canonical_deployment_id": deployment_id,
+                        "plan": plan}, policy)
+    data = (json.dumps(pin, sort_keys=True, separators=(",", ":")) + "\\n").encode("utf-8")
+    if len(data) > MAX_PIN_BYTES:
+        raise admission.AdmissionError("Promotion pin exceeds size limit")
+    try:
+        with path.open("xb") as stream:
+            stream.write(data)
+    except OSError:
+        raise admission.AdmissionError("Cannot create immutable promotion pin") from None
+    return pin
+
+
+def load_pin(path, policy, source_sha, digest):
+    """Read bounded, duplicate-free evidence and match the exact package inputs."""
+    require_sha(source_sha)
+    if not isinstance(digest, str) or not admission.DIGEST.fullmatch(digest):
+        raise admission.AdmissionError("Invalid promotion package digest")
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_PIN_BYTES:
+            raise ValueError()
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_PIN_BYTES + 1)
+        if not 0 < len(raw) <= MAX_PIN_BYTES:
+            raise ValueError()
+        pin = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pin_pairs)
+    except (OSError, ValueError, RecursionError):
+        raise admission.AdmissionError("Invalid promotion pin file") from None
+    pin = validate_pin(pin, policy)
+    plan = pin["plan"]
+    if plan["source_sha"] != source_sha or plan["proof"]["artifact_digest"] != digest:
+        raise admission.AdmissionError("Pinned promotion does not match package inputs")
+    return pin

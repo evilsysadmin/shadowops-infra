@@ -521,3 +521,14 @@ The canonical observer compares the owned staging snapshot against the private
 policy snapshot. Missing IDs and same-SHA redeployments fail closed. Initial
 activation and exact-head paths are unchanged. The UUID check is a bounded
 observation, not an atomic provider compare-and-swap.
+
+### Shared promotion pin persistence
+
+The promotion engine exposes a write-once local pin contract for a selected
+candidate, binding the source repository and workflow, canonical deployment
+UUID, full source SHA, strict evidence receipt and package digest. Reads are
+bounded to 16 KiB, reject duplicate JSON keys, links and mismatched package
+inputs. A pin is not a signature, archive proof or publication authorization;
+callers must still revalidate live lineage, canonical identity, package bytes
+and trusted Infra revision. This helper is not yet wired into the live
+Tactical adapter; its migration is a separate reviewed change.
