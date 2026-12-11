@@ -5,3 +5,7 @@ identity-link-*.json
 # Bytecode is local interpreter output, never source or deployment evidence.
 __pycache__/
 *.py[cod]
+
+# Fleet collector local configuration must never enter source control.
+/observability/chronicles-deploys/.env
+/observability/chronicles-deploys/.env.*

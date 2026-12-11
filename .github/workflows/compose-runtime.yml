@@ -96,3 +96,8 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Validate optional fleet monitoring network without starting services
+        run: |
+          set -euo pipefail
+          python3 tests/test_fleet_monitoring_compose.py

@@ -1,0 +1,14 @@
+# Optional connection to the existing, operator-owned LGTM Docker network.
+# Never attach the credential-bearing exporter to the shared network.
+services:
+  prometheus:
+    networks:
+      default: {}
+      monitoring:
+        aliases:
+          - fleet-prometheus
+
+networks:
+  monitoring:
+    external: true
+    name: "${SHADOWOPS_MONITORING_NETWORK:-shadowops-monitoring_default}"
