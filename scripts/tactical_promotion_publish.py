@@ -53,18 +53,15 @@ def select(reader, policy, observe, pin):
     if plan["status"] != "candidate-admitted":
         raise admission.AdmissionError("Unexpected promotion plan")
     promotion.revalidate_promotion(reader, policy, plan, verify)
-    pin.write_text(json.dumps({**plan, "canonical_deployment_id": deployment_id}), encoding="utf-8")
+    promotion.write_pin(pin, policy, plan, deployment_id)
     proof = plan["proof"]
     return {"admitted": "true", "promotion": "true", **{
         key: proof[key] for key in ("source_sha", "run_id", "artifact_id", "artifact_digest")}}
 
 def fence(reader, policy, observe, pin, source_sha, digest):
-    plan = json.loads(pin.read_text(encoding="utf-8"))
-    if (plan.get("source_sha") != source_sha
-            or plan.get("proof", {}).get("artifact_digest") != digest):
-        raise admission.AdmissionError("Pinned promotion does not match package inputs")
-    deployment_id = plan.get("canonical_deployment_id")
-    verify = pinned_observer(observe, plan.get("canonical_sha"), deployment_id)
+    pinned = promotion.load_pin(pin, policy, source_sha, digest)
+    plan = pinned["plan"]
+    verify = pinned_observer(observe, plan["canonical_sha"], pinned["canonical_deployment_id"])
     return promotion.revalidate_promotion(reader, policy, plan, verify)
 
 def main():

@@ -13,7 +13,10 @@ DIGEST = "sha256:" + "f"*64
 ID = "55555555-5555-4555-8555-555555555555"
 OTHER_ID = "66666666-6666-4666-8666-666666666666"
 LIVE = (A, ID)
+POLICY = admission.ReleasePolicy("evilsysadmin/tactical-shadowops", "ci.yml",
+    (("validate", frozenset({"Build"})),), "tactical-staging-", 31457280)
 PLAN = {"status":"candidate-admitted","canonical_sha":A,"source_sha":B,
+        "observed_head_sha":B,"latest_head_sha":B,"archive":"not-verified",
         "publish_authorized":False,"proof":{"source_sha":B,"run_id":12,
         "artifact_id":34,"artifact_digest":DIGEST,"artifact_name":"tactical-staging-"+B}}
 WORKFLOW = Path(__file__).resolve().parents[1]/".github/workflows/tactical-staging.yml"
@@ -25,10 +28,14 @@ class PromotionPublisherTests(unittest.TestCase):
             observe = Mock(return_value=LIVE)
             with patch.object(adapter.promotion,"plan_promotion",return_value=PLAN), \
                  patch.object(adapter.promotion,"revalidate_promotion") as verify:
-                output = adapter.select("reader","policy",observe,pin)
-            self.assertEqual(json.loads(pin.read_text()), {**PLAN, "canonical_deployment_id": ID})
+                output = adapter.select("reader",POLICY,observe,pin)
+            stored = adapter.promotion.load_pin(pin, POLICY, B, DIGEST)
+            self.assertEqual(stored["plan"], PLAN)
+            self.assertEqual(stored["canonical_deployment_id"], ID)
+            self.assertEqual(stored["repository"], POLICY.repository)
+            self.assertEqual(stored["workflow"], POLICY.workflow)
             verify.assert_called_once()
-            self.assertEqual(verify.call_args.args[:3], ("reader", "policy", PLAN))
+            self.assertEqual(verify.call_args.args[:3], ("reader", POLICY, PLAN))
             self.assertEqual(verify.call_args.args[3](), A)
             self.assertEqual(output,{"admitted":"true","promotion":"true","source_sha":B,
                                     "run_id":12,"artifact_id":34,"artifact_digest":DIGEST})
@@ -39,7 +46,7 @@ class PromotionPublisherTests(unittest.TestCase):
             with patch.object(adapter.promotion,"plan_promotion",return_value={
                 "status":"no-forward-green-candidate"}), \
                  patch.object(adapter.promotion,"revalidate_promotion") as verify:
-                self.assertEqual(adapter.select(None,None,lambda:LIVE,pin),{"admitted":"false"})
+                self.assertEqual(adapter.select(None,POLICY,lambda:LIVE,pin),{"admitted":"false"})
             verify.assert_not_called()
             self.assertFalse(pin.exists())
 
@@ -50,38 +57,55 @@ class PromotionPublisherTests(unittest.TestCase):
                  patch.object(adapter.promotion,"revalidate_promotion",
                              side_effect=admission.AdmissionError("changed canonical")):
                 with self.assertRaises(admission.AdmissionError):
-                    adapter.select(None,None,lambda:LIVE,pin)
+                    adapter.select(None,POLICY,lambda:LIVE,pin)
             self.assertFalse(pin.exists())
 
     def test_fence_rejects_substituted_package_and_missing_pin(self):
         with tempfile.TemporaryDirectory() as tmp:
             pin = Path(tmp)/"pin.json"
-            with self.assertRaises(FileNotFoundError):
-                adapter.fence(None,None,lambda:LIVE,pin,B,DIGEST)
-            pinned = {**PLAN, "canonical_deployment_id": ID}
-            pin.write_text(json.dumps(pinned))
+            with self.assertRaises(admission.AdmissionError):
+                adapter.fence(None,POLICY,lambda:LIVE,pin,B,DIGEST)
+            adapter.promotion.write_pin(pin, POLICY, PLAN, ID)
             for sha,digest in ((A,DIGEST),(B,"sha256:"+"e"*64)):
                 with self.assertRaises(admission.AdmissionError):
-                    adapter.fence(None,None,lambda:LIVE,pin,sha,digest)
+                    adapter.fence(None,POLICY,lambda:LIVE,pin,sha,digest)
             observe = lambda:LIVE
             with patch.object(adapter.promotion,"revalidate_promotion") as verify:
-                adapter.fence("reader","policy",observe,pin,B,DIGEST)
+                adapter.fence("reader",POLICY,observe,pin,B,DIGEST)
                 verify.assert_called_once()
-                self.assertEqual(verify.call_args.args[:3], ("reader", "policy", pinned))
+                self.assertEqual(verify.call_args.args[:3], ("reader", POLICY, PLAN))
                 self.assertEqual(verify.call_args.args[3](), A)
 
     def test_fence_refuses_same_sha_redeployment_and_unpinned_id(self):
         with tempfile.TemporaryDirectory() as tmp:
             pin = Path(tmp)/"pin.json"
-            pin.write_text(json.dumps({**PLAN, "canonical_deployment_id": ID}))
+            adapter.promotion.write_pin(pin, POLICY, PLAN, ID)
             def revalidate(reader, policy, plan, observe):
                 self.assertEqual(observe(), A)
             with patch.object(adapter.promotion, "revalidate_promotion", side_effect=revalidate):
                 with self.assertRaises(admission.AdmissionError):
-                    adapter.fence(None, None, lambda: (A, OTHER_ID), pin, B, DIGEST)
+                    adapter.fence(None, POLICY, lambda: (A, OTHER_ID), pin, B, DIGEST)
             pin.write_text(json.dumps(PLAN))
-            with self.assertRaises(adapter.pages.InventoryError):
-                adapter.fence(None, None, lambda: LIVE, pin, B, DIGEST)
+            with self.assertRaises(admission.AdmissionError):
+                adapter.fence(None, POLICY, lambda: LIVE, pin, B, DIGEST)
+
+    def test_pin_cannot_be_replaced_and_fence_rejects_foreign_repository(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pin = Path(tmp)/"pin.json"
+            with patch.object(adapter.promotion, "plan_promotion", return_value=PLAN), \
+                 patch.object(adapter.promotion, "revalidate_promotion") as verify:
+                adapter.select(None, POLICY, lambda: LIVE, pin)
+                original = pin.read_bytes()
+                with self.assertRaises(admission.AdmissionError):
+                    adapter.select(None, POLICY, lambda: LIVE, pin)
+                self.assertEqual(pin.read_bytes(), original)
+                verify.reset_mock()
+                foreign = json.loads(original)
+                foreign["repository"] = "evilsysadmin/other"
+                pin.write_text(json.dumps(foreign))
+                with self.assertRaises(admission.AdmissionError):
+                    adapter.fence(None, POLICY, lambda: LIVE, pin, B, DIGEST)
+                verify.assert_not_called()
 
     def test_select_detects_redeploy_during_candidate_validation(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -92,7 +116,7 @@ class PromotionPublisherTests(unittest.TestCase):
             with patch.object(adapter.promotion, "plan_promotion", return_value=PLAN), \
                  patch.object(adapter.promotion, "revalidate_promotion", side_effect=revalidate):
                 with self.assertRaises(admission.AdmissionError):
-                    adapter.select(None, None, observe, pin)
+                    adapter.select(None, POLICY, observe, pin)
             self.assertFalse(pin.exists())
 
     def test_canonical_identity_requires_owned_and_private_same_snapshot(self):
