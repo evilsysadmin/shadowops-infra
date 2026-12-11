@@ -230,6 +230,65 @@ def _plan(project, item):
     }
 
  
+def scaffold(project, *, access="private", root=ROOT):
+    """Propose a new frontend-only staging descriptor and Identity registration.
+
+    Never write files, request credentials, activate consumers or provision Pages.
+    Defaults are deliberately deterministic; reviewed registration remains separate.
+    """
+    require(matches(SLUG, project) and len(project) <= 45,
+            "Invalid scaffold project slug")
+    require(access in ("private", "public"), "Invalid scaffold source access")
+    projects = catalog(root)
+    registered = _release_catalog(projects, root)
+    require(project not in projects and project not in registered,
+            "Project already registered; use existing onboarding plan")
+    identity = load_json(root / "config/identity/platform-contract.json")
+    frontend = {"provider": "cloudflare-pages", "project": project + "-staging",
+                "hostname": "staging." + project + ".shadowops.dpdns.org"}
+    consumer = {"audience": project, "origin": "https://" + frontend["hostname"],
+                "status": "explicit-opt-in-required-not-activated"}
+    read_secret = project.upper().replace("-", "_") + "_SOURCE_READ_TOKEN" if access == "private" else None
+    descriptor = {"schema_version": 1, "project": project, "environment": "staging",
+                  "source": {"repository": "evilsysadmin/" + project,
+                             "access": access, "read_secret": read_secret},
+                  "identity": {"audience": project}, "frontend": frontend,
+                  "backend": None, "persistence": None,
+                  "release": {"profile": "protected-web-v1", "max_zip": 30 * 1024 * 1024}}
+    for other in projects.values():
+        require(other["frontend"]["project"] != frontend["project"]
+                and other["frontend"]["hostname"] != frontend["hostname"]
+                and other["identity"]["audience"] != project
+                and (read_secret is None or other["source"]["read_secret"] != read_secret),
+                "Scaffold collides with existing project resources")
+    try:
+        consumers = identity["environments"]["staging"]["consumers"]
+        require(isinstance(consumers, list), "Invalid staging consumer registry")
+        matches_existing = [c for c in consumers if c["audience"] == project
+                            or c["origin"] == consumer["origin"]]
+        require(not matches_existing, "Scaffold collides with existing Identity registration")
+        consumers.append(consumer)
+    except (KeyError, TypeError):
+        raise OnboardingError("Invalid canonical Identity contract") from None
+    validate(descriptor, identity)
+    policy = _release_policy(descriptor)
+    require(all(existing.artifact_prefix != policy.artifact_prefix
+                for existing, _ in registered.values()), "Scaffold collides with release namespace")
+    return {"schema_version": 1, "mode": "scaffold-only", "project": project,
+            "descriptor_path": "config/projects/" + project + ".json",
+            "descriptor": descriptor,
+            "identity_proposal": {"path": "config/identity/platform-contract.json",
+                                  "environment": "staging", "consumer": consumer},
+            "source_contract": {"repository": policy.repository, "workflow": policy.workflow,
+                                "artifact_prefix": policy.artifact_prefix,
+                                "required_jobs": [{"name": name, "steps": sorted(steps)}
+                                                  for name, steps in policy.jobs]},
+            "remaining": ["review-and-register-descriptor", "review-and-register-identity-consumer",
+                          "verify-source-ci-and-read-access", "review-protected-package-and-worker-adapter",
+                          "verify-pages-dns-and-identity", "authorize-and-verify-staging-publication"],
+            "publication_authorized": False, "deployment": "not-executed"}
+
+
 def fleet_plan(root=ROOT):
     """Validate all descriptors and release namespaces in one offline pass."""
     projects = catalog(root)
@@ -308,15 +367,23 @@ def main():
     parser.add_argument("project", nargs="?")
     operation = parser.add_mutually_exclusive_group()
     operation.add_argument("--catalog", action="store_true", help="Offline validated plan for every registered project")
+    operation.add_argument("--scaffold", action="store_true", help="Propose new staging configuration without writing")
+    parser.add_argument("--source-access", choices=("private", "public"), help="Source access for --scaffold (default private)")
     operation.add_argument("--inspect-pages", action="store_true", help="Read-only live Cloudflare inventory")
     operation.add_argument("--admit-release", metavar="SHA", help="Read-only strict exact-main metadata admission")
     operation.add_argument("--admit-current-release", action="store_true", help="Read-only strict current-main metadata admission")
     args = parser.parse_args()
+    if args.source_access is not None and not args.scaffold:
+        parser.error("--source-access requires --scaffold")
     if args.catalog and args.project is not None:
         parser.error("--catalog cannot be combined with a project")
     if not args.catalog and args.project is None:
         parser.error("project is required unless --catalog is used")
     try:
+        if args.scaffold:
+            print(json.dumps(scaffold(args.project, access=args.source_access or "private"),
+                             indent=2, sort_keys=True))
+            return 0
         if args.catalog:
             print(json.dumps(fleet_plan(), indent=2, sort_keys=True))
             return 0
