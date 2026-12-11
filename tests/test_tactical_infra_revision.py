@@ -64,7 +64,7 @@ class InfraRevisionTests(unittest.TestCase):
         self.assertLess(workflow.index("python3 scripts/tactical_infra_revision.py"),
                         workflow.index("tactical_pages_provision.py project"))
         self.assertLess(workflow.rindex("python3 scripts/tactical_infra_revision.py"),
-                        workflow.index("wrangler@"))
+                        workflow.index("project_pages_publish.py tactical-staging"))
 
 if __name__=="__main__":
     unittest.main()
