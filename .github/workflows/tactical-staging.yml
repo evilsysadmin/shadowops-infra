@@ -194,8 +194,10 @@ jobs:
             *) exit 1 ;;
           esac
           GH_TOKEN="$INFRA_GH_TOKEN" python3 scripts/tactical_infra_revision.py
+          composite="$(python3 scripts/tactical_composite_release.py tag "$RUNNER_TEMP/tactical-pages" "$SOURCE_SHA" "$DIGEST")"
+          [[ "$composite" =~ ^shadowops-release-v1:[a-f0-9]{64}$ ]]
           unset GH_TOKEN INFRA_GH_TOKEN
-          npx --yes wrangler@4.127.1 pages deploy "$RUNNER_TEMP/tactical-pages" --project-name tactical-staging --branch main --commit-hash "$SOURCE_SHA" --commit-dirty=false
+          npx --yes wrangler@4.127.1 pages deploy "$RUNNER_TEMP/tactical-pages" --project-name tactical-staging --branch main --commit-hash "$SOURCE_SHA" --commit-dirty=false --commit-message "$composite"
       - if: steps.admit.outputs.admitted == 'true'
         run: python3 scripts/tactical_staging_publish.py domain
       - if: steps.admit.outputs.admitted == 'true'
@@ -207,3 +209,10 @@ jobs:
         env:
           SOURCE_SHA: ${{ steps.admit.outputs.source_sha }}
         run: python3 scripts/tactical_staging_publish.py release-verify "$SOURCE_SHA"
+      - if: steps.admit.outputs.admitted == 'true'
+        name: Observe composite canonical metadata (advisory only)
+        continue-on-error: true
+        env:
+          SOURCE_SHA: ${{ steps.admit.outputs.source_sha }}
+          DIGEST: ${{ steps.admit.outputs.artifact_digest }}
+        run: python3 scripts/tactical_composite_release.py observe "$RUNNER_TEMP/tactical-pages" "$SOURCE_SHA" "$DIGEST"
