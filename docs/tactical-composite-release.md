@@ -63,3 +63,22 @@ from a trusted publication receipt, verify the ZIP, fence Infra revision,
 recheck the pinned plan before writes, and require the target canonical
 receipt. Do not select prior Worker digests from untrusted input or guess
 from an arbitrary mismatch. No same-source refresh is automatically enabled.
+
+
+## Retained publication evidence
+
+Following verified publication and guest denial, the existing protected job
+reverifies the package and reads the canonical deployment UUID and composite
+tag. It retains a small JSON receipt under the run/attempt-specific artifact
+name tactical-composite-receipt-RUN-ATTEMPT for seven days. The receipt binds
+source SHA, admitted source run/artifact IDs and digest, reviewed Worker
+digest, Infra SHA/run/attempt, and canonical deployment ID/tag. No secrets
+or provider response payloads are retained. Recording/upload failures are
+advisory and cannot trigger publication.
+
+Before consuming receipts for refresh, a future reader must independently
+verify the successful trusted Infra main workflow/run/attempt, unique artifact
+provenance and digest, bounded archive and exact schema, and current canonical
+deployment ID/tag. It must reject stale or absent receipts and verify the
+reviewed Worker at the recorded Infra revision; an arbitrary JSON artifact
+or matching tag is not sufficient. No receipt is used to authorize writes yet.
