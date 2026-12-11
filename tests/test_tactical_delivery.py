@@ -66,6 +66,21 @@ class DeliveryTests(unittest.TestCase):
    for i,(sha,extra) in enumerate([('b'*40,None),(SHA,{'_worker.js':'evil'}),(SHA,{'../evil':'evil'})]):
     receipt=archive(z,sha,extra)
     with self.assertRaises(pkg.PackageError):pkg.prepare(z,receipt,SHA,root/str(i))
+ def test_shared_manifest_rejects_duplicate_fields_and_noncanonical_types(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp);z=root/'source.zip';receipt=archive(z)
+   original=pkg.prepare(z,receipt,SHA,root/'out')
+   path=root/'out'/'release.json'
+   for change in ({'schema':True},{'authentication':{**pkg.AUTH,'required':1}},
+                  {'source_repository':'unexpected'}, {'environment':'production'}):
+    path.write_text(json.dumps({**original,**change}))
+    with self.assertRaises(pkg.PackageError):pkg.verify(root/'out',SHA,receipt)
+   path.write_text('{"schema":1,'+json.dumps(original)[1:])
+   with self.assertRaises(pkg.PackageError):pkg.verify(root/'out',SHA,receipt)
+   pkg.manifests.write_manifest(path,original)
+   self.assertEqual(pkg.verify(root/'out',SHA,receipt),original)
+   self.assertFalse(pkg.manifests.matches_file({'sha256':pkg.digest(b'x'),'bytes':True},b'x'))
+
  def test_package_uses_verified_snapshot_even_if_original_zip_changes(self):
   with tempfile.TemporaryDirectory() as tmp:
    root=Path(tmp);z=root/'source.zip';receipt=archive(z)

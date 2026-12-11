@@ -6,11 +6,10 @@ production authentication remain independent, mandatory deployment gates.
 """
 from __future__ import annotations
 
-import hashlib
-import json
 from pathlib import Path
 import sys
 
+import project_release_manifest as manifests
 import bridgesquad_source_admission as source
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,8 +32,7 @@ class PackageError(ValueError):
     pass
 
 
-def digest(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+digest = manifests.digest
 
 
 def trusted_edge() -> bytes:
@@ -53,17 +51,13 @@ def trusted_edge() -> bytes:
 
 
 def metadata(source_sha: str, source_digest: str, html: bytes, edge: bytes) -> dict:
-    return {
-        "schema": 1, "application": GAME, "environment": ENV,
-        "source_repository": source.SOURCE,
-        "source_sha": source_sha,
-        "source_artifact_digest": source_digest,
-        "authentication": AUTH,
-        "files": {
-            "index.html": {"sha256": digest(html), "bytes": len(html)},
-            "_worker.js": {"sha256": digest(edge), "bytes": len(edge)},
-        },
-    }
+    return manifests.metadata(application=GAME, environment=ENV,
+                              source_repository=source.SOURCE,
+                              source_sha=source_sha, source_digest=source_digest,
+                              authentication=AUTH, files={
+                                  "index.html": manifests.file_receipt(html),
+                                  "_worker.js": manifests.file_receipt(edge),
+                              })
 
 
 def prepare(archive: Path, zip_digest: str, sha: str, destination: Path) -> dict:
@@ -79,10 +73,7 @@ def prepare(archive: Path, zip_digest: str, sha: str, destination: Path) -> dict
     destination.mkdir(parents=True, exist_ok=False)
     (destination / "index.html").write_bytes(html)
     (destination / "_worker.js").write_bytes(edge)
-    (destination / "release.json").write_text(
-        json.dumps(result, sort_keys=True, separators=(",", ":")) + "\n",
-        encoding="utf-8",
-    )
+    manifests.write_manifest(destination / "release.json", result)
     verify(destination, zip_digest, sha)
     return result
 
@@ -97,24 +88,12 @@ def verify(destination: Path, zip_digest: str, sha: str) -> dict:
     for p in destination.iterdir():
         if p.is_symlink() or not p.is_file():
             raise PackageError("Release contains linked or nonregular file")
-    try:
-        manifest = json.loads((destination / "release.json").read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, ValueError):
-        raise PackageError("Release manifest unreadable") from None
-    if not isinstance(manifest, dict) or set(manifest) != {
-        "schema", "application", "environment", "source_repository", "source_sha",
-        "source_artifact_digest", "authentication", "files",
-    }:
-        raise PackageError("Unexpected Infra release manifest")
-    if (type(manifest["schema"]) is not int or manifest["schema"] != 1
-            or manifest["application"] != GAME or manifest["environment"] != ENV
-            or manifest["source_repository"] != source.SOURCE
-            or manifest["source_sha"] != sha
-            or manifest["source_artifact_digest"] != zip_digest
-            or manifest["authentication"] != AUTH):
-        raise PackageError("Release identity or admission receipt mismatched")
-    files = manifest.get("files")
-    if not isinstance(files, dict) or set(files) != {"index.html", "_worker.js"}:
+    manifest = manifests.read_manifest(destination / "release.json", error=PackageError)
+    files = manifests.verify_identity(manifest, application=GAME, environment=ENV,
+                                      source_repository=source.SOURCE, source_sha=sha,
+                                      source_digest=zip_digest, authentication=AUTH,
+                                      error=PackageError)
+    if set(files) != {"index.html", "_worker.js"}:
         raise PackageError("Unexpected release files")
     html = (destination / "index.html").read_bytes()
     edge = (destination / "_worker.js").read_bytes()
@@ -124,8 +103,8 @@ def verify(destination: Path, zip_digest: str, sha: str) -> dict:
         raise PackageError("HTML source missing or changed")
     if edge != trusted_edge():
         raise PackageError("Worker differs from reviewed Infra source")
-    expected = metadata(sha, zip_digest, html, edge)
-    if files != expected["files"]:
+    if not (manifests.matches_file(files["index.html"], html)
+            and manifests.matches_file(files["_worker.js"], edge)):
         raise PackageError("Release file bytes do not match manifest")
     return manifest
 
