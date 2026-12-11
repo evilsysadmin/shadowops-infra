@@ -63,7 +63,7 @@ def trusted_run(run):
     if not isinstance(run, dict):
         return False
     return (run.get("head_branch") == "main" and run.get("path") == ".github/workflows/" + WORKFLOW
-            and run.get("event") in {"push", "workflow_dispatch"}
+            and run.get("event") in {"push", "workflow_dispatch", "schedule"}
             and run.get("status") == "completed"
             and all(isinstance(run.get(key), dict) and run[key].get("full_name") == REPO
                     for key in ("repository", "head_repository"))

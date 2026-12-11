@@ -93,6 +93,17 @@ class FleetTests(unittest.TestCase):
         self.assertEqual(mod.fetch_snapshot("synthetic", cached=result, opener=opener), result)
         self.assertEqual(len(calls), 5)
 
+    def test_scheduled_observation_requires_same_trusted_main_identity(self):
+        run = {"id": 9, "run_attempt": 1, "head_branch": "main", "event": "schedule",
+               "path": ".github/workflows/" + mod.WORKFLOW, "status": "completed",
+               "repository": {"full_name": mod.REPO}, "head_repository": {"full_name": mod.REPO}}
+        self.assertTrue(mod.trusted_run(run))
+        for change in ({"head_branch": "topic"}, {"event": "pull_request"},
+                       {"path": ".github/workflows/other.yml"},
+                       {"head_repository": {"full_name": "other/repo"}},
+                       {"status": "in_progress"}):
+            self.assertFalse(mod.trusted_run({**run, **change}))
+
     def test_redirect_allowlist_and_trusted_main(self):
         for url in ("http://example.blob.core.windows.net/x", "https://evil.invalid/x",
                     "https://example.blob.core.windows.net.evil.invalid/x",

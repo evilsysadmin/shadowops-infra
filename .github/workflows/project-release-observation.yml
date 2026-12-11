@@ -1,6 +1,9 @@
 name: ShadowOps · fleet release observation (read-only)
 on:
   workflow_dispatch:
+  schedule:
+    # Four advisory reports per day; offset from common hourly deploy triggers.
+    - cron: '41 2,8,14,20 * * *'
   push:
     branches: [main]
     paths:
@@ -24,7 +27,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   observe:
-    if: (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'
+    if: (github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:

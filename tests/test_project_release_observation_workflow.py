@@ -17,8 +17,10 @@ class FleetWorkflowTests(unittest.TestCase):
     def test_trusted_main_and_read_permissions_only(self):
         source = WORKFLOW.read_text()
         header = source.split("\npermissions:", 1)[0]
-        self.assertIn("on:\n  workflow_dispatch:\n  push:\n    branches: [main]\n    paths:\n", header)
-        # Exact scope: no blanket push trigger, cron or credentialed PR path.
+        self.assertIn("on:\n  workflow_dispatch:\n  schedule:\n", header)
+        self.assertIn("  push:\n    branches: [main]\n    paths:\n", header)
+        self.assertEqual(re.findall(r"(?m)^    - cron: '([^']+)'$", header), ["41 2,8,14,20 * * *"])
+        # Exact scope: no blanket push trigger or credentialed PR path.
         self.assertEqual(re.findall(r"(?m)^      - '([^']+)'$", header), [
             ".github/workflows/project-release-observation.yml",
             "scripts/project_release_reconcile.py",
@@ -34,9 +36,9 @@ class FleetWorkflowTests(unittest.TestCase):
             "observability/chronicles-deploys/fleet_observation.py",
         ])
         self.assertIn("permissions:\n  contents: read\n  actions: read\n", source)
-        self.assertIn("(github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'", source)
+        self.assertIn("(github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'", source)
         self.assertIn("persist-credentials: false", source)
-        self.assertNotRegex(source, r"(?m)^\s*(pull_request|pull_request_target|schedule|workflow_run):")
+        self.assertNotRegex(source, r"(?m)^\s*(pull_request|pull_request_target|workflow_run):")
         self.assertNotRegex(source, r"(?m)^\s+\w+: write\s*$")
 
     def test_only_read_credentials_are_explicit_and_scoped_to_observation(self):
