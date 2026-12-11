@@ -1,0 +1,138 @@
+"""Exercise scoped registered Pages reconciliation with a fake provider."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import project_onboarding as onboarding
+import project_registered_pages_provision as registered
+
+ENV = {"CLOUDFLARE_ACCOUNT_ID": "a"*32, "CLOUDFLARE_API_TOKEN": "fixture"}
+PROJECT = "example-game"
+TARGET = PROJECT + "-staging"
+HOST = "staging." + PROJECT + ".shadowops.dpdns.org"
+BASE = {"identity_gate": "not-verified", "deployment": "not-verified"}
+
+
+class FakeProvider:
+    def __init__(self, state=registered.ABSENT):
+        self.state = state
+        self.writes = []
+        self.project = {"name": TARGET, "deployment_configs": {
+            "production": {"fail_open": True, "compatibility_flags": ["nodejs_compat"]},
+            "preview": {"fail_open": False, "compatibility_flags": ["global_fetch_strictly_public"]}}}
+
+    def snapshot(self, client, *, project_name, hostname):
+        if (project_name, hostname) != (TARGET, HOST):
+            raise AssertionError("Foreign target")
+        return dict(BASE, **dict(zip(("project", "domain", "dns"), self.state))), (
+            self.project if self.state[0] == "present" else None)
+
+    def get(self, path):
+        if path != "/accounts/" + ENV["CLOUDFLARE_ACCOUNT_ID"] + "/pages/projects/" + TARGET:
+            raise AssertionError("Unexpected path")
+        return self.project
+
+    def write(self, **args):
+        method, value = args["method"], args["value"]
+        self.writes.append((method, args["path"], value))
+        if method == "POST":
+            self.state = registered.EMPTY
+            return {"name": TARGET}
+        if method == "PATCH":
+            self.project["deployment_configs"] = value["deployment_configs"]
+            return self.project
+        raise AssertionError("Unexpected mutation")
+
+
+class RegisteredProvisionTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "config/projects").mkdir(parents=True)
+        (self.root / "config/identity").mkdir()
+        proposal = onboarding.scaffold(PROJECT)
+        identity = onboarding.load_json(onboarding.ROOT / "config/identity/platform-contract.json")
+        identity["environments"]["staging"]["consumers"].append(proposal["identity_proposal"]["consumer"])
+        (self.root / proposal["descriptor_path"]).write_text(json.dumps(proposal["descriptor"]))
+        (self.root / "config/identity/platform-contract.json").write_text(json.dumps(identity))
+
+    def reconcile(self, provider, status):
+        with patch.object(registered.pages, "_inspect", side_effect=provider.snapshot), \
+             patch.object(registered.Client, "get", side_effect=provider.get), \
+             patch.object(registered.provision, "write_authorized", side_effect=provider.write):
+            return registered.reconcile(PROJECT, env=ENV, expected_status=status, root=self.root)
+
+    def test_first_activation_creates_only_exact_empty_project_and_policy(self):
+        fake = FakeProvider()
+        receipt = self.reconcile(fake, "review-first-activation")
+        self.assertEqual([w[0] for w in fake.writes], ["POST", "PATCH"])
+        self.assertEqual(fake.writes[0][2], {"name": TARGET, "production_branch": "main"})
+        self.assertEqual(fake.writes[1][1], fake.writes[0][1] + "/" + TARGET)
+        self.assertEqual(receipt["domain"], "absent")
+        self.assertEqual(receipt["dns"], "absent")
+        self.assertEqual(receipt["deployed"], "false")
+        self.assertFalse(receipt["publication_authorized"])
+
+    def test_policy_repair_preserves_flags_then_converges_without_writes(self):
+        fake = FakeProvider(registered.OWNED)
+        self.reconcile(fake, "review-policy-repair")
+        self.assertEqual([w[0] for w in fake.writes], ["PATCH"])
+        flags = fake.project["deployment_configs"]["production"]["compatibility_flags"]
+        self.assertEqual(flags, ["global_fetch_strictly_public", "nodejs_compat"])
+        self.assertEqual(self.reconcile(fake, "converged")["status"], "converged")
+        self.assertEqual(len(fake.writes), 1)
+
+    def test_partial_ownership_and_stale_review_refuse_before_write(self):
+        for state, status in ((registered.EMPTY, "review-first-activation"),
+                              (registered.OWNED, "review-first-activation"),
+                              (registered.ABSENT, "review-policy-repair")):
+            fake = FakeProvider(state)
+            with self.assertRaises(registered.ProvisionError):
+                self.reconcile(fake, status)
+            self.assertEqual(fake.writes, [])
+
+    def test_drift_between_plan_and_mutation_refuses_before_write(self):
+        fake = FakeProvider()
+        original = fake.snapshot
+        calls = 0
+        def snapshot(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 3:
+                fake.state = registered.EMPTY
+            return original(*args, **kwargs)
+        fake.snapshot = snapshot
+        with self.assertRaises(registered.ProvisionError):
+            self.reconcile(fake, "review-first-activation")
+        self.assertEqual(fake.writes, [])
+
+    def test_client_refuses_foreign_paths_domains_secrets_and_arbitrary_policy(self):
+        client = registered.Client(ENV, PROJECT, root=self.root)
+        client.initial_state = registered.OWNED
+        fake = FakeProvider(registered.OWNED)
+        with patch.object(registered.pages, "_inspect", side_effect=fake.snapshot), \
+             patch.object(registered.provision, "write_authorized") as write:
+            for method, path, value in (
+                    ("DELETE", client.path, {}),
+                    ("POST", client.path + "/domains", {"name": HOST}),
+                    ("PATCH", client.path + "/secrets", {}),
+                    ("PATCH", client.path.replace(TARGET, "foreign-staging"), {}),
+                    ("POST", client.collection, {"name": "foreign-staging", "production_branch": "main"}),
+                    ("PATCH", client.path, {"deployment_configs": {}, "source": "foreign"})):
+                with self.assertRaises(registered.ProvisionError):
+                    client.write(method, path, value)
+            write.assert_not_called()
+
+    def test_unregistered_source_only_and_legacy_adapter_are_not_eligible(self):
+        for project in ("unknown", "matthias-bridge-squad", "tactical-shadowops"):
+            with self.assertRaises(registered.ProvisionError):
+                registered.Client(ENV, project, root=self.root)
+
+
+if __name__ == "__main__":
+    unittest.main()

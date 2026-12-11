@@ -1,0 +1,104 @@
+"""Scoped project-only reconciliation for registered staging applications.
+
+No CLI or workflow calls this mutation adapter yet. A protected caller must
+independently authorize execution; expected_status is a review fence, not
+authorization. DNS, domain assignment, credentials and deployment are excluded.
+"""
+import project_onboarding as onboarding
+import project_pages_inventory as pages
+import project_pages_provision as provision
+
+
+class ProvisionError(ValueError):
+    pass
+
+
+ABSENT = ("absent", "absent", "absent")
+EMPTY = ("present", "absent", "absent")
+OWNED = ("present", "present", "present")
+
+
+def _states(inventory):
+    return tuple(inventory[key] for key in ("project", "domain", "dns"))
+
+
+def _target(project, root):
+    descriptor = onboarding.catalog(root).get(project)
+    if (descriptor is None or descriptor.get("release", {}).get("profile") != "protected-web-v1"
+            or project == "tactical-shadowops"):
+        raise ProvisionError("No eligible registered staging project")
+    frontend = descriptor["frontend"]
+    return frontend["project"], frontend["hostname"]
+
+
+class Client(pages.CloudflareClient):
+    """Fixed scope, with a fresh ownership/policy check before each mutation."""
+    def __init__(self, env, project, *, root=onboarding.ROOT):
+        self.project_name, self.hostname = _target(project, root)
+        super().__init__(env)
+        self.collection = "/accounts/" + self.account + "/pages/projects"
+        self.path = self.collection + "/" + self.project_name
+        self.initial_state = None
+        self.created = False
+
+    def snapshot(self):
+        return pages._inspect(self, project_name=self.project_name, hostname=self.hostname)
+
+    def inspect(self):
+        inventory, _ = self.snapshot()
+        state = _states(inventory)
+        allowed = ((ABSENT, EMPTY) if self.initial_state == ABSENT and self.created
+                   else (self.initial_state,))
+        if self.initial_state not in (ABSENT, OWNED) or state not in allowed:
+            raise ProvisionError("Registered Pages ownership changed")
+        return inventory
+
+    def write(self, method, path, value):
+        if method == "POST" and path == self.collection:
+            if (self.initial_state != ABSENT or self.created
+                    or value != {"name": self.project_name, "production_branch": "main"}):
+                raise ProvisionError("Unreviewed Pages creation")
+            inventory, _ = self.snapshot()
+            if _states(inventory) != ABSENT:
+                raise ProvisionError("Pages creation ownership changed")
+            result = provision.write_authorized(api=pages.API, token=self._token,
+                method=method, path=path, value=value, error=ProvisionError)
+            if not isinstance(result, dict) or result.get("name") != self.project_name:
+                raise ProvisionError("Pages creation returned foreign identity")
+            self.created = True
+            return result
+        if method == "PATCH" and path == self.path:
+            inventory, snapshot = self.snapshot()
+            state = _states(inventory)
+            if not ((self.initial_state == OWNED and state == OWNED)
+                    or (self.initial_state == ABSENT and self.created and state == EMPTY)):
+                raise ProvisionError("Pages policy ownership changed")
+            settings, drift = provision.policy_settings(snapshot, error=ProvisionError)
+            if not drift or value != {"deployment_configs": settings}:
+                raise ProvisionError("Pages policy changed since calculation")
+            return provision.write_authorized(api=pages.API, token=self._token,
+                method=method, path=path, value=value, error=ProvisionError)
+        raise ProvisionError("Unapproved registered Pages mutation")
+
+
+def reconcile(project, *, env, expected_status, root=onboarding.ROOT):
+    """Re-observe and reconcile the reviewed project-only intent.
+
+    If creation succeeds but later configuration fails, stop; a subsequent
+    run sees partial ownership and must not silently adopt the empty project.
+    """
+    if expected_status not in ("review-first-activation", "review-policy-repair", "converged"):
+        raise ProvisionError("Explicit supported review status required")
+    client = Client(env, project, root=root)
+    plan = onboarding.pages_provision_plan(project, client=client, root=root)
+    if plan["status"] != expected_status:
+        raise ProvisionError("Registered Pages plan changed since review")
+    client.initial_state = _states(plan["inventory"])
+    if expected_status == "converged":
+        # No writes or reconciliation of a project whose reviewed state is clean.
+        return {"project": client.project_name, "status": "converged",
+                "deployed": "false", "publication_authorized": False}
+    receipt = provision.ensure(client, project_name=client.project_name,
+                               inspect=lambda active: active.inspect(), error=ProvisionError)
+    return {**receipt, "status": "project-policy-reconciled",
+            "publication_authorized": False}
