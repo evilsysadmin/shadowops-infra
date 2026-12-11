@@ -31,6 +31,8 @@ on:
       - 'tests/test_staging_vault_locator.py'
       - '.github/workflows/staging-vault-locator.yml'
       - 'scripts/identity_staging_atlas_consumer_config.py'
+      - 'scripts/project_registered_identity.py'
+      - 'tests/test_project_registered_identity.py'
       - 'scripts/identity_staging_atlas_activation.py'
       - 'scripts/radar_atlas_activation.py'
       - 'scripts/radar_atlas_host_operator.py'
@@ -83,6 +85,8 @@ on:
       - 'tests/test_staging_vault_locator.py'
       - '.github/workflows/staging-vault-locator.yml'
       - 'scripts/identity_staging_atlas_consumer_config.py'
+      - 'scripts/project_registered_identity.py'
+      - 'tests/test_project_registered_identity.py'
       - 'scripts/identity_staging_atlas_activation.py'
       - 'scripts/radar_atlas_activation.py'
       - 'scripts/radar_atlas_host_operator.py'
@@ -150,6 +154,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_project_registered_pages_provision.py -v
       - run: python3 -m unittest discover -s tests -p test_tactical_pages_readiness.py -v
       - run: python3 -m unittest discover -s tests -p test_identity_staging_atlas_consumer_config.py -v
+      - run: python3 -m unittest discover -s tests -p test_project_registered_identity.py -v
       - run: python3 -m unittest discover -s tests -p test_cyberradar_identity_custody.py -v
       - run: python3 -m unittest discover -s tests -p test_identity_staging_atlas_activation.py -v
       - run: python3 -m unittest discover -s tests -p test_radar_atlas_activation.py -v
