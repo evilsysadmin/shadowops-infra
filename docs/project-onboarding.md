@@ -516,5 +516,6 @@ UUID, full source SHA, strict evidence receipt and package digest. Reads are
 bounded to 16 KiB, reject duplicate JSON keys, links and mismatched package
 inputs. A pin is not a signature, archive proof or publication authorization;
 callers must still revalidate live lineage, canonical identity, package bytes
-and trusted Infra revision. This helper is not yet wired into the live
-Tactical adapter; its migration is a separate reviewed change.
+and trusted Infra revision. The Tactical promotion adapter uses this contract for selection and both
+existing pre-write fences. A new run creates its own pin; repeated creation
+in the same runner fails closed. No workflow or credential changes.
