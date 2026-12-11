@@ -82,3 +82,22 @@ provenance and digest, bounded archive and exact schema, and current canonical
 deployment ID/tag. It must reject stale or absent receipts and verify the
 reviewed Worker at the recorded Infra revision; an arbitrary JSON artifact
 or matching tag is not sufficient. No receipt is used to authorize writes yet.
+
+
+## Pinned receipt consumer
+
+The read-only tactical_composite_receipt_consumer.py contract verifies a
+specific Infra run and attempt against trusted main lineage, successful
+publisher job and required steps, unique unexpired receipt artifact and
+its ZIP digest. It accepts exactly one bounded JSON entry and rejects
+duplicate keys and unexpected fields. Independently retrieve the Worker
+source at the immutable Infra revision and reconstruct the canonical tag
+with strict current source proof. The receipt must match that evidence and
+the canonical deployment UUID exactly.
+
+This module accepts injected authenticated GET and bounded artifact download
+functions; live transport and automatic receipt discovery are not yet wired.
+It returns only a prior reviewed Worker digest, not permission to publish.
+The refresh planner still enforces the original 48-hour source CI window,
+canonical revalidation and identical source artifact; the publisher must
+verify archive bytes and the Infra fence before any writes.
