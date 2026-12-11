@@ -11,6 +11,8 @@ import re
 import sys
 import time
 
+import project_release_admission as admission
+import tactical_promotion_publish as promotion
 import tactical_release_package as package
 import tactical_staging_publish as publisher
 
@@ -69,6 +71,23 @@ def observe(client, sha, expected, *, attempts=4, sleep=time.sleep):
             return state
         sleep(3)
 
+def observe_current(client, reader, policy, sha):
+    """Compare current canonical metadata with strict current source evidence.
+
+    No archive download, no mutation and no authority to refresh. A mismatch
+    may be a new artifact digest or a Worker change; do not infer which.
+    """
+    proof = admission.admit(reader, sha, policy)
+    if proof.get("source_sha") != sha:
+        raise ValueError("unexpected admitted source")
+    expected = composite(sha, proof["artifact_digest"],
+                         package.digest(package.EDGE.read_bytes()))
+    state = observe(client, sha, expected, attempts=1)
+    if admission.current_sha(reader, policy) != sha:
+        return "source-advanced", expected
+    return state, expected
+
+
 def main(argv):
     try:
         if len(argv) == 5 and argv[1] == "tag":
@@ -79,6 +98,12 @@ def main(argv):
             state = observe(publisher.Client(os.environ), argv[3], expected)
             print("TACTICAL_COMPOSITE_OBSERVATION status=" + state
                   + " expected=" + expected + " authority=advisory")
+            return 0 if state == "match" else 1
+        if len(argv) == 3 and argv[1] == "observe-current":
+            policy, reader = promotion.policy_and_reader(os.environ.get("GH_TOKEN", ""))
+            state, expected = observe_current(publisher.Client(os.environ), reader, policy, argv[2])
+            print("TACTICAL_COMPOSITE_CURRENT status=" + state
+                  + " expected=" + expected + " authority=advisory archive=not-verified")
             return 0 if state == "match" else 1
         raise ValueError("invalid receipt command")
     except Exception as exc:
