@@ -90,7 +90,7 @@ class PagesPublishPlanTests(unittest.TestCase):
             "PATH": "/usr/bin", "HOME": "/tmp", "CLOUDFLARE_ACCOUNT_ID": "a"*32,
             "CLOUDFLARE_API_TOKEN": "fixture-token", "WRANGLER_SEND_METRICS": "false"})
 
-    def test_execution_never_runs_on_missing_credentials_invalid_bundle_or_production_cli(self):
+    def test_execution_never_runs_on_missing_credentials_invalid_bundle_or_unknown_cli(self):
         with patch.object(publish.subprocess, "run") as run:
             with self.assertRaises(publish.PublishPlanError):
                 publish.execute_tactical_upload(self.root, SHA, DIGEST, environ={})
@@ -98,8 +98,52 @@ class PagesPublishPlanTests(unittest.TestCase):
                 with self.assertRaises(publish.tactical.PackageError):
                     publish.execute_tactical_upload(self.root, SHA, DIGEST, environ={
                         "CLOUDFLARE_ACCOUNT_ID": "a"*32, "CLOUDFLARE_API_TOKEN": "fixture"})
-            self.assertEqual(publish.main(["bridgesquad-production", str(self.root), SHA, DIGEST]), 2)
+            self.assertEqual(publish.main(["unknown-production", str(self.root), SHA, DIGEST]), 2)
             run.assert_not_called()
+
+    def bridge_env(self):
+        return {"PATH": "/usr/bin", "HOME": "/tmp", "CLOUDFLARE_ACCOUNT_ID": "a"*32,
+                "CLOUDFLARE_API_TOKEN": "fixture-token", "GH_TOKEN": "github-secret",
+                "GITHUB_EVENT_NAME": "workflow_dispatch",
+                "GITHUB_REPOSITORY": "evilsysadmin/shadowops-infra",
+                "GITHUB_REF": "refs/heads/main",
+                "BRIDGESQUAD_RELEASE_CONFIRM": "RELEASE_BRIDGESQUAD_PRODUCTION"}
+
+    def test_bridge_production_execution_uses_same_isolated_transport(self):
+        with patch.object(publish.bridge, "verify") as verify, \
+             patch.object(publish.subprocess, "run") as run:
+            publish.execute_bridge_upload(self.root, SHA, DIGEST, environ=self.bridge_env())
+        verify.assert_called_once_with(self.root, DIGEST, SHA)
+        run.assert_called_once_with(
+            ["npx", "--yes", "wrangler@4.127.1", "pages", "deploy", str(self.root),
+             "--project-name", "bridgesquad-production", "--branch", "main",
+             "--commit-hash", SHA, "--commit-dirty=false"],
+            check=True, env={"PATH": "/usr/bin", "HOME": "/tmp",
+                             "CLOUDFLARE_ACCOUNT_ID": "a"*32,
+                             "CLOUDFLARE_API_TOKEN": "fixture-token",
+                             "WRANGLER_SEND_METRICS": "false"})
+
+    def test_bridge_production_context_and_bad_package_fail_closed(self):
+        with patch.object(publish.subprocess, "run") as run, \
+             patch.object(publish.bridge, "verify") as verify:
+            for field, value in (("GITHUB_EVENT_NAME", "pull_request"),
+                                 ("GITHUB_REPOSITORY", "evilsysadmin/other"),
+                                 ("GITHUB_REF", "refs/heads/feature"),
+                                 ("BRIDGESQUAD_RELEASE_CONFIRM", "")):
+                with self.subTest(field=field):
+                    with self.assertRaises(publish.PublishPlanError):
+                        publish.execute_bridge_upload(self.root, SHA, DIGEST,
+                            environ={**self.bridge_env(), field: value})
+            verify.assert_not_called()
+            verify.side_effect = publish.bridge.PackageError("bad")
+            with self.assertRaises(publish.bridge.PackageError):
+                publish.execute_bridge_upload(self.root, SHA, DIGEST, environ=self.bridge_env())
+            run.assert_not_called()
+
+    def test_bridge_cli_routes_only_to_fixed_production_adapter(self):
+        with patch.object(publish, "execute_bridge_upload") as execute:
+            self.assertEqual(publish.main(["bridgesquad-production", str(self.root), SHA, DIGEST]), 0)
+            execute.assert_called_once_with(self.root, SHA, DIGEST)
 
     def test_cli_failure_is_not_reported_as_deployment_success(self):
         with patch.object(publish, "execute_tactical_upload",

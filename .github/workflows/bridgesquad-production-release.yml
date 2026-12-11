@@ -216,15 +216,13 @@ jobs:
           test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
           python3 scripts/bridgesquad_production_release.py fence "$LIVE_SHA" "$TARGET_SHA" "$PRIOR_DEPLOYMENT_ID"
       - name: Upload only reviewed protected bundle to existing canonical Pages production
+        env:
+          BRIDGESQUAD_RELEASE_CONFIRM: ${{ inputs.confirm }}
         shell: bash
         run: |
           set -euo pipefail
-          npx --yes wrangler@4.127.1 pages deploy \
-            "$RUNNER_TEMP/bridgesquad-protected" \
-            --project-name bridgesquad-production \
-            --branch main \
-            --commit-hash "$TARGET_SHA" \
-            --commit-dirty=false
+          unset GH_TOKEN
+          python3 scripts/project_pages_publish.py bridgesquad-production "$RUNNER_TEMP/bridgesquad-protected" "$TARGET_SHA" "$ARTIFACT_DIGEST"
       - name: Verify live new canonical deployment ID/SHA, HTTPS guest denial and immutable aliases
         env:
           PRIOR_DEPLOYMENT_ID: ${{ steps.before.outputs.prior_deployment_id }}

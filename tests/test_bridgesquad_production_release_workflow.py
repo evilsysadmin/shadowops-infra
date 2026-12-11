@@ -74,10 +74,10 @@ class WorkflowTests(unittest.TestCase):
             "bridgesquad_source_admission.py check",
             "commits/main --jq .sha",
             "bridgesquad_production_release.py preflight \"$LIVE_SHA\" \"$TARGET_SHA\"",
-            "npx --yes wrangler@4.127.1 pages deploy",
-            "--project-name bridgesquad-production",
-            "--branch main",
-            "--commit-hash \"$TARGET_SHA\"",
+            "project_pages_publish.py bridgesquad-production",
+            'BRIDGESQUAD_RELEASE_CONFIRM: ${{ inputs.confirm }}',
+            'unset GH_TOKEN',
+            '"$RUNNER_TEMP/bridgesquad-protected" "$TARGET_SHA" "$ARTIFACT_DIGEST"',
             "bridgesquad_production_release.py postflight \"$TARGET_SHA\" \"$PRIOR_DEPLOYMENT_ID\"",
         ):
             with self.subTest(required=required):
@@ -87,9 +87,15 @@ class WorkflowTests(unittest.TestCase):
         self.assertLess(self.publish.index("release_package.py verify"),
                         self.publish.index("production_release.py preflight"))
         self.assertLess(self.publish.index("production_release.py preflight"),
-                        self.publish.index("wrangler@4.127.1 pages deploy"))
-        self.assertLess(self.publish.index("wrangler@4.127.1 pages deploy"),
+                        self.publish.index("project_pages_publish.py bridgesquad-production"))
+        self.assertLess(self.publish.index("project_pages_publish.py bridgesquad-production"),
                         self.publish.index("production_release.py postflight"))
+        upload = "project_pages_publish.py bridgesquad-production"
+        self.assertLess(self.publish.index("production_release.py fence"), self.publish.index(upload))
+        self.assertLess(self.publish.index("unset GH_TOKEN"), self.publish.index(upload))
+        self.assertNotIn("wrangler@", self.publish)
+        self.assertNotIn(upload, self.prepare)
+        self.assertNotIn(upload, self.contracts)
         self.assertIn("steps.before.outputs.prior_deployment_id", self.publish)
         self.assertIn("guest=401", self.publish)
         self.assertNotIn("wrangler pages project create", self.publish)
