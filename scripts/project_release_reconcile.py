@@ -66,6 +66,7 @@ def observations(*, reader_factory, projects=None, references=None,
             else:
                 row.update(status="blocked", reason=observed["reason"])
         else:
+            reader = None
             try:
                 reader = reader_factory(name, policy, token_required)
                 sha = releases.current_sha(reader, policy)
@@ -73,6 +74,12 @@ def observations(*, reader_factory, projects=None, references=None,
                 proof = releases.admit(reader, sha, policy)
             except SourceCredentialMissing:
                 row.update(status="blocked", reason="source-read-credential-missing")
+            except releases.SourceGithubUnavailable:
+                row.update(status="blocked", reason="github-upstream-unavailable")
+            except releases.SourceCIPending:
+                row.update(status="blocked", reason="source-ci-pending")
+            except releases.SourceSuperseded:
+                row.update(status="blocked", reason="source-superseded")
             except (releases.AdmissionError, OSError):
                 row.update(status="blocked", reason="strict-source-evidence-unavailable")
             else:
@@ -80,6 +87,10 @@ def observations(*, reader_factory, projects=None, references=None,
                                    "candidate-matches-reference" if sha == ref else
                                    "candidate-differs-from-reference"),
                            proof=proof)
+            finally:
+                metrics = getattr(reader, "github_metrics", None)
+                if isinstance(metrics, releases.GithubReadMetrics):
+                    row["github_transport"] = metrics.snapshot()
         if pages_client_factory is not None:
             descriptor = staging.get(name)
             if descriptor is None:

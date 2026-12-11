@@ -11,7 +11,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
-from github_evidence_retry import GithubUpstreamUnavailable, open_github_get
+from github_evidence_retry import GithubReadMetrics, GithubUpstreamUnavailable, open_github_get
 
 SHA = re.compile(r"[a-f0-9]{40}\Z")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
@@ -19,6 +19,10 @@ DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
 
 class AdmissionError(ValueError):
     pass
+
+
+class SourceGithubUnavailable(AdmissionError):
+    """GitHub retries exhausted; still a hard admission failure."""
 
 
 def verified_archive_bytes(path: Path, digest: str, max_zip: int) -> bytes:
@@ -126,6 +130,7 @@ class GithubEvidenceReader:
         self.policy = policy
         self.token = token
         self.opener = urllib.request.build_opener(_NoRedirect())
+        self.github_metrics = GithubReadMetrics()
 
     def _allowed_route(self):
         prefix = "/repos/" + self.policy.repository
@@ -146,7 +151,7 @@ class GithubEvidenceReader:
         request = urllib.request.Request("https://api.github.com" + path,
                                          headers=headers, method="GET")
         try:
-            with open_github_get(self.opener, request, timeout=20) as response:
+            with open_github_get(self.opener, request, timeout=20, metrics=self.github_metrics) as response:
                 if response.status != 200:
                     raise AdmissionError("Source API non-200")
                 raw = response.read(2_000_001)
@@ -159,7 +164,7 @@ class GithubEvidenceReader:
         except AdmissionError:
             raise
         except GithubUpstreamUnavailable as exc:
-            raise AdmissionError(str(exc)) from None
+            raise SourceGithubUnavailable(str(exc)) from None
         except (OSError, ValueError, UnicodeError) as exc:
             raise AdmissionError("Source evidence unavailable: " + type(exc).__name__) from None
 
