@@ -1,8 +1,60 @@
-"""Shared Pages project reconciliation; no transport, credentials or DNS writes.
+"""Shared Pages project reconciliation and bounded HTTP write transport.
 
 Only trusted adapters choose project identity, inventory inspector and client.
-The client retains its existing scoped mutation rules.
+The client retains its existing scoped mutation rules; transport is not authorization.
 """
+
+import json
+import urllib.error
+import urllib.request
+
+def safe_provider_code(raw):
+    """Return only one bounded numeric Cloudflare API code; never the response text."""
+    if not isinstance(raw, bytes) or len(raw) > 8192:
+        return None
+    try:
+        value = json.loads(raw)
+    except (ValueError, UnicodeError):
+        return None
+    if not isinstance(value, dict) or not isinstance(value.get("errors"), list):
+        return None
+    codes = [row.get("code") for row in value["errors"]
+             if isinstance(row, dict) and type(row.get("code")) is int
+             and 0 < row["code"] <= 999999999]
+    return str(codes[0]) if len(codes) == 1 else None
+
+
+
+def write_authorized(*, api, token, method, path, value, error):
+    """Send an already authorized adapter request, without retrying mutations."""
+    req = urllib.request.Request(
+        api + path,
+        method=method,
+        data=json.dumps(value).encode("utf-8"),
+        headers={"Authorization": "Bearer " + token,
+                 "Accept": "application/json", "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as response:
+            status, raw = response.status, response.read(2_000_001)
+    except urllib.error.HTTPError as exc:
+        status, raw = exc.code, exc.read(2_000_001)
+    except urllib.error.URLError:
+        raise error("Cloudflare unavailable") from None
+    if status not in (200, 201) or len(raw) > 2_000_000:
+        code = safe_provider_code(raw)
+        # Only the numerical HTTP status and provider code are admissible
+        # outside this module. Never propagate provider message/pointer.
+        raise error("Cloudflare write rejected (HTTP " + str(status) + ")"
+                             + (" API " + code if code is not None else ""))
+    try:
+        result = json.loads(raw)
+    except (ValueError, UnicodeError):
+        raise error("Cloudflare returned invalid JSON") from None
+    if not isinstance(result, dict) or result.get("success") is not True:
+        raise error("Cloudflare rejected Pages mutation")
+    return result.get("result")
+
 
 def ensure(client, *, project_name, inspect, error):
     # Verify ownership of the *entire* dedicated resource set before writing.

@@ -6,11 +6,8 @@ Worker, bind Identity credentials, or deploy game bytes.
 """
 from __future__ import annotations
 
-import json
 import os
 import sys
-import urllib.error
-import urllib.request
 
 import project_pages_provision as shared
 
@@ -20,20 +17,7 @@ class ProvisionError(ValueError):
     pass
 
 
-def safe_provider_code(raw):
-    """Return only one bounded numeric Cloudflare API code; never the response text."""
-    if not isinstance(raw, bytes) or len(raw) > 8192:
-        return None
-    try:
-        value = json.loads(raw)
-    except (ValueError, UnicodeError):
-        return None
-    if not isinstance(value, dict) or not isinstance(value.get("errors"), list):
-        return None
-    codes = [row.get("code") for row in value["errors"]
-             if isinstance(row, dict) and type(row.get("code")) is int
-             and 0 < row["code"] <= 999999999]
-    return str(codes[0]) if len(codes) == 1 else None
+safe_provider_code = shared.safe_provider_code
 
 
 class Client(readiness.CloudflareClient):
@@ -58,33 +42,9 @@ class Client(readiness.CloudflareClient):
                         or "global_fetch_strictly_public" not in config["compatibility_flags"] \
                         or "global_fetch_private_origin" in config["compatibility_flags"]:
                     raise ProvisionError("Refusing noncanonical Pages policy")
-        req = urllib.request.Request(
-            readiness.API + path,
-            method=method,
-            data=json.dumps(value).encode("utf-8"),
-            headers={"Authorization": "Bearer " + self._token,
-                     "Accept": "application/json", "Content-Type": "application/json"},
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=20) as response:
-                status, raw = response.status, response.read(2_000_001)
-        except urllib.error.HTTPError as exc:
-            status, raw = exc.code, exc.read(2_000_001)
-        except urllib.error.URLError:
-            raise ProvisionError("Cloudflare unavailable") from None
-        if status not in (200, 201) or len(raw) > 2_000_000:
-            code = safe_provider_code(raw)
-            # Only the numerical HTTP status and provider code are admissible
-            # outside this module. Never propagate provider message/pointer.
-            raise ProvisionError("Cloudflare write rejected (HTTP " + str(status) + ")"
-                                 + (" API " + code if code is not None else ""))
-        try:
-            result = json.loads(raw)
-        except (ValueError, UnicodeError):
-            raise ProvisionError("Cloudflare returned invalid JSON") from None
-        if not isinstance(result, dict) or result.get("success") is not True:
-            raise ProvisionError("Cloudflare rejected Pages mutation")
-        return result.get("result")
+        return shared.write_authorized(api=readiness.API, token=self._token,
+                                       method=method, path=path, value=value,
+                                       error=ProvisionError)
 
 def ensure(client):
     return shared.ensure(client, project_name=readiness.PROJECT,

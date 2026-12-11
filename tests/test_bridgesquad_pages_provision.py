@@ -50,6 +50,34 @@ class Fake:
         return self.project
 
 class ProvisionTests(unittest.TestCase):
+    def test_write_transport_reuses_common_error_sanitization(self):
+        import json
+        from urllib.error import HTTPError
+        from unittest.mock import MagicMock, patch
+        cloud = provision.Client.__new__(provision.Client)
+        cloud.account = ACCOUNT
+        cloud._token = "synthetic-token"
+        path = "/accounts/" + ACCOUNT + "/pages/projects"
+        payload = {"name": readiness.PROJECT, "production_branch": "main"}
+        self.assertIs(provision.safe_provider_code, provision.shared.safe_provider_code)
+        with patch.object(provision.shared.urllib.request, "urlopen") as opener:
+            response = opener.return_value.__enter__.return_value
+            response.status = 201
+            response.read.return_value = json.dumps({"success": True, "result": payload}).encode()
+            self.assertEqual(cloud.write("POST", path, payload), payload)
+            request = opener.call_args.args[0]
+            self.assertEqual(request.full_url, readiness.API + path)
+            self.assertEqual(request.get_method(), "POST")
+            self.assertEqual(request.get_header("Authorization"), "Bearer synthetic-token")
+            self.assertEqual(json.loads(request.data), payload)
+            response.read.assert_called_once_with(2_000_001)
+            response.status = 400
+            response.read.return_value = b'{"errors":[{"code":1234,"message":"private detail"}]}'
+            with self.assertRaisesRegex(provision.ProvisionError, r"HTTP 400.*API 1234") as failure:
+                cloud.write("POST", path, payload)
+            self.assertNotIn("private detail", str(failure.exception))
+            self.assertEqual(opener.call_count, 2)
+
     def test_adapter_delegates_to_shared_engine_with_own_scope(self):
         from unittest.mock import patch
         cloud = Fake()

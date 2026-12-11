@@ -465,3 +465,12 @@ existing client write allowlists, error class, CLI and output receipts. Both
 already-converged projects remain no-ops; no new publication or DNS operations
 are introduced. This is shared reconciliation logic, not a generic write API
 or a new privileged onboarding workflow.
+
+### Shared Pages write transport
+
+The existing Tactical and Bridge Squad write adapters share the same bounded
+HTTP request/response transport and sanitized numeric provider diagnostics.
+Each adapter still checks its own existing method, path and payload rules
+before calling the transport; this refactor does not broaden them. The
+Tactical adapter also supports the existing Identity-binding operation.
+No automatic retries, new credentials or additional workflow are introduced.
