@@ -3,6 +3,9 @@ from dataclasses import replace
 from types import SimpleNamespace
 from pathlib import Path
 import sys
+import os
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -44,6 +47,27 @@ class SourceReadMatrixTests(unittest.TestCase):
                               return_value={"tactical-shadowops": (bad, True)}):
                 with self.assertRaises(onboarding.OnboardingError):
                     matrix.matrix()
+
+    def test_pilot_reports_disabled_and_manual_validation_fails_closed(self):
+        block = WORKFLOW.read_text().split("      - name: Explain selected source-read mode\n", 1)[1]
+        block = block.split("  observe:\n", 1)[0].split("        run: |\n", 1)[1]
+        script = "\n".join(line[10:] for line in block.splitlines())
+        for mode, event, expected, message in (
+            ("", "push", 0, "pilot disabled"),
+            ("legacy", "workflow_dispatch", 1, "pilot disabled"),
+            ("", "workflow_dispatch", 1, "pilot disabled"),
+            ("github-app", "workflow_dispatch", 0, "still requires successful observation"),
+            ("unexpected-value", "push", 1, "Invalid source-read mode"),
+        ):
+            with self.subTest(mode=mode, event=event), tempfile.TemporaryDirectory() as tmp:
+                summary = Path(tmp) / "summary"
+                env = dict(os.environ, SOURCE_READ_AUTH=mode, GITHUB_EVENT_NAME=event,
+                           GITHUB_STEP_SUMMARY=str(summary))
+                result = subprocess.run(["bash", "-c", script], env=env,
+                                        capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertIn(message, summary.read_text())
+                self.assertNotIn("unexpected-value", result.stdout + result.stderr)
 
     def test_workflow_uses_opt_in_per_repository_ephemeral_read_tokens(self):
         source = WORKFLOW.read_text().split("  fleet:\n", 1)[0]
