@@ -68,7 +68,7 @@ jobs:
           if-no-files-found: error
   fleet:
     needs: [discover, observe]
-    if: ${{ !cancelled() && needs.discover.result == 'success' && github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && vars.SHADOWOPS_SOURCE_READ_AUTH == 'github-app' && needs.discover.outputs.count != '0' }}
+    if: ${{ !cancelled() && needs.discover.result == 'success' && github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && vars.SHADOWOPS_SOURCE_READ_AUTH == 'github-app' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -85,6 +85,7 @@ jobs:
           python3 -m unittest discover -s tests -p test_project_pages_inventory.py -v
       - id: download
         name: Download only this run and attempt's source proofs
+        if: needs.discover.outputs.count != '0'
         uses: actions/download-artifact@v4
         with:
           pattern: source-read-proof-*-${{ github.run_id }}-${{ github.run_attempt }}

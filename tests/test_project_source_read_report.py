@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -32,6 +33,23 @@ class ReportTests(unittest.TestCase):
 
     def report(self, directory):
         return reports.consolidate(directory, run_id="123", attempt="2", infra_sha=INFRA)
+
+    def test_empty_private_matrix_still_produces_valid_advisory_report(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(reports.matrix, "matrix", return_value={"include": []}):
+            root = Path(tmp)
+            result = self.report(root / "no-private-receipts")
+            self.assertEqual(result["projects"], [])
+            self.assertFalse(result["publish_authorized"])
+            self.assertEqual(result["deployment"], "not-verified")
+            path = root / "report.json"
+            path.write_text(json.dumps(result))
+            self.assertEqual(reports.load_consolidated(
+                path, run_id="123", attempt="2", infra_sha=INFRA), {})
+            result["projects"] = [{"project": NAME}]
+            path.write_text(json.dumps(result))
+            with self.assertRaises(onboarding.OnboardingError):
+                reports.load_consolidated(path, run_id="123", attempt="2", infra_sha=INFRA)
 
     def test_exact_attempt_and_metadata_contract(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -117,6 +135,10 @@ class ReportTests(unittest.TestCase):
     def test_fleet_consumes_exact_same_run_report_without_private_credentials(self):
         block = WORKFLOW.read_text().split("  fleet:\n", 1)[1]
         self.assertIn("needs: [discover, observe]", block)
+        fleet_gate = block.split("    runs-on:", 1)[0]
+        self.assertNotIn("needs.discover.outputs.count != '0'", fleet_gate)
+        download = block.split("      - id: download", 1)[1].split("      - id: report", 1)[0]
+        self.assertIn("if: needs.discover.outputs.count != '0'", download)
         self.assertIn("steps.report.outcome == 'failure'", block)
         self.assertIn("steps.report.outcome == 'success'", block)
         self.assertIn("steps.retain-source-report.outcome == 'success'", block)
