@@ -8,6 +8,7 @@ import re
 import sys
 
 import project_pages_inventory as pages
+import project_pages_provision as provision
 import project_release_admission as releases
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -362,6 +363,37 @@ def pages_preflight(project, *, client, root=ROOT):
             "deployment": "not-verified"}
 
 
+def pages_provision_plan(project, *, client, root=ROOT):
+    """Observe ownership and propose project-only changes; never authorize writes."""
+    descriptor = catalog(root).get(project)
+    require(descriptor is not None, "Unknown staging project")
+    require(descriptor.get("release", {}).get("profile") == "protected-web-v1",
+            "Unsupported staging publication profile")
+    frontend = descriptor["frontend"]
+    target = frontend["project"]
+    result = {"project": project, "environment": "staging", "pages_project": target,
+              "hostname": frontend["hostname"], "mode": "plan-only",
+              "publication_authorized": False, "mutation_authorized": False,
+              "identity_activation": "not-executed", "deployment": "not-verified"}
+    try:
+        inventory, snapshot = pages._inspect(client, project_name=target,
+                                            hostname=frontend["hostname"])
+        states = tuple(inventory[key] for key in ("project", "domain", "dns"))
+        if states == ("absent", "absent", "absent"):
+            return dict(result, status="review-first-activation", inventory=inventory,
+                        actions=["create-dedicated-pages-project", "enforce-pages-policy"],
+                        policy={"fail_open": False, "required_flag": "global_fetch_strictly_public"})
+        if states != ("present", "present", "present"):
+            return dict(result, status="blocked", reason="partial-ownership",
+                        inventory=inventory, actions=[])
+        settings, needs_patch = provision.policy_settings(snapshot, error=pages.InventoryError)
+        return dict(result, status="review-policy-repair" if needs_patch else "converged",
+                    inventory=inventory, actions=["enforce-pages-policy"] if needs_patch else [],
+                    desired_deployment_configs=settings)
+    except pages.InventoryError:
+        return dict(result, status="blocked", reason="inventory-or-policy-unverified", actions=[])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", nargs="?")
@@ -370,6 +402,8 @@ def main():
     operation.add_argument("--scaffold", action="store_true", help="Propose new staging configuration without writing")
     parser.add_argument("--source-access", choices=("private", "public"), help="Source access for --scaffold (default private)")
     operation.add_argument("--inspect-pages", action="store_true", help="Read-only live Cloudflare inventory")
+    operation.add_argument("--plan-pages-provision", action="store_true",
+                           help="Read-only project policy and provisioning plan (dedicated inventory token)")
     operation.add_argument("--admit-release", metavar="SHA", help="Read-only strict exact-main metadata admission")
     operation.add_argument("--admit-current-release", action="store_true", help="Read-only strict current-main metadata admission")
     args = parser.parse_args()
@@ -398,6 +432,15 @@ def main():
                               "archive": "not-verified", "deployment": "not-verified",
                               "proof": proof}, indent=2, sort_keys=True))
             return 0
+        if args.plan_pages_provision:
+            plan(args.project)
+            client = pages.CloudflareClient({
+                "CLOUDFLARE_ACCOUNT_ID": os.environ.get("CLOUDFLARE_ACCOUNT_ID", ""),
+                "CLOUDFLARE_API_TOKEN": os.environ.get("CLOUDFLARE_INVENTORY_READ_TOKEN", ""),
+            })
+            result = pages_provision_plan(args.project, client=client)
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return 1 if result["status"] == "blocked" else 0
         if args.inspect_pages:
             plan(args.project)
             result = pages_preflight(args.project, client=pages.CloudflareClient(os.environ))
