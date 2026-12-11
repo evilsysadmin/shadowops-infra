@@ -1,4 +1,4 @@
-"""Shared Pages upload contract and fixed Tactical staging execution adapter.
+"""Shared Pages upload contract with fixed staging and production adapters.
 
 A registered source or valid package is not publication authorization.
 The protected workflow owns credentials, live fences and postflight.
@@ -72,23 +72,44 @@ _CHILD_ENV = ("PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "TMP", "TEMP",
               "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN")
 
 
-def execute_tactical_upload(bundle, source_sha, artifact_digest, *, environ=None):
-    """Fixed staging-only upload, called after the protected workflow's fences."""
-    env = os.environ if environ is None else environ
+def _execute_upload(application, environment, bundle, source_sha, artifact_digest, env):
     if not all(env.get(key) for key in ("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN")):
         raise PublishPlanError("Missing Pages upload credentials")
-    plan = plan_upload("tactical-shadowops", "staging", bundle, source_sha, artifact_digest)
+    plan = plan_upload(application, environment, bundle, source_sha, artifact_digest)
     child = {key: env[key] for key in _CHILD_ENV if key in env}
     child["WRANGLER_SEND_METRICS"] = "false"
     subprocess.run(plan["argv"], check=True, env=child)
 
 
+def execute_tactical_upload(bundle, source_sha, artifact_digest, *, environ=None):
+    """Fixed staging-only upload, called after the protected workflow's fences."""
+    env = os.environ if environ is None else environ
+    return _execute_upload("tactical-shadowops", "staging", bundle, source_sha, artifact_digest, env)
+
+
+def execute_bridge_upload(bundle, source_sha, artifact_digest, *, environ=None):
+    """Fixed production adapter; workflow approval and live fences remain mandatory."""
+    env = os.environ if environ is None else environ
+    expected = {"GITHUB_EVENT_NAME": "workflow_dispatch",
+                "GITHUB_REPOSITORY": "evilsysadmin/shadowops-infra",
+                "GITHUB_REF": "refs/heads/main",
+                "BRIDGESQUAD_RELEASE_CONFIRM": "RELEASE_BRIDGESQUAD_PRODUCTION"}
+    if any(env.get(key) != value for key, value in expected.items()):
+        raise PublishPlanError("Bridge production dispatch context required")
+    # These context checks are defense in depth, not an authorization token.
+    return _execute_upload("matthias-bridge-squad", "production", bundle,
+                           source_sha, artifact_digest, env)
+
+
 def main(argv):
-    if len(argv) != 4 or argv[0] != "tactical-staging":
-        print("Usage: project_pages_publish.py tactical-staging BUNDLE SHA DIGEST", file=sys.stderr)
+    routes = {"tactical-staging": execute_tactical_upload,
+              "bridgesquad-production": execute_bridge_upload}
+    if len(argv) != 4 or argv[0] not in routes:
+        print("Usage: project_pages_publish.py tactical-staging|bridgesquad-production BUNDLE SHA DIGEST",
+              file=sys.stderr)
         return 2
     try:
-        execute_tactical_upload(Path(argv[1]), argv[2], argv[3])
+        routes[argv[0]](Path(argv[1]), argv[2], argv[3])
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         print("PAGES_UPLOAD_BLOCKED type=" + type(exc).__name__, file=sys.stderr)
         return 1
