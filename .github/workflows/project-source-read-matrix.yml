@@ -30,6 +30,30 @@ jobs:
           matrix="$(python3 scripts/project_source_read_matrix.py)"
           count="$(python3 -c 'import json,sys; print(len(json.loads(sys.argv[1])["include"]))' "$matrix")"
           printf 'matrix=%s\ncount=%s\n' "$matrix" "$count" >> "$GITHUB_OUTPUT"
+      - name: Explain selected source-read mode
+        env:
+          SOURCE_READ_AUTH: ${{ vars.SHADOWOPS_SOURCE_READ_AUTH }}
+        run: |
+          set -euo pipefail
+          case "$SOURCE_READ_AUTH" in
+            github-app)
+              echo 'SOURCE_READ_MATRIX_ENABLED: repository-scoped GitHub App mode'
+              echo 'GitHub App mode selected; source evidence still requires successful observation.' >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            ''|legacy)
+              echo 'SOURCE_READ_MATRIX_SKIPPED: GitHub App mode not selected'
+              echo 'GitHub App pilot disabled. No private source or fleet evidence was collected.' >> "$GITHUB_STEP_SUMMARY"
+              if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+                echo '::error::Select SHADOWOPS_SOURCE_READ_AUTH=github-app before manually validating the pilot.'
+                exit 1
+              fi
+              ;;
+            *)
+              echo '::error::Unsupported source-read authentication mode'
+              echo 'Invalid source-read mode; observation blocked.' >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+              ;;
+          esac
   observe:
     needs: discover
     if: github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && vars.SHADOWOPS_SOURCE_READ_AUTH == 'github-app' && needs.discover.outputs.count != '0'
