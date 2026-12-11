@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import sys
 
+import project_identity_worker as workers
 import project_release_manifest as manifests
 import project_protected_web_package as protected
 import tactical_source_admission as source
@@ -25,7 +26,14 @@ class PackageError(ValueError):
 digest = manifests.digest
 
 def trusted_worker() -> bytes:
-    edge = EDGE.read_bytes()
+    try:
+        edge = workers.render_registered("tactical-shadowops")
+    except (OSError, ValueError):
+        raise PackageError("Cannot render registered Tactical Worker") from None
+    # Migration fence: the compiler must produce the exact reviewed standalone
+    # bytes. No fallback to stale Worker and no implicit edge refresh.
+    if edge != EDGE.read_bytes():
+        raise PackageError("Generated Tactical Worker differs from reviewed reference")
     if len(edge) > 500_000 or b"SHADOWOPS_TACTICAL_SERVICE_CREDENTIAL" not in edge:
         raise PackageError("Expected audited Tactical edge binding missing")
     if b"if(url.hostname!==HOST)" not in edge:
