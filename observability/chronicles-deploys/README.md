@@ -186,3 +186,30 @@ This is an incremental integration for the already-running stack.
 Migration to Alloy/Mimir and declarative Grafana provisioning belong in
 the monitoring repository after reviewing its existing scrape, tenant
 and dashboard configuration.
+
+## Parallel direct Fleet scrape (optional; do not retire Prometheus yet)
+
+After the monitoring stack has created its dedicated internal Docker
+network `shadowops-fleet-scrape`, verify the network is internal and use
+the reviewed `compose.fleet-direct.yaml` overlay. This attaches only the
+exporter to that specific network, while preserving its original private
+network for GitHub API access. Never attach it to the general LGTM network.
+
+```sh
+test "$(docker network inspect -f '{{.Internal}}' shadowops-fleet-scrape)" = true &&
+docker-compose --env-file "$HOME/.config/shadowops/fleet-exporter/config.env" \
+  -f compose.yaml -f compose.monitoring.yaml -f compose.fleet-direct.yaml \
+  up -d --build --no-deps exporter
+```
+
+Alloy may now use `fleet-exporter:9108` on its dedicated network.
+Keep the existing federation and Prometheus running while comparing
+the direct and federated samples in Mimir. This overlay neither changes
+the published localhost port nor exposes the exporter on the host.
+Retain all three Compose files on subsequent reconciliations while
+direct scraping is enabled.
+
+To roll back, first disable the direct target in Alloy, then recreate
+the exporter with only `compose.yaml` and `compose.monitoring.yaml`.
+No volumes are removed. Stopping Prometheus requires a separate
+decision after checking Chronicles metrics and alert coverage.
