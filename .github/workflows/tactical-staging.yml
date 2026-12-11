@@ -223,3 +223,21 @@ jobs:
           SOURCE_SHA: ${{ steps.admit.outputs.source_sha }}
           DIGEST: ${{ steps.admit.outputs.artifact_digest }}
         run: python3 scripts/tactical_composite_release.py observe "$RUNNER_TEMP/tactical-pages" "$SOURCE_SHA" "$DIGEST"
+      - if: steps.admit.outputs.admitted == 'true'
+        name: Record verified publisher composite receipt
+        continue-on-error: true
+        env:
+          SOURCE_SHA: ${{ steps.admit.outputs.source_sha }}
+          DIGEST: ${{ steps.admit.outputs.artifact_digest }}
+          SOURCE_RUN_ID: ${{ steps.admit.outputs.run_id }}
+          ARTIFACT_ID: ${{ steps.admit.outputs.artifact_id }}
+        run: python3 scripts/tactical_composite_receipt.py "$RUNNER_TEMP/tactical-pages" "$SOURCE_SHA" "$DIGEST" "$RUNNER_TEMP/tactical-composite-receipt.json"
+      - if: steps.admit.outputs.admitted == 'true'
+        name: Retain publisher composite receipt (advisory only)
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: tactical-composite-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tactical-composite-receipt.json
+          if-no-files-found: warn
+          retention-days: 7
