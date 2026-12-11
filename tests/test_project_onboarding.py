@@ -73,6 +73,57 @@ class OnboardingTests(unittest.TestCase):
             with self.assertRaisesRegex(onboarding.OnboardingError, "release namespace"):
                 onboarding.scaffold("example-game")
 
+    def test_pages_provision_plan_is_read_only_and_preserves_flags(self):
+        client = MagicMock()
+        base = {"identity_gate": "not-verified", "deployment": "not-verified"}
+        absent = dict(base, project="absent", domain="absent", dns="absent")
+        present = dict(base, project="present", domain="present", dns="present")
+        project = {"deployment_configs": {
+            "production": {"fail_open": True, "compatibility_flags": ["nodejs_compat"]},
+            "preview": {"fail_open": False, "compatibility_flags": ["global_fetch_strictly_public"]}}}
+        for inventory, snapshot, status, actions in (
+                (absent, None, "review-first-activation", ["create-dedicated-pages-project", "enforce-pages-policy"]),
+                (dict(absent, project="present"), project, "blocked", []),
+                (present, project, "review-policy-repair", ["enforce-pages-policy"])):
+            with patch.object(onboarding.pages, "_inspect", return_value=(inventory, snapshot)) as inspect:
+                result = onboarding.pages_provision_plan("tactical-shadowops", client=client)
+                inspect.assert_called_once_with(client, project_name="tactical-staging",
+                                                hostname="staging.tactical.shadowops.dpdns.org")
+            self.assertEqual(result["status"], status)
+            self.assertEqual(result["actions"], actions)
+            self.assertFalse(result["publication_authorized"])
+            self.assertFalse(result["mutation_authorized"])
+            self.assertEqual(result["identity_activation"], "not-executed")
+        self.assertIn("nodejs_compat", result["desired_deployment_configs"]["production"]["compatibility_flags"])
+        project["deployment_configs"] = result["desired_deployment_configs"]
+        with patch.object(onboarding.pages, "_inspect", return_value=(present, project)):
+            self.assertEqual(onboarding.pages_provision_plan("tactical-shadowops", client=client)["status"], "converged")
+            project["deployment_configs"]["preview"]["compatibility_flags"].append("global_fetch_private_origin")
+            self.assertEqual(onboarding.pages_provision_plan("tactical-shadowops", client=client)["status"], "blocked")
+        client.write.assert_not_called()
+        with self.assertRaises(onboarding.OnboardingError):
+            onboarding.pages_provision_plan("matthias-bridge-squad", client=client)
+
+    def test_pages_provision_cli_requires_dedicated_inventory_read_token(self):
+        import os
+        args = ["project_onboarding.py", "tactical-shadowops", "--plan-pages-provision"]
+        with patch.object(sys, "argv", args), \
+             patch.dict(os.environ, {"CLOUDFLARE_ACCOUNT_ID": "a"*32,
+                                     "CLOUDFLARE_API_TOKEN": "publisher-token"}, clear=True), \
+             redirect_stderr(StringIO()), redirect_stdout(StringIO()) as out:
+            self.assertEqual(onboarding.main(), 1)
+            self.assertEqual(out.getvalue(), "")
+        with patch.object(sys, "argv", args), \
+             patch.dict(os.environ, {"CLOUDFLARE_ACCOUNT_ID": "a"*32,
+                                     "CLOUDFLARE_API_TOKEN": "publisher-token",
+                                     "CLOUDFLARE_INVENTORY_READ_TOKEN": "read-only-token"}, clear=True), \
+             patch.object(onboarding.pages, "CloudflareClient") as factory, \
+             patch.object(onboarding, "pages_provision_plan", return_value={"status": "converged"}), \
+             redirect_stdout(StringIO()):
+            self.assertEqual(onboarding.main(), 0)
+            factory.assert_called_once_with({"CLOUDFLARE_ACCOUNT_ID": "a"*32,
+                                             "CLOUDFLARE_API_TOKEN": "read-only-token"})
+
     def test_pilot_valid_and_plan_deterministic(self):
         original = deepcopy(self.item)
         self.assertEqual(onboarding.validate(self.item, self.identity), original)

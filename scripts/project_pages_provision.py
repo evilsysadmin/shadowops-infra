@@ -56,22 +56,10 @@ def write_authorized(*, api, token, method, path, value, error):
     return result.get("result")
 
 
-def ensure(client, *, project_name, inspect, error):
-    # Verify ownership of the *entire* dedicated resource set before writing.
-    inventory = inspect(client)
-    path = "/accounts/" + client.account + "/pages/projects/" + project_name
-    if inventory["project"] == "absent":
-        if inventory["domain"] != "absent" or inventory["dns"] != "absent":
-            raise error("Orphaned Pages domain/DNS cannot be adopted")
-        created = client.write("POST", "/accounts/" + client.account + "/pages/projects", {
-            "name": project_name, "production_branch": "main",
-        })
-        if not isinstance(created, dict) or created.get("name") != project_name:
-            raise error("Pages project creation returned foreign identity")
-    inventory = inspect(client)
-    if inventory["project"] != "present":
-        raise error("Dedicated project not visible after creation")
-    project = client.get(path)
+def policy_settings(project, *, error):
+    """Pure fail-closed policy calculation, shared by plans and writes."""
+    if not isinstance(project, dict):
+        raise error("Unexpected Pages project")
     configs = project.get("deployment_configs") or {}
     if not isinstance(configs, dict):
         raise error("Unexpected Pages environment configuration")
@@ -92,6 +80,26 @@ def ensure(client, *, project_name, inspect, error):
         }
         if original.get("fail_open") is not False or "global_fetch_strictly_public" not in flags:
             needs_patch = True
+    return settings, needs_patch
+
+
+def ensure(client, *, project_name, inspect, error):
+    # Verify ownership of the *entire* dedicated resource set before writing.
+    inventory = inspect(client)
+    path = "/accounts/" + client.account + "/pages/projects/" + project_name
+    if inventory["project"] == "absent":
+        if inventory["domain"] != "absent" or inventory["dns"] != "absent":
+            raise error("Orphaned Pages domain/DNS cannot be adopted")
+        created = client.write("POST", "/accounts/" + client.account + "/pages/projects", {
+            "name": project_name, "production_branch": "main",
+        })
+        if not isinstance(created, dict) or created.get("name") != project_name:
+            raise error("Pages project creation returned foreign identity")
+    inventory = inspect(client)
+    if inventory["project"] != "present":
+        raise error("Dedicated project not visible after creation")
+    project = client.get(path)
+    settings, needs_patch = policy_settings(project, error=error)
     # Keep converged Pages policies untouched; only repair observed drift.
     if needs_patch:
         client.write("PATCH", path, {"deployment_configs": settings})
