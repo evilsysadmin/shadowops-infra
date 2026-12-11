@@ -105,8 +105,11 @@ the API token to signed artifact storage. It includes completed failed runs
 because they can carry valuable diagnostics. It does not dispatch observation runs. The existing read-only workflow now
 refreshes reports after protected-main changes to the observer, release
 catalog, evidence transport or fleet collector. Unrelated game/Infra pushes
-do not trigger it. Use the existing **fleet release observation (read-only)**
-workflow manually when the report expires; there is no scheduled report producer.
+do not trigger it. A read-only scheduled observation runs every six hours
+(02:41, 08:41, 14:41 and 20:41 UTC), providing four refresh opportunities
+per day within the 24-hour freshness window. GitHub schedules can be delayed
+or dropped; use the existing **fleet release observation (read-only)** manual
+trigger if needed. No deployment reconciler is triggered by this observer.
 
 Counts are **gauges for the latest observation**, not cumulative counters or
 a complete history of every deployment; do not apply rate() or increase().
