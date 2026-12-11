@@ -1,0 +1,123 @@
+"""Synthetic third project: descriptor to verified offline protected package."""
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import project_onboarding as onboarding
+import project_registered_web_package as registered
+import project_identity_worker as workers
+import project_release_manifest as manifest
+
+SHA = "a"*40
+
+
+class RegisteredPackageTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "config/projects").mkdir(parents=True)
+        (self.root / "config/identity").mkdir()
+        identity = onboarding.load_json(onboarding.ROOT / "config/identity/platform-contract.json")
+        for project in ("example-game", "other-example"):
+            proposal = onboarding.scaffold(project)
+            identity["environments"]["staging"]["consumers"].append(
+                proposal["identity_proposal"]["consumer"])
+            (self.root / proposal["descriptor_path"]).write_text(json.dumps(proposal["descriptor"]))
+        (self.root / "config/identity/platform-contract.json").write_text(json.dumps(identity))
+        self.zip = self.root / "source.zip"
+        self.bundle = self.root / "bundle"
+
+    def archive(self, extra=None, sha=SHA):
+        with zipfile.ZipFile(self.zip, "w") as archive:
+            for name, value in {"index.html": "<html></html>", "assets/app.js": "console.log(1)",
+                                "release.json": json.dumps({"source_sha": sha}), **(extra or {})}.items():
+                archive.writestr(name, value)
+        return "sha256:" + hashlib.sha256(self.zip.read_bytes()).hexdigest()
+
+    def prepare(self, digest, project="example-game"):
+        return registered.prepare(project, self.zip, digest, SHA, self.bundle, root=self.root)
+
+    def verify(self, digest, project="example-game"):
+        return registered.verify(project, self.bundle, SHA, digest, root=self.root)
+
+    def test_scaffold_to_package_and_verify_with_isolated_identity(self):
+        digest = self.archive({"art/maps/level.webp": "image", "audio/sfx/step.wav": "sound"})
+        with patch.object(onboarding.pages, "CloudflareClient") as cloud, \
+             patch.object(onboarding.releases, "GithubEvidenceReader") as github:
+            result = self.prepare(digest)
+            self.assertEqual(self.verify(digest), result)
+            cloud.assert_not_called()
+            github.assert_not_called()
+        self.assertEqual(result["application"], "example-game")
+        self.assertEqual(result["authentication"], {"provider": "shadowops-id",
+                                                    "audience": "example-game", "required": True})
+        expected_worker = workers.render_registered("example-game", root=self.root)
+        self.assertEqual((self.bundle / "_worker.js").read_bytes(), expected_worker)
+        self.assertIn(b"SHADOWOPS_EXAMPLE_GAME_SERVICE_CREDENTIAL", expected_worker)
+        self.assertEqual((self.bundle / "assets/app.js").read_text(), "console.log(1)")
+        with self.assertRaises(registered.PackageError):
+            self.verify(digest, "other-example")
+        with self.assertRaises(registered.PackageError):
+            self.prepare(digest)
+
+    def test_source_cannot_supply_worker_config_or_unsafe_paths(self):
+        for name in ("_worker.js", "_redirects", "_headers", "functions/a.js",
+                     "assets/../escape.js", "assets//x.js", "assets/.hidden.js",
+                     "art/active.html", "audio/sfx/active.js"):
+            with self.subTest(name=name):
+                digest = self.archive({name: "untrusted"})
+                with self.assertRaises(registered.PackageError):
+                    self.prepare(digest)
+                self.assertFalse(self.bundle.exists())
+
+    def test_wrong_digest_revision_unregistered_or_source_only_are_blocked(self):
+        digest = self.archive(sha="b"*40)
+        with self.assertRaises(registered.PackageError):
+            self.prepare(digest)
+        digest = self.archive()
+        with self.assertRaises(registered.PackageError):
+            self.prepare("sha256:"+"b"*64)
+        for name in ("unknown", "matthias-bridge-squad", "tactical-shadowops"):
+            with self.assertRaises(registered.PackageError):
+                self.prepare(digest, name)
+        self.assertFalse(self.bundle.exists())
+
+    def test_bundle_rejects_replaced_worker_even_with_updated_manifest(self):
+        digest = self.archive()
+        value = self.prepare(digest)
+        worker = workers.render_registered("other-example", root=self.root)
+        (self.bundle / "_worker.js").write_bytes(worker)
+        value["files"]["_worker.js"] = manifest.file_receipt(worker)
+        manifest.write_manifest(self.bundle / "release.json", value)
+        with self.assertRaises(registered.PackageError):
+            self.verify(digest)
+
+    def test_bundle_rejects_added_config_even_with_updated_manifest(self):
+        digest = self.archive()
+        value = self.prepare(digest)
+        (self.bundle / "_redirects").write_bytes(b"/* /index.html 200")
+        value["files"]["_redirects"] = manifest.file_receipt(b"/* /index.html 200")
+        manifest.write_manifest(self.bundle / "release.json", value)
+        with self.assertRaises(registered.PackageError):
+            self.verify(digest)
+
+    def test_catalog_zip_budget_is_enforced_before_output(self):
+        path = self.root / "config/projects/example-game.json"
+        value = json.loads(path.read_text())
+        value["release"]["max_zip"] = 20
+        path.write_text(json.dumps(value))
+        digest = self.archive()
+        with self.assertRaises(registered.PackageError):
+            self.prepare(digest)
+        self.assertFalse(self.bundle.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
