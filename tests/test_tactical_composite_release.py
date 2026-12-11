@@ -69,8 +69,9 @@ class CompositeTests(unittest.TestCase):
 
     def test_current_observation_has_no_publish_output(self):
         text=(ROOT/".github/workflows/tactical-staging.yml").read_text()
-        block=text.split("name: Observe composite drift on current source (advisory only)",1)[1]
+        block=text.split("name: Observe composite drift on current source (advisory only)",1)[1].split("      - id: admit",1)[0]
         self.assertIn("steps.decide.outputs.reason == 'current'",text)
+        self.assertLess(text.index("name: Observe composite drift on current source"),text.index("      - id: admit"))
         self.assertIn("continue-on-error: true",block)
         self.assertIn("observe-current",block)
         self.assertNotIn("GITHUB_OUTPUT",block)
