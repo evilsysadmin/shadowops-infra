@@ -5,6 +5,17 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/project-release-observation.yml'
+      - 'scripts/project_release_reconcile.py'
+      - 'scripts/project_release_summary.py'
+      - 'scripts/project_release_admission.py'
+      - 'scripts/github_evidence_retry.py'
+      - 'scripts/project_pages_inventory.py'
+      - 'scripts/project_staging_protection.py'
+      - 'scripts/project_source_read_report.py'
+      - 'scripts/project_onboarding.py'
+      - 'config/release-sources/**'
+      - 'config/projects/**'
+      - 'observability/chronicles-deploys/fleet_observation.py'
 permissions:
   contents: read
   actions: read

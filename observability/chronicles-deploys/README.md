@@ -102,9 +102,11 @@ and import `fleet-dashboard.json` into the existing Grafana data source.
 The collector polls the trusted main fleet observation workflow every 15
 minutes, only downloads a new exact run/attempt artifact, and never forwards
 the API token to signed artifact storage. It includes completed failed runs
-because they can carry valuable diagnostics. It does not trigger observation
-runs or change their cadence. Run the existing **fleet release observation
-(read-only)** workflow to produce an initial report with the new counters.
+because they can carry valuable diagnostics. It does not dispatch observation runs. The existing read-only workflow now
+refreshes reports after protected-main changes to the observer, release
+catalog, evidence transport or fleet collector. Unrelated game/Infra pushes
+do not trigger it. Use the existing **fleet release observation (read-only)**
+workflow manually when the report expires; there is no scheduled report producer.
 
 Counts are **gauges for the latest observation**, not cumulative counters or
 a complete history of every deployment; do not apply rate() or increase().
@@ -113,3 +115,21 @@ than showing stale zeroes; the collector and freshness gauges remain visible.
 An upstream outage while fetching the report is distinct from an outage
 observed inside a report. No claim is made about live deployment health.
 The pull is disabled by default; the Chronicles collector is unchanged.
+
+### Verify the local fleet dashboard
+
+After the first trusted-main observation has completed (a failed observation
+may still retain a diagnostic artifact), rebuild the exporter:
+
+```sh
+docker compose up -d --build exporter
+docker compose exec -T exporter python -c 'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:9108/metrics", timeout=5).read().decode())' | grep '^shadowops_fleet_'
+curl -fsSG http://127.0.0.1:9098/api/v1/query --data-urlencode 'query=shadowops_fleet_observation_fresh'
+```
+
+With fleet collection enabled and the initial pull complete, both
+`shadowops_fleet_collector_up` and `shadowops_fleet_observation_fresh` should
+equal 1. A blocked source can still appear in a valid report: this is
+diagnostic data, not a publication receipt. Do not copy the local token into
+the repository, the dashboard or a chat. If there are no new observer runs,
+the report expires after 24 hours even if the collector is healthy.

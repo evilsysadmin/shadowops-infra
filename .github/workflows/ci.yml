@@ -43,6 +43,7 @@ jobs:
         run: |
           python3 -m unittest discover -s tests -p 'test_chronicles_deploy_exporter.py' -v
           python3 -m unittest discover -s tests -p 'test_fleet_observation_exporter.py' -v
+          python3 -m unittest discover -s tests -p 'test_project_release_observation_workflow.py' -v
 
       - name: Chronicles R2 public edge handoff (offline, no Cloudflare secrets)
         run: python3 -S -m unittest discover -s tests -p 'test_chronicles_r2_edge_probe.py' -v
