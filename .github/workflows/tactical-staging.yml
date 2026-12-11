@@ -106,6 +106,7 @@ jobs:
           python3 scripts/tactical_staging_publish.py smoke-guest
           python3 scripts/tactical_staging_publish.py release-verify "$expected"
       - if: steps.decide.outputs.reason == 'current'
+        id: composite_current
         name: Observe composite drift on current source (advisory only)
         continue-on-error: true
         env:
@@ -129,15 +130,20 @@ jobs:
             python3 scripts/tactical_composite_receipt_discovery.py "$SOURCE_SHA"
           fi
       - id: admit
-        if: steps.decide.outputs.publish == 'true'
-        name: Admit immutable forward candidate or exact-main activation
+        if: steps.decide.outputs.publish == 'true' || (steps.decide.outputs.reason == 'current' && steps.composite_current.outcome == 'failure')
+        name: Admit immutable forward candidate, exact-main activation or Worker refresh
         env:
           GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
           SOURCE_SHA: ${{ steps.source.outputs.sha }}
           PLAN_REASON: ${{ steps.decide.outputs.reason }}
           MODE: ${{ inputs.mode }}
+          INFRA_GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [[ "$PLAN_REASON" == "current" ]]; then
+            python3 scripts/tactical_worker_refresh_publish.py select
+            exit 0
+          fi
           if [[ "$PLAN_REASON" == "source-mismatch" ]]; then
             python3 scripts/tactical_promotion_publish.py select
             exit 0
@@ -190,6 +196,7 @@ jobs:
           python3 scripts/tactical_release_package.py prepare "$RUNNER_TEMP/tactical.zip" "$DIGEST" "$SOURCE_SHA" "$RUNNER_TEMP/tactical-pages"
           case "$PROMOTION" in
             true) python3 scripts/tactical_promotion_publish.py fence ;;
+            refresh) python3 scripts/tactical_worker_refresh_publish.py fence ;;
             false) test "$(gh api repos/evilsysadmin/tactical-shadowops/commits/main --jq .sha)" = "$SOURCE_SHA" ;;
             *) exit 1 ;;
           esac
@@ -199,9 +206,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/tactical_infra_revision.py
       - if: steps.admit.outputs.admitted == 'true'
-        run: python3 scripts/tactical_pages_provision.py project
+        env:
+          PROMOTION: ${{ steps.admit.outputs.promotion }}
+        run: |
+          if [[ "$PROMOTION" != "refresh" ]]; then
+            python3 scripts/tactical_pages_provision.py project
+          fi
       - if: steps.admit.outputs.admitted == 'true'
-        run: python3 scripts/tactical_staging_publish.py bind
+        env:
+          PROMOTION: ${{ steps.admit.outputs.promotion }}
+        run: |
+          if [[ "$PROMOTION" != "refresh" ]]; then
+            python3 scripts/tactical_staging_publish.py bind
+          fi
       - if: steps.admit.outputs.admitted == 'true'
         name: Publish reviewed protected candidate
         env:
@@ -215,6 +232,7 @@ jobs:
           python3 scripts/tactical_release_package.py verify "$RUNNER_TEMP/tactical-pages" "$SOURCE_SHA" "$DIGEST"
           case "$PROMOTION" in
             true) python3 scripts/tactical_promotion_publish.py fence ;;
+            refresh) python3 scripts/tactical_worker_refresh_publish.py fence ;;
             false) test "$(gh api repos/evilsysadmin/tactical-shadowops/commits/main --jq .sha)" = "$SOURCE_SHA" ;;
             *) exit 1 ;;
           esac
@@ -222,7 +240,12 @@ jobs:
           unset GH_TOKEN INFRA_GH_TOKEN
           python3 scripts/project_pages_publish.py tactical-staging "$RUNNER_TEMP/tactical-pages" "$SOURCE_SHA" "$DIGEST"
       - if: steps.admit.outputs.admitted == 'true'
-        run: python3 scripts/tactical_staging_publish.py domain
+        env:
+          PROMOTION: ${{ steps.admit.outputs.promotion }}
+        run: |
+          if [[ "$PROMOTION" != "refresh" ]]; then
+            python3 scripts/tactical_staging_publish.py domain
+          fi
       - if: steps.admit.outputs.admitted == 'true'
         name: Recheck public Identity after Pages publication
         run: python3 scripts/tactical_staging_publish.py identity-probe
@@ -234,11 +257,18 @@ jobs:
         run: python3 scripts/tactical_staging_publish.py release-verify "$SOURCE_SHA"
       - if: steps.admit.outputs.admitted == 'true'
         name: Observe composite canonical metadata (advisory only)
-        continue-on-error: true
+        continue-on-error: ${{ steps.admit.outputs.promotion != 'refresh' }}
         env:
           SOURCE_SHA: ${{ steps.admit.outputs.source_sha }}
           DIGEST: ${{ steps.admit.outputs.artifact_digest }}
-        run: python3 scripts/tactical_composite_release.py observe "$RUNNER_TEMP/tactical-pages" "$SOURCE_SHA" "$DIGEST"
+          PROMOTION: ${{ steps.admit.outputs.promotion }}
+        run: |
+          set -euo pipefail
+          if [[ "$PROMOTION" == "refresh" ]]; then
+            python3 scripts/tactical_worker_refresh_publish.py confirm
+          else
+            python3 scripts/tactical_composite_release.py observe "$RUNNER_TEMP/tactical-pages" "$SOURCE_SHA" "$DIGEST"
+          fi
       - if: steps.admit.outputs.admitted == 'true'
         name: Record verified publisher composite receipt
         continue-on-error: true

@@ -142,3 +142,33 @@ advisory; inspect TACTICAL_COMPOSITE_RECEIPT_DISCOVERY for the actual result.
 It cannot publish or grant refresh authority. Automatic source-current
 observation retains strict exact-main admission. Do not use a historical
 receipt audit as a substitute for same-source refresh eligibility.
+
+
+## Same-source Worker refresh in the existing publisher
+
+After a source-current reconciliation reports a composite observation failure,
+the existing admission step may select a same-source refresh. It independently
+requires a marked canonical deployment, exact current main source admission,
+an identical artifact digest, an independently verified prior publisher
+receipt, and the reviewed Worker digest. A missing receipt, a matching
+composite or ineligible evidence cannot authorize a refresh. The selected
+plan pins the canonical deployment ID/tag and source proof, preserves the
+48-hour CI age window, and is revalidated at both existing package/upload
+fences. The existing Infra revision fence remains mandatory.
+
+Refresh uses the same verified ZIP, package checks and protected upload
+adapter. It requires the already-owned private project and existing
+production-only secret binding metadata; it skips project provisioning,
+secret rebinding and domain writes. Metadata does not attest the secret
+value or freshness; credential rotation remains a separate operation.
+The existing public Identity, guest denial and exact SHA checks remain
+mandatory. Postflight must observe a new canonical deployment ID with
+the exact target composite tag, or the workflow fails. Verify-only mode
+does not select refresh or acquire publication authority.
+
+The first live automatic receipt validation was observed in run
+48773226888, with receipt-validated, checked=1 and publish_authorized=false.
+This establishes consumer operation, not a live same-source refresh.
+A real reviewed Worker change with an eligible source and retained receipt
+is still needed to demonstrate the new path. Authenticated session
+continuity is tracked separately in #889.
