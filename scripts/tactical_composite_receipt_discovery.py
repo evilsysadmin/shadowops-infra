@@ -29,10 +29,8 @@ class InfraReader:
         # gh follows the GitHub artifact download redirect. Never log the
         # response, URL, signed redirect or stderr. Bound bytes on disk during
         # execution (Linux protected runner), not only after download.
-        env = dict(os.environ, GH_TOKEN=self.token, GH_HOST="github.com",
-                   GH_PROMPT_DISABLED="1")
-        env.pop("GH_DEBUG", None)
-        env.pop("TACTICAL_SOURCE_TOKEN", None)
+        env = {key:os.environ[key] for key in ("PATH","HOME","SSL_CERT_FILE","SSL_CERT_DIR") if key in os.environ}
+        env.update(GH_TOKEN=self.token, GH_HOST="github.com", GH_PROMPT_DISABLED="1")
         def cap():
             resource.setrlimit(resource.RLIMIT_FSIZE, (limit + 1, limit + 1))
         with tempfile.TemporaryFile() as output:
