@@ -6,6 +6,12 @@ on:
       - 'config/release-sources/**'
       - 'config/identity/platform-contract.json'
       - 'scripts/project_onboarding.py'
+      - 'scripts/project_registered_web_package.py'
+      - 'scripts/project_protected_web_package.py'
+      - 'scripts/project_release_manifest.py'
+      - 'scripts/project_identity_worker.py'
+      - 'edge/protected-web-identity-gate.template.mjs'
+      - 'tests/test_project_registered_web_package.py'
       - 'scripts/project_release_reconcile.py'
       - 'scripts/project_release_summary.py'
       - 'scripts/project_source_read_matrix.py'
@@ -49,6 +55,12 @@ on:
       - 'config/release-sources/**'
       - 'config/identity/platform-contract.json'
       - 'scripts/project_onboarding.py'
+      - 'scripts/project_registered_web_package.py'
+      - 'scripts/project_protected_web_package.py'
+      - 'scripts/project_release_manifest.py'
+      - 'scripts/project_identity_worker.py'
+      - 'edge/protected-web-identity-gate.template.mjs'
+      - 'tests/test_project_registered_web_package.py'
       - 'scripts/project_release_reconcile.py'
       - 'scripts/project_release_summary.py'
       - 'scripts/project_source_read_matrix.py'
@@ -96,6 +108,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -p test_project_onboarding.py -v
+      - run: python3 -m unittest discover -s tests -p test_project_registered_web_package.py -v
       - run: python3 -m unittest discover -s tests -p test_project_release_reconcile.py -v
       - run: python3 -m unittest discover -s tests -p test_project_source_read_matrix.py -v
       - run: python3 -m unittest discover -s tests -p test_project_source_read_report.py -v
