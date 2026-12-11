@@ -21,16 +21,26 @@ SIGNER = REPO + "/.github/workflows/identity-service.yml"
 PROVENANCE = "https://slsa.dev/provenance/v1"
 
 
-def command(release, *, include_bridgesquad=False):
-    (check_bridge if include_bridgesquad else _check_release)(release)
+def command(release, *, include_bridgesquad=False, registered_policy=None):
+    if registered_policy is not None:
+        from project_registered_identity_transition import ReleasePolicy
+        if not isinstance(registered_policy, ReleasePolicy) or include_bridgesquad:
+            raise ActivationBlocked("Invalid registered image policy")
+        registered_policy.check_release(release)
+    else:
+        (check_bridge if include_bridgesquad else _check_release)(release)
     return ["gh", "attestation", "verify", "oci://" + IMAGE + "@" + release["digest"],
             "--bundle-from-oci", "--repo", REPO, "--signer-workflow", SIGNER,
             "--source-ref", "refs/heads/main", "--source-digest", release["source_sha"],
             "--predicate-type", PROVENANCE, "--format", "json"]
 
 
-def verify_image(release, *, runner=subprocess.run, include_bridgesquad=False):
-    args = command(release, include_bridgesquad=True) if include_bridgesquad else command(release)
+def verify_image(release, *, runner=subprocess.run, include_bridgesquad=False, registered_policy=None):
+    if registered_policy is not None:
+        args = command(release, include_bridgesquad=include_bridgesquad,
+                       registered_policy=registered_policy)
+    else:
+        args = command(release, include_bridgesquad=True) if include_bridgesquad else command(release)
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "GH_HOST": "github.com",
            "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"}
     try:
