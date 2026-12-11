@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {runInNewContext} from 'node:vm';
 import {handle,authorize,ISSUER,HOST,AUDIENCE} from '../edge/tactical-identity-gate.mjs';
 const now=Math.floor(Date.now()/1000),base='https://'+HOST;
 const PROOF='soc1_'+'Q'.repeat(43),COOKIE='__Host-tactical_staging';
@@ -236,4 +237,34 @@ test('public JWKS 401 is retryable without granting access; freshness 401 remain
  assert.equal((await recovered.json()).subject,SUBJECT);
  assert.equal((await read('/release.json')).status,200);
  assert.equal(served,1);
+});
+
+test('bootstrap renews and reloads the same operation only after cookie confirmation',async()=>{
+ const script=await (await handle(url('/_shadowops/session.js'),env())).text();
+ for(const verified of [200,401,503]){
+  const calls=[],status={textContent:''};
+  const location={href:base+'/?scenario=industrial&difficulty=scarce-resources#briefing',reload(){calls.push('reload');}};
+  await runInNewContext(script,{document:{querySelector:()=>status},location,AbortSignal,
+   fetch:async(path,init)=>{
+    calls.push([path,init.method??'GET']);
+    if(path===ISSUER+'/api/identity/token')return Response.json({token:'synthetic'});
+    if(init.method==='POST')return Response.json({identity:'tactical'});
+    return new Response(null,{status:verified});
+   }});
+  assert.deepEqual(calls.slice(0,3),[[ISSUER+'/api/identity/token','POST'],['/api/tactical/session','POST'],['/api/tactical/session','GET']]);
+  assert.equal(calls.includes('reload'),verified===200);
+  assert.equal(location.href,base+'/?scenario=industrial&difficulty=scarce-resources#briefing');
+ }
+});
+test('temporary edge outage is not presented as a fresh login and cannot loop renewal',async()=>{
+ const f=await signed();
+ const response=await handle(url('/?scenario=industrial',{headers:{Cookie:COOKIE+'='+f.jwt}}),env(),{
+  ...f.options,request:async()=>{throw Error('offline');}
+ });
+ assert.equal(response.status,503);
+ const html=await response.text();
+ assert.match(html,/Acceso temporalmente no disponible/);
+ assert.match(html,/Volver a comprobar/);
+ assert.doesNotMatch(html,/<script src=/);
+ assert.doesNotMatch(html,/Entrar con ShadowOps ID/);
 });

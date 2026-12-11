@@ -79,10 +79,15 @@ const bootstrap=`const status=document.querySelector('[role=status]');
  if(response.status===401){status.textContent='Entra con tu cuenta de ShadowOps ID para jugar.';return;}
  if(!response.ok)throw Error();const value=await response.json();
  const session=await fetch('/api/tactical/session',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:value.token}),signal:AbortSignal.timeout(8000)});
- if(!session.ok)throw Error();location.replace('/');
+ if(!session.ok)throw Error();
+ // Confirm that the browser actually retained the protected cookie before
+ // retrying the original document. Never replace the selected operation URL.
+ const verified=await fetch('/api/tactical/session',{credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000)});
+ if(!verified.ok)throw Error();location.reload();
 }catch{status.textContent='El acceso con ShadowOps ID aún no está disponible. Vuelve a intentarlo en unos minutos.';}})();`;
 function login(status=401){
- const body=`<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tactical · ShadowOps ID</title><style>body{margin:0;background:#08130d;color:#f4e9d1;font:18px system-ui;min-height:100vh;display:grid;place-items:center}main{max-width:34rem;margin:1rem;padding:2rem;border:1px solid #52634c;border-radius:18px}a,button{display:inline-block;padding:14px 18px;background:#d6c18b;color:#132115;border:0;border-radius:9px;font:inherit;text-decoration:none}p{line-height:1.6}small{color:#b8c8ad}a:focus-visible,button:focus-visible{outline:3px solid #9ef4b1;outline-offset:4px}</style><main><small>TACTICAL SHADOWOPS</small><h1>Tu cuenta ShadowOps ID</h1><p role="status">Comprobando tu sesión…</p><a href="${ISSUER}/login?app=tactical">Entrar con ShadowOps ID</a><p><small>Una operación táctica protegida mediante ShadowOps ID.</small></p></main><script src="/_shadowops/session.js" defer></script></html>`;
+ const unavailable=status===503;
+ const body=`<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tactical · ShadowOps ID</title><style>body{margin:0;background:#08130d;color:#f4e9d1;font:18px system-ui;min-height:100vh;display:grid;place-items:center}main{max-width:34rem;margin:1rem;padding:2rem;border:1px solid #52634c;border-radius:18px}a,button{display:inline-block;padding:14px 18px;background:#d6c18b;color:#132115;border:0;border-radius:9px;font:inherit;text-decoration:none}p{line-height:1.6}small{color:#b8c8ad}a:focus-visible,button:focus-visible{outline:3px solid #9ef4b1;outline-offset:4px}</style><main><small>TACTICAL SHADOWOPS</small><h1>${unavailable?'Acceso temporalmente no disponible':'Tu cuenta ShadowOps ID'}</h1><p role="status">${unavailable?'No se ha podido comprobar el acceso a Tactical. Conservamos la operación solicitada.':'Comprobando tu sesión…'}</p>${unavailable?'<a href="">Volver a comprobar</a>':'<a href="'+ISSUER+'/login?app=tactical">Entrar con ShadowOps ID</a>'}<p><small>Una operación táctica protegida mediante ShadowOps ID.</small></p></main>${unavailable?'':'<script src="/_shadowops/session.js" defer></script>'}</html>`;
  return new Response(body,{status,headers:{...headers,'Content-Type':'text/html; charset=utf-8',
   'Content-Security-Policy':`default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self' ${ISSUER}; base-uri 'none'; frame-ancestors 'none'; form-action ${ISSUER}`}});
 }
