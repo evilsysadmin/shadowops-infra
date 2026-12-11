@@ -474,3 +474,11 @@ Each adapter still checks its own existing method, path and payload rules
 before calling the transport; this refactor does not broaden them. The
 Tactical adapter also supports the existing Identity-binding operation.
 No automatic retries, new credentials or additional workflow are introduced.
+
+### Shared Pages inventory transport
+
+Bridge Squad production and Tactical staging now use the same read-only
+Cloudflare GET client and bounded response/error handling. Bridge Squad retains
+its explicit production ownership inspection; the generic staging catalog
+and staging-only inspection entry point are not broadened. No credential,
+mutation or publication change is introduced.

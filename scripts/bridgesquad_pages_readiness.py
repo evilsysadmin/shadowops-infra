@@ -23,52 +23,7 @@ ALIAS_PATTERN = re.compile(r"bridgesquad-production(?:-[a-z0-9]+)?\.pages\.dev\Z
 BAD_STATUSES = {"blocked", "deactivated", "error"}
 
 
-class InventoryError(ValueError):
-    pass
-
-
-class CloudflareClient:
-    def __init__(self, env: Mapping[str, str]):
-        account = env.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
-        token = env.get("CLOUDFLARE_API_TOKEN", "").strip()
-        if not ACCOUNT_PATTERN.fullmatch(account):
-            raise InventoryError("Missing or invalid Cloudflare account ID")
-        if not token:
-            raise InventoryError("Missing Cloudflare inventory credential")
-        self.account = account
-        self._token = token
-
-    def get(self, path: str):
-        if not path.startswith("/") or ".." in path or "://" in path:
-            raise InventoryError("Unsafe Cloudflare read path")
-        req = urllib.request.Request(
-            API + path,
-            method="GET",
-            headers={
-                "Authorization": "Bearer " + self._token,
-                "Accept": "application/json",
-            },
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=20) as response:
-                status, raw = response.status, response.read(2_000_001)
-        except urllib.error.HTTPError as exc:
-            status, raw = exc.code, exc.read(2_000_001)
-        except urllib.error.URLError:
-            raise InventoryError("Cloudflare inventory unavailable") from None
-        if len(raw) > 2_000_000:
-            raise InventoryError("Cloudflare inventory response exceeds limit")
-        if status == 404:
-            return None
-        if status != 200:
-            raise InventoryError("Cloudflare GET failed (HTTP " + str(status) + ")")
-        try:
-            data = json.loads(raw)
-        except (ValueError, UnicodeError):
-            raise InventoryError("Invalid Cloudflare inventory JSON") from None
-        if not isinstance(data, dict) or data.get("success") is not True:
-            raise InventoryError("Cloudflare inventory request was rejected")
-        return data.get("result")
+from project_pages_inventory import CloudflareClient, InventoryError
 
 
 def inspect(client) -> dict[str, str]:
