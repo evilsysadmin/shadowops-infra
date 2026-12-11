@@ -43,3 +43,23 @@ digest; it does not download the archive or establish byte attestation.
 A mismatch may be caused by either the artifact digest or the Worker.
 Missing or invalid evidence is advisory and does not change planning or
 authorize a same-source refresh. Source advancement invalidates the snapshot.
+
+
+## Same-source Worker refresh eligibility
+
+The offline planner in tactical_worker_refresh.py accepts only strict
+exact-current-main source admission, a successful original run within the
+48-hour promotion window, and a marked canonical deployment with a pinned
+deployment UUID. The previous reviewed Worker digest must reconstruct the
+canonical composite using the identical admitted artifact digest. A new
+reviewed Worker digest produces the target composite. Missing prior
+evidence, rebuilt artifact drift, source advancement or canonical replacement
+(including replacement with the same tag) blocks selection/revalidation.
+
+This contract is not yet invoked by the publisher. It produces no write
+authority, does not verify archive bytes and does not attest served Worker
+bytes. A later workflow integration must resolve the previous Worker digest
+from a trusted publication receipt, verify the ZIP, fence Infra revision,
+recheck the pinned plan before writes, and require the target canonical
+receipt. Do not select prior Worker digests from untrusted input or guess
+from an arbitrary mismatch. No same-source refresh is automatically enabled.
