@@ -244,5 +244,57 @@ class ReconcileTests(unittest.TestCase):
             self.assertIn("RELEASE_OBSERVATION_BLOCKED", err.getvalue())
 
 
+    def test_upstream_failure_has_own_reason_and_no_admission(self):
+        import urllib.error
+        from github_evidence_retry import time
+        policy, required = onboarding.release_registration(TACTICAL)
+        reader = releases.GithubEvidenceReader(policy, "synthetic", private=required)
+        reader.opener = Mock()
+        reader.opener.open.side_effect = [
+            urllib.error.HTTPError("https://api.github.com/", 503, "private detail", {}, None)
+            for _ in range(5)]
+        with patch.object(time, "sleep"):
+            report = reconcile.observations(reader_factory=lambda *_: reader, projects=[TACTICAL])
+        row = report["projects"][0]
+        self.assertEqual(row["reason"], "github-upstream-unavailable")
+        self.assertEqual(row["github_transport"],
+                         {"attempts": 5, "retries": 4, "recovered": 0, "unavailable": 1})
+        self.assertFalse(row["publish_authorized"])
+        self.assertNotIn("proof", row)
+        self.assertNotIn("private detail", json.dumps(report))
+        self.assertEqual(reconcile.reconciliation_plan(report)["projects"][0]["action"],
+                         "wait-for-source-evidence")
+
+    def test_retry_recovery_is_counted_but_not_admission_proof(self):
+        import urllib.error
+        from unittest.mock import MagicMock
+        from github_evidence_retry import time
+        policy, required = onboarding.release_registration(TACTICAL)
+        reader = releases.GithubEvidenceReader(policy, "synthetic", private=required)
+        context = MagicMock()
+        response = context.__enter__.return_value
+        response.status = 200
+        response.read.return_value = b'{"sha": "invalid"}'
+        reader.opener = Mock()
+        reader.opener.open.side_effect = [
+            urllib.error.HTTPError("https://api.github.com/", 503, "test", {}, None), context]
+        with patch.object(time, "sleep"):
+            report = reconcile.observations(reader_factory=lambda *_: reader, projects=[TACTICAL])
+        row = report["projects"][0]
+        self.assertEqual(row["github_transport"],
+                         {"attempts": 2, "retries": 1, "recovered": 1, "unavailable": 0})
+        self.assertEqual(row["reason"], "strict-source-evidence-unavailable")
+        self.assertNotIn("proof", row)
+
+    def test_pending_ci_and_supersession_are_not_upstream_outages(self):
+        for exc, reason in ((releases.SourceCIPending("private"), "source-ci-pending"),
+                            (releases.SourceSuperseded("private"), "source-superseded")):
+            with self.subTest(reason=reason):
+                report = reconcile.observations(reader_factory=Mock(side_effect=exc), projects=[TACTICAL])
+                self.assertEqual(report["projects"][0]["reason"], reason)
+                self.assertFalse(report["publish_authorized"])
+                self.assertNotIn("private", json.dumps(report))
+
+
 if __name__ == "__main__":
     unittest.main()

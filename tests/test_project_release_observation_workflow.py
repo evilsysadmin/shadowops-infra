@@ -65,6 +65,7 @@ class FleetWorkflowTests(unittest.TestCase):
         report = {"publish_authorized": False, "deployment": "not-verified", "projects": [
             {"project": "tactical-shadowops", "status": "blocked",
              "reason": "source-read-credential-missing",
+             "github_transport": {"attempts": 5, "retries": 4, "recovered": 0, "unavailable": 1},
              "staging": {"status": "blocked", "reason": "inventory-read-credential-missing"}},
             {"project": "matthias-bridge-squad", "status": "candidate-admitted",
              "staging": {"status": "not-registered"}}],
@@ -84,6 +85,7 @@ class FleetWorkflowTests(unittest.TestCase):
             self.assertIn("| tactical-shadowops | blocked | blocked | not-observed | wait-for-source-evidence | source-read-credential-missing; inventory-read-credential-missing |", output)
             self.assertIn("| matthias-bridge-squad | candidate-admitted | not-registered | not-observed | no-staging-action | - |", output)
             self.assertIn("No publication authorized.", output)
+            self.assertIn("| tactical-shadowops | 5 | 4 | 0 | 1 |", output)
 
     def test_summary_rejects_authorizing_report(self):
         script = WORKFLOW.parents[2] / "scripts/project_release_summary.py"

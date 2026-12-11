@@ -30,6 +30,18 @@ def render(report):
                       reason for reason in (row.get("reason"), stage.get("reason"),
                           stage.get("protection", {}).get("reason")) if reason) or "-")
         lines.append("| " + " | ".join(cell(value) for value in values) + " |")
+    metrics = [(row["project"], row.get("github_transport")) for row in rows
+               if row.get("github_transport") is not None]
+    if metrics:
+        lines += ["", "### GitHub transport (this observation only)", "",
+                  "| Project | Attempts | Retries | Recovered reads | Unavailable reads |",
+                  "|---|---:|---:|---:|---:|"]
+        keys = ("attempts", "retries", "recovered", "unavailable")
+        for project, counts in metrics:
+            if (not isinstance(counts, dict) or set(counts) != set(keys)
+                    or any(type(counts[key]) is not int or counts[key] < 0 for key in keys)):
+                raise ValueError("Invalid GitHub transport counters")
+            lines.append("| " + " | ".join([cell(project)] + [str(counts[key]) for key in keys]) + " |")
     lines += ["", "No publication authorized. Authenticated access and deployed bytes are not verified.", ""]
     return "\n".join(lines)
 
