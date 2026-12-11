@@ -103,6 +103,13 @@ jobs:
           [[ "$expected" =~ ^[a-f0-9]{40}$ ]]
           python3 scripts/tactical_staging_publish.py smoke-guest
           python3 scripts/tactical_staging_publish.py release-verify "$expected"
+      - if: steps.decide.outputs.reason == 'current'
+        name: Observe composite drift on current source (advisory only)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+        run: python3 scripts/tactical_composite_release.py observe-current "$SOURCE_SHA"
       - id: admit
         if: steps.decide.outputs.publish == 'true'
         name: Admit immutable forward candidate or exact-main activation
@@ -216,10 +223,3 @@ jobs:
           SOURCE_SHA: ${{ steps.admit.outputs.source_sha }}
           DIGEST: ${{ steps.admit.outputs.artifact_digest }}
         run: python3 scripts/tactical_composite_release.py observe "$RUNNER_TEMP/tactical-pages" "$SOURCE_SHA" "$DIGEST"
-      - if: steps.decide.outputs.reason == 'current'
-        name: Observe composite drift on current source (advisory only)
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
-          SOURCE_SHA: ${{ steps.source.outputs.sha }}
-        run: python3 scripts/tactical_composite_release.py observe-current "$SOURCE_SHA"
