@@ -30,3 +30,16 @@ validated live readback and a separately reviewed migration and same-source
 refresh contract. The authenticated release manifest can corroborate package
 identity when the canary is provisioned. Do not equate that manifest alone
 with independent Worker byte verification.
+
+
+## Live readback and current-source observation
+
+Run [48739546979](https://github.com/evilsysadmin/shadowops-infra/actions/runs/48739546979)
+confirmed the first matching composite tag on 2026-12-11 after deploying
+`b73bd849e4b51fc741777b99617ec1763a25852c`. The no-op path now additionally
+reports TACTICAL_COMPOSITE_CURRENT when the source SHA is already canonical.
+It uses strict exact-main artifact metadata plus the reviewed local Worker
+digest; it does not download the archive or establish byte attestation.
+A mismatch may be caused by either the artifact digest or the Worker.
+Missing or invalid evidence is advisory and does not change planning or
+authorize a same-source refresh. Source advancement invalidates the snapshot.
