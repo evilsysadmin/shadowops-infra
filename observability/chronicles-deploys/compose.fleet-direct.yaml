@@ -1,0 +1,14 @@
+# Opt-in direct metrics scrape on the dedicated internal Alloy network.
+# Retain the default network for GitHub egress. Never join the shared LGTM LAN.
+services:
+  exporter:
+    networks:
+      default: {}
+      fleet_scrape:
+        aliases:
+          - fleet-exporter
+
+networks:
+  fleet_scrape:
+    external: true
+    name: shadowops-fleet-scrape

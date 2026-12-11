@@ -49,6 +49,23 @@ class FleetMonitoringComposeTests(unittest.TestCase):
         self.assertEqual(data["networks"]["monitoring"]["name"], "private-lgtm")
         self.assertTrue(data["networks"]["monitoring"]["external"])
 
+    def test_direct_overlay_only_joins_isolated_scrape_network(self):
+        base = config("compose.yaml", "compose.monitoring.yaml")
+        merged = config("compose.yaml", "compose.monitoring.yaml", "compose.fleet-direct.yaml")
+        self.assertEqual(merged["services"]["prometheus"], base["services"]["prometheus"])
+        baseline = dict(base["services"]["exporter"])
+        direct = dict(merged["services"]["exporter"])
+        self.assertEqual(set(baseline.pop("networks")), {"default"})
+        networks = direct.pop("networks")
+        self.assertEqual(set(networks), {"default", "fleet_scrape"})
+        self.assertIn("fleet-exporter", networks["fleet_scrape"]["aliases"])
+        self.assertEqual(direct, baseline)
+        self.assertNotIn("ports", direct)
+        self.assertTrue(merged["networks"]["fleet_scrape"]["external"])
+        self.assertEqual(merged["networks"]["fleet_scrape"]["name"], "shadowops-fleet-scrape")
+        self.assertEqual(merged["volumes"], base["volumes"])
+        self.assertEqual(merged["name"], base["name"])
+
     def test_build_context_allowlists_only_runtime_files(self):
         rules = [line for line in (ROOT / ".dockerignore").read_text().splitlines()
                  if line and not line.startswith("#")]
