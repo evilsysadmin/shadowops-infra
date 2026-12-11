@@ -16,7 +16,23 @@ WORKFLOW = (Path(__file__).resolve().parents[1]
 class FleetWorkflowTests(unittest.TestCase):
     def test_trusted_main_and_read_permissions_only(self):
         source = WORKFLOW.read_text()
-        self.assertIn("on:\n  workflow_dispatch:\n  push:\n    branches: [main]\n    paths:\n      - '.github/workflows/project-release-observation.yml'\npermissions:", source)
+        header = source.split("\npermissions:", 1)[0]
+        self.assertIn("on:\n  workflow_dispatch:\n  push:\n    branches: [main]\n    paths:\n", header)
+        # Exact scope: no blanket push trigger, cron or credentialed PR path.
+        self.assertEqual(re.findall(r"(?m)^      - '([^']+)'$", header), [
+            ".github/workflows/project-release-observation.yml",
+            "scripts/project_release_reconcile.py",
+            "scripts/project_release_summary.py",
+            "scripts/project_release_admission.py",
+            "scripts/github_evidence_retry.py",
+            "scripts/project_pages_inventory.py",
+            "scripts/project_staging_protection.py",
+            "scripts/project_source_read_report.py",
+            "scripts/project_onboarding.py",
+            "config/release-sources/**",
+            "config/projects/**",
+            "observability/chronicles-deploys/fleet_observation.py",
+        ])
         self.assertIn("permissions:\n  contents: read\n  actions: read\n", source)
         self.assertIn("(github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'", source)
         self.assertIn("persist-credentials: false", source)
