@@ -1,9 +1,11 @@
 """Scoped project-only reconciliation for registered staging applications.
 
 No CLI or workflow calls this mutation adapter yet. A protected caller must
-independently authorize execution; expected_status is a review fence, not
+independently authorize execution; the reviewed digest is a fence, not
 authorization. DNS, domain assignment, credentials and deployment are excluded.
 """
+import hmac
+import project_release_admission as admission
 import project_onboarding as onboarding
 import project_pages_inventory as pages
 import project_pages_provision as provision
@@ -40,6 +42,8 @@ class Client(pages.CloudflareClient):
         self.path = self.collection + "/" + self.project_name
         self.initial_state = None
         self.created = False
+        self.reviewed_policy = None
+        self.reviewed_settings = None
 
     def snapshot(self):
         return pages._inspect(self, project_name=self.project_name, hostname=self.hostname)
@@ -74,6 +78,10 @@ class Client(pages.CloudflareClient):
                     or (self.initial_state == ABSENT and self.created and state == EMPTY)):
                 raise ProvisionError("Pages policy ownership changed")
             settings, drift = provision.policy_settings(snapshot, error=ProvisionError)
+            if self.initial_state == OWNED and (
+                    self.reviewed_policy != onboarding.pages_policy_observation(snapshot)
+                    or self.reviewed_settings != settings):
+                raise ProvisionError("Pages policy differs from reviewed plan")
             if not drift or value != {"deployment_configs": settings}:
                 raise ProvisionError("Pages policy changed since calculation")
             return provision.write_authorized(api=pages.API, token=self._token,
@@ -81,7 +89,7 @@ class Client(pages.CloudflareClient):
         raise ProvisionError("Unapproved registered Pages mutation")
 
 
-def reconcile(project, *, env, expected_status, root=onboarding.ROOT):
+def reconcile(project, *, env, expected_status, expected_digest, root=onboarding.ROOT):
     """Re-observe and reconcile the reviewed project-only intent.
 
     If creation succeeds but later configuration fails, stop; a subsequent
@@ -89,16 +97,22 @@ def reconcile(project, *, env, expected_status, root=onboarding.ROOT):
     """
     if expected_status not in ("review-first-activation", "review-policy-repair", "converged"):
         raise ProvisionError("Explicit supported review status required")
+    if not isinstance(expected_digest, str) or not admission.DIGEST.fullmatch(expected_digest):
+        raise ProvisionError("Explicit reviewed plan digest required")
     client = Client(env, project, root=root)
     plan = onboarding.pages_provision_plan(project, client=client, root=root)
-    if plan["status"] != expected_status:
+    if (plan["status"] != expected_status
+            or not hmac.compare_digest(plan.get("review_digest", ""), expected_digest)):
         raise ProvisionError("Registered Pages plan changed since review")
     client.initial_state = _states(plan["inventory"])
+    client.reviewed_policy = plan.get("observed_deployment_configs")
+    client.reviewed_settings = plan.get("desired_deployment_configs")
     if expected_status == "converged":
         # No writes or reconciliation of a project whose reviewed state is clean.
         return {"project": client.project_name, "status": "converged",
-                "deployed": "false", "publication_authorized": False}
+                "deployed": "false", "publication_authorized": False,
+                "review_digest": expected_digest}
     receipt = provision.ensure(client, project_name=client.project_name,
                                inspect=lambda active: active.inspect(), error=ProvisionError)
     return {**receipt, "status": "project-policy-reconciled",
-            "publication_authorized": False}
+            "publication_authorized": False, "review_digest": expected_digest}
