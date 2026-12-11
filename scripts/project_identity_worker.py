@@ -1,0 +1,79 @@
+"""Offline compiler for a standalone protected-web staging Identity Worker.
+
+The reviewed template is trusted Infra code. Rendering does not provision a
+credential, activate an audience, attest the Worker, or authorize publication.
+"""
+import re
+import sys
+import project_onboarding as onboarding
+
+ROOT = onboarding.ROOT
+TEMPLATE = ROOT / "edge/protected-web-identity-gate.template.mjs"
+TOKEN = re.compile(r"__CFG_([A-Z_]+)__")
+COUNTS = {'HOST':1,'COOKIE':1,'BINDING':1,'AGENT':2,'API_PREFIX':5,'LOGIN_QUERY':1,'AUDIENCE_LITERAL':3,'ERROR_HEADER':1,'TITLE':1,'LABEL':1,'ACCESS_COPY':1,'FOOTER':1,'HOST_COMMENT':1}
+
+
+def render(descriptor, identity):
+    onboarding.validate(descriptor, identity)
+    if descriptor.get("release", {}).get("profile") != "protected-web-v1":
+        raise onboarding.OnboardingError("Unsupported Identity Worker profile")
+    audience = descriptor["identity"]["audience"]
+    if len(audience) > 45:
+        raise onboarding.OnboardingError("Identity audience exceeds Worker namespace budget")
+    # Keep Tactical's existing wire names and login copy exactly. Other games
+    # get deterministic independent namespaces, not configurable JS or HTML.
+    tactical = descriptor["project"] == "tactical-shadowops"
+    if tactical and (audience != "tactical" or descriptor["frontend"]["hostname"] !=
+                     "staging.tactical.shadowops.dpdns.org"):
+        raise onboarding.OnboardingError("Unexpected Tactical Worker identity")
+    slug = audience.replace("-", "_")
+    title = "Tactical" if tactical else audience.replace("-", " ").title()
+    values = {
+        "HOST": descriptor["frontend"]["hostname"],
+        "COOKIE": "__Host-" + slug + "_staging",
+        "BINDING": "SHADOWOPS_" + slug.upper() + "_SERVICE_CREDENTIAL",
+        "AGENT": "ShadowOps-" + ("Tactical" if tactical else audience) + "-Edge/1.0",
+        "API_PREFIX": "/api/" + audience + "/",
+        "LOGIN_QUERY": "app=" + audience,
+        "AUDIENCE_LITERAL": "'" + audience + "'",
+        "ERROR_HEADER": "X-" + ("Tactical" if tactical else audience) + "-Identity-Error",
+        "TITLE": title + " · ShadowOps ID",
+        "LABEL": "TACTICAL SHADOWOPS" if tactical else title.upper(),
+        "ACCESS_COPY": "acceso a " + title,
+        "FOOTER": ("Una operación táctica protegida mediante ShadowOps ID." if tactical
+                   else "Una aplicación protegida mediante ShadowOps ID."),
+        "HOST_COMMENT": "exact Tactical host" if tactical else "exact application host",
+    }
+    text = TEMPLATE.read_text(encoding="utf-8")
+    found = {key: 0 for key in values}
+    for match in TOKEN.finditer(text):
+        key = match.group(1)
+        if key not in found:
+            raise onboarding.OnboardingError("Unknown Worker template field")
+        found[key] += 1
+    if found != COUNTS:
+        raise onboarding.OnboardingError("Unexpected Worker template contract")
+    output = TOKEN.sub(lambda match: values[match.group(1)], text)
+    if "__CFG_" in output:
+        raise onboarding.OnboardingError("Unresolved Worker template field")
+    return output.encode("utf-8")
+
+
+def main(argv):
+    if len(argv) != 1:
+        print("Usage: project_identity_worker.py REGISTERED_PROJECT", file=sys.stderr)
+        return 2
+    try:
+        descriptor = onboarding.catalog().get(argv[0])
+        if descriptor is None:
+            raise onboarding.OnboardingError("Unknown staging project")
+        identity = onboarding.load_json(ROOT / "config/identity/platform-contract.json")
+        sys.stdout.buffer.write(render(descriptor, identity))
+        return 0
+    except (OSError, ValueError):
+        print("IDENTITY_WORKER_RENDER_BLOCKED", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
