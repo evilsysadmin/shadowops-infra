@@ -8,6 +8,8 @@ import sys
 import urllib.error
 import urllib.request
 
+import project_pages_provision as shared
+
 import tactical_pages_readiness as readiness
 
 class ProvisionError(ValueError):
@@ -63,63 +65,8 @@ class Client(readiness.CloudflareClient):
         return result.get("result")
 
 def ensure(client):
-    # Verify ownership of the *entire* dedicated resource set before writing.
-    inventory = readiness.inspect(client)
-    path = "/accounts/" + client.account + "/pages/projects/" + readiness.PROJECT
-    if inventory["project"] == "absent":
-        if inventory["domain"] != "absent" or inventory["dns"] != "absent":
-            raise ProvisionError("Orphaned Pages domain/DNS cannot be adopted")
-        created = client.write("POST", "/accounts/" + client.account + "/pages/projects", {
-            "name": readiness.PROJECT, "production_branch": "main",
-        })
-        if not isinstance(created, dict) or created.get("name") != readiness.PROJECT:
-            raise ProvisionError("Pages project creation returned foreign identity")
-    inventory = readiness.inspect(client)
-    if inventory["project"] != "present":
-        raise ProvisionError("Dedicated project not visible after creation")
-    project = client.get(path)
-    configs = project.get("deployment_configs") or {}
-    if not isinstance(configs, dict):
-        raise ProvisionError("Unexpected Pages environment configuration")
-    settings = {}
-    needs_patch = False
-    for mode in ("production", "preview"):
-        original = configs.get(mode) or {}
-        if not isinstance(original, dict):
-            raise ProvisionError("Unexpected Pages environment mode")
-        flags = original.get("compatibility_flags") or []
-        if not isinstance(flags, list) or any(not isinstance(f, str) for f in flags):
-            raise ProvisionError("Invalid Pages compatibility flags")
-        if "global_fetch_private_origin" in flags:
-            raise ProvisionError("Identity HTTPS origin must remain public-routed")
-        settings[mode] = {
-            "fail_open": False,
-            "compatibility_flags": sorted(set(flags) | {"global_fetch_strictly_public"}),
-        }
-        if original.get("fail_open") is not False or "global_fetch_strictly_public" not in flags:
-            needs_patch = True
-    # Keep converged Pages policies untouched; only repair observed drift.
-    if needs_patch:
-        client.write("PATCH", path, {"deployment_configs": settings})
-    updated = client.get(path)
-    if not isinstance(updated, dict):
-        raise ProvisionError("Cannot verify post-write project")
-    current = updated.get("deployment_configs") or {}
-    for mode in ("production", "preview"):
-        cfg = current.get(mode) or {}
-        if cfg.get("fail_open") is not False or (
-            "global_fetch_strictly_public" not in (cfg.get("compatibility_flags") or [])
-        ) or "global_fetch_private_origin" in (cfg.get("compatibility_flags") or []):
-            raise ProvisionError("Pages identity policy did not converge")
-    # Reclassify ownership after verification; NEVER assign domain/DNS or publish assets.
-    after = readiness.inspect(client)
-    if after["project"] != "present":
-        raise ProvisionError("Pages project ownership changed")
-    return {
-        "project": readiness.PROJECT, "production_fail_open": "false",
-        "preview_fail_open": "false", "domain": after["domain"], "dns": after["dns"],
-        "deployed": "false",
-    }
+    return shared.ensure(client, project_name=readiness.PROJECT,
+                         inspect=readiness.inspect, error=ProvisionError)
 
 def main():
     if sys.argv[1:] != ["project"]:

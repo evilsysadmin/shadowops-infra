@@ -50,6 +50,14 @@ class Fake:
         return self.project
 
 class ProvisionTests(unittest.TestCase):
+    def test_adapter_delegates_to_shared_engine_with_own_scope(self):
+        from unittest.mock import patch
+        cloud = Fake()
+        with patch.object(provision.shared, "ensure", return_value={"proof": True}) as engine:
+            self.assertEqual(provision.ensure(cloud), {"proof": True})
+            engine.assert_called_once_with(cloud, project_name=readiness.PROJECT,
+                                           inspect=readiness.inspect, error=provision.ProvisionError)
+
     def test_empty_inventory_creates_only_project_and_two_private_modes(self):
         cloud = Fake()
         receipt = provision.ensure(cloud)

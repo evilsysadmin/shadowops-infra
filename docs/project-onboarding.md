@@ -455,3 +455,13 @@ reads its source receipt and copies Vite entries from the verified in-memory
 ZIP; Bridge Squad uses the exact verified HTML directly. Replacing the input
 path after validation cannot change the packaged source bytes. This does not
 replace later output-manifest verification or the protected publish fences.
+
+### Shared Pages project reconciliation
+
+The Tactical and Bridge Squad provisioners now delegate their identical
+ownership inspection, create-if-absent, policy comparison, drift repair and
+post-read verification to one engine. The adapters keep their project identity,
+existing client write allowlists, error class, CLI and output receipts. Both
+already-converged projects remain no-ops; no new publication or DNS operations
+are introduced. This is shared reconciliation logic, not a generic write API
+or a new privileged onboarding workflow.
