@@ -55,6 +55,40 @@ def own_record():
 
 
 class BridgeSquadReadinessTests(unittest.TestCase):
+    def test_shared_get_transport_preserves_read_only_contract(self):
+        import json
+        from unittest.mock import patch
+        import project_pages_inventory as shared
+        import tactical_pages_readiness as tactical
+        self.assertIs(readiness.CloudflareClient, shared.CloudflareClient)
+        self.assertIs(tactical.CloudflareClient, shared.CloudflareClient)
+        self.assertIs(readiness.InventoryError, shared.InventoryError)
+        client = readiness.CloudflareClient({
+            "CLOUDFLARE_ACCOUNT_ID": ACCOUNT,
+            "CLOUDFLARE_API_TOKEN": "synthetic-token",
+        })
+        with patch.object(shared.urllib.request, "urlopen") as opener:
+            response = opener.return_value.__enter__.return_value
+            response.status = 200
+            response.read.return_value = json.dumps({"success": True, "result": own_project()}).encode()
+            self.assertEqual(client.get(PROJECT), own_project())
+            request = opener.call_args.args[0]
+            self.assertEqual(request.get_method(), "GET")
+            self.assertEqual(request.full_url, shared.API + PROJECT)
+            self.assertEqual(request.get_header("Authorization"), "Bearer synthetic-token")
+            response.read.assert_called_once_with(2_000_001)
+            for unsafe in ("https://example.invalid", "/../foreign", "/https://example.invalid"):
+                with self.assertRaises(readiness.InventoryError):
+                    client.get(unsafe)
+            self.assertEqual(opener.call_count, 1)
+            response.status = 404
+            self.assertIsNone(client.get(PROJECT))
+            response.status = 403
+            response.read.return_value = b'private provider detail'
+            with self.assertRaisesRegex(readiness.InventoryError, "HTTP 403") as failure:
+                client.get(PROJECT)
+            self.assertNotIn("private provider detail", str(failure.exception))
+
     def test_absent_resources_are_safe_and_not_claimed_as_deployed(self):
         cf = inventory()
         self.assertEqual(readiness.inspect(cf), {

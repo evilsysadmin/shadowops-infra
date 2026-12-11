@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'scripts/bridgesquad_pages_readiness.py'
+      - 'scripts/project_pages_inventory.py'
       - 'tests/test_bridgesquad_pages_readiness.py'
       - 'tests/test_bridgesquad_inventory_workflow.py'
       - '.github/workflows/bridgesquad-pages-inventory.yml'
@@ -11,6 +12,7 @@ on:
     branches: [main]
     paths:
       - 'scripts/bridgesquad_pages_readiness.py'
+      - 'scripts/project_pages_inventory.py'
       - 'tests/test_bridgesquad_pages_readiness.py'
       - 'tests/test_bridgesquad_inventory_workflow.py'
       - '.github/workflows/bridgesquad-pages-inventory.yml'

@@ -37,10 +37,13 @@ class BridgeSquadInventoryWorkflowTests(unittest.TestCase):
     def test_script_has_fixed_project_and_get_only(self):
         self.assertIn('PROJECT = "bridgesquad-production"',self.script)
         self.assertIn('HOST = "bridgesquad.shadowops.dpdns.org"',self.script)
-        self.assertIn('method="GET"',self.script)
+        self.assertIn('from project_pages_inventory import CloudflareClient, InventoryError',self.script)
+        shared=(ROOT / 'scripts/project_pages_inventory.py').read_text(encoding='utf-8')
+        self.assertIn('method="GET"',shared)
         for forbidden in ('method="POST"','method="PUT"','method="PATCH"',
                           'method="DELETE"','subprocess.run','os.system'):
             self.assertNotIn(forbidden,self.script)
+            self.assertNotIn(forbidden,shared)
 
     def test_inventory_results_cannot_claim_authenticated_delivery(self):
         self.assertIn('"identity_gate": "not-verified"',self.script)
