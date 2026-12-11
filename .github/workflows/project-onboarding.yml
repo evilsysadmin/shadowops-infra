@@ -33,6 +33,10 @@ on:
       - 'scripts/identity_staging_atlas_consumer_config.py'
       - 'scripts/project_registered_identity.py'
       - 'scripts/project_registered_identity_transition.py'
+      - 'scripts/project_registered_identity_host.py'
+      - 'scripts/radar_atlas_connectivity.py'
+      - 'scripts/radar_identity_image_admission.py'
+      - 'tests/test_project_registered_identity_host.py'
       - 'tests/test_project_registered_identity_transition.py'
       - 'tests/test_project_registered_identity.py'
       - 'scripts/identity_staging_atlas_activation.py'
@@ -89,6 +93,10 @@ on:
       - 'scripts/identity_staging_atlas_consumer_config.py'
       - 'scripts/project_registered_identity.py'
       - 'scripts/project_registered_identity_transition.py'
+      - 'scripts/project_registered_identity_host.py'
+      - 'scripts/radar_atlas_connectivity.py'
+      - 'scripts/radar_identity_image_admission.py'
+      - 'tests/test_project_registered_identity_host.py'
       - 'tests/test_project_registered_identity_transition.py'
       - 'tests/test_project_registered_identity.py'
       - 'scripts/identity_staging_atlas_activation.py'
@@ -160,6 +168,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_identity_staging_atlas_consumer_config.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_identity.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_identity_transition.py -v
+      - run: python3 -m unittest discover -s tests -p test_project_registered_identity_host.py -v
       - run: python3 -m unittest discover -s tests -p test_cyberradar_identity_custody.py -v
       - run: python3 -m unittest discover -s tests -p test_identity_staging_atlas_activation.py -v
       - run: python3 -m unittest discover -s tests -p test_radar_atlas_activation.py -v
