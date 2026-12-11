@@ -69,8 +69,8 @@ def _unique_pairs(pairs):
     return result
 
 
-def verify_archive(path: Path, digest: str, source_sha: str) -> dict:
-    """Read-only ZIP validation. Never extract an untrusted artifact."""
+def load_verified_html(path: Path, digest: str, source_sha: str) -> tuple[dict, bytes]:
+    """Validate the sealed ZIP and return its verified HTML, never extract to disk."""
     if not isinstance(source_sha, str) or not SHA.fullmatch(source_sha):
         raise AdmissionError("Exact lowercase source SHA required")
     data = shared.verified_archive_bytes(path, digest, MAX_ZIP)
@@ -116,7 +116,12 @@ def verify_archive(path: Path, digest: str, source_sha: str) -> dict:
             or entry["sha256"] != hashlib.sha256(html).hexdigest()):
         raise AdmissionError("HTML digest or release manifest mismatch")
     return {"source_sha": source_sha, "artifact_digest": digest, "html_sha256": entry["sha256"],
-            "html_bytes": entry["bytes"], "files": 2, "authentication": "required"}
+            "html_bytes": entry["bytes"], "files": 2, "authentication": "required"}, html
+
+
+def verify_archive(path: Path, digest: str, source_sha: str) -> dict:
+    receipt, _ = load_verified_html(path, digest, source_sha)
+    return receipt
 
 
 def main():

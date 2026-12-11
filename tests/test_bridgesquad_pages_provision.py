@@ -50,6 +50,42 @@ class Fake:
         return self.project
 
 class ProvisionTests(unittest.TestCase):
+    def test_write_transport_reuses_common_error_sanitization(self):
+        import json
+        from urllib.error import HTTPError
+        from unittest.mock import MagicMock, patch
+        cloud = provision.Client.__new__(provision.Client)
+        cloud.account = ACCOUNT
+        cloud._token = "synthetic-token"
+        path = "/accounts/" + ACCOUNT + "/pages/projects"
+        payload = {"name": readiness.PROJECT, "production_branch": "main"}
+        self.assertIs(provision.safe_provider_code, provision.shared.safe_provider_code)
+        with patch.object(provision.shared.urllib.request, "urlopen") as opener:
+            response = opener.return_value.__enter__.return_value
+            response.status = 201
+            response.read.return_value = json.dumps({"success": True, "result": payload}).encode()
+            self.assertEqual(cloud.write("POST", path, payload), payload)
+            request = opener.call_args.args[0]
+            self.assertEqual(request.full_url, readiness.API + path)
+            self.assertEqual(request.get_method(), "POST")
+            self.assertEqual(request.get_header("Authorization"), "Bearer synthetic-token")
+            self.assertEqual(json.loads(request.data), payload)
+            response.read.assert_called_once_with(2_000_001)
+            response.status = 400
+            response.read.return_value = b'{"errors":[{"code":1234,"message":"private detail"}]}'
+            with self.assertRaisesRegex(provision.ProvisionError, r"HTTP 400.*API 1234") as failure:
+                cloud.write("POST", path, payload)
+            self.assertNotIn("private detail", str(failure.exception))
+            self.assertEqual(opener.call_count, 2)
+
+    def test_adapter_delegates_to_shared_engine_with_own_scope(self):
+        from unittest.mock import patch
+        cloud = Fake()
+        with patch.object(provision.shared, "ensure", return_value={"proof": True}) as engine:
+            self.assertEqual(provision.ensure(cloud), {"proof": True})
+            engine.assert_called_once_with(cloud, project_name=readiness.PROJECT,
+                                           inspect=readiness.inspect, error=provision.ProvisionError)
+
     def test_empty_inventory_creates_only_project_and_two_private_modes(self):
         cloud = Fake()
         receipt = provision.ensure(cloud)
@@ -63,12 +99,38 @@ class ProvisionTests(unittest.TestCase):
             self.assertIn("global_fetch_strictly_public",
                           cloud.project["deployment_configs"][key]["compatibility_flags"])
 
-    def test_idempotent_project_does_not_get_created_again(self):
+    def test_converged_project_performs_no_writes(self):
+        cloud = Fake()
+        before = provision.ensure(cloud)
+        cloud.writes.clear()
+        cloud.project["deployment_configs"]["production"]["compatibility_flags"].append("other_existing_flag")
+        self.assertEqual(provision.ensure(cloud), before)
+        self.assertEqual(cloud.writes, [])
+
+    def test_drift_repairs_only_existing_project_and_preserves_flags(self):
         cloud = Fake()
         provision.ensure(cloud)
         cloud.writes.clear()
+        cloud.project["deployment_configs"]["preview"]["fail_open"] = True
+        cloud.project["deployment_configs"]["preview"]["compatibility_flags"].append("other_existing_flag")
         provision.ensure(cloud)
         self.assertEqual([w[0] for w in cloud.writes], ["PATCH"])
+        self.assertIs(cloud.project["deployment_configs"]["preview"]["fail_open"], False)
+        self.assertIn("other_existing_flag", cloud.project["deployment_configs"]["preview"]["compatibility_flags"])
+        cloud.writes.clear()
+        provision.ensure(cloud)
+        self.assertEqual(cloud.writes, [])
+
+    def test_workflow_pr_contracts_do_not_share_live_concurrency(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/bridgesquad-pages-provision.yml").read_text()
+        contracts, live = workflow.split("\n  create-private-project:\n", 1)
+        self.assertIn("format('bridgesquad-pages-provision-pr-{0}', github.event.pull_request.number)", contracts)
+        self.assertIn("|| 'shadowops-bridgesquad-empty-project'", contracts)
+        self.assertIn("cancel-in-progress: false", contracts)
+        self.assertNotIn("secrets.", contracts)
+        self.assertIn("github.ref == 'refs/heads/main'", live)
+        self.assertIn("environment:\n      name: staging", live)
+        self.assertNotIn("github.event_name == 'pull_request'", live)
 
     def test_foreign_project_and_orphan_dns_rejected_before_any_write(self):
         for cloud in (Fake(foreign=True), Fake(orphan=True), Fake(bad_flags=True)):

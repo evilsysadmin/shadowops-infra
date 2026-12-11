@@ -52,32 +52,7 @@ jobs:
           python3 scripts/project_release_reconcile.py --observe-staging --observe-protection --plan > "$RUNNER_TEMP/fleet-release-report.json"
       - name: Summarize read-only observations, including blocked projects
         if: always() && (steps.observe.outcome == 'success' || steps.observe.outcome == 'failure')
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import json, os
-          from pathlib import Path
-          path = Path(os.environ["RUNNER_TEMP"]) / "fleet-release-report.json"
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
-              out.write("## Fleet release observation (advisory only)\n\n")
-              try:
-                  report = json.loads(path.read_text())
-              except (OSError, ValueError):
-                  out.write("No valid report produced. See the observation step.\n")
-                  raise SystemExit(1)
-              out.write("| Project | Source | Staging | Protection | Proposed action | Diagnostic |\n")
-              out.write("|---|---|---|---|---|---|\n")
-              actions = {p["project"]: p["action"] for p in report["plan"]["projects"]}
-              for row in report["projects"]:
-                  stage = row.get("staging", {})
-                  values = (row["project"], row["status"], stage.get("status", "not-observed"),
-                            stage.get("protection", {}).get("status", "not-observed"),
-                            actions[row["project"]], "; ".join(
-                                reason for reason in (row.get("reason"), stage.get("reason"),
-                                    stage.get("protection", {}).get("reason")) if reason) or "-")
-                  out.write("| " + " | ".join(values) + " |\n")
-              out.write("\nNo publication authorized. Authenticated access and deployed bytes are not verified.\n")
-          PY
+        run: python3 scripts/project_release_summary.py "$RUNNER_TEMP/fleet-release-report.json"
       - name: Retain observation report
         if: always() && (steps.observe.outcome == 'success' || steps.observe.outcome == 'failure')
         uses: actions/upload-artifact@v4

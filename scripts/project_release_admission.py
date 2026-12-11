@@ -11,6 +11,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from github_evidence_retry import GithubUpstreamUnavailable, open_github_get
 
 SHA = re.compile(r"[a-f0-9]{40}\Z")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
@@ -145,7 +146,7 @@ class GithubEvidenceReader:
         request = urllib.request.Request("https://api.github.com" + path,
                                          headers=headers, method="GET")
         try:
-            with self.opener.open(request, timeout=20) as response:
+            with open_github_get(self.opener, request, timeout=20) as response:
                 if response.status != 200:
                     raise AdmissionError("Source API non-200")
                 raw = response.read(2_000_001)
@@ -157,6 +158,8 @@ class GithubEvidenceReader:
                 return result
         except AdmissionError:
             raise
+        except GithubUpstreamUnavailable as exc:
+            raise AdmissionError(str(exc)) from None
         except (OSError, ValueError, UnicodeError) as exc:
             raise AdmissionError("Source evidence unavailable: " + type(exc).__name__) from None
 

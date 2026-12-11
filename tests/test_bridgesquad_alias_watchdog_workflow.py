@@ -14,6 +14,17 @@ class AliasWatchdogWorkflowTests(unittest.TestCase):
         cls.contracts, cls.audit = cls.text.split("\n  audit:\n", 1)
         cls.code = AUDITOR.read_text(encoding="utf-8")
 
+    def test_offline_pr_concurrency_is_isolated_from_live_audits(self):
+        self.assertIn(
+            "group: ${{ github.event_name == 'pull_request' && "
+            "format('bridgesquad-alias-watchdog-pr-{0}', github.event.pull_request.number) "
+            "|| 'bridgesquad-locked-alias-guest-watchdog' }}",
+            self.contracts,
+        )
+        self.assertIn("cancel-in-progress: false", self.contracts)
+        self.assertNotIn("environment:", self.contracts)
+        self.assertNotIn("concurrency:", self.audit)
+
     def test_only_protected_main_and_daily_schedule_can_access_cloudflare(self):
         self.assertIn("schedule:\n    - cron: '31 7 * * *'", self.text)
         self.assertIn("github.repository == 'evilsysadmin/shadowops-infra'", self.audit)

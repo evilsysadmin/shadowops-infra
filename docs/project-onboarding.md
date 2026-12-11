@@ -446,3 +446,31 @@ validators. Game-specific entry allowlists, expanded budgets and manifest
 checks remain in their respective adapters. Tactical also explicitly rejects
 encrypted entries. Packaging and publisher orchestration are unchanged;
 this is not a claim that subsequent package preparation shares the snapshot.
+
+### Package preparation from verified snapshots
+
+The game-specific validators expose their validated byte snapshots to the
+packagers without changing existing verify-archive CLI receipts. Tactical
+reads its source receipt and copies Vite entries from the verified in-memory
+ZIP; Bridge Squad uses the exact verified HTML directly. Replacing the input
+path after validation cannot change the packaged source bytes. This does not
+replace later output-manifest verification or the protected publish fences.
+
+### Shared Pages project reconciliation
+
+The Tactical and Bridge Squad provisioners now delegate their identical
+ownership inspection, create-if-absent, policy comparison, drift repair and
+post-read verification to one engine. The adapters keep their project identity,
+existing client write allowlists, error class, CLI and output receipts. Both
+already-converged projects remain no-ops; no new publication or DNS operations
+are introduced. This is shared reconciliation logic, not a generic write API
+or a new privileged onboarding workflow.
+
+### Shared Pages write transport
+
+The existing Tactical and Bridge Squad write adapters share the same bounded
+HTTP request/response transport and sanitized numeric provider diagnostics.
+Each adapter still checks its own existing method, path and payload rules
+before calling the transport; this refactor does not broaden them. The
+Tactical adapter also supports the existing Identity-binding operation.
+No automatic retries, new credentials or additional workflow are introduced.

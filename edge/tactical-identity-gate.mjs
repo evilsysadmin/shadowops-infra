@@ -19,12 +19,16 @@ async function limitedBody(body,max,status){
  const reader=body?.getReader();if(!reader)return '';let bytes=0,text='';const decoder=new TextDecoder('utf-8',{fatal:true});
  try{for(;;){const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>max){await reader.cancel();throw new Denied(status);}text+=decoder.decode(value,{stream:true});}return text+decoder.decode();}finally{reader.releaseLock();}
 }
+// Public JWKS cannot authenticate a user or determine revocation. A 401
+// there is dependency failure, not a user-session denial. Freshness retains
+// its existing fail-closed 401 contract until Identity distinguishes callers.
+function upstreamStatus(status,stage){return status===401&&stage!=='identity_keys'?401:503;}
 async function upstream(request,url,init,stage){
- try{const response=await request(url,init);if(!response.ok)throw new Denied(response.status===401?401:503,stage);return response;}
+ try{const response=await request(url,init);if(!response.ok)throw new Denied(upstreamStatus(response.status,stage),stage);return response;}
  catch(error){if(error instanceof Denied)throw error;throw new Denied(503,stage);}
 }
 async function bounded(response,max=32768,stage='session'){
- if(!response.ok)throw new Denied(response.status===401?401:503,stage);
+ if(!response.ok)throw new Denied(upstreamStatus(response.status,stage),stage);
  try{
   const value=JSON.parse(await limitedBody(response.body,max,503));
   if(!value||typeof value!=='object'||Array.isArray(value))throw Error('invalid upstream envelope');

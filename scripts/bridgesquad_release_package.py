@@ -10,7 +10,6 @@ import hashlib
 import json
 from pathlib import Path
 import sys
-import zipfile
 
 import bridgesquad_source_admission as source
 
@@ -72,12 +71,10 @@ def prepare(archive: Path, zip_digest: str, sha: str, destination: Path) -> dict
     if destination.exists() or destination.is_symlink():
         raise PackageError("Destination already exists; never overwrite a release")
     try:
-        source.verify_archive(archive, zip_digest, sha)
+        _, html = source.load_verified_html(archive, zip_digest, sha)
     except source.AdmissionError as exc:
         raise PackageError("Unverified game source: " + str(exc)) from None
     edge = trusted_edge()
-    with zipfile.ZipFile(archive) as z:
-        html = z.read("index.html")
     result = metadata(sha, zip_digest, html, edge)
     destination.mkdir(parents=True, exist_ok=False)
     (destination / "index.html").write_bytes(html)
