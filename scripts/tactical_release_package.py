@@ -5,7 +5,6 @@ No rebuild, no external asset or worker from Tactical, and no Cloudflare writes.
 """
 from __future__ import annotations
 
-import hashlib
 import io
 import json
 from pathlib import Path
@@ -13,6 +12,7 @@ import re
 import sys
 import zipfile
 
+import project_release_manifest as manifests
 import tactical_source_admission as source
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,8 +24,7 @@ MAX_BYTES = 50 * 1024 * 1024
 class PackageError(ValueError):
     pass
 
-def digest(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+digest = manifests.digest
 
 def prepare(zip_path: Path, zip_digest: str, sha: str, dest: Path) -> dict:
     if not HEX.fullmatch(sha):
@@ -63,41 +62,26 @@ def prepare(zip_path: Path, zip_digest: str, sha: str, dest: Path) -> dict:
             file.parent.mkdir(parents=True, exist_ok=True)
             data = archive.read(item)
             file.write_bytes(data)
-            manifest[item.filename] = {"sha256": digest(data), "bytes": len(data)}
+            manifest[item.filename] = manifests.file_receipt(data)
     (dest / "_worker.js").write_bytes(edge)
-    manifest["_worker.js"] = {"sha256": digest(edge), "bytes": len(edge)}
-    metadata = {
-        "schema": 1,
-        "application": "tactical-shadowops",
-        "environment": "staging",
-        "source_sha": sha,
-        "source_artifact_digest": zip_digest,
-        "authentication": AUTH,
-        "files": dict(sorted(manifest.items())),
-    }
-    (dest / "release.json").write_text(
-        json.dumps(metadata, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8"
-    )
+    manifest["_worker.js"] = manifests.file_receipt(edge)
+    metadata = manifests.metadata(application="tactical-shadowops", environment="staging",
+                                  source_sha=sha, source_digest=zip_digest,
+                                  authentication=AUTH, files=manifest)
+    manifests.write_manifest(dest / "release.json", metadata)
     verify(dest, sha, zip_digest)
     return metadata
 
 def verify(root: Path, sha: str, zip_digest: str) -> dict:
     if not HEX.fullmatch(sha) or not source.DIGEST.fullmatch(zip_digest):
         raise PackageError("Invalid pinned source digest or SHA")
-    try:
-        value = json.loads((root / "release.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        raise PackageError("Invalid release manifest") from None
-    if (not isinstance(value, dict)
-        or value.get("schema") != 1
-        or value.get("application") != "tactical-shadowops"
-        or value.get("environment") != "staging"
-        or value.get("source_sha") != sha
-        or value.get("source_artifact_digest") != zip_digest
-        or value.get("authentication") != AUTH):
-        raise PackageError("Wrong release identity or authentication")
-    expected = value.get("files")
-    if not isinstance(expected, dict) or len(expected) < 3:
+    if root.is_symlink() or not root.is_dir():
+        raise PackageError("Release directory missing or linked")
+    value = manifests.read_manifest(root / "release.json", error=PackageError)
+    expected = manifests.verify_identity(value, application="tactical-shadowops", environment="staging",
+                                         source_sha=sha, source_digest=zip_digest,
+                                         authentication=AUTH, error=PackageError)
+    if len(expected) < 3:
         raise PackageError("Release manifest lacks runtime/worker entries")
     actual = {
         p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()
@@ -115,7 +99,7 @@ def verify(root: Path, sha: str, zip_digest: str) -> dict:
             raise PackageError("Invalid manifest path")
         data = (root / p).read_bytes()
         total += len(data)
-        if row != {"sha256": digest(data), "bytes": len(data)} or len(data) > 25 * 1024 * 1024:
+        if not manifests.matches_file(row, data) or len(data) > 25 * 1024 * 1024:
             raise PackageError("Release bytes differ from manifest")
     if total > MAX_BYTES:
         raise PackageError("Release total exceeds budget")

@@ -153,6 +153,20 @@ class BridgeSquadSealedReleaseTests(unittest.TestCase):
                 self.prepare()
         self.assertFalse(self.dest.exists())
 
+    def test_manifest_rejects_duplicates_and_noncanonical_receipt_types(self):
+        original = self.prepare()
+        path = self.dest / "release.json"
+        for change in ({"authentication": {**pkg.AUTH, "required": 1}},
+                       {"source_repository": "evilsysadmin/foreign"}):
+            path.write_text(json.dumps({**original, **change}))
+            with self.assertRaises(pkg.PackageError):
+                pkg.verify(self.dest, self.digest, SHA)
+        path.write_text('{"schema":1,' + json.dumps(original)[1:])
+        with self.assertRaises(pkg.PackageError):
+            pkg.verify(self.dest, self.digest, SHA)
+        pkg.manifests.write_manifest(path, original)
+        self.assertEqual(pkg.verify(self.dest, self.digest, SHA), original)
+
     def test_manifest_tampering_or_subject_scope_change_fails_verification(self):
         self.prepare()
         path=self.dest/"release.json"

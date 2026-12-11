@@ -492,3 +492,13 @@ production identity before reading the provider. The sole legacy production
 entry point has a fixed Bridge Squad project and hostname and returns only
 inventory, never authenticated-delivery evidence. Existing error diagnostics,
 read paths and receipts are preserved. No new write capability is introduced.
+
+### Shared release manifest contract
+
+Tactical and Bridge Squad use common manifest serialization, pinned identity
+verification, file receipts and bounded duplicate-free JSON reading. Valid
+manifest formats remain unchanged, including the Bridge production-only
+source_repository field. Both reject noncanonical schema/authentication and
+file-size types; Tactical now also requires the exact known top-level keys.
+The 2 MiB manifest ceiling is independent of the existing artifact budgets.
+Game-specific Worker and runtime/HTML verification stay in their adapters.

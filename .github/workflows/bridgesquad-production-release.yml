@@ -4,6 +4,7 @@ on:
     paths:
       - 'scripts/project_onboarding.py'
       - 'scripts/project_release_admission.py'
+      - 'scripts/project_release_manifest.py'
       - 'scripts/project_pages_inventory.py'
       - 'config/projects/**'
       - 'config/release-sources/**'
