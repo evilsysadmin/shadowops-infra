@@ -59,9 +59,21 @@ class InfraReader:
             raise admission.AdmissionError("Invalid receipt artifact ID")
         return self._read(f"{PREFIX}/actions/artifacts/{artifact_id}/zip", consumer.MAX_ZIP)
 
-def discover(infra, source, policy, observe_project, sha):
-    # Strict exact-main admission is deliberately kept for same-source refresh.
-    proof = admission.admit(source, sha, policy)
+def audit_lineage(source, policy, sha):
+    if not policy.require_head_repository or not policy.require_artifact_run:
+        raise admission.AdmissionError("Strict canonical audit provenance required")
+    head = admission.current_sha(source, policy)
+    if consumer.promotion.distance(source, policy, sha, head) is None:
+        raise admission.AdmissionError("Canonical source outside main lineage")
+
+def discover(infra, source, policy, observe_project, sha, *, canonical_audit=False):
+    # Historical canonical verification is read-only. Exact-main admission
+    # remains mandatory in the normal observation and refresh paths.
+    if canonical_audit:
+        audit_lineage(source, policy, sha)
+        proof = admission._admit_evidence(source, sha, policy)
+    else:
+        proof = admission.admit(source, sha, policy)
     if proof.get("source_sha") != sha:
         raise admission.AdmissionError("Source proof mismatch")
     canonical = refresh.snapshot(observe_project(), sha)
@@ -89,8 +101,12 @@ def discover(infra, source, policy, observe_project, sha):
                 canonical=canonical, trusted_head=trusted_head)
         except admission.AdmissionError:
             continue
-        if admission.current_sha(source, policy) != sha or refresh.snapshot(observe_project(), sha) != canonical:
-            raise admission.AdmissionError("Source or canonical changed during receipt discovery")
+        if canonical_audit:
+            audit_lineage(source, policy, sha)
+        elif admission.current_sha(source, policy) != sha:
+            raise admission.AdmissionError("Source changed during receipt discovery")
+        if refresh.snapshot(observe_project(), sha) != canonical:
+            raise admission.AdmissionError("Canonical changed during receipt discovery")
         latest = infra.get(PREFIX + "/commits/main")
         if not isinstance(latest, dict) or latest.get("sha") != trusted_head:
             raise admission.AdmissionError("Infra advanced during receipt discovery")
@@ -100,12 +116,17 @@ def discover(infra, source, policy, observe_project, sha):
 
 def main(argv):
     try:
-        if len(argv) != 2 or os.environ.get("GITHUB_REPOSITORY") != consumer.REPO or os.environ.get("GITHUB_REF") != "refs/heads/main":
+        audit = len(argv) == 3 and argv[2] == "--canonical-audit"
+        if (not (len(argv) == 2 or audit)
+                or os.environ.get("GITHUB_REPOSITORY") != consumer.REPO
+                or os.environ.get("GITHUB_REF") != "refs/heads/main"
+                or (audit and os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch")):
             raise admission.AdmissionError("Trusted main observation required")
         policy, source = adapter.policy_and_reader(os.environ.get("TACTICAL_SOURCE_TOKEN", ""))
         infra = InfraReader(os.environ.get("GH_TOKEN", ""))
         client = publisher.Client(os.environ)
-        report = discover(infra, source, policy, lambda:publisher.require_private(client), argv[1])
+        report = discover(infra, source, policy, lambda:publisher.require_private(client),
+                          argv[1], canonical_audit=audit)
         print("TACTICAL_COMPOSITE_RECEIPT_DISCOVERY " + json.dumps(report, sort_keys=True))
         return 0 if report["status"] == "receipt-validated" else 1
     except Exception as exc:
