@@ -103,6 +103,32 @@ on:
       - 'tests/test_tactical_pages_readiness.py'
       - 'tests/test_project_onboarding.py'
       - '.github/workflows/project-onboarding.yml'
+  workflow_dispatch:
+    inputs:
+      project:
+        description: Registered protected-web staging project (not Tactical)
+        type: string
+        required: true
+      mode:
+        description: Read-only plan or explicitly reviewed project-only apply
+        type: choice
+        options: [plan, apply]
+        default: plan
+        required: true
+      review_status:
+        description: Exact status from reviewed plan (apply only)
+        type: choice
+        options: [review-first-activation, review-policy-repair, converged]
+        default: converged
+      review_digest:
+        description: Exact sha256 review digest (apply only)
+        type: string
+      infra_sha:
+        description: Exact reviewed Infra main SHA (apply only)
+        type: string
+      confirm:
+        description: RECONCILE_REGISTERED_STAGING_PAGES (apply only)
+        type: string
 permissions:
   contents: read
 jobs:
@@ -131,3 +157,76 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_staging_vault_locator.py -v
       - run: bash -n scripts/staging-vault-locate.sh
       - run: python3 scripts/project_onboarding.py --catalog
+  registered-pages-plan:
+    needs: plan-contract
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.ref == 'refs/heads/main' && inputs.mode == 'plan'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Observe registered staging Pages plan (read-only)
+        env:
+          PROJECT: ${{ inputs.project }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/project_onboarding.py "$PROJECT" --plan-pages-provision | tee "$RUNNER_TEMP/registered-pages-plan.json"
+          {
+            echo "Infra revision: $GITHUB_SHA"
+            echo 'Plan only; no mutation or publication authorization.'
+            echo '~~~json'
+            cat "$RUNNER_TEMP/registered-pages-plan.json"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+  registered-pages-apply:
+    needs: plan-contract
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.ref == 'refs/heads/main' && inputs.mode == 'apply' &&
+      vars.SHADOWOPS_REGISTERED_PAGES_APPLY == 'enabled' &&
+      inputs.confirm == 'RECONCILE_REGISTERED_STAGING_PAGES'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment:
+      name: staging
+    concurrency:
+      group: shadowops-registered-pages-apply
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Fence reviewed Infra revision before project-only reconciliation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWED_INFRA_SHA: ${{ inputs.infra_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$REVIEWED_INFRA_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$REVIEWED_INFRA_SHA" = "$GITHUB_SHA"
+          test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+      - name: Reconcile only the explicitly reviewed registered Pages project
+        env:
+          PROJECT: ${{ inputs.project }}
+          REVIEW_STATUS: ${{ inputs.review_status }}
+          REVIEW_DIGEST: ${{ inputs.review_digest }}
+          REGISTERED_PAGES_CONFIRM: ${{ inputs.confirm }}
+          REGISTERED_PAGES_APPLY_ENABLED: ${{ vars.SHADOWOPS_REGISTERED_PAGES_APPLY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/project_registered_pages_provision.py apply "$PROJECT" "$REVIEW_STATUS" "$REVIEW_DIGEST" | tee "$RUNNER_TEMP/registered-pages-receipt.json"
+          {
+            echo 'Project policy only. No DNS, Identity activation or deployment.'
+            echo '~~~json'
+            cat "$RUNNER_TEMP/registered-pages-receipt.json"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
