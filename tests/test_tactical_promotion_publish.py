@@ -22,6 +22,25 @@ PLAN = {"status":"candidate-admitted","canonical_sha":A,"source_sha":B,
 WORKFLOW = Path(__file__).resolve().parents[1]/".github/workflows/tactical-staging.yml"
 
 class PromotionPublisherTests(unittest.TestCase):
+    def test_adapter_delegates_to_shared_engine_and_preserves_output_contract(self):
+        observe = Mock(return_value=LIVE)
+        pin = Path("unused-pin.json")
+        with patch.object(adapter.promotion, "select_pinned_candidate",
+                          return_value={"plan": PLAN}) as select:
+            result = adapter.select("reader", POLICY, observe, pin)
+            select.assert_called_once_with("reader", POLICY, observe, pin)
+            self.assertEqual(result, {"admitted": "true", "promotion": "true",
+                                     "source_sha": B, "run_id": 12,
+                                     "artifact_id": 34, "artifact_digest": DIGEST})
+            select.return_value = None
+            self.assertEqual(adapter.select("reader", POLICY, observe, pin), {"admitted": "false"})
+        receipt = {"status": "candidate-revalidated", "publish_authorized": False}
+        with patch.object(adapter.promotion, "revalidate_pinned_candidate",
+                          return_value=receipt) as fence:
+            self.assertIs(adapter.fence("reader", POLICY, observe, pin, B, DIGEST), receipt)
+            fence.assert_called_once_with("reader", POLICY, observe, pin, B, DIGEST)
+        observe.assert_not_called()
+
     def test_select_pins_exact_artifact_after_revalidation(self):
         with tempfile.TemporaryDirectory() as tmp:
             pin = Path(tmp)/"pin.json"
@@ -80,7 +99,7 @@ class PromotionPublisherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             pin = Path(tmp)/"pin.json"
             adapter.promotion.write_pin(pin, POLICY, PLAN, ID)
-            def revalidate(reader, policy, plan, observe):
+            def revalidate(reader, policy, plan, observe, *, now=None):
                 self.assertEqual(observe(), A)
             with patch.object(adapter.promotion, "revalidate_promotion", side_effect=revalidate):
                 with self.assertRaises(admission.AdmissionError):
@@ -111,7 +130,7 @@ class PromotionPublisherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             pin = Path(tmp)/"pin.json"
             observe = Mock(side_effect=[LIVE, (A, OTHER_ID)])
-            def revalidate(reader, policy, plan, current):
+            def revalidate(reader, policy, plan, current, *, now=None):
                 current()
             with patch.object(adapter.promotion, "plan_promotion", return_value=PLAN), \
                  patch.object(adapter.promotion, "revalidate_promotion", side_effect=revalidate):

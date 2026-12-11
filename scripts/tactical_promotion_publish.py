@@ -30,39 +30,19 @@ def canonical_identity(client):
     return observed
 
 
-def pinned_observer(observe, sha, deployment_id):
-    promotion.require_sha(sha)
-    pinned = pages.validate_identity_pair((sha, deployment_id))
-
-    def verify():
-        actual = observe()
-        try:
-            pages.require_same_canonical_identity(pinned, actual)
-        except pages.InventoryError:
-            raise admission.AdmissionError("Pinned canonical deployment changed") from None
-        return sha
-
-    return verify
-
 def select(reader, policy, observe, pin):
-    canonical, deployment_id = observe()
-    verify = pinned_observer(observe, canonical, deployment_id)
-    plan = promotion.plan_promotion(reader, policy, canonical)
-    if plan["status"] == "no-forward-green-candidate":
+    pinned = promotion.select_pinned_candidate(reader, policy, observe, pin)
+    if pinned is None:
         return {"admitted": "false"}
-    if plan["status"] != "candidate-admitted":
-        raise admission.AdmissionError("Unexpected promotion plan")
-    promotion.revalidate_promotion(reader, policy, plan, verify)
-    promotion.write_pin(pin, policy, plan, deployment_id)
-    proof = plan["proof"]
+    proof = pinned["plan"]["proof"]
     return {"admitted": "true", "promotion": "true", **{
         key: proof[key] for key in ("source_sha", "run_id", "artifact_id", "artifact_digest")}}
 
+
 def fence(reader, policy, observe, pin, source_sha, digest):
-    pinned = promotion.load_pin(pin, policy, source_sha, digest)
-    plan = pinned["plan"]
-    verify = pinned_observer(observe, plan["canonical_sha"], pinned["canonical_deployment_id"])
-    return promotion.revalidate_promotion(reader, policy, plan, verify)
+    return promotion.revalidate_pinned_candidate(
+        reader, policy, observe, pin, source_sha, digest)
+
 
 def main():
     try:
