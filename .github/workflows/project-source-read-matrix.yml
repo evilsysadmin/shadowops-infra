@@ -66,17 +66,23 @@ jobs:
           path: ${{ runner.temp }}/source-proof.json
           retention-days: 3
           if-no-files-found: error
-  consolidate:
+  fleet:
     needs: [discover, observe]
     if: ${{ !cancelled() && needs.discover.result == 'success' && github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && vars.SHADOWOPS_SOURCE_READ_AUTH == 'github-app' && needs.discover.outputs.count != '0' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - id: report-contracts
-        run: python3 -m unittest discover -s tests -p test_project_source_read_report.py -v
+        name: Validate reconciliation contracts without credentials
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests -p test_project_release_reconcile.py -v
+          python3 -m unittest discover -s tests -p test_project_source_read_report.py -v
+          python3 -m unittest discover -s tests -p test_project_staging_protection.py -v
+          python3 -m unittest discover -s tests -p test_project_pages_inventory.py -v
       - id: download
         name: Download only this run and attempt's source proofs
         uses: actions/download-artifact@v4
@@ -89,7 +95,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/project_source_read_report.py "$RUNNER_TEMP/source-proofs" > "$RUNNER_TEMP/source-read-report.json"
-      - name: Retain consolidated metadata report
+      - id: retain-source-report
+        name: Retain consolidated metadata report
         if: always() && (steps.report.outcome == 'success' || steps.report.outcome == 'failure')
         uses: actions/upload-artifact@v4
         with:
@@ -97,36 +104,16 @@ jobs:
           path: ${{ runner.temp }}/source-read-report.json
           retention-days: 3
           if-no-files-found: error
-  fleet:
-    needs: [discover, consolidate]
-    if: ${{ !cancelled() && needs.discover.result == 'success' && (needs.consolidate.result == 'success' || needs.consolidate.result == 'failure') && github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && vars.SHADOWOPS_SOURCE_READ_AUTH == 'github-app' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - name: Validate reconciliation contracts without credentials
-        run: |
-          set -euo pipefail
-          python3 -m unittest discover -s tests -p test_project_release_reconcile.py -v
-          python3 -m unittest discover -s tests -p test_project_source_read_report.py -v
-          python3 -m unittest discover -s tests -p test_project_staging_protection.py -v
-          python3 -m unittest discover -s tests -p test_project_pages_inventory.py -v
-      - name: Download exact same-run consolidated metadata report
-        uses: actions/download-artifact@v4
-        with:
-          name: source-read-report-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/matrix-report
       - id: reconcile
         name: Reconcile fleet metadata without private source credentials
+        if: ${{ !cancelled() && steps.report-contracts.outcome == 'success' && (steps.report.outcome == 'success' || steps.report.outcome == 'failure') && steps.retain-source-report.outcome == 'success' }}
         env:
           MATTHIAS_BRIDGE_SQUAD_SOURCE_READ_TOKEN: ${{ github.token }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
         run: |
           set -euo pipefail
-          python3 scripts/project_release_reconcile.py --matrix-report "$RUNNER_TEMP/matrix-report/source-read-report.json" --observe-staging --observe-protection --plan > "$RUNNER_TEMP/matrix-fleet-report.json"
+          python3 scripts/project_release_reconcile.py --matrix-report "$RUNNER_TEMP/source-read-report.json" --observe-staging --observe-protection --plan > "$RUNNER_TEMP/matrix-fleet-report.json"
       - name: Summarize read-only observations, including blocked projects
         if: always() && (steps.reconcile.outcome == 'success' || steps.reconcile.outcome == 'failure')
         run: python3 scripts/project_release_summary.py "$RUNNER_TEMP/matrix-fleet-report.json"
