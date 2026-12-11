@@ -219,7 +219,7 @@ def write_pin(path, policy, plan, deployment_id):
     pin = validate_pin({"schema_version": 1, "repository": policy.repository,
                         "workflow": policy.workflow, "canonical_deployment_id": deployment_id,
                         "plan": plan}, policy)
-    data = (json.dumps(pin, sort_keys=True, separators=(",", ":")) + "\\n").encode("utf-8")
+    data = (json.dumps(pin, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
     if len(data) > MAX_PIN_BYTES:
         raise admission.AdmissionError("Promotion pin exceeds size limit")
     try:
