@@ -5,6 +5,8 @@ import os
 import tempfile
 from unittest.mock import patch
 import re
+import runpy
+import sys
 import unittest
 
 WORKFLOW = (Path(__file__).resolve().parents[1]
@@ -58,10 +60,9 @@ class FleetWorkflowTests(unittest.TestCase):
 
     def test_actual_summary_preserves_blocked_rows(self):
         source = WORKFLOW.read_text()
-        block = source.split("      - name: Summarize read-only observations", 1)[1]
-        python = block.split("          python3 - <<'PY'\n", 1)[1].split("          PY", 1)[0]
-        script = "\n".join(line[10:] for line in python.splitlines())
-        report = {"projects": [
+        self.assertIn('python3 scripts/project_release_summary.py "$RUNNER_TEMP/fleet-release-report.json"', source)
+        script = WORKFLOW.parents[2] / "scripts/project_release_summary.py"
+        report = {"publish_authorized": False, "deployment": "not-verified", "projects": [
             {"project": "tactical-shadowops", "status": "blocked",
              "reason": "source-read-credential-missing",
              "staging": {"status": "blocked", "reason": "inventory-read-credential-missing"}},
@@ -74,9 +75,26 @@ class FleetWorkflowTests(unittest.TestCase):
             root = Path(tmp)
             (root / "fleet-release-report.json").write_text(json.dumps(report))
             summary = root / "summary.md"
-            with patch.dict(os.environ, {"RUNNER_TEMP": tmp, "GITHUB_STEP_SUMMARY": str(summary)}):
-                exec(compile(script, "summary", "exec"), {})
+            with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}), \
+                 patch.object(sys, "argv", [str(script), str(root / "fleet-release-report.json")]):
+                with self.assertRaises(SystemExit) as completed:
+                    runpy.run_path(str(script), run_name="__main__")
+                self.assertEqual(completed.exception.code, 0)
             output = summary.read_text()
             self.assertIn("| tactical-shadowops | blocked | blocked | not-observed | wait-for-source-evidence | source-read-credential-missing; inventory-read-credential-missing |", output)
             self.assertIn("| matthias-bridge-squad | candidate-admitted | not-registered | not-observed | no-staging-action | - |", output)
             self.assertIn("No publication authorized.", output)
+
+    def test_summary_rejects_authorizing_report(self):
+        script = WORKFLOW.parents[2] / "scripts/project_release_summary.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report = root / "report.json"
+            report.write_text(json.dumps({"publish_authorized": True, "deployment": "not-verified"}))
+            summary = root / "summary.md"
+            with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}), \
+                 patch.object(sys, "argv", [str(script), str(report)]):
+                with self.assertRaises(SystemExit) as completed:
+                    runpy.run_path(str(script), run_name="__main__")
+                self.assertEqual(completed.exception.code, 1)
+            self.assertIn("No valid report produced", summary.read_text())

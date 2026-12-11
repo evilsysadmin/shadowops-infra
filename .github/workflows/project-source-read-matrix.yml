@@ -127,6 +127,9 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/project_release_reconcile.py --matrix-report "$RUNNER_TEMP/matrix-report/source-read-report.json" --observe-staging --observe-protection --plan > "$RUNNER_TEMP/matrix-fleet-report.json"
+      - name: Summarize read-only observations, including blocked projects
+        if: always() && (steps.reconcile.outcome == 'success' || steps.reconcile.outcome == 'failure')
+        run: python3 scripts/project_release_summary.py "$RUNNER_TEMP/matrix-fleet-report.json"
       - name: Retain advisory fleet report even on blocked observations
         if: always() && (steps.reconcile.outcome == 'success' || steps.reconcile.outcome == 'failure')
         uses: actions/upload-artifact@v4
