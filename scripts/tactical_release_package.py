@@ -5,107 +5,46 @@ No rebuild, no external asset or worker from Tactical, and no Cloudflare writes.
 """
 from __future__ import annotations
 
-import io
-import json
 from pathlib import Path
 import re
 import sys
-import zipfile
 
 import project_release_manifest as manifests
+import project_protected_web_package as protected
 import tactical_source_admission as source
 
 ROOT = Path(__file__).resolve().parents[1]
 EDGE = ROOT / "edge" / "tactical-identity-gate.mjs"
 AUTH = {"provider": "shadowops-id", "audience": "tactical", "required": True}
 HEX = re.compile(r"[a-f0-9]{40}\Z")
-MAX_BYTES = 50 * 1024 * 1024
+MAX_BYTES = protected.MAX_BYTES
 
 class PackageError(ValueError):
     pass
 
 digest = manifests.digest
 
-def prepare(zip_path: Path, zip_digest: str, sha: str, dest: Path) -> dict:
-    if not HEX.fullmatch(sha):
-        raise PackageError("Full immutable source SHA required")
-    try:
-        _, snapshot = source.load_verified_archive(zip_path, zip_digest)
-    except source.AdmissionError as exc:
-        raise PackageError("Unverified source artifact: " + str(exc)) from None
-    # Source CI writes this receipt only after the required tests and build.
-    # It is checked against independently admitted GitHub metadata, then replaced
-    # with the Infra-owned authenticated release manifest.
-    with zipfile.ZipFile(io.BytesIO(snapshot)) as candidate:
-        try:
-            receipt = json.loads(candidate.read("release.json"))
-        except (ValueError, KeyError):
-            raise PackageError("Missing or invalid source revision receipt") from None
-        if receipt != {"source_sha": sha}:
-            raise PackageError("Source artifact revision differs from admitted SHA")
-    if dest.exists() or dest.is_symlink():
-        raise PackageError("Output directory already exists; cannot reuse stale release")
+def trusted_worker() -> bytes:
     edge = EDGE.read_bytes()
     if len(edge) > 500_000 or b"SHADOWOPS_TACTICAL_SERVICE_CREDENTIAL" not in edge:
         raise PackageError("Expected audited Tactical edge binding missing")
     if b"if(url.hostname!==HOST)" not in edge:
         raise PackageError("Pages aliases must be blocked by the trusted Worker")
-    # The validated snapshot has already bounded every entry and its CRC; extract only
-    # original Vite bytes. The source ZIP may not supply _worker.js or release.json.
-    manifest = {}
-    dest.mkdir(parents=True, exist_ok=False)
-    with zipfile.ZipFile(io.BytesIO(snapshot)) as archive:
-        for item in archive.infolist():
-            if item.filename == "release.json":
-                continue
-            file = dest / item.filename
-            file.parent.mkdir(parents=True, exist_ok=True)
-            data = archive.read(item)
-            file.write_bytes(data)
-            manifest[item.filename] = manifests.file_receipt(data)
-    (dest / "_worker.js").write_bytes(edge)
-    manifest["_worker.js"] = manifests.file_receipt(edge)
-    metadata = manifests.metadata(application="tactical-shadowops", environment="staging",
-                                  source_sha=sha, source_digest=zip_digest,
-                                  authentication=AUTH, files=manifest)
-    manifests.write_manifest(dest / "release.json", metadata)
-    verify(dest, sha, zip_digest)
-    return metadata
+    return edge
+
+
+def prepare(zip_path: Path, zip_digest: str, sha: str, dest: Path) -> dict:
+    return protected.prepare(zip_path, zip_digest, sha, dest,
+                             application="tactical-shadowops", authentication=AUTH,
+                             load_archive=source.load_verified_archive,
+                             trusted_worker=trusted_worker, error=PackageError)
+
 
 def verify(root: Path, sha: str, zip_digest: str) -> dict:
-    if not HEX.fullmatch(sha) or not source.DIGEST.fullmatch(zip_digest):
-        raise PackageError("Invalid pinned source digest or SHA")
-    if root.is_symlink() or not root.is_dir():
-        raise PackageError("Release directory missing or linked")
-    value = manifests.read_manifest(root / "release.json", error=PackageError)
-    expected = manifests.verify_identity(value, application="tactical-shadowops", environment="staging",
-                                         source_sha=sha, source_digest=zip_digest,
-                                         authentication=AUTH, error=PackageError)
-    if len(expected) < 3:
-        raise PackageError("Release manifest lacks runtime/worker entries")
-    actual = {
-        p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()
-    }
-    if actual != set(expected) | {"release.json"} or any(p.is_symlink() for p in root.rglob("*")):
-        raise PackageError("Unexpected or missing release files")
-    if "_worker.js" not in expected or "index.html" not in expected or not any(
-        name.startswith("assets/") and name.endswith(".js") for name in expected
-    ):
-        raise PackageError("Missing audited Worker or Vite runtime")
-    total = 0
-    for name, row in expected.items():
-        p = Path(name)
-        if p.is_absolute() or ".." in p.parts or not isinstance(row, dict):
-            raise PackageError("Invalid manifest path")
-        data = (root / p).read_bytes()
-        total += len(data)
-        if not manifests.matches_file(row, data) or len(data) > 25 * 1024 * 1024:
-            raise PackageError("Release bytes differ from manifest")
-    if total > MAX_BYTES:
-        raise PackageError("Release total exceeds budget")
-    if expected["_worker.js"]["sha256"] != digest(EDGE.read_bytes()):
-        raise PackageError("Worker differs from reviewed Infra source")
-    return value
+    return protected.verify(root, sha, zip_digest,
+                            application="tactical-shadowops", authentication=AUTH,
+                            trusted_worker=trusted_worker, error=PackageError)
+
 
 def main(argv: list[str]) -> int:
     try:

@@ -66,6 +66,27 @@ class DeliveryTests(unittest.TestCase):
    for i,(sha,extra) in enumerate([('b'*40,None),(SHA,{'_worker.js':'evil'}),(SHA,{'../evil':'evil'})]):
     receipt=archive(z,sha,extra)
     with self.assertRaises(pkg.PackageError):pkg.prepare(z,receipt,SHA,root/str(i))
+ def test_tactical_delegates_to_shared_protected_web_profile(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp);z=root/'source.zip';receipt=archive(z)
+   original=pkg.protected.prepare
+   with patch.object(pkg.protected,'prepare',wraps=original) as prepare:
+    result=pkg.prepare(z,receipt,SHA,root/'out')
+    self.assertEqual(prepare.call_args.kwargs['application'],'tactical-shadowops')
+    self.assertIs(prepare.call_args.kwargs['trusted_worker'],pkg.trusted_worker)
+    self.assertIs(prepare.call_args.kwargs['load_archive'],src.load_verified_archive)
+   self.assertEqual(result,pkg.verify(root/'out',SHA,receipt))
+   other={'provider':'shadowops-id','audience':'another-game','required':True}
+   with self.assertRaises(pkg.PackageError):
+    pkg.protected.verify(root/'out',SHA,receipt,application='another-game',
+                         authentication=other,trusted_worker=pkg.trusted_worker,error=pkg.PackageError)
+ def test_shared_profile_rejects_noncanonical_archive_paths(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp);z=root/'source.zip'
+   for i,name in enumerate(['assets//app.js','assets/./extra.js','_worker.js']):
+    receipt=archive(z,extra={name:'unexpected'})
+    with self.assertRaises(pkg.PackageError):pkg.prepare(z,receipt,SHA,root/str(i))
+    self.assertFalse((root/str(i)).exists())
  def test_shared_manifest_rejects_duplicate_fields_and_noncanonical_types(self):
   with tempfile.TemporaryDirectory() as tmp:
    root=Path(tmp);z=root/'source.zip';receipt=archive(z)
