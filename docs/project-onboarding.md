@@ -529,3 +529,14 @@ The common contract rejects invalid or changed identities without provider
 writes. Existing adapters retain their scope, guest/Identity requirements,
 lineage checks, error categories, and publication permissions. This is a
 bounded precondition check, not an atomic Cloudflare compare-and-swap.
+
+### Shared promotion pin persistence
+
+The promotion engine exposes a write-once local pin contract for a selected
+candidate, binding the source repository and workflow, canonical deployment
+UUID, full source SHA, strict evidence receipt and package digest. Reads are
+bounded to 16 KiB, reject duplicate JSON keys, links and mismatched package
+inputs. A pin is not a signature, archive proof or publication authorization;
+callers must still revalidate live lineage, canonical identity, package bytes
+and trusted Infra revision. This helper is not yet wired into the live
+Tactical adapter; its migration is a separate reviewed change.
