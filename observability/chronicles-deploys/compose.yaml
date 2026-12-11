@@ -5,6 +5,7 @@ services:
     environment:
       POLL_INTERVAL_SECONDS: "300"
       GITHUB_TOKEN: "${GITHUB_TOKEN:-}"
+      FLEET_OBSERVATION_ENABLED: "${FLEET_OBSERVATION_ENABLED:-false}"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
