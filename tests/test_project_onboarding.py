@@ -75,6 +75,7 @@ class OnboardingTests(unittest.TestCase):
 
     def test_pages_provision_plan_is_read_only_and_preserves_flags(self):
         client = MagicMock()
+        client.account = "a"*32
         base = {"identity_gate": "not-verified", "deployment": "not-verified"}
         absent = dict(base, project="absent", domain="absent", dns="absent")
         present = dict(base, project="present", domain="present", dns="present")

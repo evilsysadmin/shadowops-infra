@@ -61,11 +61,19 @@ class RegisteredProvisionTests(unittest.TestCase):
         (self.root / proposal["descriptor_path"]).write_text(json.dumps(proposal["descriptor"]))
         (self.root / "config/identity/platform-contract.json").write_text(json.dumps(identity))
 
-    def reconcile(self, provider, status):
+    def review(self, provider):
+        client = registered.Client(ENV, PROJECT, root=self.root)
+        with patch.object(registered.pages, "_inspect", side_effect=provider.snapshot):
+            return onboarding.pages_provision_plan(PROJECT, client=client, root=self.root)
+
+    def reconcile(self, provider, status, digest=None):
+        if digest is None:
+            digest = self.review(provider).get("review_digest", "sha256:" + "0"*64)
         with patch.object(registered.pages, "_inspect", side_effect=provider.snapshot), \
              patch.object(registered.Client, "get", side_effect=provider.get), \
              patch.object(registered.provision, "write_authorized", side_effect=provider.write):
-            return registered.reconcile(PROJECT, env=ENV, expected_status=status, root=self.root)
+            return registered.reconcile(PROJECT, env=ENV, expected_status=status,
+                                        expected_digest=digest, root=self.root)
 
     def test_first_activation_creates_only_exact_empty_project_and_policy(self):
         fake = FakeProvider()
@@ -106,9 +114,41 @@ class RegisteredProvisionTests(unittest.TestCase):
             if calls == 3:
                 fake.state = registered.EMPTY
             return original(*args, **kwargs)
+        digest = self.review(fake)["review_digest"]
         fake.snapshot = snapshot
         with self.assertRaises(registered.ProvisionError):
-            self.reconcile(fake, "review-first-activation")
+            self.reconcile(fake, "review-first-activation", digest)
+        self.assertEqual(fake.writes, [])
+
+    def test_review_digest_rejects_same_status_policy_drift_and_foreign_digest(self):
+        fake = FakeProvider(registered.OWNED)
+        before = self.review(fake)
+        self.assertEqual(self.review(fake), before)
+        fake.project["deployment_configs"]["production"]["compatibility_flags"].append("another_flag")
+        after = self.review(fake)
+        self.assertEqual(before["status"], after["status"])
+        self.assertNotEqual(before["review_digest"], after["review_digest"])
+        for digest in (before["review_digest"], "sha256:"+"0"*64, "invalid"):
+            with self.assertRaises(registered.ProvisionError):
+                self.reconcile(fake, "review-policy-repair", digest)
+        self.assertEqual(fake.writes, [])
+        self.assertEqual(self.reconcile(fake, "review-policy-repair", after["review_digest"])["review_digest"],
+                         after["review_digest"])
+
+    def test_policy_changes_after_review_before_patch_are_refused(self):
+        fake = FakeProvider(registered.OWNED)
+        digest = self.review(fake)["review_digest"]
+        original = fake.snapshot
+        calls = 0
+        def snapshot(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 3:
+                fake.project["deployment_configs"]["production"]["compatibility_flags"].append("new_flag")
+            return original(*args, **kwargs)
+        fake.snapshot = snapshot
+        with self.assertRaises(registered.ProvisionError):
+            self.reconcile(fake, "review-policy-repair", digest)
         self.assertEqual(fake.writes, [])
 
     def test_client_refuses_foreign_paths_domains_secrets_and_arbitrary_policy(self):

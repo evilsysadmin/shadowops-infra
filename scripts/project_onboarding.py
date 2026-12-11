@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read-only project onboarding plan. No provider calls or mutations."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -363,6 +364,22 @@ def pages_preflight(project, *, client, root=ROOT):
             "deployment": "not-verified"}
 
 
+def pages_policy_observation(snapshot):
+    """Only policy fields, never provider bindings, secrets or raw configuration."""
+    configs = snapshot.get("deployment_configs") or {}
+    return {mode: {"fail_open": (configs.get(mode) or {}).get("fail_open"),
+                   "compatibility_flags": sorted(set((configs.get(mode) or {}).get("compatibility_flags") or []))}
+            for mode in ("production", "preview")}
+
+
+def _pin_pages_plan(result, descriptor, account):
+    if not isinstance(account, str) or not pages.ACCOUNT_PATTERN.fullmatch(account):
+        raise pages.InventoryError("Invalid account for reviewed plan")
+    material = {"schema": 1, "account": account.lower(), "descriptor": descriptor, "plan": result}
+    raw = json.dumps(material, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+    return dict(result, review_digest="sha256:" + hashlib.sha256(raw).hexdigest())
+
+
 def pages_provision_plan(project, *, client, root=ROOT):
     """Observe ownership and propose project-only changes; never authorize writes."""
     descriptor = catalog(root).get(project)
@@ -380,16 +397,18 @@ def pages_provision_plan(project, *, client, root=ROOT):
                                             hostname=frontend["hostname"])
         states = tuple(inventory[key] for key in ("project", "domain", "dns"))
         if states == ("absent", "absent", "absent"):
-            return dict(result, status="review-first-activation", inventory=inventory,
+            return _pin_pages_plan(dict(result, status="review-first-activation", inventory=inventory,
                         actions=["create-dedicated-pages-project", "enforce-pages-policy"],
-                        policy={"fail_open": False, "required_flag": "global_fetch_strictly_public"})
+                        policy={"fail_open": False, "required_flag": "global_fetch_strictly_public"}),
+                        descriptor, client.account)
         if states != ("present", "present", "present"):
             return dict(result, status="blocked", reason="partial-ownership",
                         inventory=inventory, actions=[])
         settings, needs_patch = provision.policy_settings(snapshot, error=pages.InventoryError)
-        return dict(result, status="review-policy-repair" if needs_patch else "converged",
+        return _pin_pages_plan(dict(result, status="review-policy-repair" if needs_patch else "converged",
                     inventory=inventory, actions=["enforce-pages-policy"] if needs_patch else [],
-                    desired_deployment_configs=settings)
+                    observed_deployment_configs=pages_policy_observation(snapshot),
+                    desired_deployment_configs=settings), descriptor, client.account)
     except pages.InventoryError:
         return dict(result, status="blocked", reason="inventory-or-policy-unverified", actions=[])
 
