@@ -157,6 +157,25 @@ def inspect(client, *, project_name, hostname) -> dict[str, str]:
     return inventory
 
 
+def canonical_source_sha(deployment) -> str:
+    """Strict direct-upload metadata only, not ownership or authentication proof."""
+    if not isinstance(deployment, dict):
+        raise InventoryError("Invalid canonical deployment metadata")
+    trigger = deployment.get("deployment_trigger")
+    metadata = trigger.get("metadata") if isinstance(trigger, dict) else None
+    latest = deployment.get("latest_stage")
+    sha = metadata.get("commit_hash") if isinstance(metadata, dict) else None
+    if (deployment.get("environment") != "production"
+            or deployment.get("is_skipped") is not False
+            or not isinstance(latest, dict) or latest.get("status") != "success"
+            or not isinstance(trigger, dict) or trigger.get("type") != "ad_hoc"
+            or not isinstance(metadata, dict) or metadata.get("branch") != "main"
+            or metadata.get("commit_dirty") is not False
+            or not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{40}", sha)):
+        raise InventoryError("Invalid canonical deployment metadata")
+    return sha
+
+
 def observe_canonical(client, *, project_name, hostname, protection_observer=None):
     """Observe provider metadata only; never attest access policy or deployed bytes."""
     inventory, project = _inspect(client, project_name=project_name, hostname=hostname)
@@ -171,17 +190,9 @@ def observe_canonical(client, *, project_name, hostname, protection_observer=Non
     deployment = project.get("canonical_deployment")
     if not isinstance(deployment, dict):
         return dict(result, status="blocked", reason="canonical-unavailable")
-    trigger = deployment.get("deployment_trigger")
-    metadata = trigger.get("metadata") if isinstance(trigger, dict) else None
-    latest = deployment.get("latest_stage")
-    sha = metadata.get("commit_hash") if isinstance(metadata, dict) else None
-    if (deployment.get("environment") != "production"
-            or deployment.get("is_skipped") is not False
-            or not isinstance(latest, dict) or latest.get("status") != "success"
-            or not isinstance(trigger, dict) or trigger.get("type") != "ad_hoc"
-            or not isinstance(metadata, dict) or metadata.get("branch") != "main"
-            or metadata.get("commit_dirty") is not False
-            or not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{40}", sha)):
+    try:
+        sha = canonical_source_sha(deployment)
+    except InventoryError:
         return dict(result, status="blocked", reason="canonical-invalid")
     result.update(status="canonical-observed", canonical_sha=sha)
     if protection_observer is not None:

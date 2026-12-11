@@ -11,6 +11,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import project_pages_inventory as pages_inventory
 import tactical_pages_readiness as readiness
 import tactical_source_admission as admission
 from tactical_pages_provision import Client, ProvisionError
@@ -409,20 +410,10 @@ def audit_canonical_release(client, expected_sha):
         raise ReleaseAlignmentBlocked("canonical-missing")
     if not isinstance(deployment, dict):
         raise ReleaseAlignmentBlocked("canonical-invalid")
-    trigger = deployment.get("deployment_trigger")
-    metadata = trigger.get("metadata") if isinstance(trigger, dict) else None
-    latest = deployment.get("latest_stage")
-    if (deployment.get("environment") != "production"
-            or deployment.get("is_skipped") is not False
-            or not isinstance(latest, dict) or latest.get("status") != "success"
-            or not isinstance(trigger, dict) or trigger.get("type") != "ad_hoc"
-            or not isinstance(metadata, dict)
-            or metadata.get("branch") != "main"
-            or metadata.get("commit_dirty") is not False):
-        raise ReleaseAlignmentBlocked("canonical-invalid")
-    deployed = metadata.get("commit_hash")
-    if not isinstance(deployed, str) or not admission.SHA.fullmatch(deployed):
-        raise ReleaseAlignmentBlocked("canonical-invalid")
+    try:
+        deployed = pages_inventory.canonical_source_sha(deployment)
+    except pages_inventory.InventoryError:
+        raise ReleaseAlignmentBlocked("canonical-invalid") from None
     if deployed != expected_sha:
         raise ReleaseAlignmentBlocked("source-mismatch", deployed)
     return deployed

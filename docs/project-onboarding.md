@@ -502,3 +502,12 @@ source_repository field. Both reject noncanonical schema/authentication and
 file-size types; Tactical now also requires the exact known top-level keys.
 The 2 MiB manifest ceiling is independent of the existing artifact budgets.
 Game-specific Worker and runtime/HTML verification stay in their adapters.
+
+### Shared canonical deployment metadata
+
+Fleet staging observation, Tactical alignment and Bridge Squad alias bootstrap
+now use one strict parser for successful clean main direct-upload canonical
+metadata. Existing owner checks, expected SHA checks, guest/Identity audits,
+error categories, deployment ID fences and publication authorization remain
+in the respective callers. Preview/latest deployments never stand in for the
+canonical deployment. Parsing metadata alone is not delivery verification.

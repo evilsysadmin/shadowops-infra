@@ -11,6 +11,43 @@ from test_tactical_pages_readiness import FakeCloudflare, inventory, own_project
 
 
 class SharedPagesTests(unittest.TestCase):
+    def test_canonical_metadata_contract_shared_by_live_adapters(self):
+        import copy
+        import tactical_staging_publish as tactical
+        import bridgesquad_alias_bootstrap as bridge
+        sha = "a" * 40
+        deployment = {"environment": "production", "is_skipped": False,
+                      "latest_stage": {"status": "success"},
+                      "deployment_trigger": {"type": "ad_hoc", "metadata": {
+                          "branch": "main", "commit_dirty": False, "commit_hash": sha}}}
+        project = {"canonical_deployment": deployment,
+                   "latest_deployment": {"environment": "preview"}}
+        self.assertEqual(pages.canonical_source_sha(deployment), sha)
+        with patch.object(tactical, "require_private", return_value=project):
+            self.assertEqual(tactical.audit_canonical_release(None, sha), sha)
+        self.assertIsNone(bridge._canonical(project, sha))
+        for field, value in (("environment", "preview"), ("is_skipped", 0),
+                             ("latest_stage", {"status": "failure"}),
+                             ("deployment_trigger", {"type": "github"})):
+            bad = copy.deepcopy(deployment)
+            bad[field] = value
+            with self.subTest(field=field):
+                with self.assertRaises(pages.InventoryError):
+                    pages.canonical_source_sha(bad)
+                with patch.object(tactical, "require_private",
+                                  return_value={"canonical_deployment": bad}):
+                    with self.assertRaises(tactical.ReleaseAlignmentBlocked) as exc:
+                        tactical.audit_canonical_release(None, sha)
+                    self.assertEqual(exc.exception.stage, "canonical-invalid")
+                with self.assertRaises(bridge.BootstrapBlocked):
+                    bridge._canonical({"canonical_deployment": bad}, sha)
+        for key, value in (("branch", "preview"), ("commit_dirty", True),
+                           ("commit_hash", "A"*40)):
+            bad = copy.deepcopy(deployment)
+            bad["deployment_trigger"]["metadata"][key] = value
+            with self.assertRaises(pages.InventoryError):
+                pages.canonical_source_sha(bad)
+
     def test_second_project_uses_its_own_exact_resources(self):
         name = "another-staging"
         host = "staging.another.shadowops.dpdns.org"
