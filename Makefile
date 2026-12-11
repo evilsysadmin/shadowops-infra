@@ -6,7 +6,7 @@ OCI_SSH_KEY ?=
 OCI_SSH_HOSTNAME ?= ssh-chess-studio-staging.shadowops.dpdns.org
 export OCI_SSH_USER OCI_SSH_KEY OCI_SSH_HOSTNAME
 export CKA_OPERATOR_SSH_KEY
-.PHONY: help cka-retire-host cka-retire-inspect identity-staging-bootstrap \
+.PHONY: fleet-observer-doctor help cka-retire-host cka-retire-inspect identity-staging-bootstrap \
   oci-a1-ssh-check oci-a1-ssh \
   identity-prod-mongo-host-plan identity-prod-mongo-host-inspect identity-prod-mongo-host-start \
   identity-prod-mongo-material-plan identity-prod-mongo-material-verify \
@@ -72,6 +72,7 @@ help:
 	  '  make bridgesquad-prod-proof-inspect | bridgesquad-prod-proof-bind' \
 	  '       Set BRIDGESQUAD_PAGES_SHA=40hex from LIVE Cloudflare deployment' \
 	  '  make bridgesquad-prod-release-plan      Manual protected GitHub Actions release only' \
+	  '  make fleet-observer-doctor    Read-only fleet credential metadata preflight' \
 	  '  Mutations still require their operators root+TTY, private prerequisites and explicit confirmations.'
 cka-retire-host:
 	bash host/cka-retire-over-ssh.sh retire
@@ -264,3 +265,7 @@ bridgesquad-prod-proof-bind:
 
 bridgesquad-prod-release-plan:
 	@$(PYTHON) scripts/bridgesquad_production_release.py plan
+
+# Operator workstation: repository metadata only, no credential values or writes.
+fleet-observer-doctor:
+	@$(PYTHON) scripts/fleet_observer_doctor.py

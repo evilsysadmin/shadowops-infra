@@ -284,41 +284,19 @@ gh secret set SHADOWOPS_SOURCE_READ_APP_PRIVATE_KEY --repo "$REPO" < "$HOME/path
 gh secret set CLOUDFLARE_INVENTORY_READ_TOKEN --repo "$REPO"
 ```
 
-Check repository-level configuration without printing any credential or
-variable value. This checks presence only, not validity, permissions,
-organization/environment secrets or installation scope. API access failures
-are not interpreted as missing secrets.
+Check the repository-level configuration with one local command:
 
 ```bash
-(
-  set -euo pipefail
-  REPO=evilsysadmin/shadowops-infra
-  names="$(gh secret list --repo "$REPO" --json name --jq '.[].name')"
-  missing=0
-  for name in SHADOWOPS_SOURCE_READ_APP_PRIVATE_KEY CLOUDFLARE_INVENTORY_READ_TOKEN CLOUDFLARE_ACCOUNT_ID; do
-    if grep -Fxq "$name" <<< "$names"; then
-      printf '%s: present\n' "$name"
-    else
-      printf '%s: absent at repository scope\n' "$name"
-      missing=1
-    fi
-  done
-  client="$(gh variable list --repo "$REPO" --json name,value --jq '.[] | select(.name == "SHADOWOPS_SOURCE_READ_APP_CLIENT_ID") | .value')"
-  if [[ -n "$client" ]]; then
-    echo "SHADOWOPS_SOURCE_READ_APP_CLIENT_ID: present"
-  else
-    echo "SHADOWOPS_SOURCE_READ_APP_CLIENT_ID: missing"
-    missing=1
-  fi
-  mode="$(gh variable list --repo "$REPO" --json name,value --jq '.[] | select(.name == "SHADOWOPS_SOURCE_READ_AUTH") | .value')"
-  if [[ "$mode" == github-app ]]; then
-    echo "App mode: enabled"
-  else
-    echo "App mode: not enabled"
-  fi
-  exit "$missing"
-)
+make fleet-observer-doctor
 ```
+
+This first verifies the active GitHub account is evilsysadmin, then lists
+only repository secret names and inspects the two App variables without
+printing their values. Exit 0 means metadata ready, 1 means missing or
+disabled configuration, and 2 means wrong account or inspection unavailable.
+This checks presence only, not validity, permissions, organization/environment
+secrets or installation scope. API access failures are not interpreted as
+missing secrets. It never writes configuration or dispatches workflows.
 
 Only after confirming the App installation and the inventory token's scopes:
 
