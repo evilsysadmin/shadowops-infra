@@ -79,8 +79,13 @@ class CompositeTests(unittest.TestCase):
 
     def test_workflow_observation_never_grants_write_authority(self):
         text=(ROOT/".github/workflows/tactical-staging.yml").read_text()
-        self.assertIn('--commit-hash "$SOURCE_SHA" --commit-dirty=false --commit-message "$composite"',text)
-        self.assertLess(text.index("tactical_composite_release.py tag"),text.index("wrangler@"))
+        upload = 'project_pages_publish.py tactical-staging "$RUNNER_TEMP/tactical-pages" "$SOURCE_SHA" "$DIGEST"'
+        self.assertIn(upload, text)
+        self.assertLess(text.index("unset GH_TOKEN INFRA_GH_TOKEN"), text.index(upload))
+        self.assertNotIn("wrangler@", text)
+        shared = (ROOT / "scripts/project_pages_publish.py").read_text()
+        self.assertIn('tag = composite.composite(', shared)
+        self.assertIn('argv.extend(("--commit-message", tag))', shared)
         block=text.split("name: Observe composite canonical metadata (advisory only)",1)[1]
         self.assertIn("continue-on-error: true",block)
         self.assertNotIn("GITHUB_OUTPUT",block)

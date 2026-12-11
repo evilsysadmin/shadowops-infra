@@ -168,7 +168,7 @@ class PromotionPublisherTests(unittest.TestCase):
         self.assertLess(writes.index("tactical_promotion_publish.py fence"),
                         writes.index("tactical_pages_provision.py project"))
         self.assertLess(writes.rindex("tactical_promotion_publish.py fence"),
-                        writes.index("wrangler@"))
+                        writes.index("project_pages_publish.py tactical-staging"))
         self.assertIn('release-verify "$SOURCE_SHA"',writes)
         self.assertNotIn("continue-on-error",block.split("name: Observe composite canonical metadata (advisory only)",1)[0])
 

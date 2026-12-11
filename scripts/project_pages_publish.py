@@ -1,9 +1,12 @@
-"""Offline command contract for reviewed Pages bundles; never executes a deploy.
+"""Shared Pages upload contract and fixed Tactical staging execution adapter.
 
-A registered source or a valid package is not publication authorization.
-Protected workflows still own credentials, live fences and execution.
+A registered source or valid package is not publication authorization.
+The protected workflow owns credentials, live fences and postflight.
 """
+import os
 from pathlib import Path
+import subprocess
+import sys
 import project_release_admission as admission
 import project_onboarding as onboarding
 import tactical_release_package as tactical
@@ -60,3 +63,38 @@ def plan_upload(application, environment, bundle, source_sha, artifact_digest):
             "pages_project": target, "source_sha": source_sha,
             "artifact_digest": artifact_digest, "argv": argv,
             "publication_authorized": False, "deployment": "not-executed"}
+
+
+# Only the provider credential and ordinary process environment needed by npx.
+# No GitHub source token, OCI secret, Identity proof or arbitrary NODE_OPTIONS.
+_CHILD_ENV = ("PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "TMP", "TEMP",
+              "LANG", "LC_ALL", "CI", "GITHUB_ACTIONS", "RUNNER_TEMP",
+              "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN")
+
+
+def execute_tactical_upload(bundle, source_sha, artifact_digest, *, environ=None):
+    """Fixed staging-only upload, called after the protected workflow's fences."""
+    env = os.environ if environ is None else environ
+    if not all(env.get(key) for key in ("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN")):
+        raise PublishPlanError("Missing Pages upload credentials")
+    plan = plan_upload("tactical-shadowops", "staging", bundle, source_sha, artifact_digest)
+    child = {key: env[key] for key in _CHILD_ENV if key in env}
+    child["WRANGLER_SEND_METRICS"] = "false"
+    subprocess.run(plan["argv"], check=True, env=child)
+
+
+def main(argv):
+    if len(argv) != 4 or argv[0] != "tactical-staging":
+        print("Usage: project_pages_publish.py tactical-staging BUNDLE SHA DIGEST", file=sys.stderr)
+        return 2
+    try:
+        execute_tactical_upload(Path(argv[1]), argv[2], argv[3])
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        print("PAGES_UPLOAD_BLOCKED type=" + type(exc).__name__, file=sys.stderr)
+        return 1
+    print("PAGES_UPLOAD_COMMAND_COMPLETED deployment=not-verified")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

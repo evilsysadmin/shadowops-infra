@@ -1,4 +1,4 @@
-"""Pure command contract tests: no subprocesses, credentials or provider calls."""
+"""Offline command and execution contract tests: subprocess mocked, no provider calls."""
 import sys
 import tempfile
 import unittest
@@ -75,6 +75,36 @@ class PagesPublishPlanTests(unittest.TestCase):
         with patch.object(publish.bridge, "verify", side_effect=publish.bridge.PackageError("bad")):
             with self.assertRaises(publish.bridge.PackageError):
                 self.plan("matthias-bridge-squad", "production")
+
+    def test_tactical_execution_uses_verified_command_and_minimal_credentials(self):
+        env = {"PATH": "/usr/bin", "HOME": "/tmp", "CLOUDFLARE_ACCOUNT_ID": "a"*32,
+               "CLOUDFLARE_API_TOKEN": "fixture-token", "GH_TOKEN": "source-secret",
+               "INFRA_GH_TOKEN": "infra-secret", "OCI_PRIVATE_KEY": "oci-secret",
+               "NODE_OPTIONS": "--require untrusted.js", "WRANGLER_SEND_METRICS": "true"}
+        with patch.object(publish.tactical, "verify", return_value={
+                "files": {"_worker.js": {"sha256": WORKER}}}), \
+             patch.object(publish.subprocess, "run") as run:
+            expected = self.plan()["argv"]
+            publish.execute_tactical_upload(self.root, SHA, DIGEST, environ=env)
+        run.assert_called_once_with(expected, check=True, env={
+            "PATH": "/usr/bin", "HOME": "/tmp", "CLOUDFLARE_ACCOUNT_ID": "a"*32,
+            "CLOUDFLARE_API_TOKEN": "fixture-token", "WRANGLER_SEND_METRICS": "false"})
+
+    def test_execution_never_runs_on_missing_credentials_invalid_bundle_or_production_cli(self):
+        with patch.object(publish.subprocess, "run") as run:
+            with self.assertRaises(publish.PublishPlanError):
+                publish.execute_tactical_upload(self.root, SHA, DIGEST, environ={})
+            with patch.object(publish.tactical, "verify", side_effect=publish.tactical.PackageError("bad")):
+                with self.assertRaises(publish.tactical.PackageError):
+                    publish.execute_tactical_upload(self.root, SHA, DIGEST, environ={
+                        "CLOUDFLARE_ACCOUNT_ID": "a"*32, "CLOUDFLARE_API_TOKEN": "fixture"})
+            self.assertEqual(publish.main(["bridgesquad-production", str(self.root), SHA, DIGEST]), 2)
+            run.assert_not_called()
+
+    def test_cli_failure_is_not_reported_as_deployment_success(self):
+        with patch.object(publish, "execute_tactical_upload",
+                          side_effect=publish.subprocess.CalledProcessError(1, ["npx"])):
+            self.assertEqual(publish.main(["tactical-staging", str(self.root), SHA, DIGEST]), 1)
 
     def test_linked_or_missing_bundle_refused_before_verification(self):
         for path in (self.root.with_name("absent"), self.root.with_name("linked")):
