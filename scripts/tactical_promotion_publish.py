@@ -22,18 +22,24 @@ def canonical_identity(client):
         client, project_name="tactical-staging",
         hostname="staging.tactical.shadowops.dpdns.org")
     private = publisher.require_private(client)
-    if pages.canonical_identity(private.get("canonical_deployment")) != observed:
-        raise admission.AdmissionError("Canonical Tactical staging changed during observation")
+    actual = pages.canonical_identity(private.get("canonical_deployment"))
+    try:
+        pages.require_same_canonical_identity(observed, actual)
+    except pages.InventoryError:
+        raise admission.AdmissionError("Canonical Tactical staging changed during observation") from None
     return observed
 
 
 def pinned_observer(observe, sha, deployment_id):
     promotion.require_sha(sha)
-    pages.canonical_deployment_id(deployment_id)
+    pinned = pages.validate_identity_pair((sha, deployment_id))
 
     def verify():
-        if observe() != (sha, deployment_id):
-            raise admission.AdmissionError("Pinned canonical deployment changed")
+        actual = observe()
+        try:
+            pages.require_same_canonical_identity(pinned, actual)
+        except pages.InventoryError:
+            raise admission.AdmissionError("Pinned canonical deployment changed") from None
         return sha
 
     return verify

@@ -42,6 +42,14 @@ def ready():
 
 
 class ReleaseAdmissionTests(unittest.TestCase):
+    def test_uuid_validator_delegates_to_shared_contract(self):
+        with mock.patch.object(release.pages, "canonical_deployment_id", return_value=ID_OLD) as parse:
+            self.assertEqual(release._deployment_id(ID_OLD), ID_OLD)
+            parse.assert_called_once_with(ID_OLD)
+        for malformed in (None, 1, ID_OLD.replace("-", ""), "alias.pages.dev"):
+            with self.assertRaises(release.Refused):
+                release._deployment_id(malformed)
+
     def test_green_preflight_with_existing_protected_game_sha(self):
         client = ready()
         r = release.preflight(client, OLD, NEW, audit=audit, public=public)

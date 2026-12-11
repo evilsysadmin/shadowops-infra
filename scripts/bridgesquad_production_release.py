@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import sys
-import uuid
+import project_pages_inventory as pages
 
 import bridgesquad_dns_quarantine as quarantine
 import bridgesquad_pages_readiness as readiness
@@ -33,10 +33,8 @@ def _sha(value: str) -> str:
 def _deployment_id(value) -> str:
     """Canonical Cloudflare deployment identity, never a mutable alias."""
     try:
-        if not isinstance(value, str) or str(uuid.UUID(value)) != value:
-            raise Refused("missing canonical Pages deployment ID")
-        return value
-    except (ValueError, TypeError, AttributeError):
+        return pages.canonical_deployment_id(value)
+    except pages.InventoryError:
         raise Refused("missing canonical Pages deployment ID") from None
 
 
@@ -56,9 +54,14 @@ def snapshot(client, *, audit=quarantine.audit, public=identity.inspect) -> dict
     # The guest/Identity audit performs multiple reads. Do not mix its
     # evidence with a different canonical deployment of the same source.
     after, after_hosts, after_sha = quarantine.project(client, allow_bound=True)
-    if (after_sha != deployed_sha
-            or _deployment_id(after["canonical_deployment"].get("id")) != deployment_id
-            or after_hosts != hosts):
+    try:
+        pages.require_same_canonical_identity(
+            (deployed_sha, deployment_id),
+            (after_sha, _deployment_id(after["canonical_deployment"].get("id"))),
+        )
+    except pages.InventoryError:
+        raise Refused("Canonical deployment changed during audit") from None
+    if after_hosts != hosts:
         raise Refused("Canonical deployment changed during audit")
     return {
         "source_sha": deployed_sha,
@@ -94,8 +97,13 @@ def fence(client, live_sha: str, target_sha: str, prior_deployment_id: str, *,
     """Revalidate the same live SHA and immutable deployment ID before upload."""
     _deployment_id(prior_deployment_id)
     result = preflight(client, live_sha, target_sha, audit=audit, public=public)
-    if result["prior_deployment_id"] != prior_deployment_id:
-        raise Refused("Canonical deployment ID changed before upload")
+    try:
+        pages.require_same_canonical_identity(
+            (live_sha, prior_deployment_id),
+            (result["prior_source_sha"], result["prior_deployment_id"]),
+        )
+    except pages.InventoryError:
+        raise Refused("Canonical deployment ID changed before upload") from None
     return result
 
 
