@@ -90,3 +90,26 @@ rule there instead of sending duplicate notifications from both systems.
 ```sh
 python3 -m unittest discover -s tests -p test_chronicles_deploy_exporter.py -v
 ```
+
+## Optional fleet release transport dashboard
+
+Reuse the existing exporter and Prometheus scrape; no inbound endpoint or
+GitHub Actions write credentials are added. On the mini-PC, set
+`FLEET_OBSERVATION_ENABLED=true` and an Actions-read-only `GITHUB_TOKEN` for
+`evilsysadmin/shadowops-infra` in the local 0600 .env file. Rebuild the exporter
+and import `fleet-dashboard.json` into the existing Grafana data source.
+
+The collector polls the trusted main fleet observation workflow every 15
+minutes, only downloads a new exact run/attempt artifact, and never forwards
+the API token to signed artifact storage. It includes completed failed runs
+because they can carry valuable diagnostics. It does not trigger observation
+runs or change their cadence. Run the existing **fleet release observation
+(read-only)** workflow to produce an initial report with the new counters.
+
+Counts are **gauges for the latest observation**, not cumulative counters or
+a complete history of every deployment; do not apply rate() or increase().
+Missing/old (>24h) or unavailable reports suppress per-project gauges rather
+than showing stale zeroes; the collector and freshness gauges remain visible.
+An upstream outage while fetching the report is distinct from an outage
+observed inside a report. No claim is made about live deployment health.
+The pull is disabled by default; the Chronicles collector is unchanged.
