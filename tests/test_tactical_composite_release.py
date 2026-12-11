@@ -50,6 +50,32 @@ class CompositeTests(unittest.TestCase):
         with patch.object(receipt.publisher,"require_private",return_value=project(receipt.composite(B,D,W))):
             self.assertEqual(receipt.observe(None,A,TAG,attempts=1),"mismatch")
 
+    def test_current_observation_reports_drift_and_source_advancement(self):
+        proof={"source_sha":A,"artifact_digest":D}
+        expected=receipt.composite(A,D,receipt.package.digest(receipt.package.EDGE.read_bytes()))
+        with patch.object(receipt.admission,"admit",return_value=proof) as admit, \
+             patch.object(receipt.admission,"current_sha",return_value=A), \
+             patch.object(receipt.publisher,"require_private",return_value=project(expected)):
+            self.assertEqual(receipt.observe_current(None,None,None,A),("match",expected))
+            admit.assert_called_once_with(None,A,None)
+        with patch.object(receipt.admission,"admit",return_value=proof), \
+             patch.object(receipt.admission,"current_sha",return_value=A), \
+             patch.object(receipt.publisher,"require_private",return_value=project(TAG)):
+            self.assertEqual(receipt.observe_current(None,None,None,A),("mismatch",expected))
+        with patch.object(receipt.admission,"admit",return_value=proof), \
+             patch.object(receipt.admission,"current_sha",return_value=B), \
+             patch.object(receipt.publisher,"require_private",return_value=project(expected)):
+            self.assertEqual(receipt.observe_current(None,None,None,A),("source-advanced",expected))
+
+    def test_current_observation_has_no_publish_output(self):
+        text=(ROOT/".github/workflows/tactical-staging.yml").read_text()
+        block=text.split("name: Observe composite drift on current source (advisory only)",1)[1]
+        self.assertIn("steps.decide.outputs.reason == 'current'",text)
+        self.assertIn("continue-on-error: true",block)
+        self.assertIn("observe-current",block)
+        self.assertNotIn("GITHUB_OUTPUT",block)
+        self.assertNotIn("wrangler",block)
+
     def test_workflow_observation_never_grants_write_authority(self):
         text=(ROOT/".github/workflows/tactical-staging.yml").read_text()
         self.assertIn('--commit-hash "$SOURCE_SHA" --commit-dirty=false --commit-message "$composite"',text)
