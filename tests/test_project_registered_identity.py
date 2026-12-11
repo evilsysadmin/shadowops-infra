@@ -1,0 +1,110 @@
+"""Descriptor-driven Identity policy with synthetic custody; no live I/O."""
+from copy import deepcopy
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import project_onboarding as onboarding
+import project_registered_identity as registered
+from test_cyberradar_identity_custody import RadarCustodyTests, key
+
+
+class RegisteredIdentityTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "config/projects").mkdir(parents=True)
+        (self.root / "config/identity").mkdir()
+        proposal = onboarding.scaffold("example-game")
+        self.identity = onboarding.load_json(onboarding.ROOT / "config/identity/platform-contract.json")
+        self.identity["environments"]["staging"]["consumers"].append(
+            proposal["identity_proposal"]["consumer"])
+        self.descriptor = proposal["descriptor"]
+        self.save()
+        self.active, self.vault = RadarCustodyTests().configs()
+        self.vault["consumers"]["example-game"] = "soc1_" + key(6)
+
+    def save(self):
+        (self.root / "config/projects/example-game.json").write_text(json.dumps(self.descriptor))
+        (self.root / "config/identity/platform-contract.json").write_text(json.dumps(self.identity))
+
+    def policy(self):
+        return registered.ConsumerPolicy("example-game", root=self.root)
+
+    def test_registered_candidate_preserves_all_existing_custody_and_callbacks(self):
+        policy = self.policy()
+        old = deepcopy((self.active, self.vault))
+        result = policy.candidate_config(self.active, self.vault)
+        expected = deepcopy(self.active)
+        expected["consumers"]["example-game"] = self.vault["consumers"]["example-game"]
+        self.assertEqual(result, expected)
+        self.assertNotIn("cyberradar", result["consumers"])
+        self.assertEqual((self.active, self.vault), old)
+        self.assertEqual(policy.callbacks_for(result), {
+            **policy.callbacks_for(self.active),
+            "example-game": "https://staging.example-game.shadowops.dpdns.org/?shadowops=central"})
+        self.assertEqual(policy.callbacks_for({"environment": "staging",
+                         "consumers": {"cka-simulator": "fixture", "pawn-action": "fixture"}}),
+                         {"cka-simulator": "https://staging.cka.shadowops.dpdns.org/?shadowops=central",
+                          "pawn-action": "https://staging.pawnaction.shadowops.dpdns.org/?shadowops=central"})
+
+    def test_public_plan_contains_no_private_values_and_grants_no_authority(self):
+        plan = self.policy().plan()
+        self.assertEqual(plan["credential_binding"], "SHADOWOPS_EXAMPLE_GAME_SERVICE_CREDENTIAL")
+        self.assertEqual(plan["custody"], "not-verified")
+        self.assertEqual(plan["activation"], "not-executed")
+        self.assertFalse(plan["publication_authorized"])
+        self.assertNotIn(self.vault["consumers"]["example-game"], json.dumps(plan))
+
+    def test_bad_or_reused_proofs_and_existing_consumer_drift_are_blocked(self):
+        policy = self.policy()
+        for change in (
+                lambda a,v:v["consumers"].pop("example-game"),
+                lambda a,v:v["consumers"].update({"example-game":v["consumers"]["chronicles"]}),
+                lambda a,v:v["consumers"].update({"example-game":"soc1_"+key(1)}),
+                lambda a,v:v["consumers"].update({"unknown":"soc1_"+key(7)}),
+                lambda a,v:v["consumers"].update({"chronicles":"soc1_"+key(7)}),
+                lambda a,v:v.update(signing_seed=key(8)),
+                lambda a,v:a.update(environment="production")):
+            active, vault = deepcopy((self.active,self.vault))
+            change(active,vault)
+            before = deepcopy((active,vault))
+            with self.assertRaises(registered.RegisteredIdentityBlocked):
+                policy.candidate_config(active,vault)
+            self.assertEqual((active,vault),before)
+
+    def test_unregistered_or_nonpending_applications_refused(self):
+        for name in ("unknown","matthias-bridge-squad","tactical-shadowops"):
+            with self.assertRaises(registered.RegisteredIdentityBlocked):
+                registered.ConsumerPolicy(name,root=self.root)
+        self.identity["environments"]["staging"]["consumers"][-1]["status"] = "active"
+        self.save()
+        with self.assertRaises(registered.RegisteredIdentityBlocked):
+            self.policy()
+
+    def test_duplicate_and_foreign_callback_registry_refused(self):
+        consumers = self.identity["environments"]["staging"]["consumers"]
+        consumers.append(deepcopy(consumers[-1]))
+        self.save()
+        with self.assertRaises(registered.RegisteredIdentityBlocked):
+            self.policy()
+        consumers.pop()
+        consumers[0]["origin"] = "https://foreign.example.org"
+        self.save()
+        with self.assertRaises(registered.RegisteredIdentityBlocked):
+            self.policy()
+
+    def test_callback_projection_rejects_unknown_or_production_consumers(self):
+        policy = self.policy()
+        for config in ({"environment":"production","consumers":{"example-game":"fixture"}},
+                       {"environment":"staging","consumers":{"unknown":"fixture"}}):
+            with self.assertRaises(registered.RegisteredIdentityBlocked):
+                policy.callbacks_for(config)
+
+
+if __name__ == "__main__":
+    unittest.main()
