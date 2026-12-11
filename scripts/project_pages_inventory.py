@@ -191,6 +191,23 @@ def canonical_identity(deployment) -> tuple[str, str]:
     return canonical_source_sha(deployment), canonical_deployment_id(deployment.get("id"))
 
 
+def validate_identity_pair(value) -> tuple[str, str]:
+    """Validate a pinned or observed immutable identity, without provider calls."""
+    if (not isinstance(value, tuple) or len(value) != 2
+            or not isinstance(value[0], str) or not re.fullmatch(r"[a-f0-9]{40}", value[0])):
+        raise InventoryError("Invalid canonical identity pair")
+    return value[0], canonical_deployment_id(value[1])
+
+
+def require_same_canonical_identity(expected, observed) -> tuple[str, str]:
+    """Fail closed on malformed identity or a changed SHA/UUID; not provider CAS."""
+    pinned = validate_identity_pair(expected)
+    actual = validate_identity_pair(observed)
+    if actual != pinned:
+        raise InventoryError("Canonical deployment identity changed")
+    return pinned
+
+
 def observe_canonical_identity(client, *, project_name, hostname) -> tuple[str, str]:
     """Strict staging-only ownership and immutable identity for publisher fences."""
     inventory, project = _inspect(client, project_name=project_name, hostname=hostname)

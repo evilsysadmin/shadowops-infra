@@ -11,6 +11,21 @@ from test_tactical_pages_readiness import FakeCloudflare, inventory, own_project
 
 
 class SharedPagesTests(unittest.TestCase):
+    def test_pinned_identity_contract_rejects_malformed_and_replaced_deployments(self):
+        sha, other = "a"*40, "b"*40
+        uid = "55555555-5555-4555-8555-555555555555"
+        replacement = "66666666-6666-4666-8666-666666666666"
+        pinned = (sha, uid)
+        self.assertEqual(pages.require_same_canonical_identity(pinned, pinned), pinned)
+        for actual in ((other, uid), (sha, replacement), (sha, None),
+                       ("A"*40, uid), (sha, uid.replace("-", "")), (sha, "alias.pages.dev"),
+                       [sha, uid], None, (sha,), (sha, uid, "extra")):
+            with self.subTest(actual=actual):
+                with self.assertRaises(pages.InventoryError):
+                    pages.require_same_canonical_identity(pinned, actual)
+                with self.assertRaises(pages.InventoryError):
+                    pages.require_same_canonical_identity(actual, pinned)
+
     def test_canonical_metadata_contract_shared_by_live_adapters(self):
         import copy
         import tactical_staging_publish as tactical

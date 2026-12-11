@@ -101,3 +101,23 @@ It returns only a prior reviewed Worker digest, not permission to publish.
 The refresh planner still enforces the original 48-hour source CI window,
 canonical revalidation and identical source artifact; the publisher must
 verify archive bytes and the Infra fence before any writes.
+
+
+## Live receipt discovery
+
+On a normal source-current reconciliation, before admission or provider
+writes, the workflow uses its existing Infra actions/contents read token
+and separate Tactical source read token to discover a receipt among the
+latest eight successful main publisher runs. Every candidate must pass the
+independent receipt consumer. The Infra reader allows only fixed repository
+GET routes, bounds each response and archive on disk, limits command time,
+and never prints provider payloads or credentials. Source, canonical
+deployment and Infra head are rechecked after successful validation.
+
+TACTICAL_COMPOSITE_RECEIPT_DISCOVERY reports receipt-validated or
+receipt-not-found, always publish_authorized=false. A missing receipt,
+rerun ambiguity, older deployment outside the bounded inventory or failed
+evidence request is inconclusive, never a reason to publish. The observation
+uses only the latest attempt of each listed run. This remains advisory until
+real receipt retrieval has been demonstrated and the refresh write path has
+been separately reviewed.

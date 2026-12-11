@@ -110,6 +110,14 @@ jobs:
           GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
           SOURCE_SHA: ${{ steps.source.outputs.sha }}
         run: python3 scripts/tactical_composite_release.py observe-current "$SOURCE_SHA"
+      - if: steps.decide.outputs.reason == 'current'
+        name: Discover canonical publisher receipt (advisory only)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TACTICAL_SOURCE_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+        run: python3 scripts/tactical_composite_receipt_discovery.py "$SOURCE_SHA"
       - id: admit
         if: steps.decide.outputs.publish == 'true'
         name: Admit immutable forward candidate or exact-main activation
