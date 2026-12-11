@@ -521,3 +521,11 @@ The canonical observer compares the owned staging snapshot against the private
 policy snapshot. Missing IDs and same-SHA redeployments fail closed. Initial
 activation and exact-head paths are unchanged. The UUID check is a bounded
 observation, not an atomic provider compare-and-swap.
+
+### Shared immutable canonical identity fence
+
+Tactical and Bridge Squad now use the same validated SHA/UUID pair comparison.
+The common contract rejects invalid or changed identities without provider
+writes. Existing adapters retain their scope, guest/Identity requirements,
+lineage checks, error categories, and publication permissions. This is a
+bounded precondition check, not an atomic Cloudflare compare-and-swap.
