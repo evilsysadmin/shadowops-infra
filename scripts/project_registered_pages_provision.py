@@ -1,10 +1,13 @@
 """Scoped project-only reconciliation for registered staging applications.
 
-No CLI or workflow calls this mutation adapter yet. A protected caller must
-independently authorize execution; the reviewed digest is a fence, not
-authorization. DNS, domain assignment, credentials and deployment are excluded.
+The protected workflow independently authorizes execution; the reviewed digest
+and dispatch context are fences, not authorization. DNS, domain assignment,
+credentials and deployment are excluded.
 """
 import hmac
+import json
+import os
+import sys
 import project_release_admission as admission
 import project_onboarding as onboarding
 import project_pages_inventory as pages
@@ -116,3 +119,36 @@ def reconcile(project, *, env, expected_status, expected_digest, root=onboarding
                                inspect=lambda active: active.inspect(), error=ProvisionError)
     return {**receipt, "status": "project-policy-reconciled",
             "publication_authorized": False, "review_digest": expected_digest}
+
+
+CONFIRM = "RECONCILE_REGISTERED_STAGING_PAGES"
+
+
+def main(argv, *, environ=None):
+    """Fixed workflow entry point; no implicit approval or credential fallback."""
+    env = os.environ if environ is None else environ
+    if len(argv) != 4 or argv[0] != "apply":
+        print("Usage: apply PROJECT REVIEW_STATUS REVIEW_DIGEST", file=sys.stderr)
+        return 2
+    expected = {"GITHUB_EVENT_NAME": "workflow_dispatch",
+                "GITHUB_REPOSITORY": "evilsysadmin/shadowops-infra",
+                "GITHUB_REF": "refs/heads/main",
+                "REGISTERED_PAGES_APPLY_ENABLED": "enabled",
+                "REGISTERED_PAGES_CONFIRM": CONFIRM}
+    if any(env.get(key) != value for key, value in expected.items()):
+        print("REGISTERED_PAGES_APPLY_BLOCKED context", file=sys.stderr)
+        return 1
+    try:
+        receipt = reconcile(argv[1], env={
+            "CLOUDFLARE_ACCOUNT_ID": env.get("CLOUDFLARE_ACCOUNT_ID", ""),
+            "CLOUDFLARE_API_TOKEN": env.get("CLOUDFLARE_API_TOKEN", ""),
+        }, expected_status=argv[2], expected_digest=argv[3])
+    except (ValueError, OSError):
+        print("REGISTERED_PAGES_APPLY_BLOCKED reconciliation; inspect before retry", file=sys.stderr)
+        return 1
+    print(json.dumps(receipt, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

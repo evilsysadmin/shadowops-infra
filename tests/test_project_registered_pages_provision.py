@@ -168,6 +168,44 @@ class RegisteredProvisionTests(unittest.TestCase):
                     client.write(method, path, value)
             write.assert_not_called()
 
+    def test_apply_cli_requires_trusted_dispatch_opt_in_and_explicit_confirmation(self):
+        env = {**ENV, "GITHUB_EVENT_NAME": "workflow_dispatch",
+               "GITHUB_REPOSITORY": "evilsysadmin/shadowops-infra",
+               "GITHUB_REF": "refs/heads/main", "REGISTERED_PAGES_APPLY_ENABLED": "enabled",
+               "REGISTERED_PAGES_CONFIRM": registered.CONFIRM, "GH_TOKEN": "fixture-github"}
+        args = ["apply", PROJECT, "review-first-activation", "sha256:"+"a"*64]
+        with patch.object(registered, "reconcile", return_value={"deployed": "false"}) as apply:
+            for field in ("GITHUB_EVENT_NAME", "GITHUB_REPOSITORY", "GITHUB_REF",
+                          "REGISTERED_PAGES_APPLY_ENABLED", "REGISTERED_PAGES_CONFIRM"):
+                self.assertEqual(registered.main(args, environ={**env, field: "invalid"}), 1)
+            apply.assert_not_called()
+            self.assertEqual(registered.main(args, environ=env), 0)
+            apply.assert_called_once_with(PROJECT, env=ENV, expected_status=args[2],
+                                          expected_digest=args[3])
+
+    def test_workflow_manual_plan_and_apply_keep_credentials_separate(self):
+        text = (onboarding.ROOT / ".github/workflows/project-onboarding.yml").read_text()
+        contracts, rest = text.split("  registered-pages-plan:", 1)
+        plan, apply = rest.split("  registered-pages-apply:", 1)
+        self.assertNotIn("secrets.", contracts)
+        for job in (plan, apply):
+            self.assertIn("github.event_name == 'workflow_dispatch'", job)
+            self.assertIn("github.ref == 'refs/heads/main'", job)
+            self.assertIn("github.repository == 'evilsysadmin/shadowops-infra'", job)
+            self.assertIn("needs: plan-contract", job)
+            self.assertIn("persist-credentials: false", job)
+        self.assertIn("CLOUDFLARE_INVENTORY_READ_TOKEN", plan)
+        self.assertNotIn("CLOUDFLARE_API_TOKEN", plan)
+        self.assertIn("inputs.mode == 'apply'", apply)
+        self.assertIn("vars.SHADOWOPS_REGISTERED_PAGES_APPLY == 'enabled'", apply)
+        self.assertIn("inputs.confirm == 'RECONCILE_REGISTERED_STAGING_PAGES'", apply)
+        self.assertIn("environment:\n      name: staging", apply)
+        command = "project_registered_pages_provision.py apply"
+        self.assertLess(apply.index('commits/main --jq .sha'), apply.index(command))
+        self.assertNotIn(command, plan)
+        self.assertNotIn("continue-on-error", apply)
+        self.assertNotIn("wrangler", apply)
+
     def test_unregistered_source_only_and_legacy_adapter_are_not_eligible(self):
         for project in ("unknown", "matthias-bridge-squad", "tactical-shadowops"):
             with self.assertRaises(registered.ProvisionError):
