@@ -121,3 +121,24 @@ evidence request is inconclusive, never a reason to publish. The observation
 uses only the latest attempt of each listed run. This remains advisory until
 real receipt retrieval has been demonstrated and the refresh write path has
 been separately reviewed.
+
+
+## Verify a deployed receipt while source main advances
+
+The existing manual verify mode can audit a specified still-canonical source
+SHA even when Tactical main advances. For example, from an authenticated
+operator terminal:
+
+```sh
+gh workflow run tactical-staging.yml -R evilsysadmin/shadowops-infra --ref main \
+  -f mode=verify -f expected_sha=FULL_DEPLOYED_SOURCE_SHA
+```
+
+This first checks guest denial and exact canonical SHA, then validates the
+receipt against immutable source CI/artifact evidence and verifies that the
+source is still an ancestor of main. Canonical deployment identity and source
+lineage are checked again after receipt discovery. The observer remains
+advisory; inspect TACTICAL_COMPOSITE_RECEIPT_DISCOVERY for the actual result.
+It cannot publish or grant refresh authority. Automatic source-current
+observation retains strict exact-main admission. Do not use a historical
+receipt audit as a substitute for same-source refresh eligibility.
