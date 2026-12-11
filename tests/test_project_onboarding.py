@@ -18,6 +18,61 @@ class OnboardingTests(unittest.TestCase):
         self.identity = onboarding.load_json(onboarding.ROOT / "config/identity/platform-contract.json")
         self.item = onboarding.load_json(onboarding.ROOT / "config/projects/tactical-shadowops.json")
 
+    def test_scaffold_generates_valid_reviewable_third_project_without_writes(self):
+        with patch.object(onboarding.pages, "CloudflareClient") as cloud, \
+             patch.object(onboarding.releases, "GithubEvidenceReader") as github:
+            proposal = onboarding.scaffold("example-game")
+            self.assertEqual(proposal, onboarding.scaffold("example-game"))
+            self.assertEqual(proposal["mode"], "scaffold-only")
+            self.assertEqual(proposal["descriptor_path"], "config/projects/example-game.json")
+            descriptor = proposal["descriptor"]
+            self.assertEqual(descriptor["source"]["repository"], "evilsysadmin/example-game")
+            self.assertEqual(descriptor["source"]["read_secret"], "EXAMPLE_GAME_SOURCE_READ_TOKEN")
+            self.assertEqual(descriptor["frontend"]["hostname"], "staging.example-game.shadowops.dpdns.org")
+            self.assertIsNone(descriptor["backend"])
+            self.assertIsNone(descriptor["persistence"])
+            self.assertFalse(proposal["publication_authorized"])
+            self.assertEqual(proposal["deployment"], "not-executed")
+            identity = deepcopy(self.identity)
+            identity["environments"]["staging"]["consumers"].append(
+                proposal["identity_proposal"]["consumer"])
+            self.assertEqual(onboarding.validate(descriptor, identity), descriptor)
+            policy = onboarding._release_policy(descriptor)
+            self.assertEqual(proposal["source_contract"]["artifact_prefix"], policy.artifact_prefix)
+            self.assertIn("review-protected-package-and-worker-adapter", proposal["remaining"])
+            cloud.assert_not_called()
+            github.assert_not_called()
+
+    def test_scaffold_public_cli_and_existing_registration_rejection(self):
+        with patch.object(sys, "argv", ["project_onboarding.py", "example-game",
+                                       "--scaffold", "--source-access", "public"]), redirect_stdout(StringIO()) as out:
+            self.assertEqual(onboarding.main(), 0)
+            result = json.loads(out.getvalue())
+        self.assertEqual(result["descriptor"]["source"]["access"], "public")
+        self.assertIsNone(result["descriptor"]["source"]["read_secret"])
+        for name in ("tactical-shadowops", "matthias-bridge-squad", "../example",
+                     "Example", "a"*46):
+            with self.subTest(name=name), self.assertRaises(onboarding.OnboardingError):
+                onboarding.scaffold(name)
+
+    def test_scaffold_rejects_existing_identity_and_release_namespace(self):
+        identity = deepcopy(self.identity)
+        identity["environments"]["staging"]["consumers"].append(
+            {"audience": "example-game", "origin": "https://staging.example-game.shadowops.dpdns.org",
+             "status": "explicit-opt-in-required-not-activated"})
+        with patch.object(onboarding, "catalog", return_value={}), \
+             patch.object(onboarding, "_release_catalog", return_value={}), \
+             patch.object(onboarding, "load_json", return_value=identity):
+            with self.assertRaisesRegex(onboarding.OnboardingError, "Identity registration"):
+                onboarding.scaffold("example-game")
+        foreign = onboarding.releases.profile_policy("protected-web-v1",
+            "evilsysadmin/another", "example-game-staging", 1000)
+        with patch.object(onboarding, "catalog", return_value={}), \
+             patch.object(onboarding, "_release_catalog", return_value={"another": (foreign, True)}), \
+             patch.object(onboarding, "load_json", return_value=deepcopy(self.identity)):
+            with self.assertRaisesRegex(onboarding.OnboardingError, "release namespace"):
+                onboarding.scaffold("example-game")
+
     def test_pilot_valid_and_plan_deterministic(self):
         original = deepcopy(self.item)
         self.assertEqual(onboarding.validate(self.item, self.identity), original)
