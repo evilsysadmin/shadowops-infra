@@ -232,5 +232,86 @@ class PromotionPinTests(unittest.TestCase):
                 promotion.load_pin(self.path, POLICY, B, self.digest)
 
 
+class PromotionEngineTests(unittest.TestCase):
+    UUID = "55555555-5555-4555-8555-555555555555"
+    OTHER_UUID = "66666666-6666-4666-8666-666666666666"
+
+    def setUp(self):
+        import tempfile
+        from datetime import datetime, timezone
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "pin.json"
+        self.now = datetime(2026, 12, 10, 13, tzinfo=timezone.utc)
+        self.reader = PinnedReader()
+        self.observe = lambda: (A, self.UUID)
+
+    def select(self):
+        return promotion.select_pinned_candidate(
+            self.reader, POLICY, self.observe, self.path, now=self.now)
+
+    def test_select_and_revalidate_exact_pin_with_real_offline_evidence(self):
+        pin = self.select()
+        proof = pin["plan"]["proof"]
+        self.assertEqual(proof["source_sha"], B)
+        self.assertEqual(pin["canonical_deployment_id"], self.UUID)
+        self.assertFalse(pin["plan"]["publish_authorized"])
+        original = self.path.read_bytes()
+        result = promotion.revalidate_pinned_candidate(
+            self.reader, POLICY, self.observe, self.path, B,
+            proof["artifact_digest"], now=self.now)
+        self.assertEqual(result["proof"], proof)
+        self.assertEqual(result["status"], "candidate-revalidated")
+        self.assertFalse(result["publish_authorized"])
+        self.assertEqual(self.path.read_bytes(), original)
+
+    def test_no_forward_candidate_creates_no_pin(self):
+        self.observe = lambda: (B, self.UUID)
+        self.assertIsNone(self.select())
+        self.assertFalse(self.path.exists())
+
+    def test_replacement_during_selection_never_persists(self):
+        observations = iter([(A, self.UUID), (A, self.UUID), (A, self.OTHER_UUID)])
+        self.observe = lambda: next(observations)
+        with self.assertRaisesRegex(admission.AdmissionError, "Pinned canonical deployment changed"):
+            self.select()
+        self.assertFalse(self.path.exists())
+
+    def test_stale_run_cannot_be_pinned(self):
+        self.reader.created = "2026-12-07T12:00:00Z"
+        with self.assertRaisesRegex(admission.AdmissionError, "age"):
+            self.select()
+        self.assertFalse(self.path.exists())
+
+    def test_fence_never_reselects_and_rejects_replaced_uuid(self):
+        pin = self.select()
+        digest = pin["plan"]["proof"]["artifact_digest"]
+        self.reader.green = [B, C]
+        original = self.path.read_bytes()
+        calls_before = len(self.reader.calls)
+        with self.assertRaisesRegex(admission.AdmissionError, "Pinned canonical deployment changed"):
+            promotion.revalidate_pinned_candidate(
+                self.reader, POLICY, lambda: (A, self.OTHER_UUID),
+                self.path, B, digest, now=self.now)
+        self.assertEqual(len(self.reader.calls), calls_before)
+        receipt = promotion.revalidate_pinned_candidate(
+            self.reader, POLICY, self.observe, self.path, B, digest, now=self.now)
+        self.assertEqual(receipt["source_sha"], B)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertFalse(any("/runs?branch=main" in path
+                             for path in self.reader.calls[calls_before:]))
+
+    def test_wrong_package_fails_before_provider_or_observer(self):
+        self.select()
+        calls_before = len(self.reader.calls)
+        def unexpected():
+            self.fail("Observer must not run for a substituted package")
+        with self.assertRaises(admission.AdmissionError):
+            promotion.revalidate_pinned_candidate(
+                self.reader, POLICY, unexpected, self.path, C,
+                "sha256:" + "f"*64, now=self.now)
+        self.assertEqual(len(self.reader.calls), calls_before)
+
+
 if __name__ == "__main__":
     unittest.main()

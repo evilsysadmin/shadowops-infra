@@ -250,3 +250,44 @@ def load_pin(path, policy, source_sha, digest):
     if plan["source_sha"] != source_sha or plan["proof"]["artifact_digest"] != digest:
         raise admission.AdmissionError("Pinned promotion does not match package inputs")
     return pin
+
+
+def pinned_observer(observe, sha, deployment_id):
+    """Adapt an immutable SHA/UUID observation to the existing SHA lineage fence."""
+    require_sha(sha)
+    pinned = pages.validate_identity_pair((sha, deployment_id))
+
+    def verify():
+        actual = observe()
+        try:
+            pages.require_same_canonical_identity(pinned, actual)
+        except pages.InventoryError:
+            raise admission.AdmissionError("Pinned canonical deployment changed") from None
+        return sha
+
+    return verify
+
+
+def select_pinned_candidate(reader, policy, observe, path, *, now=None):
+    """Select and revalidate one green forward candidate, then persist its pin.
+
+    The caller supplies its trusted ownership/private-policy observer. Returns
+    None for a no-op; otherwise returns the local pin, not a publication permit.
+    """
+    canonical, deployment_id = pages.validate_identity_pair(observe())
+    verify = pinned_observer(observe, canonical, deployment_id)
+    plan = plan_promotion(reader, policy, canonical)
+    if plan["status"] == "no-forward-green-candidate":
+        return None
+    if plan["status"] != "candidate-admitted":
+        raise admission.AdmissionError("Unexpected promotion plan")
+    revalidate_promotion(reader, policy, plan, verify, now=now)
+    return write_pin(path, policy, plan, deployment_id)
+
+
+def revalidate_pinned_candidate(reader, policy, observe, path, source_sha, digest, *, now=None):
+    """Revalidate the selected candidate, without selecting another or writing."""
+    pin = load_pin(path, policy, source_sha, digest)
+    plan = pin["plan"]
+    verify = pinned_observer(observe, plan["canonical_sha"], pin["canonical_deployment_id"])
+    return revalidate_promotion(reader, policy, plan, verify, now=now)
