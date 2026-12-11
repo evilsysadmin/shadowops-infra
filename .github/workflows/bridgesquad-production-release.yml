@@ -203,13 +203,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Recheck provider state and immutable SHAs immediately before one Pages upload
+      - name: Recheck immutable SHAs and pinned canonical deployment immediately before one Pages upload
+        env:
+          PRIOR_DEPLOYMENT_ID: ${{ steps.before.outputs.prior_deployment_id }}
         shell: bash
         run: |
           set -euo pipefail
-          python3 scripts/bridgesquad_production_release.py preflight "$LIVE_SHA" "$TARGET_SHA" > /dev/null
           python3 scripts/bridgesquad_source_admission.py check "$TARGET_SHA"
           test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          python3 scripts/bridgesquad_production_release.py fence "$LIVE_SHA" "$TARGET_SHA" "$PRIOR_DEPLOYMENT_ID"
       - name: Upload only reviewed protected bundle to existing canonical Pages production
         shell: bash
         run: |

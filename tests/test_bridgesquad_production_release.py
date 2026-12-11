@@ -51,6 +51,28 @@ class ReleaseAdmissionTests(unittest.TestCase):
         self.assertEqual(r["guest"], "denied")
         self.assertEqual(r["identity"], "proof-bound-unverified")
 
+    def test_fence_refuses_same_sha_redeployment(self):
+        client = ready()
+        pin = release.preflight(client, OLD, NEW, audit=audit, public=public)
+        self.assertEqual(release.fence(client, OLD, NEW, pin["prior_deployment_id"],
+                                       audit=audit, public=public), pin)
+        client.project["canonical_deployment"]["id"] = ID_NEW
+        client.project["latest_deployment"]["id"] = ID_NEW
+        with self.assertRaisesRegex(release.Refused, "ID changed"):
+            release.fence(client, OLD, NEW, pin["prior_deployment_id"], audit=audit, public=public)
+
+    def test_snapshot_rejects_redeployment_during_guest_audit(self):
+        client = ready()
+
+        def change_during_audit(c, **kwargs):
+            result = audit(c, **kwargs)
+            c.project["canonical_deployment"]["id"] = ID_NEW
+            c.project["latest_deployment"]["id"] = ID_NEW
+            return result
+
+        with self.assertRaisesRegex(release.Refused, "changed during audit"):
+            release.preflight(client, OLD, NEW, audit=change_during_audit, public=public)
+
     def test_postflight_requires_new_canonical_id_source_and_guest_denial(self):
         client = ready()
         with self.assertRaises(release.Refused):

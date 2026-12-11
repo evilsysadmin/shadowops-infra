@@ -98,6 +98,15 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("github.io", self.yaml)
         self.assertNotIn("legacy_pages_guard", self.yaml)
 
+    def test_final_fence_reuses_exact_prior_deployment_id(self):
+        before_upload = self.publish.split("      - name: Upload only", 1)[0]
+        self.assertIn('PRIOR_DEPLOYMENT_ID: ${{ steps.before.outputs.prior_deployment_id }}', before_upload)
+        fence = 'bridgesquad_production_release.py fence "$LIVE_SHA" "$TARGET_SHA" "$PRIOR_DEPLOYMENT_ID"'
+        self.assertIn(fence, before_upload)
+        self.assertLess(before_upload.rindex("commits/main --jq .sha"), before_upload.index(fence))
+        self.assertEqual(before_upload.count("production_release.py preflight"), 1)
+        self.assertNotIn("continue-on-error", before_upload)
+
     def test_admission_only_reads_provider_and_rejects_unbound_identity(self):
         for required in ("quarantine.project(client, allow_bound=True)",
                          "proof.postflight(client, deployed_sha",
