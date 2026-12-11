@@ -482,3 +482,13 @@ Cloudflare GET client and bounded response/error handling. Bridge Squad retains
 its explicit production ownership inspection; the generic staging catalog
 and staging-only inspection entry point are not broadened. No credential,
 mutation or publication change is introduced.
+
+### Shared Pages ownership inspection
+
+Staging inventory and the fixed Bridge Squad production adapter now share the
+same zone, project, branch, alias, custom domain and proxied CNAME checks.
+The generic inspect and canonical observation entry points still reject every
+production identity before reading the provider. The sole legacy production
+entry point has a fixed Bridge Squad project and hostname and returns only
+inventory, never authenticated-delivery evidence. Existing error diagnostics,
+read paths and receipts are preserved. No new write capability is introduced.

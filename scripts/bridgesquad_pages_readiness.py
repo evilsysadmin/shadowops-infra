@@ -23,77 +23,12 @@ ALIAS_PATTERN = re.compile(r"bridgesquad-production(?:-[a-z0-9]+)?\.pages\.dev\Z
 BAD_STATUSES = {"blocked", "deactivated", "error"}
 
 
-from project_pages_inventory import CloudflareClient, InventoryError
+from project_pages_inventory import CloudflareClient, InventoryError, inspect_bridgesquad_production
 
 
 def inspect(client) -> dict[str, str]:
     """Classify only resources under the exact Bridge Squad identity; fail on foreign assets."""
-    account = client.account
-    query = urllib.parse.urlencode({"name": ZONE, "account.id": account})
-    zones = client.get("/zones?" + query)
-    if not isinstance(zones, list):
-        raise InventoryError("Cannot resolve Cloudflare DNS zone")
-    matches = [z for z in zones if isinstance(z, dict) and z.get("name") == ZONE]
-    if len(matches) != 1 or not isinstance(matches[0].get("id"), str):
-        raise InventoryError("Missing or ambiguous managed DNS zone")
-    zone = matches[0]["id"]
-
-    project_path = "/accounts/" + account + "/pages/projects/" + PROJECT
-    project = client.get(project_path)
-    alias = None
-    if project is not None:
-        if not isinstance(project, dict) or project.get("name") != PROJECT:
-            raise InventoryError("Foreign Pages project identity")
-        if project.get("production_branch") != "main" or project.get("source"):
-            raise InventoryError("Foreign Pages source integration or branch")
-        alias = project.get("subdomain")
-        if not isinstance(alias, str) or not ALIAS_PATTERN.fullmatch(alias):
-            raise InventoryError("Unexpected Pages alias")
-        domains = project.get("domains") or []
-        if not isinstance(domains, list) or any(
-            not isinstance(name, str) or name not in {HOST, alias}
-            for name in domains
-        ):
-            raise InventoryError("Pages project has foreign custom domains")
-
-    domain_path = project_path + "/domains/" + urllib.parse.quote(HOST, safe="")
-    domain = client.get(domain_path) if project is not None else None
-    if domain is not None:
-        if not isinstance(domain, dict) or domain.get("name") != HOST:
-            raise InventoryError("Foreign Pages custom domain")
-        if domain.get("status") in BAD_STATUSES:
-            raise InventoryError("Pages custom domain is unhealthy")
-    if project is not None and HOST in (project.get("domains") or []) and domain is None:
-        raise InventoryError("Inconsistent Pages domain inventory")
-
-    dns_path = (
-        "/zones/" + urllib.parse.quote(zone, safe="") + "/dns_records?"
-        + urllib.parse.urlencode({"name": HOST, "per_page": 100})
-    )
-    records = client.get(dns_path)
-    if not isinstance(records, list):
-        raise InventoryError("Cannot inspect Bridge Squad DNS")
-    matching = [r for r in records if isinstance(r, dict) and r.get("name") == HOST]
-    if len(matching) > 1:
-        raise InventoryError("Duplicate DNS ownership")
-    if matching:
-        record = matching[0]
-        if (
-            alias is None
-            or record.get("type") != "CNAME"
-            or record.get("proxied") is not True
-            or str(record.get("content", "")).rstrip(".") != alias
-        ):
-            raise InventoryError("Refusing foreign or unsafe Bridge Squad DNS record")
-
-    return {
-        "project": "present" if project is not None else "absent",
-        "domain": "present" if domain is not None else "absent",
-        "dns": "present" if matching else "absent",
-        # Inventory alone can never demonstrate authentication or authorization.
-        "identity_gate": "not-verified",
-        "deployment": "not-verified",
-    }
+    return inspect_bridgesquad_production(client)
 
 
 def main() -> int:

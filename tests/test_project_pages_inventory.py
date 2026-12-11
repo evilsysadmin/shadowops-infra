@@ -25,9 +25,14 @@ class SharedPagesTests(unittest.TestCase):
     def test_rejects_nonstaging_before_any_provider_read(self):
         cf = FakeCloudflare({})
         for name, host in [("other-production", "staging.other.shadowops.dpdns.org"),
-                           ("other-staging", "other.shadowops.dpdns.org")]:
+                           ("other-staging", "other.shadowops.dpdns.org"),
+                           ("bridgesquad-production", "bridgesquad.shadowops.dpdns.org")]:
             with self.assertRaises(pages.InventoryError):
                 pages.inspect(cf, project_name=name, hostname=host)
+        self.assertEqual(cf.read_paths, [])
+        with self.assertRaises(pages.InventoryError):
+            pages.observe_canonical(cf, project_name="bridgesquad-production",
+                                    hostname="bridgesquad.shadowops.dpdns.org")
         self.assertEqual(cf.read_paths, [])
 
     def test_preflight_separates_absent_partial_present_and_blocked(self):
