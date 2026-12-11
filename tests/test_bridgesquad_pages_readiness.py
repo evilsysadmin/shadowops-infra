@@ -55,6 +55,13 @@ def own_record():
 
 
 class BridgeSquadReadinessTests(unittest.TestCase):
+    def test_fixed_production_entry_point_matches_adapter_and_exact_paths(self):
+        import project_pages_inventory as shared
+        first, second = inventory(), inventory()
+        self.assertEqual(readiness.inspect(first), shared.inspect_bridgesquad_production(second))
+        self.assertEqual(first.read_paths, [ZONES, PROJECT, DNS])
+        self.assertEqual(second.read_paths, first.read_paths)
+
     def test_shared_get_transport_preserves_read_only_contract(self):
         import json
         from unittest.mock import patch

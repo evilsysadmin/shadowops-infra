@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared read-only Pages/DNS inventory for dedicated staging projects."""
+"""Shared read-only Pages/DNS inventory; generic entry points remain staging-only."""
 from __future__ import annotations
 
 import json
@@ -68,6 +68,20 @@ def _inspect(client, *, project_name, hostname):
     if (not isinstance(project_name, str) or not re.fullmatch(r"[a-z][a-z0-9-]*-staging", project_name)
             or not isinstance(hostname, str) or not re.fullmatch(r"staging\.[a-z][a-z0-9-]*\.shadowops\.dpdns\.org", hostname)):
         raise InventoryError("Invalid staging resource identity")
+    return _inspect_owned(client, project_name=project_name, hostname=hostname, dns_label="staging")
+
+
+def inspect_bridgesquad_production(client) -> dict[str, str]:
+    """Fixed legacy production identity; not a generic production entry point."""
+    inventory, _ = _inspect_owned(
+        client, project_name="bridgesquad-production",
+        hostname="bridgesquad.shadowops.dpdns.org", dns_label="Bridge Squad",
+    )
+    return inventory
+
+
+def _inspect_owned(client, *, project_name, hostname, dns_label):
+    """Common ownership checks, called only after the entry point selects identity."""
     alias_pattern = re.compile(re.escape(project_name) + r"(?:-[a-z0-9]+)?\.pages\.dev\Z")
     account = client.account
     query = urllib.parse.urlencode({"name": ZONE, "account.id": account})
@@ -113,7 +127,7 @@ def _inspect(client, *, project_name, hostname):
     )
     records = client.get(dns_path)
     if not isinstance(records, list):
-        raise InventoryError("Cannot inspect staging DNS")
+        raise InventoryError("Cannot inspect " + dns_label + " DNS")
     matching = [r for r in records if isinstance(r, dict) and r.get("name") == hostname]
     if len(matching) > 1:
         raise InventoryError("Duplicate DNS ownership")
@@ -125,7 +139,7 @@ def _inspect(client, *, project_name, hostname):
             or record.get("proxied") is not True
             or str(record.get("content", "")).rstrip(".") != alias
         ):
-            raise InventoryError("Refusing foreign or unsafe staging DNS record")
+            raise InventoryError("Refusing foreign or unsafe " + dns_label + " DNS record")
 
     return {
         "project": "present" if project is not None else "absent",

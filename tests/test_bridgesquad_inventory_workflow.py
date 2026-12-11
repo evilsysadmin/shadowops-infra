@@ -46,8 +46,12 @@ class BridgeSquadInventoryWorkflowTests(unittest.TestCase):
             self.assertNotIn(forbidden,shared)
 
     def test_inventory_results_cannot_claim_authenticated_delivery(self):
-        self.assertIn('"identity_gate": "not-verified"',self.script)
-        self.assertIn('"deployment": "not-verified"',self.script)
+        shared=(ROOT / 'scripts/project_pages_inventory.py').read_text(encoding='utf-8')
+        self.assertIn('return inspect_bridgesquad_production(client)',self.script)
+        self.assertIn('project_name="bridgesquad-production"',shared)
+        self.assertIn('hostname="bridgesquad.shadowops.dpdns.org"',shared)
+        self.assertIn('"identity_gate": "not-verified"',shared)
+        self.assertIn('"deployment": "not-verified"',shared)
         self.assertIn('No Cloudflare mutations',self.script)
 
 if __name__ == '__main__':
