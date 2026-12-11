@@ -23,7 +23,8 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('tactical-staging-pr-{0}', github.event.pull_request.number) || 'tactical-staging-delivery' }}
+  # Verify is strictly read-only; a pending audit must not be evicted by a release.
+  group: ${{ github.event_name == 'pull_request' && format('tactical-staging-pr-{0}', github.event.pull_request.number) || (github.event_name == 'workflow_dispatch' && inputs.mode == 'verify' && 'tactical-staging-verify') || 'tactical-staging-delivery' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   contracts:
