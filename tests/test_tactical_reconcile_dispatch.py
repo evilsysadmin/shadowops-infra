@@ -36,6 +36,15 @@ class ReconcileDispatchTests(unittest.TestCase):
         self.assertEqual(self.decision("workflow_dispatch", "publish"), (0, "publish=true\n"))
         self.assertEqual(self.decision("workflow_dispatch", "verify", "b"*40), (0, "publish=false\n"))
 
+    def test_verify_concurrency_cannot_evict_delivery_or_be_evicted_by_it(self):
+        workflow = WORKFLOW.read_text()
+        group = workflow.split("concurrency:\n", 1)[1].split("jobs:", 1)[0]
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.mode == 'verify' && 'tactical-staging-verify'", group)
+        self.assertIn("|| 'tactical-staging-delivery'", group)
+        self.assertIn("tactical-staging-pr-{0}", group)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", group)
+        self.assertEqual(self.decision("workflow_dispatch", "verify", "b"*40), (0, "publish=false\n"))
+
     def test_historical_sha_is_verify_only(self):
         for mode in ("reconcile", "publish"):
             code, output = self.decision("workflow_dispatch", mode, "b"*40)
