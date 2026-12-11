@@ -59,16 +59,21 @@ def render(descriptor, identity):
     return output.encode("utf-8")
 
 
+def render_registered(project, *, root=ROOT):
+    """Compile only a validated catalog entry, without granting activation."""
+    descriptor = onboarding.catalog(root).get(project)
+    if descriptor is None:
+        raise onboarding.OnboardingError("Unknown staging project")
+    identity = onboarding.load_json(root / "config/identity/platform-contract.json")
+    return render(descriptor, identity)
+
+
 def main(argv):
     if len(argv) != 1:
         print("Usage: project_identity_worker.py REGISTERED_PROJECT", file=sys.stderr)
         return 2
     try:
-        descriptor = onboarding.catalog().get(argv[0])
-        if descriptor is None:
-            raise onboarding.OnboardingError("Unknown staging project")
-        identity = onboarding.load_json(ROOT / "config/identity/platform-contract.json")
-        sys.stdout.buffer.write(render(descriptor, identity))
+        sys.stdout.buffer.write(render_registered(argv[0]))
         return 0
     except (OSError, ValueError):
         print("IDENTITY_WORKER_RENDER_BLOCKED", file=sys.stderr)

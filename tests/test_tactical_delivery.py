@@ -87,6 +87,26 @@ class DeliveryTests(unittest.TestCase):
     receipt=archive(z,extra={name:'unexpected'})
     with self.assertRaises(pkg.PackageError):pkg.prepare(z,receipt,SHA,root/str(i))
     self.assertFalse((root/str(i)).exists())
+ def test_generated_worker_is_authoritative_only_with_exact_reference_parity(self):
+  with patch.object(pkg.workers,'render_registered',wraps=pkg.workers.render_registered) as render:
+   self.assertEqual(pkg.trusted_worker(),pkg.EDGE.read_bytes())
+   render.assert_called_once_with('tactical-shadowops')
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp);z=root/'source.zip';receipt=archive(z)
+   original=pkg.prepare(z,receipt,SHA,root/'out')
+   self.assertEqual(original['files']['_worker.js']['sha256'],pkg.digest(pkg.EDGE.read_bytes()))
+   for value in (b'unreviewed worker',pkg.EDGE.read_bytes()+b'\n'):
+    with patch.object(pkg.workers,'render_registered',return_value=value):
+     with self.assertRaisesRegex(pkg.PackageError,'differs from reviewed reference'):
+      pkg.prepare(z,receipt,SHA,root/'blocked')
+     self.assertFalse((root/'blocked').exists())
+     with self.assertRaises(pkg.PackageError):pkg.verify(root/'out',SHA,receipt)
+   with patch.object(pkg.workers,'render_registered',side_effect=ValueError('bad catalog')):
+    with self.assertRaisesRegex(pkg.PackageError,'Cannot render'):
+     pkg.prepare(z,receipt,SHA,root/'blocked')
+    self.assertFalse((root/'blocked').exists())
+   self.assertEqual(pkg.verify(root/'out',SHA,receipt),original)
+
  def test_shared_manifest_rejects_duplicate_fields_and_noncanonical_types(self):
   with tempfile.TemporaryDirectory() as tmp:
    root=Path(tmp);z=root/'source.zip';receipt=archive(z)
