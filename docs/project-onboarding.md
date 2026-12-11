@@ -511,3 +511,13 @@ metadata. Existing owner checks, expected SHA checks, guest/Identity audits,
 error categories, deployment ID fences and publication authorization remain
 in the respective callers. Preview/latest deployments never stand in for the
 canonical deployment. Parsing metadata alone is not delivery verification.
+
+### Tactical immutable prior deployment identity
+
+The existing promotion adapter now pins the canonical Pages deployment UUID
+alongside its source SHA. Both existing pre-write fences require that pair to
+remain unchanged while revalidating candidate lineage and artifact evidence.
+The canonical observer compares the owned staging snapshot against the private
+policy snapshot. Missing IDs and same-SHA redeployments fail closed. Initial
+activation and exact-head paths are unchanged. The UUID check is a bounded
+observation, not an atomic provider compare-and-swap.

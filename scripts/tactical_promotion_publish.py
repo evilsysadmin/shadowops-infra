@@ -17,22 +17,37 @@ def policy_and_reader(token):
         raise admission.AdmissionError("Unexpected Tactical promotion policy")
     return policy, promotion.PromotionReader(policy, token)
 
-def canonical_sha(client):
-    observed = pages.observe_canonical(client, project_name="tactical-staging",
-                                       hostname="staging.tactical.shadowops.dpdns.org")
-    if observed["status"] != "canonical-observed":
-        raise admission.AdmissionError("Canonical Tactical staging unavailable")
-    return publisher.audit_canonical_release(client, observed["canonical_sha"])
+def canonical_identity(client):
+    observed = pages.observe_canonical_identity(
+        client, project_name="tactical-staging",
+        hostname="staging.tactical.shadowops.dpdns.org")
+    private = publisher.require_private(client)
+    if pages.canonical_identity(private.get("canonical_deployment")) != observed:
+        raise admission.AdmissionError("Canonical Tactical staging changed during observation")
+    return observed
+
+
+def pinned_observer(observe, sha, deployment_id):
+    promotion.require_sha(sha)
+    pages.canonical_deployment_id(deployment_id)
+
+    def verify():
+        if observe() != (sha, deployment_id):
+            raise admission.AdmissionError("Pinned canonical deployment changed")
+        return sha
+
+    return verify
 
 def select(reader, policy, observe, pin):
-    canonical = observe()
+    canonical, deployment_id = observe()
+    verify = pinned_observer(observe, canonical, deployment_id)
     plan = promotion.plan_promotion(reader, policy, canonical)
     if plan["status"] == "no-forward-green-candidate":
         return {"admitted": "false"}
     if plan["status"] != "candidate-admitted":
         raise admission.AdmissionError("Unexpected promotion plan")
-    promotion.revalidate_promotion(reader, policy, plan, observe)
-    pin.write_text(json.dumps(plan), encoding="utf-8")
+    promotion.revalidate_promotion(reader, policy, plan, verify)
+    pin.write_text(json.dumps({**plan, "canonical_deployment_id": deployment_id}), encoding="utf-8")
     proof = plan["proof"]
     return {"admitted": "true", "promotion": "true", **{
         key: proof[key] for key in ("source_sha", "run_id", "artifact_id", "artifact_digest")}}
@@ -42,13 +57,15 @@ def fence(reader, policy, observe, pin, source_sha, digest):
     if (plan.get("source_sha") != source_sha
             or plan.get("proof", {}).get("artifact_digest") != digest):
         raise admission.AdmissionError("Pinned promotion does not match package inputs")
-    return promotion.revalidate_promotion(reader, policy, plan, observe)
+    deployment_id = plan.get("canonical_deployment_id")
+    verify = pinned_observer(observe, plan.get("canonical_sha"), deployment_id)
+    return promotion.revalidate_promotion(reader, policy, plan, verify)
 
 def main():
     try:
         policy, reader = policy_and_reader(os.environ.get("GH_TOKEN", ""))
         client = publisher.Client(os.environ)
-        observe = lambda: canonical_sha(client)
+        observe = lambda: canonical_identity(client)
         pin = Path(os.environ["RUNNER_TEMP"]) / "tactical-promotion-pin.json"
         if sys.argv[1:] == ["select"]:
             outputs = select(reader, policy, observe, pin)

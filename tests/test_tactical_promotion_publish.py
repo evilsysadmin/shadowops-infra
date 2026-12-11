@@ -10,6 +10,9 @@ import project_release_admission as admission
 
 A, B = "a"*40, "b"*40
 DIGEST = "sha256:" + "f"*64
+ID = "55555555-5555-4555-8555-555555555555"
+OTHER_ID = "66666666-6666-4666-8666-666666666666"
+LIVE = (A, ID)
 PLAN = {"status":"candidate-admitted","canonical_sha":A,"source_sha":B,
         "publish_authorized":False,"proof":{"source_sha":B,"run_id":12,
         "artifact_id":34,"artifact_digest":DIGEST,"artifact_name":"tactical-staging-"+B}}
@@ -19,12 +22,14 @@ class PromotionPublisherTests(unittest.TestCase):
     def test_select_pins_exact_artifact_after_revalidation(self):
         with tempfile.TemporaryDirectory() as tmp:
             pin = Path(tmp)/"pin.json"
-            observe = Mock(return_value=A)
+            observe = Mock(return_value=LIVE)
             with patch.object(adapter.promotion,"plan_promotion",return_value=PLAN), \
                  patch.object(adapter.promotion,"revalidate_promotion") as verify:
                 output = adapter.select("reader","policy",observe,pin)
-            self.assertEqual(json.loads(pin.read_text()),PLAN)
-            verify.assert_called_once_with("reader","policy",PLAN,observe)
+            self.assertEqual(json.loads(pin.read_text()), {**PLAN, "canonical_deployment_id": ID})
+            verify.assert_called_once()
+            self.assertEqual(verify.call_args.args[:3], ("reader", "policy", PLAN))
+            self.assertEqual(verify.call_args.args[3](), A)
             self.assertEqual(output,{"admitted":"true","promotion":"true","source_sha":B,
                                     "run_id":12,"artifact_id":34,"artifact_digest":DIGEST})
 
@@ -34,7 +39,7 @@ class PromotionPublisherTests(unittest.TestCase):
             with patch.object(adapter.promotion,"plan_promotion",return_value={
                 "status":"no-forward-green-candidate"}), \
                  patch.object(adapter.promotion,"revalidate_promotion") as verify:
-                self.assertEqual(adapter.select(None,None,lambda:A,pin),{"admitted":"false"})
+                self.assertEqual(adapter.select(None,None,lambda:LIVE,pin),{"admitted":"false"})
             verify.assert_not_called()
             self.assertFalse(pin.exists())
 
@@ -45,22 +50,67 @@ class PromotionPublisherTests(unittest.TestCase):
                  patch.object(adapter.promotion,"revalidate_promotion",
                              side_effect=admission.AdmissionError("changed canonical")):
                 with self.assertRaises(admission.AdmissionError):
-                    adapter.select(None,None,lambda:A,pin)
+                    adapter.select(None,None,lambda:LIVE,pin)
             self.assertFalse(pin.exists())
 
     def test_fence_rejects_substituted_package_and_missing_pin(self):
         with tempfile.TemporaryDirectory() as tmp:
             pin = Path(tmp)/"pin.json"
             with self.assertRaises(FileNotFoundError):
-                adapter.fence(None,None,lambda:A,pin,B,DIGEST)
-            pin.write_text(json.dumps(PLAN))
+                adapter.fence(None,None,lambda:LIVE,pin,B,DIGEST)
+            pinned = {**PLAN, "canonical_deployment_id": ID}
+            pin.write_text(json.dumps(pinned))
             for sha,digest in ((A,DIGEST),(B,"sha256:"+"e"*64)):
                 with self.assertRaises(admission.AdmissionError):
-                    adapter.fence(None,None,lambda:A,pin,sha,digest)
-            observe = lambda:A
+                    adapter.fence(None,None,lambda:LIVE,pin,sha,digest)
+            observe = lambda:LIVE
             with patch.object(adapter.promotion,"revalidate_promotion") as verify:
                 adapter.fence("reader","policy",observe,pin,B,DIGEST)
-                verify.assert_called_once_with("reader","policy",PLAN,observe)
+                verify.assert_called_once()
+                self.assertEqual(verify.call_args.args[:3], ("reader", "policy", pinned))
+                self.assertEqual(verify.call_args.args[3](), A)
+
+    def test_fence_refuses_same_sha_redeployment_and_unpinned_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pin = Path(tmp)/"pin.json"
+            pin.write_text(json.dumps({**PLAN, "canonical_deployment_id": ID}))
+            def revalidate(reader, policy, plan, observe):
+                self.assertEqual(observe(), A)
+            with patch.object(adapter.promotion, "revalidate_promotion", side_effect=revalidate):
+                with self.assertRaises(admission.AdmissionError):
+                    adapter.fence(None, None, lambda: (A, OTHER_ID), pin, B, DIGEST)
+            pin.write_text(json.dumps(PLAN))
+            with self.assertRaises(adapter.pages.InventoryError):
+                adapter.fence(None, None, lambda: LIVE, pin, B, DIGEST)
+
+    def test_select_detects_redeploy_during_candidate_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pin = Path(tmp)/"pin.json"
+            observe = Mock(side_effect=[LIVE, (A, OTHER_ID)])
+            def revalidate(reader, policy, plan, current):
+                current()
+            with patch.object(adapter.promotion, "plan_promotion", return_value=PLAN), \
+                 patch.object(adapter.promotion, "revalidate_promotion", side_effect=revalidate):
+                with self.assertRaises(admission.AdmissionError):
+                    adapter.select(None, None, observe, pin)
+            self.assertFalse(pin.exists())
+
+    def test_canonical_identity_requires_owned_and_private_same_snapshot(self):
+        deployment = {"id": ID, "environment": "production", "is_skipped": False,
+                      "latest_stage": {"status": "success"},
+                      "deployment_trigger": {"type": "ad_hoc", "metadata": {
+                          "branch": "main", "commit_dirty": False, "commit_hash": A}}}
+        with patch.object(adapter.pages, "observe_canonical_identity", return_value=LIVE), \
+             patch.object(adapter.publisher, "require_private",
+                          return_value={"canonical_deployment": deployment}) as private:
+            self.assertEqual(adapter.canonical_identity(None), LIVE)
+            private.assert_called_once_with(None)
+            deployment["id"] = OTHER_ID
+            with self.assertRaises(admission.AdmissionError):
+                adapter.canonical_identity(None)
+            deployment.pop("id")
+            with self.assertRaises(adapter.pages.InventoryError):
+                adapter.canonical_identity(None)
 
     def test_workflow_routes_and_fences_all_provider_writes(self):
         workflow = WORKFLOW.read_text()

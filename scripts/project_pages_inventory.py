@@ -7,6 +7,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from collections.abc import Mapping
 
 API = "https://api.cloudflare.com/client/v4"
@@ -174,6 +175,28 @@ def canonical_source_sha(deployment) -> str:
             or not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{40}", sha)):
         raise InventoryError("Invalid canonical deployment metadata")
     return sha
+
+
+def canonical_deployment_id(value) -> str:
+    """Require the canonical UUID, never a mutable alias."""
+    try:
+        if isinstance(value, str) and str(uuid.UUID(value)) == value:
+            return value
+    except (ValueError, TypeError, AttributeError):
+        pass
+    raise InventoryError("Invalid canonical deployment ID")
+
+
+def canonical_identity(deployment) -> tuple[str, str]:
+    return canonical_source_sha(deployment), canonical_deployment_id(deployment.get("id"))
+
+
+def observe_canonical_identity(client, *, project_name, hostname) -> tuple[str, str]:
+    """Strict staging-only ownership and immutable identity for publisher fences."""
+    inventory, project = _inspect(client, project_name=project_name, hostname=hostname)
+    if any(inventory[key] != "present" for key in ("project", "domain", "dns")):
+        raise InventoryError("Canonical staging ownership incomplete")
+    return canonical_identity(project.get("canonical_deployment"))
 
 
 def observe_canonical(client, *, project_name, hostname, protection_observer=None):
