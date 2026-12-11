@@ -45,14 +45,21 @@ def snapshot(client, *, audit=quarantine.audit, public=identity.inspect) -> dict
     cfg, hosts, deployed_sha = quarantine.project(client, allow_bound=True)
     if len(hosts) < 2:
         raise Refused("project and immutable alias required")
+    canonical = cfg["canonical_deployment"]
+    deployment_id = _deployment_id(canonical.get("id"))
     # Unlike the DNS quarantine audit, a release requires the independently
     # provisioned production secret, and no bindings on previews.
     try:
         proof.postflight(client, deployed_sha, audit=audit, public=public)
     except (ValueError, OSError):
         raise Refused("Identity proof / public issuer / guest denial unavailable") from None
-    canonical = cfg["canonical_deployment"]
-    deployment_id = _deployment_id(canonical.get("id"))
+    # The guest/Identity audit performs multiple reads. Do not mix its
+    # evidence with a different canonical deployment of the same source.
+    after, after_hosts, after_sha = quarantine.project(client, allow_bound=True)
+    if (after_sha != deployed_sha
+            or _deployment_id(after["canonical_deployment"].get("id")) != deployment_id
+            or after_hosts != hosts):
+        raise Refused("Canonical deployment changed during audit")
     return {
         "source_sha": deployed_sha,
         "deployment_id": deployment_id,
@@ -82,6 +89,16 @@ def preflight(client, live_sha: str, target_sha: str, *,
     }
 
 
+def fence(client, live_sha: str, target_sha: str, prior_deployment_id: str, *,
+          audit=quarantine.audit, public=identity.inspect) -> dict:
+    """Revalidate the same live SHA and immutable deployment ID before upload."""
+    _deployment_id(prior_deployment_id)
+    result = preflight(client, live_sha, target_sha, audit=audit, public=public)
+    if result["prior_deployment_id"] != prior_deployment_id:
+        raise Refused("Canonical deployment ID changed before upload")
+    return result
+
+
 def postflight(client, target_sha: str, previous_id: str, *,
                audit=quarantine.audit, public=identity.inspect) -> dict:
     """Never call a release successful if it changed neither ID nor source."""
@@ -106,9 +123,11 @@ def main(argv: list[str]) -> int:
         print("BRIDGESQUAD_RELEASE_PLAN production=protected-dispatch-only "
               "guest=deny authenticated_browser=NOT_VERIFIED")
         return 0
-    if len(argv) != 3 or argv[0] not in ("preflight", "postflight"):
+    if not ((len(argv) == 3 and argv[0] in ("preflight", "postflight"))
+            or (len(argv) == 4 and argv[0] == "fence")):
         print("Usage: bridgesquad_production_release.py plan|"
-              "preflight CURRENT_SHA TARGET_SHA|postflight TARGET_SHA PRIOR_DEPLOYMENT_ID",
+              "preflight CURRENT_SHA TARGET_SHA|fence CURRENT_SHA TARGET_SHA PRIOR_DEPLOYMENT_ID|"
+              "postflight TARGET_SHA PRIOR_DEPLOYMENT_ID",
               file=sys.stderr)
         return 2
     try:
@@ -117,6 +136,10 @@ def main(argv: list[str]) -> int:
             receipt = preflight(client, argv[1], argv[2])
             for key, value in receipt.items():
                 print(f"{key}={value}")
+        elif argv[0] == "fence":
+            receipt = fence(client, argv[1], argv[2], argv[3])
+            print("BRIDGESQUAD_RELEASE_FENCE_OK " +
+                  " ".join(f"{key}={value}" for key, value in receipt.items()))
         else:
             receipt = postflight(client, argv[1], argv[2])
             print("BRIDGESQUAD_RELEASE_POSTFLIGHT_OK " +
