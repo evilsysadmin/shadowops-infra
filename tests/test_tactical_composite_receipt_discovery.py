@@ -44,6 +44,30 @@ class DiscoveryTests(unittest.TestCase):
         self.snapshot.side_effect=[CANONICAL,{**CANONICAL,"deployment_id":"other"}]
         with self.assertRaises(AdmissionError):
             self.discover()
+    def test_explicit_canonical_audit_accepts_ancestor_but_not_divergence(self):
+        from types import SimpleNamespace
+        policy=SimpleNamespace(require_head_repository=True,require_artifact_run=True)
+        self.head.return_value="f"*40
+        with patch.object(discovery.admission,"_admit_evidence",return_value=PROOF) as proof, patch.object(discovery.consumer.promotion,"distance",return_value=3) as distance:
+            result=discovery.discover(self.infra,None,policy,lambda:{},A,canonical_audit=True)
+            self.assertEqual(result["status"],"receipt-validated")
+            self.assertFalse(result["publish_authorized"])
+            proof.assert_called_once_with(None,A,policy)
+            self.admit.assert_not_called()
+            self.assertEqual(distance.call_count,2)
+            distance.return_value=None
+            with self.assertRaises(AdmissionError):
+                discovery.discover(self.infra,None,policy,lambda:{},A,canonical_audit=True)
+    def test_canonical_audit_rechecks_lineage_and_deployment(self):
+        from types import SimpleNamespace
+        policy=SimpleNamespace(require_head_repository=True,require_artifact_run=True)
+        with patch.object(discovery.admission,"_admit_evidence",return_value=PROOF), patch.object(discovery.consumer.promotion,"distance",side_effect=[3,None]):
+            with self.assertRaises(AdmissionError):
+                discovery.discover(self.infra,None,policy,lambda:{},A,canonical_audit=True)
+        self.snapshot.side_effect=[CANONICAL,{**CANONICAL,"deployment_id":"other"}]
+        with patch.object(discovery.admission,"_admit_evidence",return_value=PROOF), patch.object(discovery.consumer.promotion,"distance",return_value=3):
+            with self.assertRaises(AdmissionError):
+                discovery.discover(self.infra,None,policy,lambda:{},A,canonical_audit=True)
     def test_fixed_read_routes_and_zip_budget(self):
         reader=discovery.InfraReader("test-token")
         with patch.object(reader,"_read",return_value=b'{"ok":true}') as read:
@@ -59,6 +83,8 @@ class DiscoveryTests(unittest.TestCase):
         block=text.split("name: Discover canonical publisher receipt (advisory only)",1)[1].split("      - id: admit",1)[0]
         self.assertIn("continue-on-error: true",block)
         self.assertIn("tactical_composite_receipt_discovery.py",block)
+        self.assertIn("--canonical-audit",block)
+        self.assertIn('"$MODE" == "verify"',block)
         self.assertNotIn("GITHUB_OUTPUT",block)
         self.assertNotIn("wrangler",block)
 if __name__=="__main__":
