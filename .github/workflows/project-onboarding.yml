@@ -44,6 +44,8 @@ on:
       - 'tests/test_cyberradar_identity_custody.py'
       - 'scripts/project_pages_inventory.py'
       - 'scripts/project_pages_provision.py'
+      - 'scripts/project_registered_pages_provision.py'
+      - 'tests/test_project_registered_pages_provision.py'
       - 'scripts/tactical_pages_readiness.py'
       - 'tests/test_project_pages_inventory.py'
       - 'tests/test_tactical_pages_readiness.py'
@@ -94,6 +96,8 @@ on:
       - 'tests/test_cyberradar_identity_custody.py'
       - 'scripts/project_pages_inventory.py'
       - 'scripts/project_pages_provision.py'
+      - 'scripts/project_registered_pages_provision.py'
+      - 'tests/test_project_registered_pages_provision.py'
       - 'scripts/tactical_pages_readiness.py'
       - 'tests/test_project_pages_inventory.py'
       - 'tests/test_tactical_pages_readiness.py'
@@ -117,6 +121,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_project_release_observation_workflow.py -v
       - run: python3 -m unittest discover -s tests -p test_project_staging_protection.py -v
       - run: python3 -m unittest discover -s tests -p test_project_pages_inventory.py -v
+      - run: python3 -m unittest discover -s tests -p test_project_registered_pages_provision.py -v
       - run: python3 -m unittest discover -s tests -p test_tactical_pages_readiness.py -v
       - run: python3 -m unittest discover -s tests -p test_identity_staging_atlas_consumer_config.py -v
       - run: python3 -m unittest discover -s tests -p test_cyberradar_identity_custody.py -v
