@@ -19,6 +19,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import json
+          import os
           import urllib.error
           import urllib.request
 
@@ -27,16 +28,18 @@ jobs:
                   return None
 
           opener = urllib.request.build_opener(NoRedirect())
+          print("PAWN_ACTION_PROXY_PRESENT " + json.dumps({k: bool(os.environ.get(k)) for k in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy")}))
           # Fixed public URLs from the first deployment receipt (run 49139724678).
           # No credentials, caller-controlled URL, response body or redirect.
           for host in ("pawn-action-staging.pages.dev",
-                       "d9ab658d.pawn-action-staging.pages.dev"):
-              for path in ("/_shadowops/status", "/", "/index.wasm"):
+                       "d9ab658d.pawn-action-staging.pages.dev",
+                       "football-staging.pages.dev"):
+              for path in (("/",) if host == "football-staging.pages.dev" else ("/_shadowops/status", "/", "/index.wasm")):
                   for method in ("GET", "HEAD"):
                       result = {"host": host, "path": path, "method": method}
                       try:
                           req = urllib.request.Request("https://" + host + path,
-                                                       method=method)
+                                                       method=method, headers={"User-Agent": "ShadowOps-Healthcheck/1.0", "Accept": "*/*"})
                           try:
                               reply = opener.open(req, timeout=6)
                           except urllib.error.HTTPError as error:
@@ -47,7 +50,13 @@ jobs:
                                   marker=headers.get("X-Pawn-Action-Holding-Shell") == "deny-only-v1",
                                   no_store="no-store" in headers.get("Cache-Control", "").lower(),
                                   nosniff=headers.get("X-Content-Type-Options", "").lower() == "nosniff",
-                                  redirect="Location" in headers)
+                                  redirect="Location" in headers,
+                                  cloudflare_server=headers.get("Server", "").lower() == "cloudflare",
+                                  cf_ray_present=bool(headers.get("CF-Ray")),
+                                  cf_mitigated_challenge=headers.get("CF-Mitigated", "").lower() == "challenge",
+                                  cf_access_present=any(k.lower().startswith("cf-access-") for k in headers.keys()),
+                                  via_present=bool(headers.get("Via")),
+                                  content_type=headers.get_content_type())
                           result["matches_locked_contract"] = (
                               result["status"] == 404 and result["marker"] and
                               result["no_store"] and result["nosniff"] and not result["redirect"])
