@@ -82,7 +82,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CONFIRM: ${{ inputs.confirm }}
           PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
-          PAWN_ACTION_DNS_WRITE_TOKEN: ${{ secrets.PAWN_ACTION_DNS_WRITE_TOKEN }}
         run: |
           set -euo pipefail
           test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
