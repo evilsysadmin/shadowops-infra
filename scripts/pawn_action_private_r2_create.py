@@ -18,7 +18,7 @@ from typing import Mapping
 from cloudflare_control_plane import API, CloudflareReadClient, InventoryError
 from pawn_action_private_r2 import BUCKET, ACCOUNT, inspect
 
-WRITE_TOKEN = "PAWN_ACTION_R2_PROVISION_TOKEN"
+WRITE_TOKEN = "PAWN_ACTION_PAGES_PROVISION_TOKEN"
 
 
 class ProvisionError(Exception):
