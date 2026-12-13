@@ -34,6 +34,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: pawn-action-private-r2-create
+  cancel-in-progress: false
+
 jobs:
   contracts:
     name: Private R2 · offline create-once contract tests
@@ -63,7 +67,8 @@ jobs:
     env:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      PAWN_ACTION_R2_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_R2_PROVISION_TOKEN }}
+      PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
       CONFIRM_BUCKET: ${{ inputs.confirm_bucket }}
     steps:
       - uses: actions/checkout@v4
@@ -73,4 +78,5 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
           python3 scripts/pawn_action_private_r2_create.py create --confirm-bucket "$CONFIRM_BUCKET"
