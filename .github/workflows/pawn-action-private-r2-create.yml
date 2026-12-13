@@ -66,7 +66,7 @@ jobs:
       name: staging
     env:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ inputs.operation == 'diagnose' && secrets.CLOUDFLARE_API_TOKEN || '' }}
       PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
       GH_TOKEN: ${{ github.token }}
       OPERATION: ${{ inputs.operation }}
