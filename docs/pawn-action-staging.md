@@ -449,9 +449,9 @@ The operator must configure:
 - `CLOUDFLARE_ACCOUNT_ID` — existing exact 32-hex account identity.
 - `CLOUDFLARE_API_TOKEN` — read-only token permitted to GET bucket,
   managed r2.dev settings and custom domains.
-- `PAWN_ACTION_R2_PROVISION_TOKEN` — **different** Cloudflare API
-  token with R2 create/write permission, reserved for this manual job.
-  Do **not** reuse the read-only token or a Chess Studio publisher key.
+- `PAWN_ACTION_PAGES_PROVISION_TOKEN` — existing Pawn Action provisioning
+  token, also used for Pages and canonical DNS; requires Workers R2 Storage Edit.
+  It must remain distinct from the read-only inventory token and any publisher key.
 
 The implementation can issue **at most one** Cloudflare write, a
 POST creating only the exact new bucket name. It never tries to
