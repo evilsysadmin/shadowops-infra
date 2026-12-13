@@ -218,6 +218,36 @@ class CreateOnlyTests(unittest.TestCase):
             reader.assert_not_called()
             creator.assert_not_called()
 
+    def test_diagnose_checks_both_credentials_without_any_write(self):
+        with patch.object(create, "diagnostic_probe", return_value={"http": 200, "apiSuccess": True}) as probe, \
+             patch.object(create.BucketCreator, "create_bucket") as write, \
+             redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(create.main(["diagnose"], ENV), 0)
+            write.assert_not_called()
+        calls = [call.args for call in probe.call_args_list]
+        self.assertEqual(len(calls), 8)
+        self.assertEqual([call[2] for call in calls], ["list", "bucket", "managed", "custom"] * 2)
+        self.assertEqual([call[0] for call in calls], [ENV["CLOUDFLARE_API_TOKEN"]] * 4
+                         + [ENV["PAWN_ACTION_PAGES_PROVISION_TOKEN"]] * 4)
+        self.assertTrue(all(call[1].startswith("/accounts/" + ACCOUNT + "/r2/buckets") for call in calls))
+        self.assertNotIn(ENV["CLOUDFLARE_API_TOKEN"], output.getvalue())
+        self.assertNotIn(ENV["PAWN_ACTION_PAGES_PROVISION_TOKEN"], output.getvalue())
+        self.assertEqual(output.getvalue().count("PAWN_ACTION_R2_DIAGNOSTIC "), 8)
+
+    def test_diagnostic_probe_get_only_and_sanitized_error(self):
+        error = urllib.error.HTTPError("https://example.invalid", 403, "private-message",
+                                      {"CF-Ray": "private-ray"}, io.BytesIO(
+                                          json.dumps({"errors": [{"code": 10000,
+                                                                   "message": "private-body"}]}).encode()))
+        with patch.object(create.urllib.request, "build_opener") as opener:
+            opener.return_value.open.side_effect = error
+            result = create.diagnostic_probe("private-token", "/accounts/" + ACCOUNT + "/r2/buckets", "list")
+            req = opener.return_value.open.call_args.args[0]
+            self.assertEqual(req.get_method(), "GET")
+            self.assertEqual(req.get_header("Authorization"), "Bearer private-token")
+            self.assertIn("api_codes=10000", result["error"])
+            self.assertNotIn("private", result["error"])
+
     def test_no_mutation_capabilities_beyond_bucket_create(self):
         source = Path(create.__file__).read_text(encoding="utf-8")
         for forbidden in ("method=\"PUT\"", "method=\"PATCH\"",
