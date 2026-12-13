@@ -199,16 +199,62 @@ class CreateOnlyTests(unittest.TestCase):
             self.assertNotIn("secret", str(issue.exception))
             http.assert_called_once()
 
-    def test_independent_credential_contract_before_io(self):
+    def test_provisioning_credential_contract_before_io(self):
         for change in (
             {"PAWN_ACTION_PAGES_PROVISION_TOKEN": ""},
-            {"CLOUDFLARE_API_TOKEN": ""},
-            {"PAWN_ACTION_PAGES_PROVISION_TOKEN": ENV["CLOUDFLARE_API_TOKEN"]},
             {"CLOUDFLARE_ACCOUNT_ID": "football"},
         ):
             with self.subTest(change=change):
                 with self.assertRaises(create.ProvisionError):
                     create.BucketCreator({**ENV, **change})
+
+    def test_create_uses_only_provisioning_token_for_inventory_and_creation(self):
+        env = {key: value for key, value in ENV.items() if key != "CLOUDFLARE_API_TOKEN"}
+        with patch.object(create, "create_once", return_value={"private": "true"}) as run, \
+             patch.object(create, "CloudflareReadClient") as general, \
+             redirect_stdout(io.StringIO()):
+            self.assertEqual(create.main(["create", "--confirm-bucket", BUCKET], env), 0)
+            general.assert_not_called()
+        reader, writer, confirm = run.call_args.args
+        self.assertIsInstance(reader, create.BucketInventory)
+        self.assertEqual(reader.token, writer.token)
+        self.assertEqual(reader.account, writer.account)
+        self.assertEqual(confirm, BUCKET)
+
+    def test_scoped_inventory_rejects_all_unrelated_targets_before_io(self):
+        reader = create.BucketInventory(create.BucketCreator(ENV))
+        with patch.object(create.urllib.request, "build_opener") as opener:
+            for path in (reader.root + "/objects", reader.root + "2",
+                         reader.root + "/domains/custom?x=1", "/zones",
+                         reader.root.replace(ACCOUNT, "b"*32)):
+                with self.assertRaises(InventoryError):
+                    reader.get(path)
+            with self.assertRaises(InventoryError):
+                reader.get(reader.root + "/domains/custom", allow_missing=True)
+            opener.assert_not_called()
+
+    def test_scoped_inventory_uses_get_and_same_token(self):
+        reader = create.BucketInventory(create.BucketCreator(ENV))
+        with patch.object(create.urllib.request, "build_opener") as opener:
+            opener.return_value.open.return_value = FakeHTTP()
+            self.assertEqual(reader.get(reader.root), (200, {"name": BUCKET}))
+            req = opener.return_value.open.call_args.args[0]
+            self.assertEqual(req.get_method(), "GET")
+            self.assertEqual(req.full_url, API + reader.root)
+            self.assertEqual(req.get_header("Authorization"), "Bearer separate-create-fixture")
+
+    def test_only_confirmed_missing_bucket_is_accepted(self):
+        reader = create.BucketInventory(create.BucketCreator(ENV))
+        with patch.object(create.urllib.request, "build_opener") as opener:
+            for status, code in ((404, 10006), (404, 10000), (403, 10006)):
+                error = urllib.error.HTTPError("https://example.invalid", status, "private-message",
+                    {}, io.BytesIO(json.dumps({"errors": [{"code": code}]}).encode()))
+                opener.return_value.open.side_effect = error
+                if (status, code) == (404, 10006):
+                    self.assertEqual(reader.get(reader.root, allow_missing=True), (404, None))
+                else:
+                    with self.assertRaises(InventoryError):
+                        reader.get(reader.root, allow_missing=True)
 
     def test_cli_missing_confirmation_denies_even_if_tokens_present(self):
         with patch.object(create, "CloudflareReadClient") as reader, \
