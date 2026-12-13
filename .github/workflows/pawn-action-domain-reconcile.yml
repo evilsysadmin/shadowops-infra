@@ -1,0 +1,97 @@
+name: Pawn Action · reconcile locked staging domain
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/pawn-action-domain-reconcile.yml'
+      - 'scripts/pawn_action_domain_reconcile.py'
+      - 'scripts/pawn_action_staging_surface.py'
+      - 'scripts/pawn_action_locked_pages_deploy.py'
+      - 'scripts/pawn_action_pages.py'
+      - 'tests/test_pawn_action*.py'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/pawn-action-domain-reconcile.yml'
+      - 'scripts/pawn_action_domain_reconcile.py'
+      - 'scripts/pawn_action_staging_surface.py'
+      - 'scripts/pawn_action_locked_pages_deploy.py'
+      - 'scripts/pawn_action_pages.py'
+      - 'tests/test_pawn_action*.py'
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [inspect, attach, audit]
+        default: inspect
+      confirm:
+        description: 'For attach only, exact staging hostname'
+        type: string
+        required: false
+
+permissions:
+  contents: read
+concurrency:
+  group: pawn-action-canonical-domain
+  cancel-in-progress: false
+
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_domain_reconcile.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_staging_surface.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_pages.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_locked_pages_deploy.py' -v
+
+  observe:
+    needs: contracts
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.action == 'inspect' || inputs.action == 'audit')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: staging
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      ACTION: ${{ inputs.action }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/pawn_action_domain_reconcile.py "$ACTION"
+
+  attach:
+    needs: contracts
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && inputs.action == 'attach' && inputs.confirm == 'staging.pawnaction.shadowops.dpdns.org'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: staging
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reconcile exact locked domain, never deploy gameplay
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONFIRM: ${{ inputs.confirm }}
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+          PAWN_ACTION_DNS_WRITE_TOKEN: ${{ secrets.PAWN_ACTION_DNS_WRITE_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          python3 scripts/pawn_action_domain_reconcile.py attach --confirm "$CONFIRM"
+      - name: Verify actual canonical HTTPS lock after DNS and TLS propagation
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 12); do
+            if python3 scripts/pawn_action_domain_reconcile.py audit; then exit 0; fi
+            sleep 15
+          done
+          exit 1
