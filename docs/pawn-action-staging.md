@@ -430,7 +430,7 @@ The new `scripts/pawn_action_private_r2_create.py` supports:
 python3 scripts/pawn_action_private_r2_create.py plan
 
 # MANUAL ONLY, when operator has independently checked target account:
-# The two distinct Cloudflare API tokens must be set in the protected
+# Use the existing Pawn Action provisioning credential in the protected
 # staging GitHub environment. No secret values may be written to logs.
 python3 scripts/pawn_action_private_r2_create.py create \
   --confirm-bucket pawn-action-staging-private
@@ -442,16 +442,18 @@ PRs and pushes run **offline unit tests only** and have no Cloudflare
 secrets. A manual `workflow_dispatch` from the protected `main`
 branch, with `operation=create` and exact
 `confirm_bucket=pawn-action-staging-private`, is the **only** job path
-that receives a provisioning credential under environment `staging`.
+that may create the bucket. The explicit `diagnose` operation is GET-only.
 
 The operator must configure:
 
 - `CLOUDFLARE_ACCOUNT_ID` — existing exact 32-hex account identity.
-- `CLOUDFLARE_API_TOKEN` — read-only token permitted to GET bucket,
-  managed r2.dev settings and custom domains.
 - `PAWN_ACTION_PAGES_PROVISION_TOKEN` — existing Pawn Action provisioning
   token, also used for Pages and canonical DNS; requires Workers R2 Storage Edit.
-  It must remain distinct from the read-only inventory token and any publisher key.
+  For this create-once operation it authenticates both exact-bucket GETs and
+  the single creation POST. It is not a read-only provider credential.
+- `CLOUDFLARE_API_TOKEN` — general read-only inventory token, unchanged;
+  needed by this workflow only for the explicit two-token `diagnose` operation.
+  S3 publication keys remain separate.
 
 The implementation can issue **at most one** Cloudflare write, a
 POST creating only the exact new bucket name. It never tries to
@@ -463,8 +465,12 @@ Safety behavior:
 - An absent bucket is the only state in which creation may be attempted;
   a matching already-private bucket returns `already_private` with no
   writes; public or unverified existing buckets are rejected.
-- The explicit confirmation, account equality and separate API token
-  checks all run **before** any Cloudflare write.
+- Explicit confirmation, exact account identity and provisioning credential
+  checks run **before** any Cloudflare write. The create-specific reader only
+  allows GETs for the exact bucket and its two privacy endpoints; redirects
+  are refused. Only HTTP 404 with R2 error 10006 establishes absence.
+  This narrow application allowlist does not reduce the provider-side scope
+  of the provisioning token.
 - API conflicts, timeouts, unexpected response/status or ownership mismatch
   **never trigger automatic retries**. An unknown outcome requires a new
   read-only inventory and operator inspection.
