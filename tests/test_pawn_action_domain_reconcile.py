@@ -103,6 +103,32 @@ class Contracts(unittest.TestCase):
             self.assertTrue(requests[0].full_url.endswith("/pages/projects/"+target.PROJECT+"/domains"))
             self.assertTrue(requests[1].full_url.endswith("/zones/"+"b"*32+"/dns_records"))
 
+    def test_provider_error_reports_only_codes_and_operation(self):
+        import io
+        from urllib.error import HTTPError
+        body = target.json.dumps({"errors": [{"code": 10000, "message": "secret-value"},
+                     {"code": "private-string"}, {"code": True}]}).encode()
+        error = HTTPError("https://example.invalid", 403, "private-message",
+                          {"CF-Ray": "private-ray"}, io.BytesIO(body))
+        result = target.safe_write_error("dns", error)
+        self.assertIn("operation=dns http=403", result)
+        self.assertIn("api_codes=10000", result)
+        self.assertIn("cf_ray_present=true", result)
+        self.assertNotIn("private", result)
+        self.assertNotIn("secret", result)
+
+    def test_provider_error_non_json_and_oversize_never_logged(self):
+        import io
+        from urllib.error import HTTPError
+        for body in (b"<html>private-body</html>", b"x"*16385):
+            error = HTTPError("https://example.invalid", 403, "private-message",
+                              {"CF-Mitigated": "challenge"}, io.BytesIO(body))
+            result = target.safe_write_error("domain", error)
+            self.assertIn("operation=domain http=403", result)
+            self.assertIn("challenge=true", result)
+            self.assertNotIn("private", result)
+            self.assertNotIn("api_codes=", result)
+
     def test_writer_refuses_missing_or_same_credentials_and_foreign_target(self):
         writer = target.Writer({"CLOUDFLARE_ACCOUNT_ID": "a"*32,
                                 "CLOUDFLARE_API_TOKEN": "read",

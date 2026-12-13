@@ -61,6 +61,31 @@ def inventory(reader, probe=probe_alias):
     return state, root, zone["id"], target
 
 
+def safe_write_error(kind, error):
+    """Report only bounded numeric provider codes, never raw messages or bodies."""
+    fields = [f"operation={kind}", f"http={error.code}"]
+    headers = error.headers
+    if headers is not None:
+        fields.append("cf_ray_present=" + str(bool(headers.get("CF-Ray"))).lower())
+        fields.append("challenge=" + str(headers.get("CF-Mitigated", "").lower() == "challenge").lower())
+    try:
+        raw = error.read(16385)
+        if len(raw) <= 16384:
+            payload = json.loads(raw)
+            errors = payload.get("errors", []) if isinstance(payload, dict) else []
+            codes = []
+            if isinstance(errors, list):
+                for entry in errors[:5]:
+                    code = entry.get("code") if isinstance(entry, dict) else None
+                    if type(code) is int and 0 <= code <= 9999999:
+                        codes.append(str(code))
+            if codes:
+                fields.append("api_codes=" + ",".join(codes))
+    except (ValueError, UnicodeError, OSError):
+        pass
+    return "Cloudflare write rejected " + " ".join(fields)
+
+
 class Writer:
     def __init__(self, env):
         self.account = env.get("CLOUDFLARE_ACCOUNT_ID", "")
@@ -90,7 +115,7 @@ class Writer:
             with urllib.request.build_opener(NoRedirect()).open(req, timeout=20) as res:
                 status, raw = res.status, res.read(65537)
         except urllib.error.HTTPError as error:
-            raise DomainError("Cloudflare write rejected HTTP " + str(error.code)) from None
+            raise DomainError(safe_write_error(kind, error)) from None
         except OSError:
             raise DomainError("Write outcome unknown; inspect before retry") from None
         if status not in (200, 201) or len(raw) > 65536:
@@ -104,6 +129,9 @@ def attach(reader, writer, confirm, probe=probe_alias):
     if confirm != HOST or reader.account != writer.account:
         raise DomainError("Exact host confirmation and account required")
     state, root, zone, target = inventory(reader, probe)
+    print("PAWN_ACTION_DOMAIN_PREWRITE " + json.dumps(
+        {"domainPresent": state["custom_domain"] != "absent",
+         "dnsPresent": state["dns"] == "owned"}, sort_keys=True), flush=True)
     writes = 0
     if state["custom_domain"] == "absent":
         writer.create("domain", zone, target)
