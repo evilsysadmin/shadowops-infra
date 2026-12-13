@@ -18,6 +18,9 @@ jobs:
           node-version: '22'
       - run: node scripts/validate-compose.mjs
 
+      - name: GapForge isolated runner bootstrap contracts (offline)
+        run: python3 -B -m unittest discover -s tests -p 'test_gapforge_runner.py' -v
+
       - name: Reject generated Python bytecode checked into source
         run: python3 -m unittest discover -s tests -p 'test_python_artifact_hygiene.py' -v
 
