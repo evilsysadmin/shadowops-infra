@@ -338,6 +338,16 @@ def attach(client, guest=guest_status) -> dict:
         result = client.write("POST", path + "/domains", {"name": HOST})
         if not isinstance(result, dict) or result.get("name") != HOST:
             raise StagingError("Pages domain was not assigned")
+        # Pages can create the CNAME itself while attaching the domain.
+        # Re-read ownership and posture before making a second provider write.
+        refreshed = inventory(client)
+        if (refreshed["domain"] is None or refreshed["zone"] != inv["zone"]
+                or refreshed["project"] is None
+                or refreshed["project"].get("canonical_deployment") != project.get("canonical_deployment")):
+            raise StagingError("Pages ownership or deployment changed during domain attachment")
+        verify_posture(refreshed["project"])
+        inv = refreshed
+        project = inv["project"]
     if inv["dns"] is None:
         if project.get("subdomain") != PROJECT + ".pages.dev":
             raise StagingError("Unexpected Pages subdomain; refusing CNAME")
