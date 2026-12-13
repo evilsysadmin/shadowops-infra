@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -107,6 +108,42 @@ class StagingTests(unittest.TestCase):
         for method, path, value in cf.writes:
             self.assertNotIn("bridgesquad-production", path)
             self.assertNotIn('"' + readiness.HOST + '"', json.dumps(value))
+
+    def test_alias_transport_retry_preserves_exact_denial(self):
+        cf = FakeCloudflare()
+        st.provision(cf)
+        cf.deploy()
+        calls = []
+
+        def transient(url, method="GET"):
+            calls.append((url, method))
+            if len(calls) == 1:
+                raise st.BootstrapBlocked("Pages alias HTTPS unavailable")
+            return 404
+
+        with patch.object(st.time, "sleep") as sleep:
+            self.assertEqual(st.postdeploy(cf, SHA, guest=transient)["source_sha"], SHA)
+            sleep.assert_called_once_with(5)
+        self.assertEqual(calls[0], calls[1])
+
+    def test_alias_transport_exhaustion_and_http_leak_fail_closed(self):
+        cf = FakeCloudflare()
+        st.provision(cf)
+        cf.deploy()
+
+        def unavailable(url, method="GET"):
+            raise st.BootstrapBlocked("Pages alias HTTPS unavailable")
+
+        with patch.object(st.time, "sleep") as sleep:
+            with self.assertRaisesRegex(st.StagingError, "after 5 attempts"):
+                st.attach(cf, guest=unavailable)
+            self.assertEqual(sleep.call_count, 4)
+        self.assertIsNone(cf.domain)
+        with patch.object(st.time, "sleep") as sleep:
+            with self.assertRaisesRegex(st.StagingError, "Worker 404"):
+                st.attach(cf, guest=lambda *args: 200)
+            sleep.assert_not_called()
+        self.assertIsNone(cf.domain)
 
     def test_alias_leak_blocks_deploy_and_dns(self):
         cf = FakeCloudflare()
