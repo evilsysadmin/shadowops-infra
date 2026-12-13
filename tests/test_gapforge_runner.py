@@ -1,4 +1,5 @@
 import pathlib
+import importlib.util
 import subprocess
 import unittest
 
@@ -16,8 +17,13 @@ class GapForgeRunnerContract(unittest.TestCase):
     def test_one_job_repo_scope_and_verification(self):
         source = SCRIPT.read_text()
         self.assertIn("systemd-detect-virt --vm --quiet", source)
-        self.assertIn("https://github.com/nullforgeops/gapforge", source)
-        self.assertIn("--labels gapforge-ci-canary --no-default-labels", source)
+        self.assertIn("nullforgeops/gapforge) label=gapforge-ci-canary", source)
+        self.assertIn("evilsysadmin/shadowops-ci) label=shadowops-ci-canary", source)
+        self.assertIn('--labels "$label" --no-default-labels', source)
+        self.assertIn("PRIVATE-ISOLATED-GUEST", source)
+        result = subprocess.run(["bash", str(SCRIPT), "--isolated-vm", "evilsysadmin/chess-studio", "1.2.3", "a" * 64], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Unadmitted runner registration repository", result.stderr)
         self.assertIn("--ephemeral", source)
         self.assertIn("Restart=no", source)
         self.assertIn("read -r -s", source)
@@ -31,6 +37,32 @@ class GapForgeRunnerContract(unittest.TestCase):
         self.assertIn("NAT alone is not isolation", doc)
         self.assertIn("No production workflow cutover", doc)
         self.assertIn("destroy/revert the guest", doc)
+
+    def test_operator_admission_checks_real_visibility_account_and_admin(self):
+        spec = importlib.util.spec_from_file_location("admission", ROOT / "host/private-ci-admission.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        for repo, label in module.DESTINATIONS.items():
+            owner = repo.split("/")[0]
+            user = {"login": owner, "type": "User"}
+            meta = {"full_name": repo, "private": True, "visibility": "private",
+                    "archived": False, "fork": False, "owner": {"login": owner},
+                    "permissions": {"admin": True}}
+            query = lambda endpoint: user if endpoint == "user" else meta
+            self.assertEqual(module.admit(repo, query)["label"], label)
+            for change in ({"private": False}, {"visibility": "public"},
+                           {"fork": True}, {"archived": True}, {"permissions": {"admin": False}}):
+                saved = dict(meta)
+                meta.update(change)
+                with self.assertRaises(ValueError):
+                    module.admit(repo, query)
+                meta.clear()
+                meta.update(saved)
+            user["login"] = "other-account"
+            with self.assertRaises(ValueError):
+                module.admit(repo, query)
+        with self.assertRaises(ValueError):
+            module.admit("evilsysadmin/chess-studio", lambda endpoint: self.fail("unexpected API request"))
 
 
 if __name__ == "__main__":

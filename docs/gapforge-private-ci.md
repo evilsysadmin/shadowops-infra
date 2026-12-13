@@ -1,6 +1,26 @@
 # ShadowOps Private CI — GapForge pilot
 
-Scope: one repo-level runner for private `nullforgeops/gapforge`, in a disposable Ubuntu 24.04 x86_64 KVM guest on the mini-PC. **No production workflow cutover in this PR.** Native Actions runner with Docker inside the guest, not a container connected to the mini-PC Docker socket. No change to Cloudflare, OCI, identity, existing services or host networking.
+Initial scope: one repo-level runner for private `nullforgeops/gapforge`, in a disposable Ubuntu 24.04 x86_64 KVM guest on the mini-PC. **No production workflow cutover in this PR.** Native Actions runner with Docker inside the guest, not a container connected to the mini-PC Docker socket. No change to Cloudflare, OCI, identity, existing services or host networking.
+
+## Shared capacity across ShadowOps and Nullforge
+
+The mini-PC is the shared compute pool, not a shared GitHub runner registration. Both current owners are personal GitHub accounts; repo-level registrations cannot process jobs for arbitrary repositories in either account. Organization-level runner groups would require an organization and an explicit repository migration, which is not part of this proposal.
+
+The long-term route for ShadowOps is a **separate private executor repository**, proposed as `evilsysadmin/shadowops-ci` (not created by this PR). Public source projects remain public. Do not attach this home runner directly to those repositories. A future executor must admit explicit source repositories and exact reviewed/protected-main SHAs, run only admitted test recipes, use ephemeral guests, reject arbitrary commands/ref inputs and keep deployment secrets out. Start with post-merge/manual verification; it is not automatically equivalent to a required PR check. Establish a secure evidence and check-publication protocol before replacing source-repository required checks.
+
+One physical mini-PC, initially one guest/job at a time, separate registrations and freshly rebuilt guests for the two private destinations. The proposed ShadowOps executor will have label `shadowops-ci-canary`; GapForge retains `gapforge-ci-canary`. No shared runner filesystem, tokens or job credentials. Private executor creation, source admission, orchestration, external firewall and automatic provisioning are follow-up steps, not implemented here.
+
+### Operator admission (trusted workstation, not the guest)
+
+Use the GitHub CLI under the intended account. This helper is read-only and refuses public/fork/archived repos, wrong accounts, missing admin permission and unadmitted registration targets.
+
+```sh
+python3 host/private-ci-admission.py nullforgeops/gapforge
+# Future, only after the private executor exists:
+python3 host/private-ci-admission.py evilsysadmin/shadowops-ci
+```
+
+Copy only the reviewed bootstrap script into the guest. The workstation helper is a preflight, not a cryptographic authorization receipt; the guest cannot independently verify private visibility without credentials and requires explicit operator confirmation. Never copy workstation credentials into a job guest.
 
 ## Before bootstrapping
 
@@ -15,12 +35,14 @@ Review the PR first. Copy only the reviewed bootstrap script into the fresh VM (
 
 ```sh
 bash bootstrap-gapforge-runner.sh --check
-sudo bash bootstrap-gapforge-runner.sh --isolated-vm <VERSION> <SHA256>
+sudo bash bootstrap-gapforge-runner.sh --isolated-vm nullforgeops/gapforge <VERSION> <SHA256>
+# Future private executor canary:
+# sudo bash bootstrap-gapforge-runner.sh --isolated-vm evilsysadmin/shadowops-ci <VERSION> <SHA256>
 ```
 
 Obtain version and checksum from the Linux x64 runner instructions at https://github.com/nullforgeops/gapforge/settings/actions/runners/new or the corresponding official release https://github.com/actions/runner/releases. The script downloads the exact archive and verifies the checksum before extracting as an unprivileged user. No PAT, token file, or token in the command history; a temporary registration token is entered interactively and briefly passed to config.sh as required by GitHub. Do not share that token. No auto-start on reboot. An existing installation or non-VM environment is rejected; the VM detection is an accident guard, not a security proof.
 
-The label is **gapforge-ci-canary**, with no default labels. Only the reviewed one-job smoke should target it:
+The GapForge label is **gapforge-ci-canary**, with no default labels; the separate private executor label is **shadowops-ci-canary**. Only the reviewed one-job smoke should target it:
 
 ```yaml
 runs-on: [gapforge-ci-canary]

@@ -7,7 +7,8 @@ unset BASH_ENV ENV CDPATH
 usage() {
   printf '%s\n' 'Usage: bootstrap-gapforge-runner.sh --check' \
     '       sudo bash bootstrap-gapforge-runner.sh --isolated-vm VERSION SHA256' \
-    'Registers one ephemeral GapForge canary runner. No host Docker socket.'
+    '       sudo bash bootstrap-gapforge-runner.sh --isolated-vm REPOSITORY VERSION SHA256' \
+    'Registers one ephemeral private CI canary runner. No host Docker socket.'
 }
 check_guest() {
   systemd-detect-virt --vm --quiet || { echo 'Refusing non-VM environment' >&2; return 1; }
@@ -25,9 +26,25 @@ if [[ "$#" == 1 && "$1" == --check ]]; then
   df -h /
   exit 0
 fi
-if [[ "$#" != 3 || "$1" != --isolated-vm ]]; then usage >&2; exit 2; fi
-version=$2
-checksum=$3
+if [[ "$#" == 3 && "$1" == --isolated-vm ]]; then
+  repository=nullforgeops/gapforge
+  version=$2
+  checksum=$3
+elif [[ "$#" == 4 && "$1" == --isolated-vm ]]; then
+  repository=$2
+  version=$3
+  checksum=$4
+else
+  usage >&2; exit 2
+fi
+# Explicitly admitted registration destinations only. Public source projects
+# must use a separate private executor, not their own repository runner.
+case "$repository" in
+  nullforgeops/gapforge) label=gapforge-ci-canary ;;
+  evilsysadmin/shadowops-ci) label=shadowops-ci-canary ;;
+  *) echo 'Unadmitted runner registration repository' >&2; exit 2 ;;
+esac
+repo_url="https://github.com/$repository"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$checksum" =~ ^[a-fA-F0-9]{64}$ ]] || { echo 'Invalid runner version or SHA-256' >&2; exit 2; }
 [[ "$EUID" == 0 ]] || { echo 'Requires root inside the dedicated guest' >&2; exit 1; }
 check_guest
@@ -44,8 +61,11 @@ fi
 printf '%s\n' 'Only proceed after enforcing guest-to-LAN isolation outside the VM.' \
   'Docker group grants root-equivalent access INSIDE this disposable guest.' \
   'No production secrets, host bind mounts, SSH keys, shared folders or other services.'
-read -r -p 'Type ISOLATED-GUEST to continue: ' confirm
-[[ "$confirm" == ISOLATED-GUEST ]] || exit 1
+printf 'Registration destination: %s\n' "$repository"
+printf '%s\n' 'From a trusted workstation, verify the repository is PRIVATE and owned by the intended account.' \
+  'Use the private-repository admission helper. Do not copy the workstation GitHub credential to the guest.'
+read -r -p 'Type PRIVATE-ISOLATED-GUEST to confirm both boundaries: ' confirm
+[[ "$confirm" == PRIVATE-ISOLATED-GUEST ]] || exit 1
 # Install only in the dedicated guest. Do not pipe remote scripts into root.
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -69,7 +89,7 @@ install -o "$account" -g "$account" -m 0600 "$tmp/$archive" "$runner/$archive"
 runuser -u "$account" -- tar -xzf "$runner/$archive" -C "$runner" --no-same-owner
 rm -f -- "$runner/$archive"
 runuser -u "$account" -- docker info --format '{{.ServerVersion}}' >/dev/null
-printf '%s\n' 'Open https://github.com/nullforgeops/gapforge/settings/actions/runners/new' \
+printf '%s\n' "Open $repo_url/settings/actions/runners/new" \
   'Use the short-lived registration token from Linux x64 instructions; never paste it into chat.'
 read -r -s -p 'Registration token: ' token
 printf '\n'
@@ -77,9 +97,9 @@ printf '\n'
 # Token exists briefly as a process argument as required by config.sh.
 # Do not export it, write it to a file, or enable shell tracing.
 if ! (cd "$runner"; runuser -u "$account" -- ./config.sh --unattended \
-  --url https://github.com/nullforgeops/gapforge \
-  --token "$token" --name gapforge-minipc-canary \
-  --labels gapforge-ci-canary --no-default-labels --work _work --ephemeral); then
+  --url "$repo_url" \
+  --token "$token" --name "$label-minipc" \
+  --labels "$label" --no-default-labels --work _work --ephemeral); then
   unset token
   echo 'Registration failed; inspect GitHub and rebuild the disposable guest' >&2
   exit 1
@@ -87,7 +107,7 @@ fi
 unset token
 cat > "$service" <<'UNIT'
 [Unit]
-Description=GapForge one-job canary runner (disposable guest)
+Description=Private CI one-job canary runner (disposable guest)
 After=network-online.target docker.service
 Wants=network-online.target
 Requires=docker.service
