@@ -18,7 +18,7 @@ from cloudflare_control_plane import API, InventoryError
 ACCOUNT = "a" * 32
 ENV = {"CLOUDFLARE_ACCOUNT_ID": ACCOUNT,
        "CLOUDFLARE_API_TOKEN": "read-only-fixture",
-       "PAWN_ACTION_R2_PROVISION_TOKEN": "separate-create-fixture"}
+       "PAWN_ACTION_PAGES_PROVISION_TOKEN": "separate-create-fixture"}
 
 
 class ReadOnlyCloudflare:
@@ -201,9 +201,9 @@ class CreateOnlyTests(unittest.TestCase):
 
     def test_independent_credential_contract_before_io(self):
         for change in (
-            {"PAWN_ACTION_R2_PROVISION_TOKEN": ""},
+            {"PAWN_ACTION_PAGES_PROVISION_TOKEN": ""},
             {"CLOUDFLARE_API_TOKEN": ""},
-            {"PAWN_ACTION_R2_PROVISION_TOKEN": ENV["CLOUDFLARE_API_TOKEN"]},
+            {"PAWN_ACTION_PAGES_PROVISION_TOKEN": ENV["CLOUDFLARE_API_TOKEN"]},
             {"CLOUDFLARE_ACCOUNT_ID": "football"},
         ):
             with self.subTest(change=change):
