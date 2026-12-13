@@ -36,7 +36,7 @@ This test cannot prove the hypervisor firewall is correct.
 
 The first recipe identifiers are chess-frontend-v1, tactical-frontend-v1 and
 football-frontend-v1. Their proposed test scope is the existing npm frontend
-test/build scripts; they are not implemented execution recipes yet. Run the
+test/build scripts; the Chess recipe template is implemented below, while Tactical and Football remain plan-only. Run the
 planner with the exact source SHA reviewed by the operator:
 
 ~~~sh
@@ -63,3 +63,7 @@ Next: actual private canary, admission receipt and guest lifecycle, then one
 reviewed post-merge source test. No production deployment credentials, no
 arbitrary pull request code and no source-check publication until independently
 verified evidence is implemented.
+
+## First source execution recipe (phase 3)
+
+`ops/private-ci/templates/chess-frontend.yml` is a manual workflow for the private executor only. Install after a successful isolated canary, using a fresh guest with trusted system Node 22 and npm installed (the original bootstrap does not install Node). Do not register a runner on the public source repo. The workflow takes only a full reviewed SHA, rechecks public repository metadata and current protected main without credentials, clones only that fixed public repository's main, verifies the fetched HEAD before any npm command, then runs the existing lockfile-based `npm ci`, `npm run test:all` and `npm run build` in frontend. A main advance during admission/fetch fails closed. It has no checkout of executor source, no explicit token, no production secrets, no deployment, no status publication and no artifact upload. The operator must independently review SHA and branch rules; `protected: true` alone is not proof of a mandatory review. npm and source scripts are executable code, so destroy the isolated guest after one job and do not assume guest Docker or a workflow label is a security boundary. A successful run is supplemental frontend evidence only, not full Chess CI. The template shares the same executor concurrency group as the canary, but cross-repository capacity orchestration remains unimplemented. Tests exercise embedded admission logic and shell syntax offline; the real npm build, GitHub workflow and VM are not verified here.
