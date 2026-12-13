@@ -16,7 +16,8 @@ from pathlib import Path
 import re
 import sys
 
-from cloudflare_control_plane import CloudflareReadClient, InventoryError
+from cloudflare_control_plane import InventoryError
+from pawn_action_private_r2_create import BucketCreator, BucketInventory, ProvisionError, WRITE_TOKEN
 from pawn_action_private_r2 import ACCOUNT, BUCKET, inspect
 from pawn_action_source_admission import AdmissionError, GithubReader, admit
 import pawn_action_web_package as pkg
@@ -222,9 +223,9 @@ def create_client(environ):
         raise AdmissionError("Exact Cloudflare account required")
     if any(not environ.get(key) for key in S3_KEYS):
         raise AdmissionError("Dedicated private-bucket S3 credentials required")
-    if (environ.get("CLOUDFLARE_API_TOKEN") in
+    if (environ.get(WRITE_TOKEN) in
             (environ[S3_KEYS[0]], environ[S3_KEYS[1]])):
-        raise AdmissionError("Read-only inventory credential must be distinct")
+        raise AdmissionError("Provisioning credential must be distinct from S3 credentials")
     try:
         import boto3
         from botocore.config import Config
@@ -262,14 +263,14 @@ def main(argv: list[str] | None = None, environ=None) -> int:
         # Cloudflare clients; Draft source PRs are not eligible.
         receipt = admit(GithubReader(environ.get("GH_TOKEN", "")), args.source_sha)
         require_receipt(manifest, receipt)
-        reader = CloudflareReadClient(environ)
+        reader = BucketInventory(BucketCreator(environ))
         private(reader)
         client = create_client(environ)
         result = publish(client, reader, args.candidate, args.source_sha, receipt)
         print("PAWN_ACTION_PRIVATE_R2_IMMUTABLE_VERIFIED " +
               json.dumps(result, sort_keys=True))
         return 0
-    except (AdmissionError, InventoryError, OSError) as exc:
+    except (AdmissionError, InventoryError, ProvisionError, OSError) as exc:
         print("PAWN_ACTION_PRIVATE_R2_BLOCKED: " + str(exc), file=sys.stderr)
         return 1
     except Exception:

@@ -253,7 +253,7 @@ class PrivatePublisherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path, manifest, receipt = candidate(Path(d))
             with patch.object(pub, "GithubReader") as github, \
-                 patch.object(pub, "CloudflareReadClient") as reader, \
+                 patch.object(pub, "BucketInventory") as reader, \
                  patch.object(pub, "create_client") as client, \
                  patch.object(pub, "admit") as admission:
                 self.assertEqual(pub.main(["plan", "--candidate", str(path),
@@ -267,11 +267,38 @@ class PrivatePublisherTests(unittest.TestCase):
             # Wrong or stale current-main source must not open Cloudflare.
             with patch.object(pub, "GithubReader"), \
                  patch.object(pub, "admit", side_effect=AdmissionError("not main")), \
-                 patch.object(pub, "CloudflareReadClient") as reader:
+                 patch.object(pub, "BucketInventory") as reader:
                 self.assertEqual(pub.main(["apply", "--candidate", str(path),
                     "--source-sha", SHA, "--confirm-immutable-upload",
                     ROOT + manifest["release"]], {"GH_TOKEN": "synthetic"}), 1)
                 reader.assert_not_called()
+
+    def test_apply_reuses_provisioning_token_only_after_source_admission(self):
+        with tempfile.TemporaryDirectory() as d:
+            path, manifest, receipt = candidate(Path(d))
+            env = {"GH_TOKEN": "fixture",
+                   "CLOUDFLARE_ACCOUNT_ID": "a" * 32,
+                   pub.WRITE_TOKEN: "provision-fixture"}
+            with patch.object(pub, "GithubReader"), \
+                 patch.object(pub, "admit", return_value=receipt), \
+                 patch.object(pub, "private") as privacy, \
+                 patch.object(pub, "create_client", return_value=FakeS3()), \
+                 patch.object(pub, "publish", return_value={"created": 5}) as publish:
+                self.assertEqual(pub.main(["apply", "--candidate", str(path),
+                    "--source-sha", SHA, "--confirm-immutable-upload",
+                    ROOT + manifest["release"]], env), 0)
+                reader = privacy.call_args.args[0]
+                self.assertIsInstance(reader, pub.BucketInventory)
+                self.assertEqual(reader.token, env[pub.WRITE_TOKEN])
+                self.assertIs(publish.call_args.args[1], reader)
+
+    def test_provisioning_token_cannot_double_as_s3_credential(self):
+        env = {"CLOUDFLARE_ACCOUNT_ID": "a" * 32,
+               pub.WRITE_TOKEN: "same-token",
+               pub.S3_KEYS[0]: "same-token",
+               pub.S3_KEYS[1]: "s3-secret"}
+        with self.assertRaisesRegex(AdmissionError, "distinct"):
+            pub.create_client(env)
 
     def test_missing_private_s3_credentials_fail_before_boto3(self):
         for env in (

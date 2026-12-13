@@ -518,8 +518,9 @@ A private upload requires **all** of these conditions:
   Chromium gameplay evidence. A draft migration branch is not eligible.
 - The provided candidate and every per-file digest are reproduced
   locally, and its visual/source CI receipt matches the verified run.
-- Cloudflare `CLOUDFLARE_API_TOKEN` can read bucket and domain settings;
-  `inspect` proves the exact bucket is private, with `r2.dev`
+- The existing `PAWN_ACTION_PAGES_PROVISION_TOKEN` authenticates the
+  exact-bucket GET-only inventory used for provisioning; `inspect` proves
+  the exact bucket is private, with `r2.dev`
   disabled and no custom domains, **both before and after** the upload.
 - A separate, narrowly scoped R2 S3 token is provisioned only for
   bucket `pawn-action-staging-private` as
@@ -562,8 +563,8 @@ upload would still require a later, independently approved
 `PAWN_ACTION_PRIVATE_RELEASE` binding, session-capable bootstrap
 and end-to-end browser acceptance before gameplay can be revealed.
 
-**Release status:** The actual private bucket has not yet been
-observed/created, and `evilsysadmin/pawn-action` PR #1 is still
+**Release status:** The private bucket was created and verified private
+in Infra run 49174314629. `evilsysadmin/pawn-action` PR #1 is still
 Draft rather than an admitted current-`main` release. No real R2
 upload is performed by this PR or its automatic GitHub Actions jobs.
 The `Pawn Action · exact source Web artifact admission` workflow
