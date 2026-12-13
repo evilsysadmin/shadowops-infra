@@ -1,0 +1,37 @@
+# Copy only into the admitted private evilsysadmin/shadowops-ci repository.
+# This template is intentionally not an active workflow in public Infra.
+name: ShadowOps private CI canary
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: shadowops-private-canary
+  cancel-in-progress: false
+jobs:
+  canary:
+    if: github.repository == 'evilsysadmin/shadowops-ci' && github.event.repository.private == true && github.ref == 'refs/heads/main'
+    runs-on: [shadowops-ci-canary]
+    timeout-minutes: 10
+    steps:
+      - name: Confirm dedicated guest and Docker
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(id -u)" != 0
+          systemd-detect-virt --vm --quiet
+          docker info --format '{{.ServerVersion}}'
+          free -h
+          df -h /
+      - name: Run pinned disposable container
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=alpine/git@sha256:e4b3f90659bd0bb4f68a3ebbefe976ec5d7b65e9299ec7f11448ecb876b719ec
+          docker pull "$image"
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges "$image" --version
+      - name: Report canary boundary
+        shell: bash
+        run: |
+          printf '%s\n' 'Canary passed. This is not a source test or proof of host network isolation.'
+          printf '%s\n' 'Destroy/revert the one-job guest after this run.'
