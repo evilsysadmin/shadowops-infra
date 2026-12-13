@@ -17,6 +17,7 @@ import os
 import re
 import socket
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -26,7 +27,7 @@ from html.parser import HTMLParser
 import bridgesquad_pages_readiness as readiness
 import bridgesquad_source_admission as source
 import bridgesquad_source_snapshot as snapshot
-from bridgesquad_alias_bootstrap import guest_status, _hosts, _canonical
+from bridgesquad_alias_bootstrap import BootstrapBlocked, guest_status, _hosts, _canonical
 from bridgesquad_pages_provision import safe_provider_code
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -258,17 +259,31 @@ def verify_package(destination: Path, sha: str) -> dict:
 def prove_aliases(project: dict, guest=guest_status) -> int:
     try:
         hosts = _hosts(project)
-        for host in hosts:
-            for path in ("/", "/index.html", "/release.json", "/api/bridgesquad/session"):
-                for method in ("GET", "HEAD"):
-                    if guest("https://" + host + path, method) != 404:
-                        raise StagingError("A Pages alias does not deny guests with the Worker 404")
-    except StagingError:
-        raise
     except Exception:
-        raise StagingError("Pages aliases could not be verified") from None
+        raise StagingError("Pages alias metadata could not be verified") from None
+    for host in hosts:
+        for path in ("/", "/index.html", "/release.json", "/api/bridgesquad/session"):
+            for method in ("GET", "HEAD"):
+                for attempt, delay in enumerate((5, 10, 15, 20, 0), 1):
+                    try:
+                        status = guest("https://" + host + path, method)
+                    except BootstrapBlocked as exc:
+                        if str(exc) != "Pages alias HTTPS unavailable":
+                            raise StagingError("Pages alias probe could not be verified") from None
+                        if not delay:
+                            raise StagingError(
+                                f"Pages alias HTTPS unavailable after {attempt} attempts: {host} {method} {path}"
+                            ) from None
+                        print(f"BRIDGESQUAD_ALIAS_RETRY attempt={attempt} host={host} method={method} path={path}",
+                              file=sys.stderr)
+                        time.sleep(delay)
+                        continue
+                    except Exception:
+                        raise StagingError("Pages alias probe could not be verified") from None
+                    if status != 404:
+                        raise StagingError("A Pages alias does not deny guests with the Worker 404")
+                    break
     return len(hosts)
-
 
 def postdeploy(client, sha: str, guest=guest_status) -> dict:
     project = client.get(project_path(client.account))
