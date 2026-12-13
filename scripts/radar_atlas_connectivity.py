@@ -11,8 +11,15 @@ from radar_atlas_activation import ActivationBlocked
 from identity_staging_atlas_bridgesquad_release import BRIDGESQUAD_CONFIG, check_release as check_bridge
 
 
-def connectivity(release, *, preflight, image_admitted, runner, nonce=None, include_bridgesquad=False):
-    (check_bridge if include_bridgesquad else _check_release)(release)
+def connectivity(release, *, preflight, image_admitted, runner, nonce=None,
+                 include_bridgesquad=False, registered_policy=None):
+    if registered_policy is not None:
+        from project_registered_identity_transition import ReleasePolicy
+        if not isinstance(registered_policy, ReleasePolicy) or include_bridgesquad:
+            raise ActivationBlocked("Invalid registered connectivity policy")
+        registered_policy.check_release(release)
+    else:
+        (check_bridge if include_bridgesquad else _check_release)(release)
     if image_admitted(dict(release)) is not True:
         raise ActivationBlocked("Image provenance not admitted")
     path = Path(release["config"])
@@ -22,10 +29,12 @@ def connectivity(release, *, preflight, image_admitted, runner, nonce=None, incl
             raise ActivationBlocked("Untrusted connectivity directory")
     meta = path.lstat()
     if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != 65532
+            or (registered_policy is not None and meta.st_gid != 65532)
             or stat.S_IMODE(meta.st_mode) != 0o400
             or meta.st_nlink != 1 or not 0 < meta.st_size <= 131072):
         raise ActivationBlocked("Untrusted connectivity config")
-    if path == Path(RADAR_CONFIG) or (include_bridgesquad and path == Path(BRIDGESQUAD_CONFIG)):
+    if (registered_policy is not None or path == Path(RADAR_CONFIG)
+            or (include_bridgesquad and path == Path(BRIDGESQUAD_CONFIG))):
         result = preflight._execute_fixed(release["digest"], release["source_sha"],
                                           runner, nonce, path)
     else:

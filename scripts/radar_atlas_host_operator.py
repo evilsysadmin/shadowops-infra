@@ -37,8 +37,15 @@ UP_COMMAND = ["up", "--detach", "--no-deps", "--wait", "--wait-timeout", "150",
               "--no-build", "--pull", "never", "--force-recreate", "identity"]
 
 
-def compose_run(release, *, operation, executor=subprocess.run, include_bridgesquad=False):
-    (bridge.check_release if include_bridgesquad else _check_release)(release)
+def compose_run(release, *, operation, executor=subprocess.run, include_bridgesquad=False,
+                registered_policy=None):
+    if registered_policy is not None:
+        from project_registered_identity_transition import ReleasePolicy
+        if not isinstance(registered_policy, ReleasePolicy) or include_bridgesquad:
+            raise ActivationBlocked("Invalid registered Compose policy")
+        registered_policy.check_release(release)
+    else:
+        (bridge.check_release if include_bridgesquad else _check_release)(release)
     if operation not in ("config", "activate"):
         raise ActivationBlocked("Invalid fixed Compose operation")
     command = CONFIG_COMMAND if operation == "config" else UP_COMMAND
@@ -71,7 +78,7 @@ def update(previous, candidate, *, prepare, release_helper, preflight, backup,
 def _update(previous, candidate, *, prepare, release_helper, preflight, backup,
             vault_service, image_admitted, lock, check_shared, restore, runner,
             compose, checkpoint, pair_policy, activation, observation_factory, custody_factory,
-            include_bridgesquad=False):
+            include_bridgesquad=False, registered_policy=None):
     """Run only under explicit caller authority; no caller-provided shell commands.
 
     The default image verifier checks GitHub signed build provenance.
@@ -107,13 +114,16 @@ def _update(previous, candidate, *, prepare, release_helper, preflight, backup,
 
         def probe(item):
             options = {"include_bridgesquad": True} if include_bridgesquad else {}
+            if registered_policy is not None:
+                options["registered_policy"] = registered_policy
             return connectivity(item, preflight=preflight, image_admitted=image_admitted,
                                 runner=lambda args, timeout=120: runner(args, timeout=timeout), **options)
 
         def activate(item):
             # Revalidate the exact fixed Compose policy immediately before up,
             # including rollback. No build, pull, tunnel or other service restart.
-            policy = bridge.validate_compose if include_bridgesquad else validate_compose
+            policy = (registered_policy.validate_compose if registered_policy is not None
+                      else bridge.validate_compose if include_bridgesquad else validate_compose)
             policy(compose(item, operation="config"), item)
             check_shared()
             compose(item, operation="activate")

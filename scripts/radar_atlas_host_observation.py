@@ -57,7 +57,7 @@ class HostObservation:
         if include_tactical or include_bridgesquad:
             self.origins["tactical"] = "tactical"
 
-    def observe(self):
+    def _container_rows(self):
         ids = self.runner(["docker", "ps", "-aq", "--filter",
                            "label=com.docker.compose.project=" + PROJECT,
                            "--filter", "label=com.docker.compose.service=identity"],
@@ -65,8 +65,11 @@ class HostObservation:
         if len(ids) != 1 or not CONTAINER.fullmatch(ids[0]):
             raise ActivationBlocked("Ambiguous Identity container")
         raw = self.runner(["docker", "inspect", ids[0]], timeout=20)
+        return json.loads(raw)
+
+    def observe(self):
         observer = observe_bridge if self.include_bridgesquad else observe_release
-        return observer(json.loads(raw))
+        return observer(self._container_rows())
 
     def _get(self, path):
         raw = self.runner(["curl", "-q", "--silent", "--show-error", "--fail",

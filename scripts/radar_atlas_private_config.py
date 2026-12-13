@@ -21,11 +21,14 @@ class PrivateConfig:
         self.prepare = prepare
         self.candidate_source = candidate_source
 
-    def _path(self, source):
+    def _allowed_sources(self):
         allowed = ALLOWED_CONFIGS | {RADAR_CONFIG}
         if self.candidate_source == BRIDGESQUAD_CONFIG:
             allowed = allowed | {BRIDGESQUAD_CONFIG}
-        if not isinstance(source, str) or source not in allowed:
+        return allowed
+
+    def _path(self, source):
+        if not isinstance(source, str) or source not in self._allowed_sources():
             raise ActivationBlocked("Untrusted private config path")
         path = Path(source)
         self.prepare.trusted_dir(path.parent)
