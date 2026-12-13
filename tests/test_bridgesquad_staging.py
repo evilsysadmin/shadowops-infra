@@ -77,6 +77,18 @@ deny = lambda url, method="GET": 404
 
 
 class StagingTests(unittest.TestCase):
+    def test_workflow_binds_proof_before_upload(self):
+        workflow = (ROOT / ".github/workflows/bridgesquad-staging.yml").read_text()
+        activate = workflow.split("\n  activate:\n", 1)[1]
+        provision = activate.index("python3 scripts/bridgesquad_staging.py provision")
+        bind = activate.index("python scripts/bridgesquad_staging.py bind")
+        upload = activate.index("pages deploy")
+        postdeploy = activate.index("python3 scripts/bridgesquad_staging.py postdeploy")
+        attach = activate.index("python3 scripts/bridgesquad_staging.py attach")
+        self.assertEqual(sorted([provision, bind, upload, postdeploy, attach]),
+                         [provision, bind, upload, postdeploy, attach])
+        self.assertEqual(activate.count("python scripts/bridgesquad_staging.py bind"), 1)
+
     def test_isolated_from_production(self):
         self.assertNotEqual(st.PROJECT, readiness.PROJECT)
         self.assertNotEqual(st.HOST, readiness.HOST)

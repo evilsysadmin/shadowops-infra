@@ -119,6 +119,10 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - name: Ensure the dedicated fail-closed Pages project (never adopts foreign resources)
         run: python3 scripts/bridgesquad_staging.py provision
+      # Pages runtime bindings must exist before the new deployment is created.
+      - run: python -m pip install --disable-pip-version-check 'oci==2.185.2'
+      - name: Bind only Bridge Squad's own staging proof from the operator Vault (pending if not provisioned)
+        run: python scripts/bridgesquad_staging.py bind
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -134,9 +138,6 @@ jobs:
         env:
           SHA: ${{ steps.sealed.outputs.sha }}
         run: python3 scripts/bridgesquad_staging.py postdeploy "$SHA"
-      - run: python -m pip install --disable-pip-version-check 'oci==2.185.2'
-      - name: Bind only Bridge Squad's own staging proof from the operator Vault (pending if not provisioned)
-        run: python scripts/bridgesquad_staging.py bind
       - name: Attach staging.bridgesquad.shadowops.dpdns.org (domain + proxied CNAME) after guest denial
         run: python3 scripts/bridgesquad_staging.py attach
       - name: Audit real HTTPS guest denial on the canonical host (waits for DNS/TLS)

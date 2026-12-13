@@ -20,11 +20,11 @@ class StagingWorkflowTests(unittest.TestCase):
         self.assertNotIn("secrets.", str(FLOW["jobs"]["contracts"]["steps"]))
         self.assertNotIn("environment", FLOW["jobs"]["contracts"])
 
-    def test_order_seal_deploy_verify_bind_then_dns_then_audit(self):
+    def test_order_seal_provision_bind_deploy_verify_then_dns_then_audit(self):
         runs = [s.get("run", "") for s in FLOW["jobs"]["activate"]["steps"]]
         idx = lambda needle: next(i for i, r in enumerate(runs) if needle in r)
-        order = [idx("staging.py package"), idx("staging.py provision"), idx("wrangler@"),
-                 idx("staging.py postdeploy"), idx("staging.py bind"), idx("staging.py attach"),
+        order = [idx("staging.py package"), idx("staging.py provision"), idx("staging.py bind"),
+                 idx("wrangler@"), idx("staging.py postdeploy"), idx("staging.py attach"),
                  idx("staging.py audit")]
         self.assertEqual(order, sorted(order))
         deploy = runs[idx("wrangler@")]
