@@ -110,6 +110,8 @@ class TestLockedPagesDeployment(unittest.TestCase):
                 self_request = request
                 assert self_request.full_url == "https://pawn-action-staging.pages.dev/index.wasm"
                 assert self_request.get_method() == "GET"
+                assert self_request.get_header("User-agent") == "ShadowOps-Healthcheck/1.0"
+                assert self_request.get_header("Accept") == "*/*"
                 assert timeout == 8
                 return self.reply
 

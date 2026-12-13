@@ -70,7 +70,9 @@ def probe_alias(target, path, method):
     except InventoryError:
         raise LockedDeploymentError("Unexpected Pages alias") from None
     url = "https://" + target + path
-    req = urllib.request.Request(url, method=method)
+    req = urllib.request.Request(url, method=method, headers={
+        "User-Agent": "ShadowOps-Healthcheck/1.0", "Accept": "*/*",
+    })
     try:
         try:
             resp = urllib.request.build_opener(NoRedirect()).open(req, timeout=8)
