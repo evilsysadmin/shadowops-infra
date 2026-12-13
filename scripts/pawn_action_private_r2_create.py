@@ -33,11 +33,10 @@ class BucketCreator:
     def __init__(self, env: Mapping[str, str]):
         self.account = env.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
         self.token = env.get(WRITE_TOKEN, "").strip()
-        read_token = env.get("CLOUDFLARE_API_TOKEN", "").strip()
         if not ACCOUNT.fullmatch(self.account):
             raise ProvisionError("Exact Cloudflare account identity required")
-        if not self.token or not read_token or self.token == read_token:
-            raise ProvisionError("Independent write and read-only R2 tokens required")
+        if not self.token:
+            raise ProvisionError("Pawn Action provisioning credential required")
 
     def create_bucket(self) -> dict:
         data = json.dumps({"name": BUCKET}, separators=(",", ":")).encode("utf-8")
@@ -73,6 +72,45 @@ class BucketCreator:
                 or result["result"].get("name") != BUCKET):
             raise ProvisionError("R2 create response did not confirm exact bucket")
         return result["result"]
+
+
+class BucketInventory:
+    """GET-only, exact-bucket inventory using the existing provisioning token."""
+
+    def __init__(self, creator):
+        self.account = creator.account
+        self.token = creator.token
+        self.root = f"/accounts/{self.account}/r2/buckets/{BUCKET}"
+
+    def get(self, path, *, allow_missing=False):
+        if path not in (self.root, self.root + "/domains/managed",
+                        self.root + "/domains/custom"):
+            raise InventoryError("Forbidden R2 inventory target")
+        if allow_missing and path != self.root:
+            raise InventoryError("Only the exact bucket may be absent")
+        req = urllib.request.Request(API + path, method="GET", headers={
+            "Authorization": "Bearer " + self.token, "Accept": "application/json",
+        })
+        try:
+            with urllib.request.build_opener(NoRedirect()).open(req, timeout=20) as response:
+                status, raw = response.status, response.read(32769)
+        except urllib.error.HTTPError as error:
+            detail = safe_write_error("r2_inventory", error)
+            if (allow_missing and error.code == 404
+                    and detail.split()[-1] == "api_codes=10006"):
+                return 404, None
+            raise InventoryError(detail.replace("write rejected", "GET rejected", 1)) from None
+        except OSError:
+            raise InventoryError("R2 inventory outcome unverified") from None
+        if status != 200 or len(raw) > 32768:
+            raise InventoryError("R2 inventory response status or size unverified")
+        try:
+            payload = json.loads(raw)
+        except (ValueError, UnicodeError):
+            raise InventoryError("R2 inventory returned invalid JSON") from None
+        if not isinstance(payload, dict) or payload.get("success") is not True:
+            raise InventoryError("R2 inventory API did not confirm success")
+        return 200, payload.get("result")
 
 
 def diagnostic_probe(token, path, operation):
@@ -165,9 +203,9 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
             return 0
         if parsed.confirm_bucket != BUCKET:
             raise ProvisionError("Exact --confirm-bucket value required")
-        # Validate separate read and write credentials BEFORE Cloudflare I/O.
+        # Restrict the provisioning credential to exact-bucket GETs and one POST.
         writer = BucketCreator(env)
-        reader = CloudflareReadClient(env)
+        reader = BucketInventory(writer)
         outcome = create_once(reader, writer, parsed.confirm_bucket)
     except (ProvisionError, InventoryError) as exc:
         print("PAWN_ACTION_R2_CREATE_BLOCKED: " + str(exc), file=sys.stderr, flush=True)
