@@ -86,6 +86,23 @@ class Contracts(unittest.TestCase):
         self.reader.dns, self.reader.domain = "owned", "active"
         self.assertEqual(target.audit(self.reader, self.probe, surface)["state"], "locked")
 
+    def test_same_provision_token_authorizes_exact_pages_and_dns_posts(self):
+        writer = target.Writer({"CLOUDFLARE_ACCOUNT_ID": "a"*32,
+                                "CLOUDFLARE_API_TOKEN": "read",
+                                "PAWN_ACTION_PAGES_PROVISION_TOKEN": "write"})
+        with patch.object(target.urllib.request, "build_opener") as opener:
+            response = opener.return_value.open.return_value.__enter__.return_value
+            response.status = 200
+            response.read.return_value = target.json.dumps(
+                {"success": True, "result": {"name": target.HOST}}).encode()
+            for kind in ("domain", "dns"):
+                writer.create(kind, "b"*32, target.PROJECT+".pages.dev")
+            requests = [call.args[0] for call in opener.return_value.open.call_args_list]
+            self.assertEqual(len(requests), 2)
+            self.assertTrue(all(req.get_header("Authorization") == "Bearer write" for req in requests))
+            self.assertTrue(requests[0].full_url.endswith("/pages/projects/"+target.PROJECT+"/domains"))
+            self.assertTrue(requests[1].full_url.endswith("/zones/"+"b"*32+"/dns_records"))
+
     def test_writer_refuses_missing_or_same_credentials_and_foreign_target(self):
         writer = target.Writer({"CLOUDFLARE_ACCOUNT_ID": "a"*32,
                                 "CLOUDFLARE_API_TOKEN": "read",

@@ -66,7 +66,6 @@ class Writer:
         self.account = env.get("CLOUDFLARE_ACCOUNT_ID", "")
         self.read = env.get("CLOUDFLARE_API_TOKEN", "")
         self.pages = env.get("PAWN_ACTION_PAGES_PROVISION_TOKEN", "")
-        self.dns = env.get("PAWN_ACTION_DNS_WRITE_TOKEN", "")
         if not HEX.fullmatch(self.account) or not self.read:
             raise DomainError("Exact account and inventory credentials required")
 
@@ -79,7 +78,7 @@ class Writer:
         elif kind == "dns":
             path = f"/zones/{zone}/dns_records"
             body, token = {"type": "CNAME", "name": HOST, "content": target,
-                           "proxied": True, "ttl": 1}, self.dns
+                           "proxied": True, "ttl": 1}, self.pages
         else:
             raise DomainError("Forbidden mutation")
         if not token or token == self.read:
