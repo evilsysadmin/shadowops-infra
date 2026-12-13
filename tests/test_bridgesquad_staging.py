@@ -145,6 +145,38 @@ class StagingTests(unittest.TestCase):
             sleep.assert_not_called()
         self.assertIsNone(cf.domain)
 
+    def test_attach_reuses_automatic_pages_cname(self):
+        class AutomaticDNS(FakeCloudflare):
+            def write(self, method, path, value, *, zone=None):
+                result = super().write(method, path, value, zone=zone)
+                if method == "POST" and path.endswith("/domains"):
+                    self.dns = [{"type": "CNAME", "name": st.HOST,
+                                 "content": st.PROJECT + ".pages.dev", "proxied": True}]
+                return result
+
+        cf = AutomaticDNS()
+        st.provision(cf)
+        cf.deploy()
+        st.attach(cf, guest=deny)
+        self.assertEqual(len(cf.dns), 1)
+        self.assertFalse(any(path.endswith("/dns_records") for _, path, _ in cf.writes))
+
+    def test_attach_refuses_foreign_dns_created_during_domain_attachment(self):
+        class ForeignDNS(FakeCloudflare):
+            def write(self, method, path, value, *, zone=None):
+                result = super().write(method, path, value, zone=zone)
+                if method == "POST" and path.endswith("/domains"):
+                    self.dns = [{"type": "A", "name": st.HOST,
+                                 "content": "192.0.2.1", "proxied": True}]
+                return result
+
+        cf = ForeignDNS()
+        st.provision(cf)
+        cf.deploy()
+        with self.assertRaisesRegex(st.StagingError, "Foreign DNS"):
+            st.attach(cf, guest=deny)
+        self.assertFalse(any(path.endswith("/dns_records") for _, path, _ in cf.writes))
+
     def test_alias_leak_blocks_deploy_and_dns(self):
         cf = FakeCloudflare()
         st.provision(cf)
