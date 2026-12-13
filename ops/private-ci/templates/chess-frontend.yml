@@ -1,0 +1,95 @@
+# Install only in the private executor after isolated canary verification.
+# Supplemental post-merge evidence, not a required source check.
+name: ShadowOps private CI - Chess frontend
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: Exact reviewed protected-main SHA of Chess Studio
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: shadowops-private-canary
+  cancel-in-progress: false
+jobs:
+  chess-frontend:
+    if: github.repository == 'evilsysadmin/shadowops-ci' && github.event.repository.private == true && github.ref == 'refs/heads/main'
+    runs-on: [shadowops-ci-canary]
+    timeout-minutes: 30
+    steps:
+      - name: Admit exact current protected main
+        shell: bash
+        env:
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(id -u)" != 0
+          systemd-detect-virt --vm --quiet
+          node -e 'if (process.versions.node.split(".")[0] !== "22") process.exit(1)'
+          python3 - <<'PY'
+          import json, os, re, urllib.request
+          sha = os.environ["REVIEWED_SHA"]
+          def admit(sha, get):
+              if not re.fullmatch(r"[a-f0-9]{40}", sha):
+                  raise ValueError("Full lowercase reviewed SHA required")
+              repo = get("https://api.github.com/repos/evilsysadmin/chess-studio")
+              if (repo.get("full_name") != "evilsysadmin/chess-studio"
+                      or repo.get("owner", {}).get("login") != "evilsysadmin"
+                      or repo.get("visibility") != "public" or repo.get("private") is not False
+                      or repo.get("fork") is not False or repo.get("archived") is not False
+                      or repo.get("default_branch") != "main"):
+                  raise ValueError("Source repository not admitted")
+              branch = get("https://api.github.com/repos/evilsysadmin/chess-studio/branches/main")
+              if (branch.get("name") != "main" or branch.get("protected") is not True
+                      or branch.get("commit", {}).get("sha") != sha):
+                  raise ValueError("Reviewed SHA is not current protected main")
+          def get(url):
+              request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "shadowops-private-ci"})
+              with urllib.request.urlopen(request, timeout=15) as response:
+                  if response.geturl() != url:
+                      raise ValueError("Unexpected metadata redirect")
+                  raw = response.read(1024 * 1024 + 1)
+                  if len(raw) > 1024 * 1024:
+                      raise ValueError("Metadata response too large")
+                  return json.loads(raw)
+          admit(sha, get)
+          print("Exact source SHA admitted:", sha)
+          PY
+      - name: Fetch and verify exact commit; test and build
+        shell: bash
+        env:
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+          CI: 'true'
+          GIT_CONFIG_NOSYSTEM: '1'
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_TERMINAL_PROMPT: '0'
+          GIT_ASKPASS: /bin/false
+          NPM_CONFIG_USERCONFIG: /dev/null
+          NPM_CONFIG_GLOBALCONFIG: /dev/null
+        run: |
+          set -euo pipefail
+          [[ "$REVIEWED_SHA" =~ ^[a-f0-9]{40}$ ]]
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          git -c core.hooksPath=/dev/null -c protocol.file.allow=never clone --depth=1 --no-tags --single-branch --branch main \
+            https://github.com/evilsysadmin/chess-studio.git "$work/source"
+          test "$(git -C "$work/source" rev-parse HEAD)" = "$REVIEWED_SHA"
+          cd "$work/source/frontend"
+          test -f package-lock.json
+          npm ci --no-audit --no-fund
+          npm run test:all
+          npm run build
+      - name: Report supplemental run
+        if: always()
+        shell: bash
+        env:
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          printf '%s\n' "Recipe: chess-frontend-v1" "Result: $JOB_STATUS"
+          if [[ "$REVIEWED_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+            printf 'Reviewed source SHA: %s\n' "$REVIEWED_SHA"
+          fi
+          printf '%s\n' 'Destroy/revert the one-job guest. No source check or release has been published.'
