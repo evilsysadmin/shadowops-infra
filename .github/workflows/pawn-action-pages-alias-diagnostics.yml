@@ -1,0 +1,58 @@
+name: Pawn Action · public alias diagnostics (read only)
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/pawn-action-pages-alias-diagnostics.yml'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  observe:
+    name: Observe existing locked deployment without credentials
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Compare project and exact initial deployment alias
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import urllib.error
+          import urllib.request
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          opener = urllib.request.build_opener(NoRedirect())
+          # Fixed public URLs from the first deployment receipt (run 49139724678).
+          # No credentials, caller-controlled URL, response body or redirect.
+          for host in ("pawn-action-staging.pages.dev",
+                       "d9ab658d.pawn-action-staging.pages.dev"):
+              for path in ("/_shadowops/status", "/", "/index.wasm"):
+                  for method in ("GET", "HEAD"):
+                      result = {"host": host, "path": path, "method": method}
+                      try:
+                          req = urllib.request.Request("https://" + host + path,
+                                                       method=method)
+                          try:
+                              reply = opener.open(req, timeout=6)
+                          except urllib.error.HTTPError as error:
+                              reply = error
+                          with reply:
+                              headers = reply.headers
+                              result.update(status=reply.status,
+                                  marker=headers.get("X-Pawn-Action-Holding-Shell") == "deny-only-v1",
+                                  no_store="no-store" in headers.get("Cache-Control", "").lower(),
+                                  nosniff=headers.get("X-Content-Type-Options", "").lower() == "nosniff",
+                                  redirect="Location" in headers)
+                          result["matches_locked_contract"] = (
+                              result["status"] == 404 and result["marker"] and
+                              result["no_store"] and result["nosniff"] and not result["redirect"])
+                      except (OSError, ValueError) as error:
+                          result.update(error=type(error).__name__, matches_locked_contract=False)
+                      print("PAWN_ACTION_ALIAS_OBSERVATION " + json.dumps(result, sort_keys=True), flush=True)
+          print("Diagnostic only; does not satisfy full readiness, authorize DNS, or write resources.")
+          PY
