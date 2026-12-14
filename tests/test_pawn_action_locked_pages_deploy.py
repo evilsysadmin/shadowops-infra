@@ -145,6 +145,22 @@ class TestLockedPagesDeployment(unittest.TestCase):
         self.assertIn("github.event_name == 'workflow_dispatch'", workflow)
         self.assertIn("secrets.PAWN_ACTION_PAGES_DEPLOY_TOKEN", workflow)
 
+    def test_workflow_reserves_project_after_shell_and_main_admission(self):
+        workflow=(Path(__file__).resolve().parents[1] /
+                  ".github/workflows/pawn-action-locked-pages-deploy.yml").read_text()
+        build = workflow.index("- name: Build and verify exactly three fail-closed shell files")
+        reserve = workflow.index("- name: Reconcile only the dedicated empty Pages project")
+        preflight = workflow.index("- name: Recheck Infra main, empty Pages inventory")
+        deploy = workflow.index("- name: Deploy the verified deny-all Worker")
+        self.assertLess(build, reserve)
+        self.assertLess(reserve, preflight)
+        self.assertLess(preflight, deploy)
+        admission = workflow[reserve:preflight]
+        self.assertIn('test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"', admission)
+        self.assertIn("pawn_action_pages_shell.py verify", admission)
+        self.assertIn("pawn_action_pages_create.py reserve --confirm-project pawn-action-staging", admission)
+        self.assertIn("secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN", admission)
+
     def test_main_preflight_never_calls_cloud_without_exact_confirmation(self):
         with patch.object(target,"CloudflareReadClient") as reader:
             self.assertEqual(target.main(["preflight"],{}),1)
