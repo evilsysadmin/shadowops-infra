@@ -14,6 +14,46 @@ ACCOUNT = "c" * 32
 
 
 class CutoverTests(unittest.TestCase):
+    def test_reconcile_only_known_holding_or_exact_audited_release(self):
+        reader = Mock(account=ACCOUNT)
+        deployment = {"id": "d", "environment": "production",
+                      "url": "https://" + c.FIRST_ALIAS,
+                      "deployment_trigger": {"metadata": {"commit_hash": c.FIRST_SHA}}}
+        reader.get.return_value = (200, {"latest_deployment": deployment, "canonical_deployment": deployment})
+        holding = Mock(return_value=({"dns": "owned", "custom_domain": "active"}, "", "", ""))
+        verify = Mock()
+        self.assertEqual(c.reconcile_plan(reader, SHA, REV, holding=holding, verify=verify)["action"], "activate")
+        holding.assert_called_once_with(reader)
+        verify.assert_not_called()
+        holding.reset_mock()
+        deployment["deployment_trigger"]["metadata"]["commit_hash"] = SHA
+        self.assertEqual(c.reconcile_plan(reader, SHA, REV, holding=holding, verify=verify)["action"], "noop")
+        verify.assert_called_once_with(reader, SHA, REV)
+        holding.assert_not_called()
+        verify.side_effect = c.protected.ActivationError("fixture")
+        with self.assertRaises(c.protected.ActivationError):
+            c.reconcile_plan(reader, SHA, REV, holding=holding, verify=verify)
+        holding.assert_not_called()
+        deployment["deployment_trigger"]["metadata"]["commit_hash"] = "f"*40
+        with self.assertRaisesRegex(c.protected.ActivationError, "Unreviewed predecessor"):
+            c.reconcile_plan(reader, SHA, REV, holding=holding, verify=verify)
+        holding.assert_not_called()
+
+    def test_reconcile_missing_dns_or_ambiguous_deployment_blocks(self):
+        reader = Mock(account=ACCOUNT)
+        deployment = {"id": "d", "environment": "production",
+                      "url": "https://" + c.FIRST_ALIAS,
+                      "deployment_trigger": {"metadata": {"commit_hash": c.FIRST_SHA}}}
+        reader.get.return_value = (200, {"latest_deployment": deployment, "canonical_deployment": deployment})
+        holding = Mock(return_value=({"dns": "absent", "custom_domain": "absent"}, "", "", ""))
+        with self.assertRaises(c.protected.ActivationError):
+            c.reconcile_plan(reader, SHA, REV, holding=holding)
+        reader.get.return_value = (200, {"latest_deployment": {}, "canonical_deployment": deployment})
+        holding.reset_mock()
+        with self.assertRaises(c.protected.ActivationError):
+            c.reconcile_plan(reader, SHA, REV, holding=holding)
+        holding.assert_not_called()
+
     def test_wrong_confirmation_stops_before_source_or_cloud(self):
         with patch.object(c, "entries_for", return_value=({"release": REV}, {})), \
              patch.object(c, "admit") as admit, patch.object(c, "BucketCreator") as creator:

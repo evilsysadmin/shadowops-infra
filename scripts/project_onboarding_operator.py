@@ -105,6 +105,39 @@ def reconcile_identity(project, env, *, root=onboarding.ROOT, runner=subprocess.
             "authenticated_gameplay": "not-verified"}
 
 
+def apply_pilot(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
+    """First release on the existing provisioned staging infrastructure only."""
+    item = onboarding.catalog(root).get(project)
+    onboarding.require(project == "pawn-action" and item is not None
+                       and item["identity"]["audience"] == "pawn-action"
+                       and item["frontend"]["hostname"] == "staging.pawnaction.shadowops.dpdns.org"
+                       and item["frontend"]["project"] == "pawn-action-staging",
+                       "No reviewed apply adapter for this project")
+    onboarding.require(not env.get("CI") and not env.get("GITHUB_ACTIONS")
+                       and os.geteuid() != 0 and sys.stdin.isatty(),
+                       "Interactive workstation operator required")
+    # Validate credentials and source identity before contacting the A1.
+    account = runner(["gh", "api", "--hostname", "github.com", "user", "--jq", ".login"],
+                     capture_output=True, text=True, timeout=30, check=True)
+    onboarding.require(account.stdout.strip() == OWNER, "Select the evilsysadmin GitHub account")
+    source = runner(["gh", "api", "--hostname", "github.com",
+                     "repos/evilsysadmin/pawn-action/commits/main", "--jq", ".sha"],
+                    capture_output=True, text=True, timeout=30, check=True).stdout.strip()
+    onboarding.require(re.fullmatch(r"[a-f0-9]{40}", source) is not None,
+                       "Exact source main unavailable")
+    # Fail before any write if the existing canonical domain is inaccessible.
+    public = onboarding.public_reachability(project, root=root)
+    onboarding.require(public.get("status") == "observed"
+                       and public.get("http_status") in (401, 503),
+                       "Expected protected staging or holding response unavailable")
+    reconcile_identity(project, env, root=root, runner=runner)
+    # The protected workflow independently admits the exact main push/artifact,
+    # derives its immutable receipt and checks DNS/Pages before publishing.
+    result = dispatch(RELEASE, {"operation": "reconcile", "source_sha": source}, runner=runner)
+    return {**result, "project": project, "scope": "existing-provisioned-staging",
+            "identity": "reconcile-completed", "authenticated_gameplay": "not-verified"}
+
+
 def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
     project, mode = env.get("PROJECT", ""), env.get("MODE", "plan")
     confirm = env.get("CONFIRM", "")
@@ -128,6 +161,7 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
                 "make onboard-game PROJECT=pawn-action MODE=dns CONFIRM=" + hostname)
             report["operator_commands"]["dns-audit"] = "make onboard-game PROJECT=pawn-action MODE=dns-audit"
             report["operator_commands"].update({
+                "apply": "make onboard-game PROJECT=pawn-action MODE=apply",
                 "identity-reconcile": "make onboard-game PROJECT=pawn-action MODE=identity-reconcile",
                 "identity-check": "make onboard-game PROJECT=pawn-action MODE=identity-check",
                 "release-prepare": "make onboard-game PROJECT=pawn-action MODE=release-prepare SOURCE_SHA=EXACT_MAIN_SHA",
@@ -140,6 +174,9 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
     if mode == "public":
         onboarding.require(not confirm, "Unexpected confirmation")
         return onboarding.public_reachability(project, root=root)
+    if mode == "apply":
+        onboarding.require(not confirm, "Unexpected confirmation")
+        return apply_pilot(project, env, root=root, runner=runner)
     if mode == "identity-reconcile":
         onboarding.require(not confirm, "Unexpected confirmation")
         return reconcile_identity(project, env, root=root, runner=runner)

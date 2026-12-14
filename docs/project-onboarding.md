@@ -687,3 +687,35 @@ This is one phase of the planned full MODE=apply, not full onboarding yet.
 Other projects remain ineligible for automatic config-only reconciliation
 until their predecessor and successor policies are reviewed. The current
 adapter does not provision missing Vault credentials or upgrade the image.
+
+
+### First one-call apply pilot: provisioned Pawn Action staging
+
+After the existing operator bootstrap and source acceptance/merge, the local
+interactive operator can run:
+
+```sh
+make onboard-game PROJECT=pawn-action MODE=apply
+```
+
+The pilot discovers the exact current source main SHA via the authenticated
+GitHub CLI, requires the existing protected domain to respond, and reconciles
+Identity over the existing SSH route (using the staging VAULT_OCID in the
+operator environment). Only after that succeeds does it dispatch the existing
+protected private-release workflow in reconcile mode. The workflow independently
+admits the source push and artifact, derives the exact immutable confirmation
+from that artifact, and uses read-only Pages inventory to choose an audited
+no-op for the exact release or first activation from the known holding shell.
+All existing private upload, byte verification, identity, binding and guest
+perimeter controls remain mandatory. Unexpected predecessors or failed audits
+stop rather than cause a blind redeployment. The staging environment approval
+still applies.
+
+This first apply implementation assumes the dedicated Pages/DNS/R2 resources
+and Vault credential already exist. It does not create missing resources,
+upgrade an existing playable release, merge a draft source PR, or provision
+other games. The local command returns after dispatch, NOT workflow completion;
+check the linked workflow run for the final outcome. Authenticated gameplay
+still requires a browser check. Do not retry an uncertain SSH or dispatch
+outcome blindly. The next increment should correlate and observe the exact
+workflow run and add reusable provisioning phases.

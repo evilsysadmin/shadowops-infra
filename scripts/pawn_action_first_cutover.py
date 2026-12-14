@@ -24,7 +24,7 @@ from pawn_action_private_r2_publish import (
 )
 from pawn_action_source_admission import GithubReader, admit
 from pawn_action_pages import HOST, PROJECT, inspect
-from pawn_action_domain_reconcile import FIRST_ALIAS
+from pawn_action_domain_reconcile import FIRST_ALIAS, FIRST_SHA, inventory as holding_inventory
 from pawn_action_locked_pages_deploy import NoRedirect
 from pawn_action_staging_surface import DENIED
 import pawn_action_protected_pages as protected
@@ -129,9 +129,34 @@ def audit(reader, sha, revision, *, request=probe):
             "guestChecks": checks, "authenticatedGameplay": "not-tested"}
 
 
+def reconcile_plan(reader, sha, revision, *, holding=holding_inventory, verify=audit):
+    """First cutover or exact verified no-op; never repair unknown deployment state."""
+    if not SHA.fullmatch(sha) or not protected.REVISION.fullmatch(revision):
+        raise protected.ActivationError("Exact source and release required")
+    _, project = reader.get(f"/accounts/{reader.account}/pages/projects/{PROJECT}")
+    canonical = project.get("canonical_deployment") or {}
+    latest = project.get("latest_deployment") or {}
+    meta = (canonical.get("deployment_trigger") or {}).get("metadata") or {}
+    if (not canonical.get("id") or latest.get("id") != canonical["id"]
+            or canonical.get("environment") != "production"):
+        raise protected.ActivationError("Canonical deployment ambiguous")
+    if meta.get("commit_hash") == sha:
+        # A failed audit of an existing release is an incident, not permission
+        # to redeploy or fall back to the holding-shell path.
+        verify(reader, sha, revision)
+        return {"action": "noop", "sourceSha": sha, "release": revision}
+    if (meta.get("commit_hash") != FIRST_SHA
+            or canonical.get("url") != "https://" + FIRST_ALIAS):
+        raise protected.ActivationError("Unreviewed predecessor deployment")
+    state, _, _, _ = holding(reader)
+    if state.get("dns") != "owned" or state.get("custom_domain") == "absent":
+        raise protected.ActivationError("Canonical domain ownership not verified")
+    return {"action": "activate", "sourceSha": sha, "release": revision}
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("bind", "audit"))
+    parser.add_argument("action", choices=("bind", "audit", "reconcile-plan"))
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--confirm-release", required=True)
     parser.add_argument("--candidate", type=Path)
@@ -147,6 +172,10 @@ def main():
             if args.confirm_release != "pawn-action/releases/" + revision:
                 raise protected.ActivationError("Exact confirmation required")
             reader = CloudflareReadClient(os.environ)
+            if args.action == "reconcile-plan":
+                result = reconcile_plan(reader, args.source_sha, revision)
+                print("PAWN_ACTION_CUTOVER_RECONCILE_PLAN " + json.dumps(result, sort_keys=True))
+                return 0
             # Read-only retry allows propagation, never repeats a write.
             for attempt in range(6):
                 try:
