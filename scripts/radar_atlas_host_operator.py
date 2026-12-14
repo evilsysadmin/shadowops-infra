@@ -72,7 +72,7 @@ def update(previous, candidate, *, prepare, release_helper, preflight, backup,
 def _update(previous, candidate, *, prepare, release_helper, preflight, backup,
             vault_service, image_admitted, lock, check_shared, restore, runner,
             compose, checkpoint, pair_policy, activation, observation_factory, custody_factory,
-            include_bridgesquad=False):
+            include_bridgesquad=False, include_pawn_action=False):
     """Run only under explicit caller authority; no caller-provided shell commands.
 
     The default image verifier checks GitHub signed build provenance.
