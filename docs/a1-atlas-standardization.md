@@ -196,6 +196,30 @@ does not prove the bytes already parsed into the running process, a stable
 atomic snapshot, runtime Mongo permissions, or migration admission.
 No process restart, repair or configuration change is attempted.
 
+## Phase 9: explicit creation-only canonical candidate preparation
+
+This is the first opt-in local state change in the canonicalization sequence.
+After obtaining and reviewing live evidence, an authorized operator on A1
+can run from the exact reviewed root-owned Infra checkout, in a terminal:
+
+    sudo python3 -B /opt/shadowops-infra/scripts/a1_atlas_canonical_prepare.py prepare
+
+Do not run from an unreviewed checkout. Requires the existing staging lock
+and existing prepare dependencies. It refuses a pending transition, local
+Mongo, unproven active mount, unsafe private file metadata, changed process
+identity or a candidate exposed by an existing container bind mount. The
+existing creation-only helper publishes the candidate without replacing
+any destination and syncs its directory. The old active configuration is
+preserved. Existing identical candidates are reused; mismatches block,
+and an already mounted canonical path is a no-op, not migration proof.
+
+The command does not create Atlas users, read Vault, rotate credentials,
+restart Identity, activate the canonical path, or admit a release. If an
+error occurs after creating the candidate, it may remain on disk: inspect
+again, never automatically delete or overwrite it. Out-of-band Docker
+changes are not serialized by the lock; all authorized operators must
+respect it. This is not a full admission or rollback exercise.
+
 ## Desired contract (future migration, not yet applied)
 
 - Infra owns a versioned per-environment service registry, including optional
