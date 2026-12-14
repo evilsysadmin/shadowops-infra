@@ -128,10 +128,15 @@ def installed_reconcile(project, **kwargs):
 def execute_reconcile(argv, *, uid=os.geteuid, load=load_helper, reconcile=installed_reconcile):
     if uid() != 0:
         raise ValueError("Root operator only")
-    if len(argv) != 3 or argv[:2] != ["reconcile-project", "pawn-action"] or not VAULT.fullmatch(argv[2]):
+    if (len(argv) not in (2, 3) or argv[:2] != ["reconcile-project", "pawn-action"]
+            or (len(argv) == 3 and not VAULT.fullmatch(argv[2]))):
         raise ValueError("Invalid config-only reconciliation request")
     helpers = {name: load(name, SBIN / filename) for name, filename in HELPERS.items()}
-    return reconcile(argv[1], vault=argv[2], **helpers)
+    vault = argv[2] if len(argv) == 3 else helpers["local_reader"].discover_staging_vault()
+    if not isinstance(vault, str) or not VAULT.fullmatch(vault):
+        raise ValueError("Staging Vault discovery blocked")
+    print("IDENTITY_ATLAS_VAULT_REFERENCE " + ("explicit" if len(argv) == 3 else "discovered"), flush=True)
+    return reconcile(argv[1], vault=vault, **helpers)
 
 
 # Exact, fixed messages only. Never print raw exception text, traceback,
@@ -139,6 +144,7 @@ def execute_reconcile(argv, *, uid=os.geteuid, load=load_helper, reconcile=insta
 BLOCK_REASONS = {
     "Root operator only": "root-required",
     "Invalid config-only reconciliation request": "invalid-reconcile-request",
+    "Staging Vault discovery blocked": "vault-discovery-blocked",
     "Consumer custody differs": "consumer-custody",
     "Explicit release pair required": "invalid-release-pair",
     "Explicit reviewed project and release pair required": "invalid-project-or-release-pair",
