@@ -11,20 +11,24 @@ from radar_atlas_release_pair import RADAR_CONFIG
 from identity_staging_atlas_transition import ALLOWED_CONFIGS, TACTICAL_CONFIG
 from identity_staging_atlas_bridgesquad_release import BRIDGESQUAD_CONFIG
 
+from identity_staging_atlas_pawn_action_release import PAWN_CONFIG
+
 LIMIT = 131072
 
 
 class PrivateConfig:
     def __init__(self, prepare, *, candidate_source=RADAR_CONFIG):
-        if candidate_source not in (RADAR_CONFIG, TACTICAL_CONFIG, BRIDGESQUAD_CONFIG):
+        if candidate_source not in (RADAR_CONFIG, TACTICAL_CONFIG, BRIDGESQUAD_CONFIG, PAWN_CONFIG):
             raise ActivationBlocked("Unreviewed candidate path")
         self.prepare = prepare
         self.candidate_source = candidate_source
 
     def _path(self, source):
         allowed = ALLOWED_CONFIGS | {RADAR_CONFIG}
-        if self.candidate_source == BRIDGESQUAD_CONFIG:
+        if self.candidate_source in (BRIDGESQUAD_CONFIG, PAWN_CONFIG):
             allowed = allowed | {BRIDGESQUAD_CONFIG}
+        if self.candidate_source == PAWN_CONFIG:
+            allowed = allowed | {PAWN_CONFIG}
         if not isinstance(source, str) or source not in allowed:
             raise ActivationBlocked("Untrusted private config path")
         path = Path(source)

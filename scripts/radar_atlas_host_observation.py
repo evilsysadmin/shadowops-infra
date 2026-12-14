@@ -12,6 +12,8 @@ from radar_atlas_release_pair import SHA, observe_release
 from identity_staging_atlas_transition import PROJECT
 from identity_staging_atlas_bridgesquad_release import observe_release as observe_bridge
 
+from identity_staging_atlas_pawn_action_release import observe_release as observe_pawn
+
 HOST = "https://id-staging.shadowops.dpdns.org"
 CONTAINER = re.compile(r"[a-f0-9]{12,64}\Z")
 
@@ -50,11 +52,12 @@ def run(args, *, timeout):
 
 
 class HostObservation:
-    def __init__(self, runner=run, *, include_tactical=False, include_bridgesquad=False):
+    def __init__(self, runner=run, *, include_tactical=False, include_bridgesquad=False, include_pawn_action=False):
         self.runner = runner
         self.origins = dict(ORIGINS)
         self.include_bridgesquad = include_bridgesquad
-        if include_tactical or include_bridgesquad:
+        self.include_pawn_action = include_pawn_action
+        if include_tactical or include_bridgesquad or include_pawn_action:
             self.origins["tactical"] = "tactical"
 
     def observe(self):
@@ -65,7 +68,7 @@ class HostObservation:
         if len(ids) != 1 or not CONTAINER.fullmatch(ids[0]):
             raise ActivationBlocked("Ambiguous Identity container")
         raw = self.runner(["docker", "inspect", ids[0]], timeout=20)
-        observer = observe_bridge if self.include_bridgesquad else observe_release
+        observer = observe_pawn if self.include_pawn_action else observe_bridge if self.include_bridgesquad else observe_release
         return observer(json.loads(raw))
 
     def _get(self, path):

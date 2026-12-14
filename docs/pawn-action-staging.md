@@ -624,3 +624,47 @@ DNS or release was changed in this PR. The standalone source
 acceptance and an admitted green `main` release. Next acceptance:
 test a real browser login and gameplay lifecycle once the private
 bucket and trusted staging service identity actually exist.
+
+
+## Activate the provisioned Pawn Action consumer on the existing Atlas runtime
+
+A successful `provision pawn_action_consumer=enable` is custody only; the live
+login check must still pass. The root-only shared Atlas operator now has an
+explicit `pawn-action` adapter. It adds only the previously provisioned Pawn
+Action proof to a new private candidate, preserves all existing consumers
+and Atlas credentials, and requires the same signed image digest and source
+SHA on both sides of the transition. It refuses to enable dormant consumers,
+change image, overwrite the previous config, or bypass the restore checkpoint.
+
+On the OCI staging host, inspect the active Identity image, source SHA and
+mount without printing the secret JSON:
+
+```bash
+sudo docker ps --filter label=com.docker.compose.project=shadowops-identity-staging \
+  --filter label=com.docker.compose.service=identity --format '{{.ID}}'
+# Require exactly one container; substitute its ID below.
+sudo docker inspect --format '{{.Config.Image}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{range .Mounts}}{{if eq .Destination "/run/secrets/identity-staging.json"}}{{.Source}}{{end}}{{end}}' CONTAINER_ID
+```
+
+Install the reviewed Infra revision using the existing root-owned checkout
+and `host/install-identity-staging.sh <exact-reviewed-infra-SHA>` through
+operator SSH, not OCI Run Command. Refresh encrypted backup/restore evidence
+using the existing reviewed operators if needed. Use the existing staging
+Vault OCID, and the predecessor selector matching the observed mount:
+`atlas`, `snooker`, `staradvs`, `tactical`, `cyberradar`, or `bridgesquad`.
+
+```bash
+sudo /usr/local/sbin/shadowops-identity-atlas-project deploy-project \
+  pawn-action "$VAULT_OCID" "$PREDECESSOR" "$ACTIVE_SHA" "$ACTIVE_DIGEST" \
+  "$ACTIVE_SHA" "$ACTIVE_DIGEST"
+```
+
+The operator verifies the actual active release, independently checks signed
+image provenance, existing and candidate connectivity and exact public return
+URLs, and recreates only Identity. It rolls back to the exact prior
+image/config if the candidate is not verified. Do not retry an unverified
+rollback. No new delegated sudo permission, no database writes, and no
+DNS or Pages changes are introduced by this operation. If the currently
+running image cannot admit Pawn Action, stop and separately review its
+image upgrade. After a successful receipt, rerun
+`pawn-action-protected-pages.yml` to confirm the public login callback.
