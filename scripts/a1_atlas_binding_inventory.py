@@ -15,7 +15,9 @@ import sys
 PROJECT = "shadowops-identity-staging"
 TARGET = "/run/secrets/identity-staging.json"
 ROOT = "/etc/shadowops/identity-staging/"
+CANONICAL = ROOT + "atlas-active-service.json"
 KNOWN = {
+    CANONICAL: "atlas-canonical-path",
     ROOT + "service.json": "local-policy-path",
     ROOT + "atlas-service.json": "atlas-base-path",
     **{ROOT + "atlas-" + name + "-service.json": "atlas-" + name + "-checkpoint"
