@@ -92,6 +92,18 @@ class PawnActionReleaseTests(unittest.TestCase):
                                uid=lambda: 0, load=load, reconcile=reconcile)
         self.assertEqual(reconcile.call_args.args, ("pawn-action",))
         self.assertEqual(reconcile.call_args.kwargs["vault"], VAULT)
+        load.return_value.discover_staging_vault.assert_not_called()
+        load.return_value.discover_staging_vault.return_value = VAULT
+        host.execute_reconcile(["reconcile-project", "pawn-action"],
+                               uid=lambda: 0, load=load, reconcile=reconcile)
+        load.return_value.discover_staging_vault.assert_called_once_with()
+        self.assertEqual(reconcile.call_args.kwargs["vault"], VAULT)
+        reconcile.reset_mock()
+        load.return_value.discover_staging_vault.side_effect = ValueError("blocked")
+        with self.assertRaises(ValueError):
+            host.execute_reconcile(["reconcile-project", "pawn-action"],
+                                   uid=lambda: 0, load=load, reconcile=reconcile)
+        reconcile.assert_not_called()
 
     def test_only_pawn_proof_is_added_without_dormant_radar(self):
         active, vault = self.configs()

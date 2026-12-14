@@ -48,7 +48,12 @@ class OnboardingTests(unittest.TestCase):
                               "reconcile-project", "pawn-action", vault])
             tls.assert_called_once_with(operator.access.SSH_HOST)
             runner.reset_mock()
-            for bad in ({**env, "VAULT_OCID": ""}, {**env, "PROJECT": "tactical-shadowops"},
+            operator.run({**env, "VAULT_OCID": ""}, runner=runner)
+            self.assertEqual(operator.shlex.split(runner.call_args.args[0][-1]),
+                             ["sudo", "--", "/usr/local/sbin/shadowops-identity-atlas-project",
+                              "reconcile-project", "pawn-action"])
+            runner.reset_mock()
+            for bad in ({**env, "VAULT_OCID": "bad"}, {**env, "PROJECT": "tactical-shadowops"},
                         {**env, "CI": "true"}, {**env, "CONFIRM": "unexpected"},
                         {**env, "SOURCE_SHA": "a"*40}):
                 with self.assertRaises(onboarding.OnboardingError):
