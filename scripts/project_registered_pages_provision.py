@@ -127,14 +127,34 @@ def reconcile(project, *, env, expected_status, expected_digest, root=onboarding
             "publication_authorized": False, "review_digest": expected_digest}
 
 
+def reconcile_empty(project, *, read_env, write_env, root=onboarding.ROOT):
+    """Reconcile only an absent or proven-empty registered Pages project.
+
+    Reuse the same digest and ownership fences as the reviewed operator. A
+    partial or occupied project never gains automatic repair authority.
+    """
+    reader = Client(read_env, project, root=root)
+    plan = onboarding.pages_provision_plan(project, client=reader, root=root)
+    allowed = {"review-first-activation", "review-empty-policy-repair", "empty-converged"}
+    if plan.get("status") not in allowed:
+        raise ProvisionError("Automatic reconciliation requires an absent or empty project")
+    if read_env.get("CLOUDFLARE_ACCOUNT_ID") != write_env.get("CLOUDFLARE_ACCOUNT_ID"):
+        raise ProvisionError("Inventory and mutation accounts differ")
+    if (not read_env.get("CLOUDFLARE_API_TOKEN") or not write_env.get("CLOUDFLARE_API_TOKEN")
+            or read_env["CLOUDFLARE_API_TOKEN"] == write_env["CLOUDFLARE_API_TOKEN"]):
+        raise ProvisionError("Separate inventory and mutation credentials required")
+    return reconcile(project, env=write_env, expected_status=plan["status"],
+                     expected_digest=plan.get("review_digest", ""), root=root)
+
+
 CONFIRM = "RECONCILE_REGISTERED_STAGING_PAGES"
 
 
 def main(argv, *, environ=None):
     """Fixed workflow entry point; no implicit approval or credential fallback."""
     env = os.environ if environ is None else environ
-    if len(argv) != 4 or argv[0] != "apply":
-        print("Usage: apply PROJECT REVIEW_STATUS REVIEW_DIGEST", file=sys.stderr)
+    if not ((len(argv) == 4 and argv[0] == "apply") or (len(argv) == 2 and argv[0] == "reconcile-empty")):
+        print("Usage: apply PROJECT REVIEW_STATUS REVIEW_DIGEST | reconcile-empty PROJECT", file=sys.stderr)
         return 2
     expected = {"GITHUB_EVENT_NAME": "workflow_dispatch",
                 "GITHUB_REPOSITORY": "evilsysadmin/shadowops-infra",
@@ -145,10 +165,16 @@ def main(argv, *, environ=None):
         print("REGISTERED_PAGES_APPLY_BLOCKED context", file=sys.stderr)
         return 1
     try:
-        receipt = reconcile(argv[1], env={
+        write_env = {
             "CLOUDFLARE_ACCOUNT_ID": env.get("CLOUDFLARE_ACCOUNT_ID", ""),
             "CLOUDFLARE_API_TOKEN": env.get("CLOUDFLARE_API_TOKEN", ""),
-        }, expected_status=argv[2], expected_digest=argv[3])
+        }
+        if argv[0] == "apply":
+            receipt = reconcile(argv[1], env=write_env, expected_status=argv[2], expected_digest=argv[3])
+        else:
+            read_env = {"CLOUDFLARE_ACCOUNT_ID": write_env["CLOUDFLARE_ACCOUNT_ID"],
+                        "CLOUDFLARE_API_TOKEN": env.get("CLOUDFLARE_INVENTORY_READ_TOKEN", "")}
+            receipt = reconcile_empty(argv[1], read_env=read_env, write_env=write_env)
     except (ValueError, OSError):
         print("REGISTERED_PAGES_APPLY_BLOCKED reconciliation; inspect before retry", file=sys.stderr)
         return 1

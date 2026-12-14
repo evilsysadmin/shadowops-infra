@@ -109,6 +109,63 @@ class RegisteredProvisionTests(unittest.TestCase):
         self.reconcile(fake, "empty-converged")
         self.assertEqual(len(fake.writes), 1)
 
+    def test_automatic_absent_then_empty_noop_preserves_scope(self):
+        fake = FakeProvider()
+        read_env = {**ENV, "CLOUDFLARE_API_TOKEN": "read-only"}
+        with patch.object(registered.pages, "_inspect", side_effect=fake.snapshot), \
+             patch.object(registered.Client, "get", side_effect=fake.get), \
+             patch.object(registered.provision, "write_authorized", side_effect=fake.write):
+            result = registered.reconcile_empty(PROJECT, read_env=read_env, write_env=ENV, root=self.root)
+            self.assertEqual(result["status"], "project-policy-reconciled")
+            self.assertEqual([w[0] for w in fake.writes], ["POST", "PATCH"])
+            result = registered.reconcile_empty(PROJECT, read_env=read_env, write_env=ENV, root=self.root)
+            self.assertEqual(result["status"], "converged")
+            self.assertEqual(len(fake.writes), 2)
+
+    def test_automatic_rejects_occupied_partial_and_shared_credentials_before_write(self):
+        read_env = {**ENV, "CLOUDFLARE_API_TOKEN": "read-only"}
+        for state, read in ((registered.OWNED, read_env),
+                            (("present", "present", "absent"), read_env),
+                            (registered.ABSENT, ENV)):
+            fake = FakeProvider(state)
+            with patch.object(registered.pages, "_inspect", side_effect=fake.snapshot), \
+                 patch.object(registered.Client, "get", side_effect=fake.get), \
+                 patch.object(registered.provision, "write_authorized", side_effect=fake.write):
+                with self.assertRaises(registered.ProvisionError):
+                    registered.reconcile_empty(PROJECT, read_env=read, write_env=ENV, root=self.root)
+            self.assertEqual(fake.writes, [])
+
+    def test_automatic_requires_unchanged_plan_before_first_write(self):
+        fake = FakeProvider()
+        original = fake.snapshot
+        calls = 0
+        def changed(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                fake.state = registered.EMPTY
+            return original(*args, **kwargs)
+        with patch.object(registered.pages, "_inspect", side_effect=changed), \
+             patch.object(registered.Client, "get", side_effect=fake.get), \
+             patch.object(registered.provision, "write_authorized", side_effect=fake.write):
+            with self.assertRaises(registered.ProvisionError):
+                registered.reconcile_empty(PROJECT, read_env={**ENV, "CLOUDFLARE_API_TOKEN": "read-only"},
+                                           write_env=ENV, root=self.root)
+        self.assertEqual(fake.writes, [])
+
+    def test_automatic_does_not_repeat_an_unknown_create(self):
+        fake = FakeProvider()
+        def unknown(**kwargs):
+            fake.writes.append(kwargs["method"])
+            raise OSError("outcome unknown")
+        with patch.object(registered.pages, "_inspect", side_effect=fake.snapshot), \
+             patch.object(registered.Client, "get", side_effect=fake.get), \
+             patch.object(registered.provision, "write_authorized", side_effect=unknown):
+            with self.assertRaises(OSError):
+                registered.reconcile_empty(PROJECT, read_env={**ENV, "CLOUDFLARE_API_TOKEN": "read-only"},
+                                           write_env=ENV, root=self.root)
+        self.assertEqual(fake.writes, ["POST"])
+
     def test_empty_project_with_deployment_or_unverified_inventory_is_blocked(self):
         fake = FakeProvider(registered.EMPTY)
         for value in ([{"id": "preview"}], None):
@@ -225,6 +282,33 @@ class RegisteredProvisionTests(unittest.TestCase):
             self.assertEqual(registered.main(args, environ=env), 0)
             apply.assert_called_once_with(PROJECT, env=ENV, expected_status=args[2],
                                           expected_digest=args[3])
+
+    def test_automatic_cli_keeps_protected_workflow_fences(self):
+        env = {**ENV, "GITHUB_EVENT_NAME": "workflow_dispatch",
+               "GITHUB_REPOSITORY": "evilsysadmin/shadowops-infra", "GITHUB_REF": "refs/heads/main",
+               "REGISTERED_PAGES_APPLY_ENABLED": "enabled", "REGISTERED_PAGES_CONFIRM": registered.CONFIRM,
+               "CLOUDFLARE_INVENTORY_READ_TOKEN": "read-only"}
+        with patch.object(registered, "reconcile_empty", return_value={"status": "converged"}) as apply:
+            for field in ("GITHUB_EVENT_NAME", "GITHUB_REPOSITORY", "GITHUB_REF",
+                          "REGISTERED_PAGES_APPLY_ENABLED", "REGISTERED_PAGES_CONFIRM"):
+                self.assertEqual(registered.main(["reconcile-empty", PROJECT], environ={**env, field: "invalid"}), 1)
+            apply.assert_not_called()
+            self.assertEqual(registered.main(["reconcile-empty", PROJECT], environ=env), 0)
+            apply.assert_called_once_with(PROJECT, write_env=ENV,
+                read_env={**ENV, "CLOUDFLARE_API_TOKEN": "read-only"})
+
+    def test_automatic_workflow_requires_main_and_scoped_staging_opt_in(self):
+        workflow = (onboarding.ROOT / ".github/workflows/project-onboarding.yml").read_text()
+        job = workflow.split("  registered-pages-reconcile-empty:", 1)[1]
+        for expected in ("github.event_name == 'workflow_dispatch'", "github.ref == 'refs/heads/main'",
+                         "github.repository == 'evilsysadmin/shadowops-infra'",
+                         "vars.SHADOWOPS_REGISTERED_PAGES_APPLY == 'enabled'",
+                         "inputs.confirm == 'RECONCILE_REGISTERED_STAGING_PAGES'",
+                         "environment:\n      name: staging", "CLOUDFLARE_INVENTORY_READ_TOKEN",
+                         "project_registered_pages_provision.py reconcile-empty"):
+            self.assertIn(expected, job)
+        self.assertLess(job.index("commits/main --jq .sha"), job.index("reconcile-empty \"$PROJECT\""))
+        self.assertNotIn("wrangler", job)
 
     def test_workflow_manual_plan_and_apply_keep_credentials_separate(self):
         text = (onboarding.ROOT / ".github/workflows/project-onboarding.yml").read_text()
