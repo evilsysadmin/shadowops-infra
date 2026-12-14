@@ -6,7 +6,9 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import sys
+import project_staging_protection as protection
 
 import project_pages_inventory as pages
 import project_pages_provision as provision
@@ -225,7 +227,7 @@ def _plan(project, item):
             {"id": "pages-dns-preflight", "requires": [], "status": "not-checked"},
             {"id": "identity-provision", "requires": ["identity-preflight"], "status": "not-executed"},
             {"id": "identity-activate", "requires": ["identity-provision"], "status": "not-executed"},
-            {"id": "publish-frontend", "requires": ["source-preflight", "identity-activate", "pages-dns-preflight"], "status": "not-executed"},
+            {"id": "publish-frontend", "requires": ["source-preflight", "identity-activate", "pages-dns-preflight"], "status": "not-executed" if "release" in item else "blocked-specialized-delivery"},
             {"id": "verify-staging", "requires": ["publish-frontend"], "status": "not-executed"},
         ],
         "deferred": {key: item[key] for key in ("backend", "persistence") if item[key] is not None},
@@ -364,6 +366,31 @@ def pages_preflight(project, *, client, root=ROOT):
             "deployment": "not-verified"}
 
 
+def public_reachability(project, *, root=ROOT, resolve=socket.getaddrinfo,
+                        reader=protection.read_public):
+    """Observe canonical DNS and HTTPS from this runner, not playable/authenticated readiness."""
+    item = catalog(root).get(project)
+    require(item is not None, "Unknown staging project")
+    hostname = item["frontend"]["hostname"]
+    result = {"project": project, "hostname": hostname, "dns": "unverified",
+              "https": "unverified", "http_status": None,
+              "authenticated_access": "not-verified", "deployment": "not-verified"}
+    try:
+        if not resolve(hostname, 443, type=socket.SOCK_STREAM):
+            return dict(result, status="blocked", reason="dns-unavailable")
+    except OSError:
+        return dict(result, status="blocked", reason="dns-unavailable")
+    result["dns"] = "resolved"
+    try:
+        code, _ = reader("https://" + hostname + "/", body=False)
+        if type(code) is not int or not 100 <= code <= 599:
+            return dict(result, status="blocked", reason="invalid-http-response")
+    except (protection.ProtectionError, OSError):
+        return dict(result, status="blocked", reason="https-unavailable")
+    # 401/403/503 can prove transport reachability but not usable gameplay.
+    return dict(result, status="observed", https="response-observed", http_status=code)
+
+
 def pages_policy_observation(snapshot):
     """Only policy fields, never provider bindings, secrets or raw configuration."""
     configs = snapshot.get("deployment_configs") or {}
@@ -420,6 +447,7 @@ def main():
     operation.add_argument("--catalog", action="store_true", help="Offline validated plan for every registered project")
     operation.add_argument("--scaffold", action="store_true", help="Propose new staging configuration without writing")
     parser.add_argument("--source-access", choices=("private", "public"), help="Source access for --scaffold (default private)")
+    operation.add_argument("--check-public", action="store_true", help="Read-only DNS and HTTPS reachability from this workstation")
     operation.add_argument("--inspect-pages", action="store_true", help="Read-only live Cloudflare inventory")
     operation.add_argument("--plan-pages-provision", action="store_true",
                            help="Read-only project policy and provisioning plan (dedicated inventory token)")
@@ -458,6 +486,10 @@ def main():
                 "CLOUDFLARE_API_TOKEN": os.environ.get("CLOUDFLARE_INVENTORY_READ_TOKEN", ""),
             })
             result = pages_provision_plan(args.project, client=client)
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return 1 if result["status"] == "blocked" else 0
+        if args.check_public:
+            result = public_reachability(args.project)
             print(json.dumps(result, indent=2, sort_keys=True))
             return 1 if result["status"] == "blocked" else 0
         if args.inspect_pages:
