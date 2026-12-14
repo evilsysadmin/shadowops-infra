@@ -128,7 +128,8 @@ def installed_reconcile(project, **kwargs):
 def execute_reconcile(argv, *, uid=os.geteuid, load=load_helper, reconcile=installed_reconcile):
     if uid() != 0:
         raise ValueError("Root operator only")
-    if (len(argv) not in (2, 3) or argv[:2] != ["reconcile-project", "pawn-action"]
+    if (len(argv) not in (2, 3) or argv[0] not in ("reconcile-project", "verify-project")
+            or argv[1] != "pawn-action"
             or (len(argv) == 3 and not VAULT.fullmatch(argv[2]))):
         raise ValueError("Invalid config-only reconciliation request")
     helpers = {name: load(name, SBIN / filename) for name, filename in HELPERS.items()}
@@ -136,6 +137,8 @@ def execute_reconcile(argv, *, uid=os.geteuid, load=load_helper, reconcile=insta
     if not isinstance(vault, str) or not VAULT.fullmatch(vault):
         raise ValueError("Staging Vault discovery blocked")
     print("IDENTITY_ATLAS_VAULT_REFERENCE " + ("explicit" if len(argv) == 3 else "discovered"), flush=True)
+    if argv[0] == "verify-project":
+        return reconcile(argv[1], vault=vault, verify_only=True, **helpers)
     return reconcile(argv[1], vault=vault, **helpers)
 
 
@@ -146,6 +149,7 @@ BLOCK_REASONS = {
     "Invalid config-only reconciliation request": "invalid-reconcile-request",
     "Staging Vault discovery blocked": "vault-discovery-blocked",
     "Consumer custody differs": "consumer-custody",
+    "Consumer not active": "consumer-not-active",
     "Explicit release pair required": "invalid-release-pair",
     "Explicit reviewed project and release pair required": "invalid-project-or-release-pair",
     "Invalid release pair": "invalid-release-pair",
@@ -202,9 +206,11 @@ def blocked_reason(exc):
 
 def main():
     try:
-        if sys.argv[1:2] == ["reconcile-project"]:
+        if sys.argv[1:2] in (["reconcile-project"], ["verify-project"]):
             result = execute_reconcile(sys.argv[1:])
-            if result["status"] not in ("activated", "already-configured-callbacks-verified"):
+            allowed = (("already-configured-callbacks-verified",) if sys.argv[1] == "verify-project"
+                       else ("activated", "already-configured-callbacks-verified"))
+            if result["status"] not in allowed:
                 raise ValueError("Unknown reconciliation result")
             print("IDENTITY_ATLAS_PROJECT_RECONCILE_OK status=" + result["status"]
                   + " source_sha=" + result["source_sha"] + " digest=" + result["digest"])

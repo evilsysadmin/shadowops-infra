@@ -316,7 +316,7 @@ def reconcile_project_from_vault(project, *, vault, local_reader, prepare,
                                  release_helper, preflight, backup,
                                  lock=exclusive, runner=observe_run,
                                  observation_factory=None, custody_factory=None,
-                                 update=update_project_from_vault):
+                                 update=update_project_from_vault, verify_only=False):
     """Discover the current config-only pair; reuse the reviewed transition.
 
     Pawn Action is the first adapter. Unknown predecessors and projects are
@@ -364,6 +364,8 @@ def reconcile_project_from_vault(project, *, vault, local_reader, prepare,
             return {"status": "already-configured-callbacks-verified",
                     "source_sha": previous["source_sha"], "digest": previous["digest"],
                     "activation_performed": False}
+        if verify_only:
+            raise ActivationBlocked("Consumer not active")
         candidate = {**previous, "config": pawn.PAWN_CONFIG}
         pawn.check_pair(previous, candidate)
         pawn.candidate_config(active, supplied)
