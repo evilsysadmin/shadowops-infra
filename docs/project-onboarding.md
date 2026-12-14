@@ -579,3 +579,36 @@ this facade yet. Review workflow outcomes before retrying an unknown result.
 For a new project, use MODE=scaffold (optionally SOURCE_ACCESS=public), then
 review and register the proposed descriptor and Identity audience before
 calling plan/inspect. Generic publication is not granted by registration.
+
+
+### Pawn Action: from DNS to protected gameplay
+
+The existing locked-domain audit succeeded in run 49175788663 on 2026-12-13
+(HTTPS holding shell returned 503 and its status returned 200). This is
+historical runner-side evidence, not proof of workstation accessibility or
+current state. Vault provision succeeded in run 49261352971, but the live
+Identity callback check failed in 49269030483 on 2026-12-14. Do not retry DNS
+writes simply because this separate authentication check failed. The existing
+root-local shared operator documented in docs/pawn-action-staging.md is the
+reviewed path for activating the already-provisioned consumer on A1 (#989).
+
+The common facade can now request the existing live Identity check and
+private release workflow without new deployment authority:
+
+```sh
+make onboard-game PROJECT=pawn-action MODE=identity-check
+# After source visual acceptance, merge and green current main push CI:
+make onboard-game PROJECT=pawn-action MODE=release-prepare SOURCE_SHA="$SOURCE_SHA"
+# Only after reviewing successful prepare and live Identity evidence:
+make onboard-game PROJECT=pawn-action MODE=release-activate SOURCE_SHA="$SOURCE_SHA" CONFIRM="$CONFIRM_RELEASE"
+make onboard-game PROJECT=pawn-action MODE=release-audit SOURCE_SHA="$SOURCE_SHA" CONFIRM="$CONFIRM_RELEASE"
+````
+
+Set SOURCE_SHA to the reviewed exact 40-hex source main SHA and CONFIRM_RELEASE
+to the exact pawn-action/releases/<16hex> confirmation from the prepare
+receipt. The protected workflow independently revalidates current main,
+artifact bytes, confirmation, Identity, private R2 and Pages bindings. No
+Draft PR merge, host activation, token provisioning or publication is implied
+by these facade commands. A dispatch receipt is not a successful run or an
+authenticated game journey; inspect the run and test the browser afterwards.
+Other registered games remain ineligible for these Pawn Action-specific modes.
