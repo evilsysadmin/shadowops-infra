@@ -139,6 +139,7 @@ class OnboardingTests(unittest.TestCase):
              patch.object(operator.sys.stdin, "isatty", return_value=True), \
              patch.object(operator.uuid, "uuid4", return_value=SimpleNamespace(hex="c"*32)), \
              patch.object(operator, "registered_source", return_value="a"*40) as source, \
+             patch.object(operator, "project_deploy_credential_present", return_value=False), \
              patch.object(operator, "dispatch", side_effect=TimeoutError()) as dispatch, \
              patch.object(operator, "wait_registered_pages", return_value={"run_id": 123}) as wait:
             with self.assertRaises(TimeoutError):
@@ -151,9 +152,52 @@ class OnboardingTests(unittest.TestCase):
         wait.assert_called_once_with("example-game", "c"*32, "d"*40, runner=runner)
         self.assertEqual(result["status"], "blocked")
         self.assertEqual(result["deployment"], "not-verified")
-        self.assertEqual(result["reason"], "remaining-onboarding-adapters-not-available")
+        self.assertEqual(result["reason"], "project-deploy-credential-not-provisioned")
         with operator.journal.session("example-game") as state:
-            self.assertIsNone(state.read())
+            self.assertEqual(state.read()["phase"], "pages-ready")
+
+    def test_registered_holding_uncertain_dispatch_is_never_repeated(self):
+        root = self.registered_root()
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
+            SimpleNamespace(stdout="d"*40), SimpleNamespace(stdout="e"*40),
+            SimpleNamespace(stdout="evilsysadmin"), SimpleNamespace(stdout="evilsysadmin")])
+        env = {"PROJECT": "example-game", "MODE": "apply"}
+        uuids = [SimpleNamespace(hex="c"*32), SimpleNamespace(hex="f"*32)]
+        with patch.object(operator.os, "geteuid", return_value=1000), \
+             patch.object(operator.sys.stdin, "isatty", return_value=True), \
+             patch.object(operator.uuid, "uuid4", side_effect=uuids), \
+             patch.object(operator, "registered_source", return_value="a"*40), \
+             patch.object(operator, "project_deploy_credential_present", return_value=True) as credential, \
+             patch.object(operator, "dispatch", side_effect=[None, TimeoutError()]) as dispatch, \
+             patch.object(operator, "wait_registered_pages") as pages, \
+             patch.object(operator, "wait_registered_holding") as holding:
+            with self.assertRaises(TimeoutError):
+                operator.run(env, root=root, runner=runner)
+            with operator.journal.session("example-game") as state:
+                self.assertEqual(state.read()["phase"], "holding-unknown")
+            result = operator.run(env, root=root, runner=runner)
+            again = operator.run(env, root=root, runner=runner)
+        self.assertEqual(dispatch.call_count, 2)
+        self.assertEqual(dispatch.call_args.args[1]["mode"], "holding-shell")
+        pages.assert_called_once()
+        holding.assert_called_once_with("example-game", "f"*32, "e"*40, runner=runner)
+        credential.assert_called_once()
+        self.assertEqual(result["holding"], "historical-run-verified-current-not-rechecked")
+        self.assertEqual(again["deployment"], "not-verified")
+        with operator.journal.session("example-game") as state:
+            self.assertEqual(state.read()["phase"], "holding-ready")
+
+    def test_project_deploy_credential_reads_metadata_only_and_rejects_unknown(self):
+        absent = SimpleNamespace(returncode=1, stderr="gh: Not Found (HTTP 404)")
+        present = SimpleNamespace(returncode=0, stderr="")
+        runner = MagicMock(side_effect=[absent, present])
+        self.assertTrue(operator.project_deploy_credential_present("example-game", runner=runner))
+        self.assertEqual(len(runner.call_args_list), 2)
+        self.assertTrue(all("SHADOWOPS_EXAMPLE_GAME_PAGES_DEPLOY_TOKEN" in c.args[0][-1]
+                            for c in runner.call_args_list))
+        denied = SimpleNamespace(returncode=1, stderr="gh: Forbidden (HTTP 403)")
+        with self.assertRaises(onboarding.OnboardingError):
+            operator.project_deploy_credential_present("example-game", runner=MagicMock(return_value=denied))
 
     def test_registered_apply_missing_source_evidence_makes_no_request(self):
         root = self.registered_root()
@@ -196,6 +240,25 @@ class OnboardingTests(unittest.TestCase):
             operator.wait_registered_pages("example-game", "c"*32, "d"*40, runner=runner())
         with self.assertRaises(onboarding.OnboardingError):
             operator.wait_registered_pages("example-game", "c"*32, "e"*40, runner=runner())
+
+    def test_registered_holding_requires_exact_head_and_deploy_evidence(self):
+        row = self.correlated_row(display_title="Project Holding example-game deploy " + "c"*32,
+                                  path=".github/workflows/" + operator.COMMON, head_sha="d"*40)
+        names = ("Validate exact request and select per-project deploy credential",
+                 "Build exact deny-all holding shell", "Admit exact empty project and independent deploy credential",
+                 "Deploy only the deny-all holding Worker", "Verify canonical holding release and deny all aliases")
+        steps = [{"name": name, "status": "completed", "conclusion": "success"} for name in names]
+        jobs = {"jobs": [{"name": "plan-contract", "status": "completed", "conclusion": "success"},
+                         {"name": "registered-holding-shell", "status": "completed", "conclusion": "success", "steps": steps}]}
+        def runner():
+            return MagicMock(side_effect=[SimpleNamespace(stdout=json.dumps({"workflow_runs": [row]})),
+                                         SimpleNamespace(stdout=json.dumps(jobs))])
+        self.assertEqual(operator.wait_registered_holding("example-game", "c"*32, "d"*40, runner=runner())["run_id"], 123)
+        steps[3]["conclusion"] = "skipped"
+        with self.assertRaises(onboarding.OnboardingError):
+            operator.wait_registered_holding("example-game", "c"*32, "d"*40, runner=runner())
+        with self.assertRaises(onboarding.OnboardingError):
+            operator.wait_registered_holding("example-game", "c"*32, "e"*40, runner=runner())
 
     def test_identity_reconcile_uses_fixed_existing_ssh_route(self):
         vault = "ocid1.vault.oc1.eu.fixtureidentifier"

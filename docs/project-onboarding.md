@@ -565,12 +565,13 @@ are disabled in CI. A submitted dispatch does not mean the job succeeded.
 Status observes local DNS/HTTPS and any existing local onboarding journal
 without creating files or starting workflows. It is a point-in-time observation;
 it does not verify the current source, Identity, deployment or gameplay.
-For other eligible registered `protected-web-v1` projects, apply currently
-admits the source and reconciles only an absent or empty dedicated Pages
-project. It reports the remaining adapters as blocked, not as a deployment.
-Interrupted Pages requests are observed by their saved request ID and are not
-automatically submitted again. This phase still requires the existing staging
-workflow enable flag and credentials.
+For other eligible registered `protected-web-v1` projects, apply admits the
+source, reconciles an absent or empty dedicated Pages project, and deploys a
+deny-all holding Worker if the independent project deploy credential exists.
+It reports the remaining adapters as blocked, not as a game deployment.
+Interrupted Pages and holding requests are observed by their saved request IDs
+and are not automatically submitted again. These phases require the existing
+staging workflow enable flag and credentials.
 For Pawn Action, verify discovers source main, dispatches one correlated
 read-only audit, derives the immutable release from the admitted CI artifact,
 and checks bucket privacy, the canonical protected Worker and workstation HTTPS.

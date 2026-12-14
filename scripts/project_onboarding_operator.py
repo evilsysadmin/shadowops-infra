@@ -265,6 +265,17 @@ def wait_registered_pages(project, request_id, infra_sha, **kwargs):
                         "Reconcile only an absent or empty registered Pages project"), **kwargs)
 
 
+def wait_registered_holding(project, request_id, infra_sha, **kwargs):
+    return wait_workflow(request_id, workflow=COMMON, operation="deploy",
+        title_prefix="Project Holding " + project, expected_head=infra_sha,
+        job_names=("plan-contract", "registered-holding-shell"), evidence_job="registered-holding-shell",
+        required_steps=("Validate exact request and select per-project deploy credential",
+                        "Build exact deny-all holding shell",
+                        "Admit exact empty project and independent deploy credential",
+                        "Deploy only the deny-all holding Worker",
+                        "Verify canonical holding release and deny all aliases"), **kwargs)
+
+
 def wait_bootstrap(request_id, **kwargs):
     return wait_workflow(request_id, workflow=BOOTSTRAP, operation="bootstrap",
         job_names=(bootstrap_evidence.CONTRACTS, bootstrap_evidence.JOB),
@@ -552,10 +563,30 @@ def registered_source(project, *, root, runner):
         raise onboarding.OnboardingError("Registered source CI and artifact evidence unavailable") from None
 
 
+def project_deploy_credential_present(project, *, runner):
+    """Read only credential metadata; never retrieve or print secret values."""
+    onboarding.require(onboarding.matches(onboarding.SLUG, project) and len(project) <= 45,
+                       "Invalid project credential identity")
+    name = "SHADOWOPS_" + project.upper().replace("-", "_") + "_PAGES_DEPLOY_TOKEN"
+    for path in ("repos/" + REPO_PATH + "/environments/staging/secrets/" + name,
+                 "repos/" + REPO_PATH + "/actions/secrets/" + name):
+        try:
+            result = runner(["gh", "api", "--hostname", "github.com", "--silent", path],
+                            capture_output=True, text=True, timeout=30, check=False)
+        except (OSError, subprocess.SubprocessError):
+            raise onboarding.OnboardingError("Project credential metadata unavailable") from None
+        if result.returncode == 0:
+            return True
+        if not isinstance(result.stderr, str) or "HTTP 404" not in result.stderr:
+            raise onboarding.OnboardingError("Project credential metadata unavailable")
+    return False
+
+
 def apply_registered(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
-    """Reconcile the first registered staging phase and report remaining work."""
+    """Reconcile the Pages and deny-only holding phases for a registered game."""
     item = onboarding.catalog(root).get(project)
     onboarding.require(item is not None and project not in ("pawn-action", "tactical-shadowops")
+                       and len(project) <= 45
                        and item.get("release", {}).get("profile") == "protected-web-v1",
                        "No reviewed registered apply adapter for this project")
     onboarding.require(not env.get("CI") and not env.get("GITHUB_ACTIONS")
@@ -582,9 +613,32 @@ def apply_registered(project, env, *, root=onboarding.ROOT, runner=subprocess.ru
                               "confirm": "RECONCILE_REGISTERED_STAGING_PAGES"}, runner=runner)
         else:
             print("ONBOARD_GAME_RESUMING " + entry["request_id"], file=sys.stderr, flush=True)
-        evidence = wait_registered_pages(project, entry["request_id"], entry["infra_sha"], runner=runner)
-        state.clear()
-        return {**evidence, "project": project, "status": "blocked", "pages": "project-policy-reconciled",
+        if entry["phase"] == "pages-unknown":
+            wait_registered_pages(project, entry["request_id"], entry["infra_sha"], runner=runner)
+            entry = {**entry, "phase": "pages-ready"}
+            state.write(entry)
+        if entry["phase"] == "pages-ready":
+            if not project_deploy_credential_present(project, runner=runner):
+                return {"project": project, "status": "blocked", "pages": "project-policy-reconciled",
+                        "reason": "project-deploy-credential-not-provisioned", "holding": "not-deployed",
+                        "dns": "not-reconciled", "identity": "not-reconciled", "deployment": "not-verified",
+                        "authenticated_gameplay": "not-verified"}
+            infra = runner(["gh", "api", "--hostname", "github.com",
+                            "repos/evilsysadmin/shadowops-infra/commits/main", "--jq", ".sha"],
+                           capture_output=True, text=True, timeout=30, check=True).stdout.strip()
+            onboarding.require(re.fullmatch(r"[a-f0-9]{40}", infra) is not None, "Exact Infra main unavailable")
+            entry = {**entry, "phase": "holding-unknown", "infra_sha": infra, "request_id": uuid.uuid4().hex}
+            state.write(entry)
+            print("ONBOARD_GAME_HOLDING_REQUEST " + entry["request_id"], file=sys.stderr, flush=True)
+            dispatch(COMMON, {"project": project, "mode": "holding-shell", "infra_sha": infra,
+                              "request_id": entry["request_id"],
+                              "confirm": "RECONCILE_REGISTERED_STAGING_PAGES"}, runner=runner)
+        if entry["phase"] == "holding-unknown":
+            wait_registered_holding(project, entry["request_id"], entry["infra_sha"], runner=runner)
+            entry = {**entry, "phase": "holding-ready"}
+            state.write(entry)
+        return {"project": project, "status": "blocked", "pages": "project-policy-reconciled",
+                "holding": "historical-run-verified-current-not-rechecked",
                 "reason": "remaining-onboarding-adapters-not-available", "source_sha": entry["source_sha"],
                 "dns": "not-reconciled", "identity": "not-reconciled", "deployment": "not-verified",
                 "authenticated_gameplay": "not-verified"}

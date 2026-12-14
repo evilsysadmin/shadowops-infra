@@ -63,7 +63,8 @@ class Session:
                   and data["phase"] in ("bootstrap-unknown", "custody-unknown", "identity-unknown", "release-unknown"))
         registered = (set(data) == {"version", "project", "phase", "source_sha", "request_id", "infra_sha"}
                       and type(data["version"]) is int and data["version"] == 2 and self.project != "pawn-action"
-                      and data["phase"] == "pages-unknown" and isinstance(data["infra_sha"], str)
+                      and data["phase"] in ("pages-unknown", "pages-ready", "holding-unknown", "holding-ready")
+                      and isinstance(data["infra_sha"], str)
                       and re.fullmatch(r"[a-f0-9]{40}", data["infra_sha"]))
         if not (legacy or registered):
             raise JournalError("Invalid onboarding journal")
