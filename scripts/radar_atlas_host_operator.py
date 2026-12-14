@@ -310,3 +310,66 @@ def update_project_from_vault(project, previous, candidate, *, vault, local_read
             raise ActivationBlocked("Current project custody unavailable") from None
 
     return update_project(project, previous, candidate, vault_service=current, **helpers)
+
+
+def reconcile_project_from_vault(project, *, vault, local_reader, prepare,
+                                 release_helper, preflight, backup,
+                                 lock=exclusive, runner=observe_run,
+                                 observation_factory=None, custody_factory=None,
+                                 update=update_project_from_vault):
+    """Discover the current config-only pair; reuse the reviewed transition.
+
+    Pawn Action is the first adapter. Unknown predecessors and projects are
+    refused, not inferred. Discovery releases the lock before calling the
+    existing update, which reacquires it and revalidates the exact predecessor
+    and custody before writing. A healthy already-configured consumer is a no-op.
+    """
+    if project != "pawn-action":
+        raise ActivationBlocked("No reviewed config-only reconciliation for project")
+    if not isinstance(vault, str) or not VAULT.fullmatch(vault):
+        raise ActivationBlocked("Invalid staging Vault reference")
+    if observation_factory is None:
+        observation_factory = lambda: HostObservation(runner, include_pawn_action=True)
+    if custody_factory is None:
+        custody_factory = lambda: PrivateConfig(prepare, candidate_source=pawn.PAWN_CONFIG)
+    with lock(STATE):
+        prepare.trusted_dir(ROOT)
+        prepare.trusted_dir(STATE)
+        release_helper.root_file(STATE / "atlas-active", private=True)
+        release_helper.root_file(ROOT / "atlas-compose.yaml")
+        journal = pawn.PawnActionCheckpoint(STATE)
+        if journal.path.exists() or journal.path.is_symlink():
+            raise ActivationBlocked("Pending Atlas transition")
+        observation = observation_factory()
+        previous = observation.observe()
+        pawn.check_release(previous)
+        custody = custody_factory()
+        active = custody.load(previous["config"])
+        supplied = service_config(local_reader.read_bundle(vault))
+        if pawn.AUDIENCE in active.get("consumers", {}):
+            # Reuse the same single-consumer derivation to prove that all
+            # current non-database custody and proofs still match Vault.
+            without = deepcopy(active)
+            del without["consumers"][pawn.AUDIENCE]
+            if pawn.candidate_config(without, supplied) != active:
+                raise ActivationBlocked("Consumer custody differs")
+            callbacks = {app: "https://staging." + pawn.STAGING_ORIGINS[app] +
+                         ".shadowops.dpdns.org/?shadowops=central" for app in active["consumers"]}
+            if (observation.public_sha() != previous["source_sha"]
+                    or observation.callbacks_ready(callbacks) is not True
+                    or observation.observe() != previous
+                    or custody.load(previous["config"]) != active
+                    or service_config(local_reader.read_bundle(vault)) != supplied):
+                raise ActivationBlocked("Existing release not proven")
+            return {"status": "already-configured-callbacks-verified",
+                    "source_sha": previous["source_sha"], "digest": previous["digest"],
+                    "activation_performed": False}
+        candidate = {**previous, "config": pawn.PAWN_CONFIG}
+        pawn.check_pair(previous, candidate)
+        pawn.candidate_config(active, supplied)
+    # Do not call the existing operator while holding its lock. It refuses a
+    # changed release and repeats all admission, restore, custody and rollback gates.
+    result = update(project, previous, candidate, vault=vault, local_reader=local_reader,
+                    prepare=prepare, release_helper=release_helper,
+                    preflight=preflight, backup=backup, lock=lock, runner=runner)
+    return {**result, "status": "activated", "activation_performed": True}
