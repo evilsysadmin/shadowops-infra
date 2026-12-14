@@ -98,7 +98,8 @@ def strict_load(path):
 
 def stage(manifest, registered, *, observe, prove_mount, load, inactive, create):
     plan.desired(manifest)
-    first = observe()
+    first_observation = observe()
+    first = first_observation[0]
     reverse = {label: Path(path) for path, label in inventory.KNOWN.items()}
     active = reverse.get(first.get("binding"))
     if active is None or first["binding"] == "local-policy-path":
@@ -108,7 +109,7 @@ def stage(manifest, registered, *, observe, prove_mount, load, inactive, create)
         evidence = prove_mount()
         if (evidence.get("mounted_inode_matches_host") is not True
                 or any(evidence.get(k) != first.get(k) for k in ("binding", "image", "revision"))
-                or observe() != first):
+                or observe() != first_observation):
             raise PrepareBlocked("active-mount-not-proven")
 
     verify()
@@ -174,7 +175,7 @@ def main():
                     os.fsync(fd)
                 finally:
                     os.close(fd)
-            result = stage(manifest, registered, observe=lambda: mount.observe()[0],
+            result = stage(manifest, registered, observe=mount.observe,
                            prove_mount=mount.audit, load=strict_load,
                            inactive=inactive_candidate, create=create)
     except PrepareBlocked as exc:
