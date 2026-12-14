@@ -553,6 +553,7 @@ for exact-main Godot admission, private R2 delivery and authenticated gameplay.
 ```sh
 make onboard-game PROJECT=pawn-action
 make onboard-game PROJECT=pawn-action MODE=public
+make onboard-game PROJECT=pawn-action MODE=status
 make onboard-game PROJECT=pawn-action MODE=inspect
 ```
 
@@ -560,6 +561,9 @@ Default plan and scaffold are offline. Public checks DNS/HTTPS from this
 workstation; inspect dispatches the existing read-only protected-main workflow.
 Remote requests require the authenticated evilsysadmin GitHub CLI account and
 are disabled in CI. A submitted dispatch does not mean the job succeeded.
+Status observes local DNS/HTTPS and, for Pawn Action, an existing local journal
+without creating files or starting workflows. It is a point-in-time observation;
+it does not verify the current source, Identity, deployment or gameplay.
 
 For Pawn Action only, the already-reviewed locked-domain adapter from #972
 is also available through this same facade. After reviewing the inventory,

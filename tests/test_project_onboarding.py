@@ -36,6 +36,45 @@ class OnboardingTests(unittest.TestCase):
         self.assertFalse(report["publication_authorized"])
         runner.assert_not_called()
 
+    def test_status_is_read_only_and_does_not_infer_game_readiness(self):
+        runner = MagicMock()
+        public = {"status": "observed", "http_status": 401, "deployment": "not-verified"}
+        with patch.object(onboarding, "public_reachability", return_value=public):
+            report = operator.run({"PROJECT": "pawn-action", "MODE": "status"}, runner=runner)
+            self.assertEqual(report["local_onboarding"]["status"], "no-pending-journal-observed")
+            self.assertEqual(report["deployment"], "not-verified")
+            self.assertEqual(report["authenticated_gameplay"], "not-verified")
+            self.assertFalse(operator.journal.state_directory().exists())
+            other = operator.run({"PROJECT": "tactical-shadowops", "MODE": "status"}, runner=runner)
+            self.assertEqual(other["local_onboarding"]["status"], "journal-not-supported")
+        runner.assert_not_called()
+
+    def test_status_reports_existing_journal_without_mutating_it(self):
+        entry = {"version": 1, "project": "pawn-action", "phase": "release-unknown",
+                 "source_sha": "a" * 40, "request_id": "b" * 32}
+        with operator.journal.session("pawn-action") as state:
+            state.write(entry)
+        directory = operator.journal.state_directory()
+        before = {p.name: (p.stat().st_ino, p.stat().st_mtime_ns, p.read_bytes())
+                  for p in directory.iterdir()}
+        with patch.object(onboarding, "public_reachability", return_value={"status": "blocked"}):
+            result = operator.run({"PROJECT": "pawn-action", "MODE": "status"}, runner=MagicMock())
+        self.assertEqual(result["local_onboarding"], entry)
+        self.assertEqual(before, {p.name: (p.stat().st_ino, p.stat().st_mtime_ns, p.read_bytes())
+                                  for p in directory.iterdir()})
+
+    def test_status_rejects_unsafe_or_corrupt_journal(self):
+        with operator.journal.session("pawn-action") as state:
+            state.write({"version": 1, "project": "pawn-action", "phase": "release-unknown",
+                         "source_sha": "a" * 40, "request_id": "b" * 32})
+        path = operator.journal.state_directory() / "pawn-action.json"
+        path.write_text("{}")
+        with self.assertRaises(operator.journal.JournalError):
+            operator.run({"PROJECT": "pawn-action", "MODE": "status"})
+        path.chmod(0o644)
+        with self.assertRaises(operator.journal.JournalError):
+            operator.run({"PROJECT": "pawn-action", "MODE": "status"})
+
     def test_identity_reconcile_uses_fixed_existing_ssh_route(self):
         vault = "ocid1.vault.oc1.eu.fixtureidentifier"
         env = {"PROJECT": "pawn-action", "MODE": "identity-reconcile", "VAULT_OCID": vault}

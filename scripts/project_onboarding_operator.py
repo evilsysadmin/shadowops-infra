@@ -487,6 +487,7 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
         report["operator_commands"] = {
             "public": "make onboard-game PROJECT=" + project + " MODE=public",
             "inspect": "make onboard-game PROJECT=" + project + " MODE=inspect",
+            "status": "make onboard-game PROJECT=" + project + " MODE=status",
         }
         if project == "pawn-action":
             hostname = report["frontend"]["hostname"]
@@ -508,6 +509,17 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
     if mode == "public":
         onboarding.require(not confirm, "Unexpected confirmation")
         return onboarding.public_reachability(project, root=root)
+    if mode == "status":
+        onboarding.require(not confirm, "Unexpected confirmation")
+        onboarding.require(project in onboarding.catalog(root), "Unknown staging project")
+        pending = journal.observe(project) if project == "pawn-action" else None
+        return {"project": project, "environment": "staging", "mode": "read-only",
+                "public": onboarding.public_reachability(project, root=root),
+                "local_onboarding": (pending if pending is not None else
+                    {"status": "no-pending-journal-observed"} if project == "pawn-action" else
+                    {"status": "journal-not-supported"}),
+                "source": "not-verified", "identity": "not-verified",
+                "deployment": "not-verified", "authenticated_gameplay": "not-verified"}
     if mode == "apply":
         onboarding.require(not confirm, "Unexpected confirmation")
         return apply_pilot(project, env, root=root, runner=runner)

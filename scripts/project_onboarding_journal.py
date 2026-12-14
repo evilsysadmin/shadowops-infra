@@ -79,6 +79,27 @@ class Session:
         os.fsync(self.directory)
 
 
+def observe(project):
+    """Read an existing journal without creating directories, locks or files.
+
+    Writes replace the journal atomically, so this is a point-in-time
+    observation and does not authorize another operation.
+    """
+    if project != "pawn-action":
+        raise JournalError("Unsupported onboarding journal target")
+    try:
+        directory = os.open(state_directory(), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    try:
+        st = os.fstat(directory)
+        if st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) & 0o077:
+            raise JournalError("Unsafe onboarding journal directory")
+        return Session(directory, project).read()
+    finally:
+        os.close(directory)
+
+
 @contextmanager
 def session(project):
     if project != "pawn-action":
