@@ -102,6 +102,27 @@ collection. Do not silently change RBAC during canonicalization; tighter
 roles require a separate reviewed migration. Source-level verification of
 the existing preflight is not a live Atlas receipt.
 
+## Phase 5: fresh effective grants from the observed host config
+
+On the authorized A1, with the reviewed root-owned checkout:
+
+    sudo make -C /opt/shadowops-infra a1-atlas-grants
+
+Requires PyMongo and DNS support in the existing OCI Python venv; no install
+or privilege provisioning is performed. It uses both configured service
+principals separately, issuing only MongoDB `connectionStatus` with
+`showPrivileges: true`. Each must authenticate as the configured user in
+admin, have exactly readWrite on the staging Identity database, and return
+no privileges outside that database. No raw replies, URI, usernames or
+driver exception details are printed. A failure blocks the audit.
+
+The result verifies the effective grants of credentials from the observed
+host file at the time of the fresh connections. It is not a fleet-wide
+Atlas user inventory, proof of minimum collection privileges, proof of the
+running service's retained credentials, mounted file equality, or migration
+admission. No database or container writes, restarts or credential rotation.
+The repeated config and binding reads are best-effort race checks.
+
 ## Desired contract (future migration, not yet applied)
 
 - Infra owns a versioned per-environment service registry, including optional
