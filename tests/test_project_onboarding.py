@@ -65,17 +65,93 @@ class OnboardingTests(unittest.TestCase):
         def release(name, fields, **kwargs):
             events.append("release")
             self.assertEqual(name, operator.RELEASE)
-            self.assertEqual(fields, {"operation": "reconcile", "source_sha": "a"*40})
+            self.assertEqual(fields, {"operation": "reconcile", "source_sha": "a"*40, "request_id": "c"*32})
             return {"status": "dispatch-submitted", "deployment": "not-verified"}
         with patch.object(operator.os, "geteuid", return_value=1000), \
              patch.object(operator.sys.stdin, "isatty", return_value=True), \
-             patch.object(onboarding, "public_reachability", return_value={"status": "observed", "http_status": 503}), \
+             patch.object(onboarding, "public_reachability", side_effect=[{"status": "observed", "http_status": 503}, {"status": "observed", "http_status": 401}]), \
+             patch.object(operator.uuid, "uuid4", return_value=SimpleNamespace(hex="c"*32)), \
              patch.object(operator, "reconcile_identity", side_effect=identity), \
-             patch.object(operator, "dispatch", side_effect=release):
+             patch.object(operator, "dispatch", side_effect=release), \
+             patch.object(operator, "wait_reconcile", return_value={"deployment": "verified-protected-release"}) as wait:
             result = operator.run(env, runner=runner)
         self.assertEqual(events, ["identity", "release"])
-        self.assertEqual(result["status"], "dispatch-submitted")
+        wait.assert_called_once_with("c"*32, runner=runner)
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(result["deployment"], "verified-protected-release")
         self.assertEqual(result["authenticated_gameplay"], "not-verified")
+
+    def correlated_row(self, **overrides):
+        row = {"id": 123, "display_title": "Pawn Action reconcile " + "c"*32,
+               "head_sha": "b"*40, "event": "workflow_dispatch", "head_branch": "main",
+               "path": ".github/workflows/" + operator.RELEASE, "run_attempt": 1,
+               "actor": {"login": operator.OWNER},
+               "head_repository": {"full_name": operator.REPO_PATH},
+               "status": "completed", "conclusion": "success"}
+        row.update(overrides)
+        return row
+
+    def verified_jobs(self):
+        names = ("Admit exact source main and download its authenticated CI ZIP",
+                 "Classify live release and derive confirmation from admitted artifact",
+                 "Record verified reconciliation outcome")
+        return {"jobs": [
+            {"name": "contracts", "status": "completed", "conclusion": "success"},
+            {"name": "release", "status": "completed", "conclusion": "success",
+             "steps": [{"name": name, "status": "completed", "conclusion": "success"}
+                       for name in names]}]}
+
+    def test_wait_correlates_exact_request_and_requires_release_evidence(self):
+        other = self.correlated_row(id=999, display_title="Pawn Action reconcile " + "d"*32)
+        row = self.correlated_row(status="in_progress", conclusion=None)
+        runner = MagicMock(side_effect=[
+            SimpleNamespace(stdout=json.dumps({"workflow_runs": [other, row]})),
+            SimpleNamespace(stdout=json.dumps(self.correlated_row())),
+            SimpleNamespace(stdout=json.dumps(self.verified_jobs()))])
+        pause = MagicMock()
+        result = operator.wait_reconcile("c"*32, runner=runner, sleep=pause)
+        self.assertEqual(result["run_id"], 123)
+        self.assertEqual(result["deployment"], "verified-protected-release")
+        self.assertEqual(result["game_ready"], "not-verified")
+        self.assertTrue(result["run_url"].endswith("/123"))
+        self.assertIn("/runs/123", runner.call_args_list[1].args[0][-1])
+        self.assertIn("/runs/123/attempts/1/jobs", runner.call_args_list[2].args[0][-1])
+        pause.assert_called_once_with(15)
+
+    def test_wait_rejects_duplicate_wrong_actor_failed_and_rerun_requests(self):
+        row = self.correlated_row()
+        for rows in ([row, self.correlated_row(id=456)],
+                     [self.correlated_row(actor={"login": "other"})],
+                     [self.correlated_row(run_attempt=2)],
+                     [self.correlated_row(conclusion="failure")],
+                     [self.correlated_row(head_branch="feature")]):
+            runner = MagicMock(return_value=SimpleNamespace(stdout=json.dumps({"workflow_runs": rows})))
+            with self.assertRaises(onboarding.OnboardingError):
+                operator.wait_reconcile("c"*32, runner=runner)
+            runner.assert_called_once()
+
+    def test_wait_rejects_successful_workflow_with_skipped_release_or_terminal_step(self):
+        for target in ("job", "step"):
+            jobs = self.verified_jobs()
+            if target == "job":
+                jobs["jobs"][1]["conclusion"] = "skipped"
+            else:
+                jobs["jobs"][1]["steps"][-1]["conclusion"] = "skipped"
+            runner = MagicMock(side_effect=[
+                SimpleNamespace(stdout=json.dumps({"workflow_runs": [self.correlated_row()]})),
+                SimpleNamespace(stdout=json.dumps(jobs))])
+            with self.assertRaises(onboarding.OnboardingError):
+                operator.wait_reconcile("c"*32, runner=runner)
+            self.assertEqual(runner.call_count, 2)
+
+    def test_wait_discovery_and_completion_deadlines_never_dispatch(self):
+        for rows in ([], [self.correlated_row(status="queued", conclusion=None)]):
+            runner = MagicMock(return_value=SimpleNamespace(stdout=json.dumps({"workflow_runs": rows})))
+            with self.assertRaises(onboarding.OnboardingError):
+                operator.wait_reconcile("c"*32, runner=runner,
+                                        clock=MagicMock(side_effect=[0, 0, 1]) if rows else MagicMock(side_effect=[0, 1]),
+                                        discovery_seconds=0, completion_seconds=0)
+            runner.assert_called_once()
 
     def test_apply_pilot_blocks_before_release_if_identity_or_dns_fails(self):
         env = {"PROJECT": "pawn-action", "MODE": "apply"}
