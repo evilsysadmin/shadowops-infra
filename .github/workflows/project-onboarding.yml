@@ -1,4 +1,5 @@
 name: ShadowOps project onboarding contracts
+run-name: ${{ inputs.mode == 'reconcile-empty' && format('Project Pages {0} reconcile {1}', inputs.project, inputs.request_id) || github.workflow }}
 on:
   pull_request:
     paths:
@@ -146,6 +147,9 @@ on:
         type: string
       confirm:
         description: RECONCILE_REGISTERED_STAGING_PAGES (apply only)
+        type: string
+      request_id:
+        description: Correlation ID for registered Pages reconciliation
         type: string
 permissions:
   contents: read
@@ -302,8 +306,12 @@ jobs:
       - name: Require current reviewed Infra main
         env:
           GH_TOKEN: ${{ github.token }}
+          REVIEWED_INFRA_SHA: ${{ inputs.infra_sha }}
+          REQUEST_ID: ${{ inputs.request_id }}
         run: |
           set -euo pipefail
+          [[ "$REQUEST_ID" =~ ^[a-f0-9]{32}$ && "$REVIEWED_INFRA_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$REVIEWED_INFRA_SHA" = "$GITHUB_SHA"
           test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
       - name: Reconcile only an absent or empty registered Pages project
         env:

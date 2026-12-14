@@ -17,6 +17,7 @@ import uuid
 
 import project_onboarding as onboarding
 import project_onboarding_journal as journal
+import project_release_admission as releases
 import pawn_action_bootstrap_evidence as bootstrap_evidence
 import pawn_action_source_admission as source_admission
 import oci_a1_ssh as access
@@ -253,6 +254,15 @@ def wait_verify(request_id, **kwargs):
         required_steps=("Admit source and derive immutable verification target",
                         "Verify private R2 bucket without writes",
                         "Verify canonical protected release without writes"), **kwargs)
+
+
+def wait_registered_pages(project, request_id, infra_sha, **kwargs):
+    return wait_workflow(request_id, workflow=COMMON, operation="reconcile",
+        title_prefix="Project Pages " + project, expected_head=infra_sha,
+        job_names=("plan-contract", "registered-pages-reconcile-empty"),
+        evidence_job="registered-pages-reconcile-empty",
+        required_steps=("Require current reviewed Infra main",
+                        "Reconcile only an absent or empty registered Pages project"), **kwargs)
 
 
 def wait_bootstrap(request_id, **kwargs):
@@ -521,6 +531,65 @@ def verify_pilot(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
             "identity": "not-verified", "authenticated_gameplay": "not-verified"}
 
 
+def registered_source(project, *, root, runner):
+    """Admit exact source metadata using only the selected account's GH CLI."""
+    policy = onboarding.release_policy(project, root=root)
+    allowed = releases.GithubEvidenceReader(policy, token="metadata-only")._allowed_route()
+    class Reader:
+        def get(self, path):
+            if not isinstance(path, str) or not re.fullmatch(allowed, path):
+                raise releases.AdmissionError("Invalid source evidence path")
+            try:
+                return github_json(path[1:], runner)
+            except onboarding.OnboardingError:
+                raise releases.AdmissionError("Source evidence unavailable") from None
+    try:
+        reader = Reader()
+        sha = releases.current_sha(reader, policy)
+        releases.admit(reader, sha, policy)
+        return sha
+    except releases.AdmissionError:
+        raise onboarding.OnboardingError("Registered source CI and artifact evidence unavailable") from None
+
+
+def apply_registered(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
+    """Reconcile the first registered staging phase and report remaining work."""
+    item = onboarding.catalog(root).get(project)
+    onboarding.require(item is not None and project not in ("pawn-action", "tactical-shadowops")
+                       and item.get("release", {}).get("profile") == "protected-web-v1",
+                       "No reviewed registered apply adapter for this project")
+    onboarding.require(not env.get("CI") and not env.get("GITHUB_ACTIONS")
+                       and os.geteuid() != 0 and sys.stdin.isatty(),
+                       "Interactive workstation operator required")
+    with journal.session(project) as state:
+        entry = state.read()
+        account = runner(["gh", "api", "--hostname", "github.com", "user", "--jq", ".login"],
+                         capture_output=True, text=True, timeout=30, check=True)
+        onboarding.require(account.stdout.strip() == OWNER, "Select the evilsysadmin GitHub account")
+        if entry is None:
+            source = registered_source(project, root=root, runner=runner)
+            infra = runner(["gh", "api", "--hostname", "github.com",
+                            "repos/evilsysadmin/shadowops-infra/commits/main", "--jq", ".sha"],
+                           capture_output=True, text=True, timeout=30, check=True).stdout.strip()
+            onboarding.require(re.fullmatch(r"[a-f0-9]{40}", infra) is not None,
+                               "Exact Infra main unavailable")
+            entry = {"version": 2, "project": project, "phase": "pages-unknown", "source_sha": source,
+                     "infra_sha": infra, "request_id": uuid.uuid4().hex}
+            state.write(entry)
+            print("ONBOARD_GAME_PAGES_REQUEST " + entry["request_id"], file=sys.stderr, flush=True)
+            dispatch(COMMON, {"project": project, "mode": "reconcile-empty", "infra_sha": infra,
+                              "request_id": entry["request_id"],
+                              "confirm": "RECONCILE_REGISTERED_STAGING_PAGES"}, runner=runner)
+        else:
+            print("ONBOARD_GAME_RESUMING " + entry["request_id"], file=sys.stderr, flush=True)
+        evidence = wait_registered_pages(project, entry["request_id"], entry["infra_sha"], runner=runner)
+        state.clear()
+        return {**evidence, "project": project, "status": "blocked", "pages": "project-policy-reconciled",
+                "reason": "remaining-onboarding-adapters-not-available", "source_sha": entry["source_sha"],
+                "dns": "not-reconciled", "identity": "not-reconciled", "deployment": "not-verified",
+                "authenticated_gameplay": "not-verified"}
+
+
 def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
     project, mode = env.get("PROJECT", ""), env.get("MODE", "plan")
     confirm = env.get("CONFIRM", "")
@@ -565,17 +634,17 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
     if mode == "status":
         onboarding.require(not confirm, "Unexpected confirmation")
         onboarding.require(project in onboarding.catalog(root), "Unknown staging project")
-        pending = journal.observe(project) if project == "pawn-action" else None
+        pending = journal.observe(project)
         return {"project": project, "environment": "staging", "mode": "read-only",
                 "public": onboarding.public_reachability(project, root=root),
-                "local_onboarding": (pending if pending is not None else
-                    {"status": "no-pending-journal-observed"} if project == "pawn-action" else
-                    {"status": "journal-not-supported"}),
+                "local_onboarding": pending if pending is not None else {"status": "no-pending-journal-observed"},
                 "source": "not-verified", "identity": "not-verified",
                 "deployment": "not-verified", "authenticated_gameplay": "not-verified"}
     if mode == "apply":
         onboarding.require(not confirm, "Unexpected confirmation")
-        return apply_pilot(project, env, root=root, runner=runner)
+        if project == "pawn-action":
+            return apply_pilot(project, env, root=root, runner=runner)
+        return apply_registered(project, env, root=root, runner=runner)
     if mode == "verify":
         onboarding.require(not confirm, "Unexpected confirmation")
         return verify_pilot(project, env, root=root, runner=runner)
