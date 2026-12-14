@@ -110,8 +110,7 @@ class RestoreReconciliationTests(unittest.TestCase):
                          ('atlas_lock',{'side_effect':AssertionError('no nested lock')})]:
    p=patch.object(self.module,target,**kwargs);p.start();self.addCleanup(p.stop)
   p=patch.object(self.module.os,'geteuid',return_value=0);p.start();self.addCleanup(p.stop)
-  self.rehearse=patch.object(self.module,'rehearse_locked').start()
-  self.addCleanup(patch.stopall)
+  p=patch.object(self.module,'rehearse_locked');self.rehearse=p.start();self.addCleanup(p.stop)
 
  def test_current_restore_noop(self):
   from unittest.mock import patch
