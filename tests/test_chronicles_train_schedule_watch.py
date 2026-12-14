@@ -99,6 +99,32 @@ class TrainScheduleWatchTests(unittest.TestCase):
         self.assertEqual(watch.scheduled_today(
             [scheduled("2026-10-22T07:00:16Z", status="queued")], summer), 12345)
 
+    def test_delayed_watchdog_uses_latest_elapsed_madrid_deadline(self):
+        for day, expected, timely, late in (
+            (22, 21, "2026-10-21T06:00:00Z", "2026-10-21T21:44:00Z"),
+            (26, 25, "2026-10-25T07:00:00Z", "2026-10-25T22:44:00Z"),
+        ):
+            for hour, minute in ((0, 44), (8, 15), (9, 14)):
+                with self.subTest(day=day, hour=hour, minute=minute):
+                    now = datetime(2026, 10, day, hour, minute, tzinfo=MADRID)
+                    cutoff = watch.latest_due_observation(now.astimezone(timezone.utc))
+                    self.assertEqual(cutoff.date(), date(2026, 10, expected))
+                    good = scheduled(timely, status="completed", conclusion="success")
+                    delayed = scheduled(late, status="completed", conclusion="success")
+                    self.assertEqual(watch.completed_train_today([good], cutoff), 12345)
+                    with self.assertRaisesRegex(watch.ScheduleError, "^LATE$"):
+                        watch.completed_train_today([delayed], cutoff)
+                    with self.assertRaisesRegex(watch.ScheduleError, "^NOT_OBSERVED$"):
+                        watch.completed_train_today([], cutoff)
+                    with self.assertRaisesRegex(watch.ScheduleError, "^FAILED$"):
+                        watch.completed_train_today([{**good, "conclusion": "failure"}], cutoff)
+            deadline = datetime(2026, 10, day, 9, 15, tzinfo=MADRID)
+            self.assertEqual(watch.latest_due_observation(deadline), deadline)
+            with self.assertRaisesRegex(watch.ScheduleError, "^NOT_OBSERVED$"):
+                watch.completed_train_today([good], deadline)
+        with self.assertRaises(watch.ScheduleError):
+            watch.latest_due_observation(datetime(2026, 10, 26, 9, 15))
+
     def test_daily_job_requires_completed_green_train_not_only_a_run_id(self):
         now = datetime(2026, 10, 22, 9, 15, tzinfo=MADRID)
         base = scheduled("2026-10-22T06:00:16Z", status="completed",
