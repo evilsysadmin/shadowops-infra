@@ -18,6 +18,35 @@ class OnboardingTests(unittest.TestCase):
         self.identity = onboarding.load_json(onboarding.ROOT / "config/identity/platform-contract.json")
         self.item = onboarding.load_json(onboarding.ROOT / "config/projects/tactical-shadowops.json")
 
+    def test_pawn_action_registered_without_generic_publish_authority(self):
+        item = onboarding.catalog()["pawn-action"]
+        self.assertEqual(item["frontend"]["hostname"], "staging.pawnaction.shadowops.dpdns.org")
+        self.assertNotIn("release", item)
+        self.assertNotIn("pawn-action", onboarding.release_catalog())
+        phases = {p["id"]: p["status"] for p in onboarding.plan("pawn-action")["phases"]}
+        self.assertEqual(phases["publish-frontend"], "blocked-specialized-delivery")
+        with self.assertRaises(onboarding.OnboardingError):
+            onboarding.pages_provision_plan("pawn-action", client=MagicMock())
+
+    def test_public_dns_https_distinguishes_transport_from_game_readiness(self):
+        host = "staging.pawnaction.shadowops.dpdns.org"
+        resolve = MagicMock(return_value=[("fixture",)])
+        reader = MagicMock(return_value=(503, b""))
+        result = onboarding.public_reachability("pawn-action", resolve=resolve, reader=reader)
+        resolve.assert_called_once_with(host, 443, type=onboarding.socket.SOCK_STREAM)
+        reader.assert_called_once_with("https://" + host + "/", body=False)
+        self.assertEqual(result["dns"], "resolved")
+        self.assertEqual(result["http_status"], 503)
+        self.assertEqual(result["deployment"], "not-verified")
+        self.assertEqual(result["authenticated_access"], "not-verified")
+        reader.reset_mock()
+        resolve.side_effect = OSError()
+        self.assertEqual(onboarding.public_reachability("pawn-action", resolve=resolve, reader=reader)["reason"], "dns-unavailable")
+        reader.assert_not_called()
+        resolve.side_effect = None
+        reader.side_effect = onboarding.protection.ProtectionError("fixture")
+        self.assertEqual(onboarding.public_reachability("pawn-action", resolve=resolve, reader=reader)["reason"], "https-unavailable")
+
     def test_scaffold_generates_valid_reviewable_third_project_without_writes(self):
         with patch.object(onboarding.pages, "CloudflareClient") as cloud, \
              patch.object(onboarding.releases, "GithubEvidenceReader") as github:

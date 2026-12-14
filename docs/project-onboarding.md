@@ -519,3 +519,30 @@ callers must still revalidate live lineage, canonical identity, package bytes
 and trusted Infra revision. The Tactical promotion adapter uses this contract for selection and both
 existing pre-write fences. A new run creates its own pin; repeated creation
 in the same runner fails closed. No workflow or credential changes.
+
+
+### Common DNS-first onboarding: Pawn Action pilot
+
+Pawn Action is registered in the same project catalog with its existing
+canonical hostname, Pages project and Identity audience. Its source is public.
+It deliberately has no generic protected-web release profile: Godot WASM/PCK
+requires the existing private R2 delivery adapter, not the small HTML package
+publisher. Generic publish/Pages apply and generic Identity activation remain
+ineligible until a reviewed delivery profile is integrated. No app-local
+backend or database is requested by this descriptor.
+
+From the operator workstation (no credentials):
+
+    python3 scripts/project_onboarding.py pawn-action --check-public
+
+For Cloudflare ownership and an independent external reachability observation:
+
+    gh workflow run project-onboarding.yml --ref main --repo evilsysadmin/shadowops-infra -f project=pawn-action -f mode=inspect
+
+The shared inspect mode uses only the existing dedicated inventory read token
+for the provider step. Public DNS/HTTPS is checked separately without credentials.
+A 503 locked shell can prove connectivity, not authentication or playable
+release. Compare the workstation result with the runner's result when ISP
+blocking is suspected. No DNS write, identity activation or publication is
+performed by inspect. Continue with the existing Pawn Action staging runbook
+for exact-main Godot admission, private R2 delivery and authenticated gameplay.

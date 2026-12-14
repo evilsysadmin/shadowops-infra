@@ -185,15 +185,24 @@ class RegisteredProvisionTests(unittest.TestCase):
 
     def test_workflow_manual_plan_and_apply_keep_credentials_separate(self):
         text = (onboarding.ROOT / ".github/workflows/project-onboarding.yml").read_text()
-        contracts, rest = text.split("  registered-pages-plan:", 1)
+        contracts, rest = text.split("  registered-staging-inspect:", 1)
+        inspect, rest = rest.split("  registered-pages-plan:", 1)
         plan, apply = rest.split("  registered-pages-apply:", 1)
         self.assertNotIn("secrets.", contracts)
-        for job in (plan, apply):
+        for job in (inspect, plan, apply):
             self.assertIn("github.event_name == 'workflow_dispatch'", job)
             self.assertIn("github.ref == 'refs/heads/main'", job)
             self.assertIn("github.repository == 'evilsysadmin/shadowops-infra'", job)
             self.assertIn("needs: plan-contract", job)
             self.assertIn("persist-credentials: false", job)
+        self.assertIn("inputs.mode == 'inspect'", inspect)
+        public, ownership = inspect.split("      - name: Observe Pages and DNS ownership", 1)
+        self.assertNotIn("secrets.", public)
+        self.assertIn("--check-public", public)
+        self.assertIn("--inspect-pages", ownership)
+        self.assertIn("secrets.CLOUDFLARE_INVENTORY_READ_TOKEN", ownership)
+        self.assertNotIn("secrets.CLOUDFLARE_API_TOKEN", inspect)
+        self.assertNotIn("project_registered_pages_provision.py apply", inspect)
         self.assertIn("CLOUDFLARE_INVENTORY_READ_TOKEN", plan)
         self.assertNotIn("CLOUDFLARE_API_TOKEN", plan)
         self.assertIn("inputs.mode == 'apply'", apply)
