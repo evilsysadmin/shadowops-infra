@@ -88,6 +88,55 @@ def write_private(path, data):
         Path(temp).unlink(missing_ok=True)
 
 
+def rehearse_locked(config):
+    """Existing quarantine rehearsal, called only with the Atlas lock held."""
+    from identity_staging_atlas_admission import require_recent_atlas_backup
+    from identity_staging_atlas_restore import rehearse, MARKER
+    admitted = require_recent_atlas_backup(config, STATE)
+    if rehearse(admitted['snapshot']) != MARKER:
+        raise BackupError('Restore rehearsal receipt missing')
+    receipt = {'schema': 1, 'environment': 'staging', 'backend': 'atlas',
+               'created_at': datetime.now(timezone.utc).isoformat(),
+               'backup_sha256': admitted['sha256'], 'cluster_sha256': admitted['cluster_sha256'],
+               'result': 'quarantine-restore-verified'}
+    write_private(STATE / 'last-atlas-restore.json', (json.dumps(receipt) + '\n').encode())
+    return MARKER + ' backup_sha256=' + admitted['sha256']
+
+
+def ensure_restore_locked():
+    """Refresh only missing/stale restore evidence for a verified backup.
+
+    Root-local caller MUST already hold the common Atlas lock. Do not call
+    main() or acquire a second lock. Never create a backup, replace an unsafe
+    receipt, or proceed past an unresolved transition.
+    """
+    from identity_staging_atlas_admission import (
+        require_recent_atlas_backup, require_atlas_restore_evidence,
+    )
+    if os.geteuid() != 0:
+        raise BackupError('Root required')
+    trusted(STATE, directory=True)
+    trusted(DIRECTORY, directory=True)
+    pending = STATE / 'atlas-deploy-pending.json'
+    if pending.exists() or pending.is_symlink():
+        raise BackupError('Pending transition requires reconciliation')
+    config = private_config()
+    # Do not silently replace a missing/corrupt/expired authenticated backup.
+    require_recent_atlas_backup(config, STATE)
+    try:
+        require_atlas_restore_evidence(config, STATE)
+    except BackupError:
+        path = STATE / 'last-atlas-restore.json'
+        if path.exists() or path.is_symlink():
+            trusted(path)
+            if path.stat().st_nlink != 1:
+                raise BackupError('Unsafe restore receipt')
+        rehearse_locked(config)
+        require_atlas_restore_evidence(config, STATE)
+        return 'refreshed'
+    return 'reused'
+
+
 def main():
     try:
         if os.geteuid() != 0 or sys.argv[1:] not in (['backup'], ['rehearse'], ['verify']):
@@ -105,17 +154,7 @@ def main():
                 print('IDENTITY_ATLAS_STAGING_BACKUP_VERIFIED')
                 return 0
             if sys.argv[1]=='rehearse':
-                from identity_staging_atlas_admission import require_recent_atlas_backup
-                from identity_staging_atlas_restore import rehearse, MARKER
-                admitted=require_recent_atlas_backup(config,STATE)
-                if rehearse(admitted['snapshot'])!=MARKER:
-                    raise BackupError('Restore rehearsal receipt missing')
-                receipt={'schema':1,'environment':'staging','backend':'atlas',
-                    'created_at':datetime.now(timezone.utc).isoformat(),
-                    'backup_sha256':admitted['sha256'],'cluster_sha256':admitted['cluster_sha256'],
-                    'result':'quarantine-restore-verified'}
-                write_private(STATE/'last-atlas-restore.json',(json.dumps(receipt)+'\n').encode())
-                print(MARKER+' backup_sha256='+admitted['sha256'])
+                print(rehearse_locked(config))
                 return 0
             encrypted = capture_snapshot(config)
             decrypt_snapshot(encrypted, config['backup_key'])
