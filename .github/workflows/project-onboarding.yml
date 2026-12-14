@@ -55,6 +55,8 @@ on:
       - 'scripts/project_pages_inventory.py'
       - 'scripts/project_pages_provision.py'
       - 'scripts/project_registered_pages_provision.py'
+      - 'scripts/project_registered_holding.py'
+      - 'tests/test_project_registered_holding.py'
       - 'tests/test_project_registered_pages_provision.py'
       - 'scripts/tactical_pages_readiness.py'
       - 'tests/test_project_pages_inventory.py'
@@ -116,6 +118,8 @@ on:
       - 'scripts/project_pages_inventory.py'
       - 'scripts/project_pages_provision.py'
       - 'scripts/project_registered_pages_provision.py'
+      - 'scripts/project_registered_holding.py'
+      - 'tests/test_project_registered_holding.py'
       - 'tests/test_project_registered_pages_provision.py'
       - 'scripts/tactical_pages_readiness.py'
       - 'tests/test_project_pages_inventory.py'
@@ -131,7 +135,7 @@ on:
       mode:
         description: Read-only inspect/plan or explicitly reviewed project-only apply
         type: choice
-        options: [inspect, plan, apply, reconcile-empty]
+        options: [inspect, plan, apply, reconcile-empty, holding-shell]
         default: plan
         required: true
       review_status:
@@ -171,6 +175,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_project_staging_protection.py -v
       - run: python3 -m unittest discover -s tests -p test_project_pages_inventory.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_pages_provision.py -v
+      - run: python3 -m unittest discover -s tests -p test_project_registered_holding.py -v
       - run: python3 -m unittest discover -s tests -p test_tactical_pages_readiness.py -v
       - run: python3 -m unittest discover -s tests -p test_identity_staging_atlas_consumer_config.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_identity.py -v
@@ -325,3 +330,78 @@ jobs:
           set -euo pipefail
           python3 scripts/project_registered_pages_provision.py reconcile-empty "$PROJECT" | tee "$RUNNER_TEMP/registered-pages-receipt.json"
           cat "$RUNNER_TEMP/registered-pages-receipt.json" >> "$GITHUB_STEP_SUMMARY"
+
+  registered-holding-shell:
+    needs: plan-contract
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.ref == 'refs/heads/main' && inputs.mode == 'holding-shell' &&
+      vars.SHADOWOPS_REGISTERED_PAGES_APPLY == 'enabled' &&
+      inputs.confirm == 'RECONCILE_REGISTERED_STAGING_PAGES'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment:
+      name: staging
+    concurrency:
+      group: shadowops-registered-pages-apply
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate exact request and select per-project deploy credential
+        id: target
+        env:
+          PROJECT: ${{ inputs.project }}
+          REVIEWED_INFRA_SHA: ${{ inputs.infra_sha }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$PROJECT" =~ ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ && ${#PROJECT} -le 45 ]]
+          [[ "$REQUEST_ID" =~ ^[a-f0-9]{32}$ && "$REVIEWED_INFRA_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$REVIEWED_INFRA_SHA" = "$GITHUB_SHA"
+          test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          slug="${PROJECT^^}"
+          slug="${slug//-/_}"
+          printf 'secret=SHADOWOPS_%s_PAGES_DEPLOY_TOKEN\n' "$slug" >> "$GITHUB_OUTPUT"
+      - name: Build exact deny-all holding shell
+        env:
+          PROJECT: ${{ inputs.project }}
+        run: python3 scripts/project_registered_holding.py build "$PROJECT" "$RUNNER_TEMP/registered-holding"
+      - name: Admit exact empty project and independent deploy credential
+        env:
+          PROJECT: ${{ inputs.project }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+          PAGES_DEPLOY_TOKEN: ${{ secrets[steps.target.outputs.secret] }}
+        run: python3 scripts/project_registered_holding.py preflight "$PROJECT" "$RUNNER_TEMP/registered-holding"
+      - name: Deploy only the deny-all holding Worker
+        env:
+          PROJECT: ${{ inputs.project }}
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets[steps.target.outputs.secret] }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          PAGES_DEPLOY_TOKEN="$CLOUDFLARE_API_TOKEN" CLOUDFLARE_API_TOKEN="$CLOUDFLARE_INVENTORY_READ_TOKEN" python3 scripts/project_registered_holding.py preflight "$PROJECT" "$RUNNER_TEMP/registered-holding"
+          target="$(python3 -c 'import sys; sys.path.insert(0,"scripts"); import project_registered_pages_provision as p; print(p._target(sys.argv[1],p.onboarding.ROOT)[0])' "$PROJECT")"
+          npx --yes wrangler@4.127.1 pages deploy "$RUNNER_TEMP/registered-holding" --project-name "$target" --branch main --commit-hash "$GITHUB_SHA" --commit-dirty=false
+      - name: Verify canonical holding release and deny all aliases
+        env:
+          PROJECT: ${{ inputs.project }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 6); do
+            if python3 scripts/project_registered_holding.py postflight "$PROJECT" "$GITHUB_SHA"; then exit 0; fi
+            sleep 10
+          done
+          exit 1

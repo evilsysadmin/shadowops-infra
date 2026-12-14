@@ -299,7 +299,7 @@ class RegisteredProvisionTests(unittest.TestCase):
 
     def test_automatic_workflow_requires_main_and_scoped_staging_opt_in(self):
         workflow = (onboarding.ROOT / ".github/workflows/project-onboarding.yml").read_text()
-        job = workflow.split("  registered-pages-reconcile-empty:", 1)[1]
+        job = workflow.split("  registered-pages-reconcile-empty:", 1)[1].split("  registered-holding-shell:", 1)[0]
         for expected in ("github.event_name == 'workflow_dispatch'", "github.ref == 'refs/heads/main'",
                          "github.repository == 'evilsysadmin/shadowops-infra'",
                          "vars.SHADOWOPS_REGISTERED_PAGES_APPLY == 'enabled'",
@@ -315,6 +315,7 @@ class RegisteredProvisionTests(unittest.TestCase):
         contracts, rest = text.split("  registered-staging-inspect:", 1)
         inspect, rest = rest.split("  registered-pages-plan:", 1)
         plan, apply = rest.split("  registered-pages-apply:", 1)
+        apply = apply.split("  registered-pages-reconcile-empty:", 1)[0]
         self.assertNotIn("secrets.", contracts)
         for job in (inspect, plan, apply):
             self.assertIn("github.event_name == 'workflow_dispatch'", job)
