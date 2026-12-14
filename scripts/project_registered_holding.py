@@ -54,10 +54,12 @@ def verify_shell(project, directory, *, root=onboarding.ROOT):
             "game_files": 0, "deployment": "not-executed"}
 
 
-def inventory(project, client, *, root=onboarding.ROOT, empty):
+def inventory(project, client, *, root=onboarding.ROOT, empty, allow_routing=False):
     name, host = registered._target(project, root)
     state, snapshot = pages._inspect(client, project_name=name, hostname=host)
-    if tuple(state[k] for k in ("project", "domain", "dns")) != registered.EMPTY:
+    state_tuple = tuple(state[k] for k in ("project", "domain", "dns"))
+    allowed = (registered.EMPTY, ("present", "present", "absent"), registered.OWNED) if allow_routing else (registered.EMPTY,)
+    if state_tuple not in allowed:
         raise HoldingBlocked("Dedicated unrouted Pages project required")
     configs = snapshot.get("deployment_configs") if isinstance(snapshot, dict) else None
     if not isinstance(configs, dict):
@@ -108,10 +110,10 @@ def probe(host, path, method):
         raise HoldingBlocked("Holding alias unavailable") from None
 
 
-def postflight(project, sha, client, *, root=onboarding.ROOT, check=probe):
+def postflight(project, sha, client, *, root=onboarding.ROOT, check=probe, allow_routing=False, require_owned=False):
     if not isinstance(sha, str) or not SHA.fullmatch(sha):
         raise HoldingBlocked("Exact Infra revision required")
-    name, snapshot = inventory(project, client, root=root, empty=False)
+    name, snapshot = inventory(project, client, root=root, empty=False, allow_routing=allow_routing)
     latest, canonical = snapshot.get("latest_deployment"), snapshot.get("canonical_deployment")
     if (not isinstance(canonical, dict) or not canonical.get("id")
             or not isinstance(latest, dict) or latest.get("id") != canonical["id"]
@@ -126,6 +128,14 @@ def postflight(project, sha, client, *, root=onboarding.ROOT, check=probe):
         for path in PATHS:
             for method in ("GET", "HEAD", "POST"):
                 check(host, path, method)
+    if allow_routing:
+        state = pages.inspect(client, project_name=name, hostname=registered._target(project, root)[1])
+        if require_owned and tuple(state[k] for k in ("project", "domain", "dns")) != registered.OWNED:
+            raise HoldingBlocked("Exact routed domain ownership required")
+        if state["domain"] == "present" and state["dns"] == "present":
+            for path in PATHS:
+                for method in ("GET", "HEAD", "POST"):
+                    check(registered._target(project, root)[1], path, method)
     return {"project": name, "holding": "guest-denial-observed", "source_sha": sha,
             "dns": "not-attached", "game_ready": False}
 

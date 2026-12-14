@@ -98,6 +98,25 @@ class HoldingTests(unittest.TestCase):
             with self.assertRaises(holding.HoldingBlocked):
                 holding.postflight("example-game", "b"*40, self.client, root=self.root, check=check)
 
+    def test_routed_postflight_checks_canonical_https_and_refuses_ownership_loss(self):
+        deployment = {"id": "holding", "url": "https://1234abcd.example-game-staging.pages.dev",
+            "environment": "production", "is_skipped": False, "latest_stage": {"status": "success"},
+            "deployment_trigger": {"type": "ad_hoc", "metadata": {"branch": "main", "commit_dirty": False, "commit_hash": "b"*40}}}
+        self.snapshot.update(latest_deployment=deployment, canonical_deployment=deployment)
+        self.client.get.return_value = [deployment]
+        owned = {"project": "present", "domain": "present", "dns": "present"}
+        check = Mock()
+        with patch.object(holding.pages, "_inspect", return_value=(owned, self.snapshot)), \
+             patch.object(holding.pages, "inspect", return_value=owned):
+            holding.postflight("example-game", "b"*40, self.client, root=self.root, check=check,
+                               allow_routing=True, require_owned=True)
+        self.assertIn("staging.example-game.shadowops.dpdns.org", {call.args[0] for call in check.call_args_list})
+        with patch.object(holding.pages, "_inspect", return_value=(owned, self.snapshot)), \
+             patch.object(holding.pages, "inspect", return_value=self.state), \
+             self.assertRaises(holding.HoldingBlocked):
+            holding.postflight("example-game", "b"*40, self.client, root=self.root, check=Mock(),
+                               allow_routing=True, require_owned=True)
+
     def test_workflow_uses_fixed_fences_and_project_scoped_secret_name(self):
         text = (onboarding.ROOT / ".github/workflows/project-onboarding.yml").read_text()
         job = text.split("  registered-holding-shell:", 1)[1]

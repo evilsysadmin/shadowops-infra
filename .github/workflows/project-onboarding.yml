@@ -1,5 +1,5 @@
 name: ShadowOps project onboarding contracts
-run-name: ${{ inputs.mode == 'reconcile-empty' && format('Project Pages {0} reconcile {1}', inputs.project, inputs.request_id) || inputs.mode == 'holding-shell' && format('Project Holding {0} deploy {1}', inputs.project, inputs.request_id) || github.workflow }}
+run-name: ${{ inputs.mode == 'reconcile-empty' && format('Project Pages {0} reconcile {1}', inputs.project, inputs.request_id) || inputs.mode == 'holding-shell' && format('Project Holding {0} deploy {1}', inputs.project, inputs.request_id) || inputs.mode == 'domain' && format('Project Domain {0} reconcile {1}', inputs.project, inputs.request_id) || github.workflow }}
 on:
   pull_request:
     paths:
@@ -57,6 +57,9 @@ on:
       - 'scripts/project_registered_pages_provision.py'
       - 'scripts/project_registered_holding.py'
       - 'tests/test_project_registered_holding.py'
+      - 'scripts/project_registered_domain.py'
+      - 'scripts/project_registered_holding_evidence.py'
+      - 'tests/test_project_registered_domain.py'
       - 'tests/test_project_registered_pages_provision.py'
       - 'scripts/tactical_pages_readiness.py'
       - 'tests/test_project_pages_inventory.py'
@@ -120,6 +123,9 @@ on:
       - 'scripts/project_registered_pages_provision.py'
       - 'scripts/project_registered_holding.py'
       - 'tests/test_project_registered_holding.py'
+      - 'scripts/project_registered_domain.py'
+      - 'scripts/project_registered_holding_evidence.py'
+      - 'tests/test_project_registered_domain.py'
       - 'tests/test_project_registered_pages_provision.py'
       - 'scripts/tactical_pages_readiness.py'
       - 'tests/test_project_pages_inventory.py'
@@ -135,7 +141,7 @@ on:
       mode:
         description: Read-only inspect/plan or explicitly reviewed project-only apply
         type: choice
-        options: [inspect, plan, apply, reconcile-empty, holding-shell]
+        options: [inspect, plan, apply, reconcile-empty, holding-shell, domain]
         default: plan
         required: true
       review_status:
@@ -155,8 +161,15 @@ on:
       request_id:
         description: Correlation ID for registered Pages reconciliation
         type: string
+      holding_sha:
+        description: Infra SHA of the verified holding deployment
+        type: string
+      holding_request_id:
+        description: Correlation ID of the verified holding deployment
+        type: string
 permissions:
   contents: read
+  actions: read
 jobs:
   plan-contract:
     runs-on: ubuntu-24.04
@@ -176,6 +189,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_project_pages_inventory.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_pages_provision.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_holding.py -v
+      - run: python3 -m unittest discover -s tests -p test_project_registered_domain.py -v
       - run: python3 -m unittest discover -s tests -p test_tactical_pages_readiness.py -v
       - run: python3 -m unittest discover -s tests -p test_identity_staging_atlas_consumer_config.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_identity.py -v
@@ -403,5 +417,70 @@ jobs:
           for attempt in $(seq 1 6); do
             if python3 scripts/project_registered_holding.py postflight "$PROJECT" "$GITHUB_SHA"; then exit 0; fi
             sleep 10
+          done
+          exit 1
+
+  registered-domain:
+    needs: plan-contract
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.ref == 'refs/heads/main' && inputs.mode == 'domain' &&
+      vars.SHADOWOPS_REGISTERED_PAGES_APPLY == 'enabled' &&
+      inputs.confirm == 'RECONCILE_REGISTERED_STAGING_PAGES'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment:
+      name: staging
+    concurrency:
+      group: shadowops-registered-pages-apply
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Validate domain request and project-scoped credential
+        id: target
+        env:
+          PROJECT: ${{ inputs.project }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          HOLDING_SHA: ${{ inputs.holding_sha }}
+          HOLDING_REQUEST_ID: ${{ inputs.holding_request_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$PROJECT" =~ ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ && ${#PROJECT} -le 45 ]]
+          [[ "$REQUEST_ID" =~ ^[a-f0-9]{32}$ && "$HOLDING_REQUEST_ID" =~ ^[a-f0-9]{32}$ ]]
+          [[ "$INFRA_SHA" =~ ^[a-f0-9]{40}$ && "$HOLDING_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$INFRA_SHA" = "$GITHUB_SHA"
+          test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          slug="${PROJECT^^}"
+          slug="${slug//-/_}"
+          printf 'secret=SHADOWOPS_%s_PAGES_PROVISION_TOKEN\n' "$slug" >> "$GITHUB_OUTPUT"
+      - name: Reconcile exact domain behind verified holding shell
+        env:
+          PROJECT: ${{ inputs.project }}
+          HOLDING_SHA: ${{ inputs.holding_sha }}
+          HOLDING_REQUEST_ID: ${{ inputs.holding_request_id }}
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+          PAGES_PROVISION_TOKEN: ${{ secrets[steps.target.outputs.secret] }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          python3 scripts/project_registered_domain.py reconcile "$PROJECT" "$HOLDING_SHA" "$HOLDING_REQUEST_ID"
+      - name: Verify exact locked HTTPS and DNS
+        env:
+          PROJECT: ${{ inputs.project }}
+          HOLDING_SHA: ${{ inputs.holding_sha }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 12); do
+            if python3 scripts/project_registered_domain.py audit "$PROJECT" "$HOLDING_SHA"; then exit 0; fi
+            sleep 15
           done
           exit 1
