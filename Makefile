@@ -6,7 +6,7 @@ OCI_SSH_KEY ?=
 OCI_SSH_HOSTNAME ?= ssh-chess-studio-staging.shadowops.dpdns.org
 export OCI_SSH_USER OCI_SSH_KEY OCI_SSH_HOSTNAME
 export CKA_OPERATOR_SSH_KEY
-.PHONY: fleet-observer-doctor help cka-retire-host cka-retire-inspect identity-staging-bootstrap \
+.PHONY: a1-atlas-doctor a1-atlas-binding-inventory fleet-observer-doctor help cka-retire-host cka-retire-inspect identity-staging-bootstrap \
   oci-a1-ssh-check oci-a1-ssh \
   identity-prod-mongo-host-plan identity-prod-mongo-host-inspect identity-prod-mongo-host-start \
   identity-prod-mongo-material-plan identity-prod-mongo-material-verify \
@@ -72,6 +72,8 @@ help:
 	  '  make bridgesquad-prod-proof-inspect | bridgesquad-prod-proof-bind' \
 	  '       Set BRIDGESQUAD_PAGES_SHA=40hex from LIVE Cloudflare deployment' \
 	  '  make bridgesquad-prod-release-plan      Manual protected GitHub Actions release only' \
+	  '  make a1-atlas-binding-inventory  Read-only Identity mount census on A1' \
+	  '  make a1-atlas-doctor        Root-local Atlas host config check, no secret output' \
 	  '  make fleet-observer-doctor    Read-only fleet credential metadata preflight' \
 	  '  Mutations still require their operators root+TTY, private prerequisites and explicit confirmations.'
 cka-retire-host:
@@ -269,3 +271,10 @@ bridgesquad-prod-release-plan:
 # Operator workstation: repository metadata only, no credential values or writes.
 fleet-observer-doctor:
 	@$(PYTHON) scripts/fleet_observer_doctor.py
+
+# Authorized A1 only; no automatic SSH, sudo escalation or cloud writes.
+a1-atlas-binding-inventory:
+	@$(PYTHON) scripts/a1_atlas_binding_inventory.py
+
+a1-atlas-doctor:
+	@$(PYTHON) scripts/a1_atlas_doctor.py
