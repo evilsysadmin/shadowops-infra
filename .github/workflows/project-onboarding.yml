@@ -130,7 +130,7 @@ on:
       mode:
         description: Read-only inspect/plan or explicitly reviewed project-only apply
         type: choice
-        options: [inspect, plan, apply]
+        options: [inspect, plan, apply, reconcile-empty]
         default: plan
         required: true
       review_status:
@@ -279,3 +279,41 @@ jobs:
             cat "$RUNNER_TEMP/registered-pages-receipt.json"
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  registered-pages-reconcile-empty:
+    needs: plan-contract
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.ref == 'refs/heads/main' && inputs.mode == 'reconcile-empty' &&
+      vars.SHADOWOPS_REGISTERED_PAGES_APPLY == 'enabled' &&
+      inputs.confirm == 'RECONCILE_REGISTERED_STAGING_PAGES'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment:
+      name: staging
+    concurrency:
+      group: shadowops-registered-pages-apply
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Require current reviewed Infra main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+      - name: Reconcile only an absent or empty registered Pages project
+        env:
+          PROJECT: ${{ inputs.project }}
+          REGISTERED_PAGES_CONFIRM: ${{ inputs.confirm }}
+          REGISTERED_PAGES_APPLY_ENABLED: ${{ vars.SHADOWOPS_REGISTERED_PAGES_APPLY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/project_registered_pages_provision.py reconcile-empty "$PROJECT" | tee "$RUNNER_TEMP/registered-pages-receipt.json"
+          cat "$RUNNER_TEMP/registered-pages-receipt.json" >> "$GITHUB_STEP_SUMMARY"
