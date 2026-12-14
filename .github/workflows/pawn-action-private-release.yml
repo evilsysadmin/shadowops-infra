@@ -18,14 +18,14 @@ on:
     inputs:
       operation:
         type: choice
-        options: [prepare, publish]
+        options: [prepare, publish, activate]
         default: prepare
       source_sha:
         description: 'Exact reviewed, current Pawn Action main commit SHA'
         type: string
         required: true
       confirm_release:
-        description: 'Publish only: exact confirmation from prepare receipt'
+        description: 'Publish/activate: exact confirmation from prepare receipt'
         type: string
         required: false
 
@@ -48,12 +48,14 @@ jobs:
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_private_r2_create.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_private_r2_publish.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_private_release_prepare.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_protected_pages.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_first_cutover.py' -v
 
   release:
     needs: contracts
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.operation == 'prepare' || inputs.operation == 'publish')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.operation == 'prepare' || inputs.operation == 'publish' || inputs.operation == 'activate')
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     environment: staging
     env:
       SOURCE_SHA: ${{ inputs.source_sha }}
@@ -70,24 +72,30 @@ jobs:
           python3 scripts/pawn_action_private_release_prepare.py --source-sha "$SOURCE_SHA" --out "$RUNNER_TEMP/pawn-action-release"
           python3 scripts/pawn_action_private_r2_publish.py plan --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/pawn-action-release/candidate"
       - name: Verify explicit immutable release confirmation before exposing upload credentials
-        if: inputs.operation == 'publish'
+        if: inputs.operation == 'publish' || inputs.operation == 'activate'
         run: |
           set -euo pipefail
           revision="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["release"])' "$RUNNER_TEMP/pawn-action-release/candidate/release.json")"
           [[ "$revision" =~ ^[0-9a-f]{16}$ ]]
           test "$CONFIRM_RELEASE" = "pawn-action/releases/$revision"
+      - name: Verify live Identity and build protected Worker before any release write
+        if: inputs.operation == 'activate'
+        run: |
+          set -euo pipefail
+          python3 scripts/pawn_action_protected_pages.py identity
+          python3 scripts/pawn_action_protected_pages.py package --out "$RUNNER_TEMP/pawn-action-protected"
       - name: Install pinned S3 client
-        if: inputs.operation == 'publish'
+        if: inputs.operation == 'publish' || inputs.operation == 'activate'
         run: python3 -m pip install --disable-pip-version-check 'boto3==1.40.45'
       - name: Require current reviewed infra main
-        if: inputs.operation == 'publish'
+        if: inputs.operation == 'publish' || inputs.operation == 'activate'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
       - name: Upload only exact private immutable objects and verify SHA256 readback
-        if: inputs.operation == 'publish'
+        if: inputs.operation == 'publish' || inputs.operation == 'activate'
         env:
           GH_TOKEN: ${{ secrets.PAWN_ACTION_SOURCE_READ_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -97,3 +105,55 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/pawn_action_private_r2_publish.py apply --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/pawn-action-release/candidate" --confirm-immutable-upload "$CONFIRM_RELEASE"
+
+      - uses: actions/setup-node@v4
+        if: inputs.operation == 'activate'
+        with:
+          node-version: '22'
+      - name: Install OCI Vault client
+        if: inputs.operation == 'activate'
+        run: python3 -m pip install --disable-pip-version-check 'oci==2.185.2'
+      - name: Recheck reviewed Infra main before binding
+        if: inputs.operation == 'activate'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+      - name: Verify all private release bytes and bind only Pawn Action staging
+        if: inputs.operation == 'activate'
+        env:
+          GH_TOKEN: ${{ secrets.PAWN_ACTION_SOURCE_READ_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+          PAWN_ACTION_PRIVATE_R2_ACCESS_KEY_ID: ${{ secrets.PAWN_ACTION_PRIVATE_R2_ACCESS_KEY_ID }}
+          PAWN_ACTION_PRIVATE_R2_SECRET_ACCESS_KEY: ${{ secrets.PAWN_ACTION_PRIVATE_R2_SECRET_ACCESS_KEY }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/pawn_action_first_cutover.py bind --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/pawn-action-release/candidate" --confirm-release "$CONFIRM_RELEASE"
+      - name: Deploy only the protected Worker, never Godot assets
+        if: inputs.operation == 'activate'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_DEPLOY_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          test ! -e "$RUNNER_TEMP/pawn-action-protected/index.wasm"
+          test ! -e "$RUNNER_TEMP/pawn-action-protected/index.pck"
+          npx --yes wrangler@4.127.1 pages deploy "$RUNNER_TEMP/pawn-action-protected" --project-name pawn-action-staging --branch main --commit-hash "$SOURCE_SHA" --commit-dirty=false
+      - name: Audit live canonical HTTPS, login shell and immutable aliases
+        if: inputs.operation == 'activate'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/pawn_action_first_cutover.py audit --source-sha "$SOURCE_SHA" --confirm-release "$CONFIRM_RELEASE"
