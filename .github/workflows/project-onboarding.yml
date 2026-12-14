@@ -1,5 +1,5 @@
 name: ShadowOps project onboarding contracts
-run-name: ${{ inputs.mode == 'reconcile-empty' && format('Project Pages {0} reconcile {1}', inputs.project, inputs.request_id) || github.workflow }}
+run-name: ${{ inputs.mode == 'reconcile-empty' && format('Project Pages {0} reconcile {1}', inputs.project, inputs.request_id) || inputs.mode == 'holding-shell' && format('Project Holding {0} deploy {1}', inputs.project, inputs.request_id) || github.workflow }}
 on:
   pull_request:
     paths:
