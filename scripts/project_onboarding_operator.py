@@ -246,10 +246,35 @@ def apply_pilot(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
             "authenticated_gameplay": "not-verified"}
 
 
+def resume_pilot(project, request_id, *, root=onboarding.ROOT, runner=subprocess.run):
+    """Observe an existing release request without repeating any operation."""
+    item = onboarding.catalog(root).get(project)
+    onboarding.require(project == "pawn-action" and item is not None
+                       and item["frontend"]["hostname"] == "staging.pawnaction.shadowops.dpdns.org",
+                       "No reviewed resume adapter for this project")
+    onboarding.require(re.fullmatch(r"[a-f0-9]{32}", request_id) is not None,
+                       "Resume requires the exact printed REQUEST_ID")
+    account = runner(["gh", "api", "--hostname", "github.com", "user", "--jq", ".login"],
+                     capture_output=True, text=True, timeout=30, check=True)
+    onboarding.require(account.stdout.strip() == OWNER, "Select the evilsysadmin GitHub account")
+    evidence = wait_reconcile(request_id, runner=runner)
+    public = onboarding.public_reachability(project, root=root)
+    protected = public.get("status") == "observed" and public.get("http_status") == 401
+    # A previous successful run plus today's HTTP response does not prove that
+    # the same release is still deployed, or that its bytes are accessible.
+    return {**evidence, "status": "observed" if protected else "blocked",
+            "project": project, "deployment": "current-release-not-verified",
+            "historical_run": "verified-protected-release",
+            "local_https": "protected-login-observed" if protected else "not-verified",
+            "identity": "not-rechecked", "authenticated_gameplay": "not-verified"}
+
+
 def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
     project, mode = env.get("PROJECT", ""), env.get("MODE", "plan")
     confirm = env.get("CONFIRM", "")
     source_sha = env.get("SOURCE_SHA", "")
+    request_id = env.get("REQUEST_ID", "")
+    onboarding.require(not request_id or mode == "resume", "REQUEST_ID only accepted for MODE=resume")
     onboarding.require(not source_sha or mode in RELEASE_MODES, "SOURCE_SHA only accepted for release modes")
     onboarding.require(onboarding.matches(onboarding.SLUG, project),
                        "Set PROJECT to a valid project slug")
@@ -270,6 +295,7 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
             report["operator_commands"]["dns-audit"] = "make onboard-game PROJECT=pawn-action MODE=dns-audit"
             report["operator_commands"].update({
                 "apply": "make onboard-game PROJECT=pawn-action MODE=apply",
+                "resume": "make onboard-game PROJECT=pawn-action MODE=resume REQUEST_ID=PRINTED_REQUEST_ID",
                 "identity-reconcile": "make onboard-game PROJECT=pawn-action MODE=identity-reconcile",
                 "identity-check": "make onboard-game PROJECT=pawn-action MODE=identity-check",
                 "release-prepare": "make onboard-game PROJECT=pawn-action MODE=release-prepare SOURCE_SHA=EXACT_MAIN_SHA",
@@ -285,6 +311,9 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
     if mode == "apply":
         onboarding.require(not confirm, "Unexpected confirmation")
         return apply_pilot(project, env, root=root, runner=runner)
+    if mode == "resume":
+        onboarding.require(not confirm, "Unexpected confirmation")
+        return resume_pilot(project, request_id, root=root, runner=runner)
     if mode == "identity-reconcile":
         onboarding.require(not confirm, "Unexpected confirmation")
         return reconcile_identity(project, env, root=root, runner=runner)

@@ -159,6 +159,41 @@ class OnboardingTests(unittest.TestCase):
                                         discovery_seconds=0, completion_seconds=0)
             runner.assert_called_once()
 
+    def test_resume_observes_same_request_without_repeating_writes(self):
+        runner = MagicMock(return_value=SimpleNamespace(stdout="evilsysadmin\n"))
+        evidence = {"run_id": 123, "run_url": "https://example.invalid/run/123",
+                    "deployment": "verified-protected-release"}
+        with patch.object(operator, "wait_reconcile", return_value=evidence) as wait, \
+             patch.object(operator, "dispatch") as dispatch, \
+             patch.object(operator, "reconcile_identity") as identity, \
+             patch.object(onboarding, "public_reachability", return_value={"status": "observed", "http_status": 401}):
+            result = operator.run({"PROJECT": "pawn-action", "MODE": "resume", "REQUEST_ID": "c"*32}, runner=runner)
+        wait.assert_called_once_with("c"*32, runner=runner)
+        dispatch.assert_not_called()
+        identity.assert_not_called()
+        self.assertEqual(result["status"], "observed")
+        self.assertEqual(result["historical_run"], "verified-protected-release")
+        self.assertEqual(result["deployment"], "current-release-not-verified")
+        self.assertEqual(result["authenticated_gameplay"], "not-verified")
+
+    def test_resume_refuses_wrong_account_or_invalid_request_before_observation(self):
+        with patch.object(operator, "wait_reconcile") as wait:
+            for env, login in (({"PROJECT": "pawn-action", "MODE": "resume", "REQUEST_ID": "bad"}, "evilsysadmin"),
+                               ({"PROJECT": "pawn-action", "MODE": "resume", "REQUEST_ID": "c"*32}, "nullforgeops"),
+                               ({"PROJECT": "pawn-action", "MODE": "apply", "REQUEST_ID": "c"*32}, "evilsysadmin"),
+                               ({"PROJECT": "tactical-shadowops", "MODE": "resume", "REQUEST_ID": "c"*32}, "evilsysadmin")):
+                with self.assertRaises(onboarding.OnboardingError):
+                    operator.run(env, runner=MagicMock(return_value=SimpleNamespace(stdout=login)))
+            wait.assert_not_called()
+
+    def test_resume_reports_unreachable_public_endpoint_as_blocked(self):
+        with patch.object(operator, "wait_reconcile", return_value={"deployment": "verified-protected-release"}), \
+             patch.object(onboarding, "public_reachability", return_value={"status": "blocked"}):
+            result = operator.run({"PROJECT": "pawn-action", "MODE": "resume", "REQUEST_ID": "c"*32},
+                                  runner=MagicMock(return_value=SimpleNamespace(stdout="evilsysadmin")))
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["historical_run"], "verified-protected-release")
+
     def test_apply_pilot_blocks_before_release_if_identity_or_dns_fails(self):
         env = {"PROJECT": "pawn-action", "MODE": "apply"}
         for public in ({"status": "blocked"}, {"status": "observed", "http_status": 503}):

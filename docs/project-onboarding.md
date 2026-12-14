@@ -730,6 +730,21 @@ missing terminal evidence. Discovery is bounded to 180 seconds and completion
 to 45 minutes. The exact run URL is printed as soon as it is known. A timeout
 or unknown outcome is not permission to retry; inspect that request/run first.
 
+To continue observing the original request after the workstation is
+interrupted, use the exact ID printed as `ONBOARD_GAME_REQUEST`:
+
+```sh
+make onboard-game PROJECT=pawn-action MODE=resume REQUEST_ID=<printed-id>
+```
+
+Resume observes the correlated run and checks local HTTPS; it does not dispatch
+again or rerun Identity. A successful historical run and a current HTTP 401
+do not establish that the same release is still deployed. The output therefore
+reports the historical evidence separately and marks current deployment and
+authenticated gameplay as unverified. If the SSH phase ended before a request
+ID was printed, this command cannot determine its outcome; inspect that phase
+before taking another action.
+
 `status=verified` means the workflow's protected release/no-op audit succeeded
 and the L14 observed the expected anonymous HTTP 401 response at the canonical
 HTTPS hostname. It does not claim an authenticated gameplay session. If the
