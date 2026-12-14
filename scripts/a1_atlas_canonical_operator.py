@@ -116,7 +116,11 @@ def reconcile(previous, candidate, *, manifest, registered, release_helper, back
                     or roles.get("host_config_runtime_grants_verified") is not True
                     or roles.get("host_config_inventory_grants_verified") is not True):
                 return False
-            return (authenticated_journeys(deepcopy(item), audiences) is True
+            if authenticated_journeys(deepcopy(item), audiences) is not True:
+                return False
+            final_mount = mount_audit()
+            return (matches(final_mount, item)
+                    and final_mount.get("mounted_inode_matches_host") is True
                     and observer.observe() == item and configs_match())
 
         def admission(_old, _new):
@@ -130,6 +134,7 @@ def reconcile(previous, candidate, *, manifest, registered, release_helper, back
             require(verify(current), "Existing release not proven")
             restore(backup.private_config(), STATE)
             require(custody_ready(deepcopy(active)), "Vault custody changed")
+            require(observer.observe() == current and configs_match(), "Release changed before transition")
             return True
 
         def activate(item):
