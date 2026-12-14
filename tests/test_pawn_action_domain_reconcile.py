@@ -71,6 +71,45 @@ class Contracts(unittest.TestCase):
             target.attach(self.reader, self.writer, target.HOST, self.probe)
         self.writer.create.assert_not_called()
 
+    def test_fresh_holding_binds_sha_alias_and_single_canonical_deployment(self):
+        sha = "c" * 40
+        self.reader.deployment["deployment_trigger"] = {"type": "ad_hoc", "metadata": {
+            "commit_hash": sha, "branch": "main", "commit_dirty": False}}
+        self.reader.deployment["latest_stage"] = {"status": "success"}
+        self.reader.deployment["is_skipped"] = False
+        self.reader.deployment["url"] = "https://1234abcd.pawn-action-staging.pages.dev"
+        state, _, _, _ = target.inventory(self.reader, self.probe, fresh_sha=sha)
+        self.assertEqual(state["pages"], "owned")
+        for bad_sha, url in (("d"*40, self.reader.deployment["url"]),
+                             ("bad", self.reader.deployment["url"]),
+                             (sha, "https://1234abcd.foreign.pages.dev"),
+                             (sha, "https://1234abcd.pawn-action-staging.pages.dev.evil.invalid")):
+            self.reader.deployment["url"] = url
+            with self.assertRaises(target.DomainError):
+                target.attach(self.reader, self.writer, target.HOST, self.probe, fresh_sha=bad_sha)
+        self.writer.create.assert_not_called()
+        self.reader.deployment["url"] = "https://1234abcd.pawn-action-staging.pages.dev"
+        for field, value in (("branch", "other"), ("commit_dirty", True)):
+            metadata = self.reader.deployment["deployment_trigger"]["metadata"]
+            old = metadata[field]
+            metadata[field] = value
+            with self.assertRaises(target.DomainError):
+                target.inventory(self.reader, self.probe, fresh_sha=sha)
+            metadata[field] = old
+
+    def test_fresh_mode_requires_exact_first_attempt_workflow_context(self):
+        env = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+               "GITHUB_REPOSITORY": "evilsysadmin/shadowops-infra", "GITHUB_JOB": "deploy-locked",
+               "GITHUB_WORKFLOW_REF": "evilsysadmin/shadowops-infra/.github/workflows/pawn-action-locked-pages-deploy.yml@refs/heads/main",
+               "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": "a"*40}
+        self.assertEqual(target.fresh_workflow_sha(env), "a"*40)
+        for key in env:
+            with self.assertRaises(target.DomainError):
+                target.fresh_workflow_sha({**env, key: "invalid"})
+        with patch.dict(target.os.environ, {}, clear=True), patch.object(target, "CloudflareReadClient") as reader:
+            self.assertEqual(target.main(["attach-fresh", "--confirm", target.HOST]), 1)
+            reader.assert_not_called()
+
     def test_wrong_confirmation_and_account_no_write(self):
         for confirm, account in (("other", self.reader.account), (target.HOST, "c"*32)):
             self.writer.account = account

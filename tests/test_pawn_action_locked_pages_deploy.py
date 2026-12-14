@@ -161,6 +161,20 @@ class TestLockedPagesDeployment(unittest.TestCase):
         self.assertIn("pawn_action_pages_create.py reserve --confirm-project pawn-action-staging", admission)
         self.assertIn("secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN", admission)
 
+    def test_bootstrap_attaches_domain_only_after_verified_shell(self):
+        workflow=(Path(__file__).resolve().parents[1] /
+                  ".github/workflows/pawn-action-locked-pages-deploy.yml").read_text()
+        verify=workflow.index("- name: Verify live pages.dev alias denies ALL protected paths")
+        attach=workflow.index("- name: Attach exact staging domain to newly deployed locked shell")
+        audit=workflow.index("- name: Verify canonical locked HTTPS after DNS and TLS propagation")
+        self.assertLess(verify, attach)
+        self.assertLess(attach, audit)
+        self.assertIn("inputs.confirm == 'pawn-action-staging:bootstrap'", workflow)
+        self.assertIn("if: inputs.operation == 'bootstrap'", workflow[attach:audit])
+        self.assertIn("pawn_action_domain_reconcile.py attach-fresh", workflow[attach:audit])
+        self.assertIn("pawn_action_domain_reconcile.py audit-fresh", workflow[audit:])
+        self.assertIn("group: pawn-action-canonical-domain", workflow)
+
     def test_main_preflight_never_calls_cloud_without_exact_confirmation(self):
         with patch.object(target,"CloudflareReadClient") as reader:
             self.assertEqual(target.main(["preflight"],{}),1)
