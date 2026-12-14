@@ -117,12 +117,12 @@ def audit(reader, sha, revision, *, request=probe):
     status = json.loads(body)
     if status.get("application") != "pawn-action" or status.get("game_ready") is not False:
         raise protected.ActivationError("Unexpected protected Worker status")
-    check(HOST, "/", "GET", (401, 503), b"Accede con ShadowOps ID")
+    check(HOST, "/", "GET", (401,), b"Accede con ShadowOps ID")
     check(HOST, "/?shadowops=central", "GET", (401,), b"Accede con ShadowOps ID")
     check(HOST, "/_shadowops/session.js", "GET", (200,), b"/api/pawn-action/session")
     for path in ASSETS:
         for method in ("GET", "HEAD"):
-            check(HOST, path, method, (401, 503))
+            check(HOST, path, method, (401,))
     for path in ("/release.json", "/_worker.js", "/pawn-action/current.json", "/pawn-slug-godot/current.json"):
         check(HOST, path, "GET", (404,))
     return {"host": HOST, "release": revision, "sourceSha": sha,
