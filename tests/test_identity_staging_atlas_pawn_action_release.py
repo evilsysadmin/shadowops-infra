@@ -27,6 +27,72 @@ class PawnActionReleaseTests(unittest.TestCase):
         vault["consumers"]["pawn-action"] = "soc1_" + key(8)
         return active, vault
 
+    def test_reconcile_discovers_pair_and_is_noop_after_activation(self):
+        from contextlib import contextmanager
+        active, vault = self.configs()
+        previous = pair(BRIDGESQUAD_CONFIG)
+        candidate = pair(pawn.PAWN_CONFIG)
+        observation, custody, reader, update = Mock(), Mock(), Mock(), Mock()
+        observation.observe.return_value = previous
+        observation.public_sha.return_value = previous["source_sha"]
+        observation.callbacks_ready.return_value = True
+        custody.load.return_value = active
+        journal = Mock()
+        journal.path.exists.return_value = False
+        journal.path.is_symlink.return_value = False
+        events = []
+        @contextmanager
+        def lock(_):
+            events.append("lock")
+            try:
+                yield
+            finally:
+                events.append("unlock")
+        def apply(project, old, new, **kwargs):
+            self.assertEqual(events, ["lock", "unlock"])
+            self.assertEqual((project, old, new), ("pawn-action", previous, candidate))
+            return {"source_sha": new["source_sha"], "digest": new["digest"]}
+        update.side_effect = apply
+        args = dict(vault=VAULT, local_reader=reader, prepare=Mock(),
+                    release_helper=Mock(), preflight=Mock(), backup=Mock(),
+                    lock=lock, observation_factory=lambda: observation,
+                    custody_factory=lambda: custody, update=update)
+        with patch.object(op, "service_config", return_value=vault), \
+             patch.object(pawn, "PawnActionCheckpoint", return_value=journal):
+            result = op.reconcile_project_from_vault("pawn-action", **args)
+            self.assertEqual(result["status"], "activated")
+            update.assert_called_once()
+            update.reset_mock()
+            observation.observe.return_value = candidate
+            custody.load.return_value = pawn.candidate_config(active, vault)
+            result = op.reconcile_project_from_vault("pawn-action", **args)
+            self.assertEqual(result["status"], "already-configured-callbacks-verified")
+            self.assertFalse(result["activation_performed"])
+            update.assert_not_called()
+            self.assertIn("pawn-action", observation.callbacks_ready.call_args.args[0])
+            observation.callbacks_ready.return_value = False
+            with self.assertRaises(op.ActivationBlocked):
+                op.reconcile_project_from_vault("pawn-action", **args)
+            update.assert_not_called()
+            journal.path.exists.return_value = True
+            with self.assertRaisesRegex(op.ActivationBlocked, "Pending"):
+                op.reconcile_project_from_vault("pawn-action", **args)
+            update.assert_not_called()
+
+    def test_reconcile_entrypoint_rejects_unknown_or_unprivileged_requests(self):
+        load, reconcile = Mock(), Mock()
+        for argv, uid in ((["reconcile-project", "pawn-action", VAULT], 1000),
+                          (["reconcile-project", "unknown", VAULT], 0),
+                          (["reconcile-project", "pawn-action", "bad"], 0)):
+            with self.assertRaises(ValueError):
+                host.execute_reconcile(argv, uid=lambda: uid, load=load, reconcile=reconcile)
+        load.assert_not_called()
+        reconcile.assert_not_called()
+        host.execute_reconcile(["reconcile-project", "pawn-action", VAULT],
+                               uid=lambda: 0, load=load, reconcile=reconcile)
+        self.assertEqual(reconcile.call_args.args, ("pawn-action",))
+        self.assertEqual(reconcile.call_args.kwargs["vault"], VAULT)
+
     def test_only_pawn_proof_is_added_without_dormant_radar(self):
         active, vault = self.configs()
         before = deepcopy((active, vault))
