@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""One staging onboarding entrypoint; dispatch only existing reviewed workflows."""
+import json
+import os
+import subprocess
+import sys
+
+import project_onboarding as onboarding
+
+REPO = "github.com/evilsysadmin/shadowops-infra"
+OWNER = "evilsysadmin"
+COMMON = "project-onboarding.yml"
+DNS = "pawn-action-domain-reconcile.yml"
+
+
+def workflow(project, mode, confirm="", *, root=onboarding.ROOT):
+    item = onboarding.catalog(root).get(project)
+    onboarding.require(item is not None, "Unknown staging project; use MODE=scaffold")
+    if mode == "inspect":
+        onboarding.require(not confirm, "Confirmation only accepted for MODE=dns")
+        return COMMON, {"project": project, "mode": "inspect"}
+    if mode in ("dns", "dns-audit"):
+        # The existing Pawn Action operator pins the first deny-only shell.
+        # Do not silently route other projects through it.
+        onboarding.require(project == "pawn-action"
+                           and item["frontend"]["hostname"] == "staging.pawnaction.shadowops.dpdns.org"
+                           and item["frontend"]["project"] == "pawn-action-staging",
+                           "No reviewed DNS adapter for this project")
+        if mode == "dns":
+            onboarding.require(confirm == item["frontend"]["hostname"],
+                               "MODE=dns requires CONFIRM=exact-staging-hostname")
+            return DNS, {"action": "attach", "confirm": confirm}
+        onboarding.require(not confirm, "Confirmation only accepted for MODE=dns")
+        return DNS, {"action": "audit"}
+    raise onboarding.OnboardingError("Unsupported remote operation")
+
+
+def dispatch(name, fields, *, runner=subprocess.run):
+    account = runner(["gh", "api", "--hostname", "github.com", "user", "--jq", ".login"],
+                     capture_output=True, text=True, timeout=30, check=True)
+    onboarding.require(account.stdout.strip() == OWNER, "Select the evilsysadmin GitHub account")
+    args = ["gh", "workflow", "run", name, "--ref", "main", "--repo", REPO]
+    for key, value in fields.items():
+        args.extend(["-f", key + "=" + value])
+    runner(args, capture_output=True, text=True, timeout=30, check=True)
+    return {"status": "dispatch-submitted", "workflow": name, "inputs": fields,
+            "deployment": "not-verified", "game_ready": "not-verified",
+            "runs_url": "https://github.com/evilsysadmin/shadowops-infra/actions/workflows/" + name}
+
+
+def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
+    project, mode = env.get("PROJECT", ""), env.get("MODE", "plan")
+    confirm = env.get("CONFIRM", "")
+    onboarding.require(onboarding.matches(onboarding.SLUG, project),
+                       "Set PROJECT to a valid project slug")
+    if mode == "scaffold":
+        onboarding.require(not confirm, "Unexpected confirmation")
+        return onboarding.scaffold(project, access=env.get("SOURCE_ACCESS", "private"), root=root)
+    if mode == "plan":
+        onboarding.require(not confirm, "Unexpected confirmation")
+        report = onboarding.plan(project, root=root)
+        report["operator_commands"] = {
+            "public": "make onboard-game PROJECT=" + project + " MODE=public",
+            "inspect": "make onboard-game PROJECT=" + project + " MODE=inspect",
+        }
+        if project == "pawn-action":
+            hostname = report["frontend"]["hostname"]
+            report["operator_commands"]["dns"] = (
+                "make onboard-game PROJECT=pawn-action MODE=dns CONFIRM=" + hostname)
+            report["operator_commands"]["dns-audit"] = "make onboard-game PROJECT=pawn-action MODE=dns-audit"
+            report["delivery_runbook"] = "docs/pawn-action-staging.md"
+        report["publication_authorized"] = False
+        return report
+    if mode == "public":
+        onboarding.require(not confirm, "Unexpected confirmation")
+        return onboarding.public_reachability(project, root=root)
+    name, fields = workflow(project, mode, confirm, root=root)
+    onboarding.require(not env.get("CI") and not env.get("GITHUB_ACTIONS"),
+                       "Remote dispatch is operator-only, not CI")
+    return dispatch(name, fields, runner=runner)
+
+
+def main():
+    if len(sys.argv) != 1:
+        print("ONBOARD_GAME_BLOCKED: use PROJECT and MODE", file=sys.stderr)
+        return 2
+    try:
+        result = run(os.environ)
+    except onboarding.OnboardingError as exc:
+        print("ONBOARD_GAME_BLOCKED: " + str(exc), file=sys.stderr)
+        return 1
+    except (OSError, ValueError, subprocess.SubprocessError):
+        print("ONBOARD_GAME_BLOCKED: operator request unavailable or outcome unknown; inspect runs before retry",
+              file=sys.stderr)
+        return 1
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return 1 if result.get("status") == "blocked" else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
