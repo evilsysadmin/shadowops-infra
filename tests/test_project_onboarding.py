@@ -28,6 +28,33 @@ class OnboardingTests(unittest.TestCase):
         self.assertFalse(report["publication_authorized"])
         runner.assert_not_called()
 
+    def test_identity_reconcile_uses_fixed_existing_ssh_route(self):
+        vault = "ocid1.vault.oc1.eu.fixtureidentifier"
+        env = {"PROJECT": "pawn-action", "MODE": "identity-reconcile", "VAULT_OCID": vault}
+        runner = MagicMock()
+        with patch.object(operator.os, "geteuid", return_value=1000), \
+             patch.object(operator.sys.stdin, "isatty", return_value=True), \
+             patch.object(operator.shutil, "which", side_effect=lambda name: "/usr/bin/" + name), \
+             patch.object(operator.access, "check_edge_tls") as tls:
+            result = operator.run(env, runner=runner)
+            self.assertEqual(result["status"], "identity-reconcile-completed")
+            self.assertEqual(result["game_ready"], "not-verified")
+            args = runner.call_args.args[0]
+            self.assertIn("StrictHostKeyChecking=yes", args)
+            self.assertIn("ForwardAgent=no", args)
+            self.assertEqual(args[-2], "ubuntu@" + operator.access.SSH_HOST)
+            self.assertEqual(operator.shlex.split(args[-1]),
+                             ["sudo", "--", "/usr/local/sbin/shadowops-identity-atlas-project",
+                              "reconcile-project", "pawn-action", vault])
+            tls.assert_called_once_with(operator.access.SSH_HOST)
+            runner.reset_mock()
+            for bad in ({**env, "VAULT_OCID": ""}, {**env, "PROJECT": "tactical-shadowops"},
+                        {**env, "CI": "true"}, {**env, "CONFIRM": "unexpected"},
+                        {**env, "SOURCE_SHA": "a"*40}):
+                with self.assertRaises(onboarding.OnboardingError):
+                    operator.run(bad, runner=runner)
+            runner.assert_not_called()
+
     def test_operator_explicit_dns_dispatch_and_account_boundary(self):
         env = {"PROJECT": "pawn-action", "MODE": "dns",
                "CONFIRM": "staging.pawnaction.shadowops.dpdns.org"}
