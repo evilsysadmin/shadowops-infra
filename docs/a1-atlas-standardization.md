@@ -220,6 +220,32 @@ again, never automatically delete or overwrite it. Out-of-band Docker
 changes are not serialized by the lock; all authorized operators must
 respect it. This is not a full admission or rollback exercise.
 
+## Phase 10: locked canonical activation adapter (not installed)
+
+`scripts/a1_atlas_canonical_operator.py` combines the existing staging lock,
+release-pair checkpoint, signed-image admission, recent matching backup and
+restore proof, fixed Compose policy, mounted-inode audit and effective grants
+audit. It checks both prepared private configs, exact image/source identities,
+public release SHA and existing consumer journeys. The existing Compose
+adapter accepts the canonical path only in an explicit new mode; old callers
+are unchanged. Only the Identity service can be recreated, never its tunnel
+or another product. A verified retry on the canonical release is a no-op;
+failed candidate verification invokes the existing exact rollback journal.
+
+This adapter intentionally has no privileged CLI or automated workflow.
+A future authorized host integration must supply reviewed implementations of
+three mandatory checks: current Vault custody of the entire private config,
+exact-config preflight using the admitted image, and authenticated journeys
+for every configured audience. Do not pass plan flags or arbitrary true-returning
+callbacks. The synthetic tests exercise orchestration, not live verification.
+
+**Do not activate yet.** The installed legacy deployment and consumer
+activation operators do not support the canonical path as their predecessor.
+Before the live transition, provide a reviewed common successor/upgrade path,
+install the protected integration and establish real acceptance evidence.
+An inode match does not prove the running process's in-memory configuration.
+Rollback failures retain the journal and require operator reconciliation.
+
 ## Desired contract (future migration, not yet applied)
 
 - Infra owns a versioned per-environment service registry, including optional
