@@ -50,6 +50,43 @@ class OnboardingTests(unittest.TestCase):
             operator.run(env, runner=runner)
         self.assertEqual(runner.call_count, 1)
 
+    def test_operator_private_release_exact_input_and_scope(self):
+        sha = "a" * 40
+        receipt = "pawn-action/releases/" + "b" * 16
+        self.assertEqual(operator.workflow("pawn-action", "identity-check"),
+                         (operator.IDENTITY, {}))
+        self.assertEqual(operator.workflow("pawn-action", "release-prepare", source_sha=sha),
+                         (operator.RELEASE, {"operation": "prepare", "source_sha": sha}))
+        for mode, operation in (("release-activate", "activate"), ("release-audit", "audit")):
+            self.assertEqual(operator.workflow("pawn-action", mode, receipt, source_sha=sha),
+                             (operator.RELEASE, {"operation": operation, "source_sha": sha,
+                                                 "confirm_release": receipt}))
+        for project, mode, confirm, source in (
+                ("pawn-action", "release-activate", "", sha),
+                ("pawn-action", "release-activate", "foreign/releases/" + "b"*16, sha),
+                ("pawn-action", "release-prepare", "", "main"),
+                ("pawn-action", "release-prepare", receipt, sha),
+                ("pawn-action", "identity-check", "", sha),
+                ("tactical-shadowops", "release-prepare", "", sha)):
+            with self.subTest(mode=mode, project=project), self.assertRaises(onboarding.OnboardingError):
+                operator.workflow(project, mode, confirm, source_sha=source)
+
+    def test_release_activation_dispatch_does_not_claim_deployment(self):
+        runner = MagicMock(return_value=SimpleNamespace(stdout="evilsysadmin\n"))
+        env = {"PROJECT": "pawn-action", "MODE": "release-activate",
+               "SOURCE_SHA": "a"*40, "CONFIRM": "pawn-action/releases/"+"b"*16}
+        result = operator.run(env, runner=runner)
+        self.assertEqual(result["deployment"], "not-verified")
+        self.assertEqual(result["game_ready"], "not-verified")
+        self.assertEqual(runner.call_args.args[0],
+                         ["gh", "workflow", "run", operator.RELEASE, "--ref", "main",
+                          "--repo", operator.REPO, "-f", "operation=activate",
+                          "-f", "source_sha="+"a"*40, "-f", "confirm_release="+env["CONFIRM"]])
+        runner.reset_mock()
+        with self.assertRaises(onboarding.OnboardingError):
+            operator.run({**env, "GITHUB_ACTIONS": "true"}, runner=runner)
+        runner.assert_not_called()
+
     def test_operator_common_inspection_and_locked_audit(self):
         self.assertEqual(operator.workflow("tactical-shadowops", "inspect"),
                          (operator.COMMON, {"project": "tactical-shadowops", "mode": "inspect"}))
