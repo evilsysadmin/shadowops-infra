@@ -38,8 +38,13 @@ UP_COMMAND = ["up", "--detach", "--no-deps", "--wait", "--wait-timeout", "150",
               "--no-build", "--pull", "never", "--force-recreate", "identity"]
 
 
-def compose_run(release, *, operation, executor=subprocess.run, include_bridgesquad=False, include_pawn_action=False):
-    (pawn.check_release if include_pawn_action else bridge.check_release if include_bridgesquad else _check_release)(release)
+def compose_run(release, *, operation, executor=subprocess.run, include_bridgesquad=False, include_pawn_action=False, include_canonical=False):
+    if include_canonical:
+        # Legacy installed operators do not need the new optional module.
+        from identity_staging_atlas_canonical_release import check_release
+        check_release(release)
+    else:
+        (pawn.check_release if include_pawn_action else bridge.check_release if include_bridgesquad else _check_release)(release)
     if operation not in ("config", "activate"):
         raise ActivationBlocked("Invalid fixed Compose operation")
     command = CONFIG_COMMAND if operation == "config" else UP_COMMAND
