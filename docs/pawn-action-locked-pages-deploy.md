@@ -40,10 +40,22 @@ The previously reviewed \`pawn_action_pages_shell.py\` generator builds exactly:
    If Wrangler silently uploaded only the HTML
    fallback, the public root would return 200 and verification must fail.
 
-**This does not attach the canonical staging DNS.** The canonical locked
+**The `deploy-locked` operation does not attach canonical staging DNS.** The canonical locked
 surface probe remains a separate future gate after custom-domain attachment.
 No gameplay, credentials, release pointer, source-main or R2 is published,
 and Chess Studio's legacy game stays untouched.
+
+Alternatively, `operation=bootstrap` with
+`confirm=pawn-action-staging:bootstrap` also attaches the exact canonical
+staging domain after deploying and verifying the new locked shell. It accepts
+only a single production Pages deployment whose SHA equals this workflow's
+reviewed Infra main, whose identity matches the latest and canonical
+deployments, and whose alias denies the protected paths. The domain operator
+then verifies DNS ownership and retries the read-only canonical HTTPS audit
+while TLS propagates. A failed or uncertain write is never retried by the
+workflow. This path is restricted to the first attempt of the protected
+workflow; it does not adopt an already deployed shell or publish gameplay.
+The legacy `deploy-locked` operation remains unrouted.
 
 PR/push jobs test contract logic offline only; the Cloudflare deployment is
 available solely through explicit \`workflow_dispatch\` under the staging
