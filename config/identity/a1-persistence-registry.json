@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "environment": "staging",
+  "apply_enabled": false,
+  "identity": {
+    "binding_contract": "config/identity/a1-atlas-binding.json",
+    "custody_secret_name": "identity-staging-atlas-custody",
+    "principal_purposes": [
+      "runtime",
+      "inventory",
+      "backup"
+    ],
+    "status": "declared-not-live-verified"
+  },
+  "products": {
+    "chess-studio": {
+      "mode": "unclassified"
+    },
+    "chronicles": {
+      "mode": "unclassified"
+    },
+    "cka-simulator": {
+      "mode": "unclassified"
+    },
+    "football": {
+      "mode": "unclassified"
+    },
+    "pawn-action": {
+      "mode": "unclassified"
+    },
+    "snooker": {
+      "mode": "unclassified"
+    },
+    "staradvs": {
+      "mode": "unclassified"
+    },
+    "bridgesquad": {
+      "mode": "unclassified"
+    },
+    "tactical": {
+      "mode": "unclassified"
+    },
+    "cyberradar": {
+      "mode": "unclassified"
+    }
+  }
+}
