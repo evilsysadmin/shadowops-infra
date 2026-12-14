@@ -44,6 +44,32 @@ effective Atlas grants, live consumer availability, or permission to apply a
 migration. The doctor explicitly leaves those flags false. The repeated
 observation is a best-effort race check, not an atomic snapshot.
 
+## Phase 3: deterministic canonical binding plan
+
+The staged descriptor `config/identity/a1-atlas-binding.json` proposes the
+product-neutral path `/etc/shadowops/identity-staging/atlas-active-service.json`.
+Existing deployment operators do **not** admit this new path. This descriptor
+is for planning only, with apply explicitly disabled.
+
+From the authorized A1:
+
+    sudo make -C /opt/shadowops-infra a1-atlas-plan
+
+The planner reads the observed config privately, and compares an existing
+canonical candidate, if present, with the entire parsed active host config.
+No secrets, hashes of secrets, or private diffs are returned. The status is:
+
+- candidate-absent: no target exists; only a future reviewed operator may create it.
+- candidate-equivalent: the two parsed files match; not evidence of live readiness.
+- candidate-conflict: any difference blocks the plan (nonzero exit).
+- canonical-path-observed: the proposed path is mounted; not proof of convergence.
+
+It preserves all observed configured audiences and all other configuration
+values, including unrelated or future fields. The registered audience
+contract is an allowlist, NOT a desired activation list. No dormant consumer
+is activated by planning. The repeated reads are best-effort race checks.
+No mutation is available, even when the candidate matches.
+
 ## Desired contract (future migration, not yet applied)
 
 - Infra owns a versioned per-environment service registry, including optional
