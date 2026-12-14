@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "environment": "staging",
+  "service": "identity-staging",
+  "database": "shadowops_identity_staging",
+  "provider": "mongodb-atlas",
+  "canonical_config": "/etc/shadowops/identity-staging/atlas-active-service.json",
+  "consumer_policy": "preserve-observed-exactly",
+  "apply_enabled": false
+}
