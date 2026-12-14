@@ -1,0 +1,59 @@
+# A1 Atlas standardization — staging only
+
+Tracking: #837 (declarative onboarding), #589 (live Identity image/custody).
+This is an incremental operational contract, not evidence that a migration ran.
+
+## Phase 1: observe the existing Identity binding
+
+On the authorized A1, from a reviewed Infra checkout (do not reset or overwrite
+a dirty checkout), run:
+
+    sudo python3 /opt/shadowops-infra/scripts/a1_atlas_binding_inventory.py
+
+The inspector uses only Docker ps/inspect with explicitly selected fields.
+It never reads configuration contents, environment variables, credentials,
+Vault, Mongo or Atlas. It prints a fixed classification, image digest and
+revision label. Unknown paths, stopped/duplicate containers, mutable image
+references and writable or ambiguous mounts are blocked. A successful
+observation is NOT proof of database connectivity, RBAC, backup, active
+consumer flags, or canonical migration. A revision label is not a signature
+or supply-chain attestation.
+
+The Atlas base path and per-consumer paths are recognized independently.
+A checkpoint (including Bridge Squad) is not automatically wrong or safe to
+remove. Never replace the active file with the base file solely because of its
+name: previous configs may lack newer consumer flags, roles or credentials.
+
+## Desired contract (future migration, not yet applied)
+
+- Infra owns a versioned per-environment service registry, including optional
+  persistence, intended database, scoped principal, Vault locator, and runtime
+  binding. No secret values in Git, logs or receipts.
+- Shared Identity has one logical active configuration per environment,
+  independent of product onboarding. Each consumer owns its audience and
+  app-local authorization, not a second Identity Mongo principal.
+- Separate active, candidate and rollback configuration generations. Preserve
+  exact active digest, revision, config custody and consumer state during any
+  transition; never overwrite active secret files in place.
+- Reuse the existing Atlas custody, backup, policy and release-pair checks;
+  do not create a parallel privileged deployer. A1 production/local Mongo
+  policy is outside the scope of this staging work.
+- Reconcile only explicit reviewed differences. Unknown or partially observed
+  state blocks apply; no silent adoption, credential rotation or deletion.
+- Subsequent phase must verify actual database identity and least privilege
+  with narrowly scoped read-only evidence, and check existing consumers'
+  authenticated journeys before and after the canonical migration.
+
+## Acceptance sequence
+
+1. Obtain the actual read-only staging binding receipt above.
+2. Inventory existing Atlas users/roles and database bindings with an
+   authorized observer; record only safe identifiers and outcomes, no URIs.
+3. Review the desired registry and explicit rollback plan against real state.
+4. Implement a deterministic plan using existing operators; exercise synthetic
+   duplicate, missing, foreign, stale and already-converged state.
+5. Apply only after the existing approval/backup/image/consumer gates pass;
+   confirm the exact live release and that re-planning produces no changes.
+
+No database migration, container restart, configuration change or new cloud
+resource is authorized or performed by this inspector.
