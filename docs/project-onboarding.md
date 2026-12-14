@@ -697,7 +697,11 @@ make onboard-game PROJECT=pawn-action MODE=apply
 ```
 
 The pilot discovers the exact current source main SHA via the authenticated
-GitHub CLI, requires the existing protected domain to respond, and reconciles
+GitHub CLI. If DNS or HTTPS is unavailable locally, it dispatches the protected
+bootstrap workflow, which admits only an absent or empty dedicated Pages
+project and verifies its locked shell, exact DNS and HTTPS. It waits for the
+correlated run and checks local HTTPS before proceeding. An unexpected HTTP
+response or ambiguous Cloudflare state stops the operation. It then reconciles
 Identity over the existing SSH route (discovering the staging Vault on the A1 by default). Only after that succeeds does it dispatch the existing
 protected private-release workflow in reconcile mode. The workflow independently
 admits the source push and artifact, derives the exact immutable confirmation
@@ -708,9 +712,10 @@ perimeter controls remain mandatory. Unexpected predecessors or failed audits
 stop rather than cause a blind redeployment. The staging environment approval
 still applies.
 
-This first apply implementation assumes the dedicated Pages/DNS/R2 resources
-and Vault credential already exist. It does not create missing resources,
-upgrade an existing playable release, merge a draft source PR, or provision
+This pilot can bootstrap an absent/empty Pages project and create the dedicated
+private R2 bucket, but still assumes the Vault credential exists. It does not
+automatically adopt an ambiguous partially configured Pages state, upgrade an
+existing playable release, merge a draft source PR, or provision
 other games. The local command now correlates its own workflow request, waits for terminal
 success and verifies the required release job and evidence steps. It then
 checks local canonical HTTPS for the expected anonymous login response.
@@ -733,8 +738,8 @@ or unknown outcome is not permission to retry; inspect that request/run first.
 For new `MODE=apply` invocations, a private, locked workstation journal in
 `~/.shadowops-onboarding` records the source SHA, request ID and phase before
 the SSH and workflow operations. It contains no credentials. After interruption,
-the same `MODE=apply` resumes observing the stored release request without
-another dispatch or Identity operation. It retains unresolved state when the
+the same `MODE=apply` resumes observing the stored bootstrap or release request
+without another dispatch. It retains unresolved state when the
 request cannot be found, a run fails, or local HTTPS is unavailable. When an
 Identity outcome is unknown, the installed host operator can prove the active
 consumer, Vault custody, callbacks and absence of a pending transition under
