@@ -193,7 +193,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$RECONCILE_ACTION" == activate || "$RECONCILE_ACTION" == noop ]]
-          printf 'PAWN_ACTION_RECONCILE_VERIFIED action=%s source_sha=%s\\n' "$RECONCILE_ACTION" "$SOURCE_SHA"
+          printf 'PAWN_ACTION_RECONCILE_VERIFIED action=%s source_sha=%s\n' "$RECONCILE_ACTION" "$SOURCE_SHA"
 
   audit:
     needs: contracts
