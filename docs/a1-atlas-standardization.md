@@ -123,6 +123,31 @@ running service's retained credentials, mounted file equality, or migration
 admission. No database or container writes, restarts or credential rotation.
 The repeated config and binding reads are best-effort race checks.
 
+## Phase 6: one operator workstation evidence request
+
+From an updated, reviewed local Infra checkout on the L14 (as the normal
+operator, not sudo):
+
+    make a1-atlas-evidence
+
+Uses the existing Cloudflare Access SSH route and known host key; optional
+`OCI_SSH_KEY` stays local. Requires an interactive workstation and existing
+noninteractive sudo authorization on A1. No CI, no new permissions.
+
+Resolves current Infra main over Git, then compares it with the root-owned
+A1 checkout before invoking the four fixed diagnostics. Reports exact SHAs,
+and ahead/behind counts if the expected commit is already available locally
+on A1. Dirty, untrusted or mismatched checkout blocks diagnostics; it never
+fetches, switches branches, resets, installs dependencies or repairs source.
+Update a stale checkout separately after reviewing its state, then retry.
+
+Runs inventory, doctor, grants and plan, recording each result and continuing
+after individual diagnostic failures. Uses the existing OCI Python venv for
+grants; missing dependencies are a blocker, not an installation request.
+The combined output is a sequential observation, not an atomic snapshot,
+signed receipt, complete fleet audit or authorization to apply. A failed
+step returns nonzero. No runtime, secret, database or production mutation.
+
 ## Desired contract (future migration, not yet applied)
 
 - Infra owns a versioned per-environment service registry, including optional
