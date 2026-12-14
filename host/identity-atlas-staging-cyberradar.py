@@ -119,6 +119,64 @@ def execute_project(argv, *, uid=os.geteuid, load=load_helper, update=installed_
     return update(project, previous, candidate, vault=vault, **helpers)
 
 
+# Exact, fixed messages only. Never print raw exception text, traceback,
+# provider output, secrets, file contents or unreviewed exception types.
+BLOCK_REASONS = {
+    "Root operator only": "root-required",
+    "Explicit release pair required": "invalid-release-pair",
+    "Explicit reviewed project and release pair required": "invalid-project-or-release-pair",
+    "Invalid release pair": "invalid-release-pair",
+    "Pawn Action must reuse the exact active image": "image-change-not-allowed",
+    "Untrusted operator directory": "operator-custody",
+    "Untrusted operator file": "operator-custody",
+    "Untrusted lock directory": "lock-custody",
+    "Atlas lock directory must be private": "lock-custody",
+    "Untrusted Atlas deploy lock": "lock-custody",
+    "Pending Atlas transition": "pending-transition",
+    "Pending transition requires reconciliation": "pending-transition",
+    "Expected previous release differs": "active-release-changed",
+    "Identity is not healthy": "identity-unhealthy",
+    "Untrusted private config metadata": "config-custody",
+    "Private config changed during read": "config-changed",
+    "Current project custody unavailable": "vault-custody",
+    "Current Radar custody unavailable": "vault-custody",
+    "Vault is not an exact single-consumer extension": "consumer-custody",
+    "Non-database custody changed": "consumer-custody",
+    "Independent canonical consumer proof required": "consumer-custody",
+    "Invalid independent consumer credentials": "consumer-custody",
+    "Candidate custody differs": "candidate-config-conflict",
+    "Recent authenticated Atlas backup required": "backup-invalid-or-expired",
+    "Recent matching Atlas restore evidence required": "restore-evidence-invalid",
+    "Unsafe restore receipt": "restore-receipt-custody",
+    "Restore rehearsal receipt missing": "restore-rehearsal-failed",
+    "Restore refresh not verified": "restore-rehearsal-unverified",
+    "Recent matching restore evidence required": "restore-evidence-invalid",
+    "Restore evidence no longer valid": "restore-evidence-changed",
+    "Signed Identity image verification failed": "image-attestation-failed",
+    "Signed Identity image admission blocked": "image-attestation-failed",
+    "Image provenance not admitted": "image-attestation-failed",
+    "Fixed Compose operation failed": "compose-operation-failed",
+    "Fixed Compose operation unavailable": "compose-operation-unavailable",
+    "Connectivity preflight not proven": "connectivity-preflight-failed",
+    "Existing release not proven": "active-release-unverified",
+    "Release custody changed": "release-custody-changed",
+    "Vault custody changed before transition": "vault-custody-changed",
+    "Unexpected public Identity response": "public-identity-response",
+    "Public Identity release unverifiable": "public-release-unverified",
+    "Atlas rollback unverified; checkpoint retained": "rollback-unverified-stop",
+    "Candidate failed; previous release verified": "candidate-failed-rollback-verified",
+}
+
+
+def blocked_reason(exc):
+    if isinstance(exc, BlockingIOError):
+        return "lock-busy"
+    try:
+        return BLOCK_REASONS.get(str(exc), "unclassified-stop")
+    except Exception:
+        return "unclassified-stop"
+
+
 def main():
     try:
         if sys.argv[1:2] == ["deploy-project"]:
@@ -129,8 +187,8 @@ def main():
             marker = "IDENTITY_ATLAS_RADAR_DEPLOY_OK"
         print(marker+" source_sha="+result["source_sha"]+" digest="+result["digest"])
         return 0
-    except Exception:
-        print("IDENTITY_ATLAS_RADAR_BLOCKED", file=sys.stderr)
+    except Exception as exc:
+        print("IDENTITY_ATLAS_RADAR_BLOCKED reason=" + blocked_reason(exc), file=sys.stderr)
         return 1
 
 
