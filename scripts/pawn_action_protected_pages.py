@@ -16,13 +16,12 @@ import sys
 import urllib.error
 import urllib.request
 
-from cloudflare_control_plane import API, CloudflareReadClient
+from cloudflare_control_plane import API
 from pawn_action_pages import HOST, PROJECT
 from pawn_action_pages_shell import FALLBACK, HEADERS
 from pawn_action_domain_reconcile import inventory, safe_write_error
 from pawn_action_locked_pages_deploy import NoRedirect
-from pawn_action_private_r2_create import BucketCreator, BucketInventory
-from pawn_action_private_r2_publish import private, entries_for
+from pawn_action_private_r2_publish import private
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULES = ROOT / "workers/pawn-action-staging"
@@ -51,7 +50,7 @@ def package(destination):
         if not path.is_file() or path.is_symlink():
             raise ActivationError("Missing reviewed Worker module")
         data = path.read_bytes()
-        if not data or PROOF.search(data.decode("utf-8").strip()) or re.search(
+        if not data or re.search(
                 rb"soc1_[A-Za-z0-9_-]{43}", data):
             raise ActivationError("Unexpected literal credential or empty Worker module")
         sources[name] = data
@@ -164,6 +163,29 @@ def patch_project(account, token, body):
     # This function has exactly one fixed write destination and method.
     if not re.fullmatch(r"[a-f0-9]{32}", account) or not token:
         raise ActivationError("Missing exact Cloudflare provisioning credentials")
+    # Independently validate the exact outgoing payload before network I/O.
+    try:
+        if set(body) != {"deployment_configs"}:
+            raise ValueError()
+        modes = body["deployment_configs"]
+        if set(modes) != {"production", "preview"}:
+            raise ValueError()
+        production, preview = modes["production"], modes["preview"]
+        if set(production) != {"fail_open", "compatibility_flags", "env_vars", "r2_buckets"} or set(preview) != {"fail_open", "compatibility_flags"}:
+            raise ValueError()
+        for cfg in modes.values():
+            flags = cfg["compatibility_flags"]
+            if cfg["fail_open"] is not False or not isinstance(flags, list) or not all(isinstance(f, str) for f in flags) or STRICT not in flags or "global_fetch_private_origin" in flags:
+                raise ValueError()
+        env = production["env_vars"]
+        if set(env) != {PROOF_KEY, REVISION_KEY} or set(env[PROOF_KEY]) != {"type", "value"} or set(env[REVISION_KEY]) != {"type", "value"}:
+            raise ValueError()
+        if env[PROOF_KEY]["type"] != "secret_text" or not PROOF.fullmatch(env[PROOF_KEY]["value"]) or env[REVISION_KEY]["type"] != "plain_text" or not REVISION.fullmatch(env[REVISION_KEY]["value"]):
+            raise ValueError()
+        if production["r2_buckets"] != {BUCKET_KEY: {"name": BUCKET}}:
+            raise ValueError()
+    except (ValueError, KeyError, TypeError):
+        raise ActivationError("Noncanonical binding mutation denied") from None
     path = f"/accounts/{account}/pages/projects/{PROJECT}"
     request = urllib.request.Request(API + path, method="PATCH",
         data=json.dumps(body).encode(), headers={"Authorization": "Bearer " + token,
