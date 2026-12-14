@@ -12,6 +12,7 @@ import uuid
 
 import project_onboarding as onboarding
 import project_onboarding_journal as journal
+import pawn_action_bootstrap_evidence as bootstrap_evidence
 import oci_a1_ssh as access
 
 REPO = "github.com/evilsysadmin/shadowops-infra"
@@ -21,6 +22,7 @@ COMMON = "project-onboarding.yml"
 DNS = "pawn-action-domain-reconcile.yml"
 IDENTITY = "pawn-action-protected-pages.yml"
 RELEASE = "pawn-action-private-release.yml"
+BOOTSTRAP = "pawn-action-locked-pages-deploy.yml"
 RELEASE_MODES = {"release-prepare": "prepare", "release-activate": "activate", "release-audit": "audit"}
 
 
@@ -125,15 +127,16 @@ def github_json(path, runner):
             "Cannot read workflow evidence; inspect the correlated run before retrying") from None
 
 
-def wait_reconcile(request_id, *, runner=subprocess.run, clock=time.monotonic,
-                   sleep=time.sleep, discovery_seconds=180, completion_seconds=2700):
+def wait_workflow(request_id, *, workflow, operation, job_names, evidence_job, required_steps,
+                  runner=subprocess.run, clock=time.monotonic, sleep=time.sleep,
+                  discovery_seconds=180, completion_seconds=2700):
     """Observe exactly one request; never dispatch or retry a provider write."""
     onboarding.require(re.fullmatch(r"[a-f0-9]{32}", request_id) is not None,
                        "Invalid reconciliation request ID")
-    title = "Pawn Action reconcile " + request_id
-    workflow_path = ".github/workflows/" + RELEASE
+    title = "Pawn Action " + operation + " " + request_id
+    workflow_path = ".github/workflows/" + workflow
     base = "repos/" + REPO_PATH + "/actions"
-    endpoint = base + "/workflows/" + RELEASE + "/runs?event=workflow_dispatch&branch=main&per_page=100"
+    endpoint = base + "/workflows/" + workflow + "/runs?event=workflow_dispatch&branch=main&per_page=100"
     deadline = clock() + discovery_seconds
     while True:
         response = github_json(endpoint, runner)
@@ -173,7 +176,7 @@ def wait_reconcile(request_id, *, runner=subprocess.run, clock=time.monotonic,
         status = row.get("status")
         if status == "completed":
             onboarding.require(row.get("conclusion") == "success",
-                               "Release workflow did not succeed; inspect " + url)
+                               "Workflow did not succeed; inspect " + url)
             break
         onboarding.require(status in ("queued", "in_progress", "waiting", "pending", "requested"),
                            "Unexpected workflow status; inspect " + url)
@@ -187,25 +190,37 @@ def wait_reconcile(request_id, *, runner=subprocess.run, clock=time.monotonic,
     jobs = response.get("jobs") if isinstance(response, dict) else None
     onboarding.require(isinstance(jobs, list) and all(isinstance(job, dict) for job in jobs),
                        "Invalid workflow job evidence; inspect " + url)
-    for name in ("contracts", "release"):
+    for name in job_names:
         found = [job for job in jobs if job.get("name") == name]
         onboarding.require(len(found) == 1 and found[0].get("status") == "completed"
                            and found[0].get("conclusion") == "success",
                            "Required workflow job not verified; inspect " + url)
-    release = next(job for job in jobs if job["name"] == "release")
+    release = next(job for job in jobs if job["name"] == evidence_job)
     steps = release.get("steps")
     onboarding.require(isinstance(steps, list) and all(isinstance(step, dict) for step in steps),
                        "Invalid release step evidence; inspect " + url)
-    for name in ("Admit exact source main and download its authenticated CI ZIP",
-                 "Classify live release and derive confirmation from admitted artifact",
-                 "Verify dedicated R2 bucket privacy",
-                 "Record verified reconciliation outcome"):
+    for name in required_steps:
         found = [step for step in steps if step.get("name") == name]
         onboarding.require(len(found) == 1 and found[0].get("status") == "completed"
                            and found[0].get("conclusion") == "success",
                            "Required release verification step missing; inspect " + url)
-    return {"run_id": rid, "run_url": url, "request_id": request_id,
-            "deployment": "verified-protected-release", "game_ready": "not-verified"}
+    return {"run_id": rid, "run_url": url, "request_id": request_id}
+
+
+def wait_reconcile(request_id, **kwargs):
+    result = wait_workflow(request_id, workflow=RELEASE, operation="reconcile",
+        job_names=("contracts", "release"), evidence_job="release",
+        required_steps=("Admit exact source main and download its authenticated CI ZIP",
+                        "Classify live release and derive confirmation from admitted artifact",
+                        "Verify dedicated R2 bucket privacy", "Record verified reconciliation outcome"), **kwargs)
+    return {**result, "deployment": "verified-protected-release", "game_ready": "not-verified"}
+
+
+def wait_bootstrap(request_id, **kwargs):
+    return wait_workflow(request_id, workflow=BOOTSTRAP, operation="bootstrap",
+        job_names=(bootstrap_evidence.CONTRACTS, bootstrap_evidence.JOB),
+        evidence_job=bootstrap_evidence.JOB,
+        required_steps=("Validate optional operator correlation ID", *bootstrap_evidence.STEPS), **kwargs)
 
 
 def apply_pilot(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
@@ -222,6 +237,11 @@ def apply_pilot(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
     with journal.session(project) as state:
         pending = state.read()
         if pending is not None:
+            if pending["phase"] == "bootstrap-unknown":
+                account = runner(["gh", "api", "--hostname", "github.com", "user", "--jq", ".login"],
+                                 capture_output=True, text=True, timeout=30, check=True)
+                onboarding.require(account.stdout.strip() == OWNER, "Select the evilsysadmin GitHub account")
+                return _continue_after_bootstrap(project, env, state, pending, root=root, runner=runner)
             if pending["phase"] == "identity-unknown":
                 # This command can only prove the already-active state under
                 # the host lock; it cannot start an Identity transition.
@@ -254,24 +274,54 @@ def _apply_pilot_new(project, env, state, *, root, runner):
                     capture_output=True, text=True, timeout=30, check=True).stdout.strip()
     onboarding.require(re.fullmatch(r"[a-f0-9]{40}", source) is not None,
                        "Exact source main unavailable")
-    # Fail before any write if the existing canonical domain is inaccessible.
     public = onboarding.public_reachability(project, root=root)
-    onboarding.require(public.get("status") == "observed"
-                       and public.get("http_status") in (401, 503),
-                       "Expected protected staging or holding response unavailable")
     request_id = uuid.uuid4().hex
     entry = {"version": 1, "project": project, "phase": "identity-unknown",
              "source_sha": source, "request_id": request_id}
+    if public.get("status") == "blocked" and public.get("reason") in ("dns-unavailable", "https-unavailable"):
+        # The workflow itself inventories and admits only an absent/empty
+        # dedicated project. An ambiguous dispatch must never be repeated.
+        entry["phase"] = "bootstrap-unknown"
+        state.write(entry)
+        print("ONBOARD_GAME_BOOTSTRAP_REQUEST " + request_id, file=sys.stderr, flush=True)
+        dispatch(BOOTSTRAP, {"operation": "bootstrap", "confirm": "pawn-action-staging:bootstrap",
+                             "request_id": request_id}, runner=runner)
+        return _continue_after_bootstrap(project, env, state, entry, root=root, runner=runner)
+    onboarding.require(public.get("status") == "observed"
+                       and public.get("http_status") in (401, 503),
+                       "Expected protected staging or holding response unavailable")
+    return _continue_identity(project, env, state, entry, root=root, runner=runner)
+
+
+def _continue_after_bootstrap(project, env, state, entry, *, root, runner):
+    wait_bootstrap(entry["request_id"], runner=runner)
+    current = runner(["gh", "api", "--hostname", "github.com",
+                      "repos/evilsysadmin/pawn-action/commits/main", "--jq", ".sha"],
+                     capture_output=True, text=True, timeout=30, check=True).stdout.strip()
+    onboarding.require(re.fullmatch(r"[a-f0-9]{40}", current) is not None, "Exact source main unavailable")
+    if current != entry["source_sha"]:
+        # Pages bootstrap does not depend on game source. Before Identity or
+        # release writes, durably adopt the latest source for later admission.
+        entry["source_sha"] = current
+        state.write(entry)
+    public = onboarding.public_reachability(project, root=root)
+    onboarding.require(public.get("status") == "observed" and public.get("http_status") in (401, 503),
+                       "Bootstrap completed but local protected HTTPS unavailable")
+    return _continue_identity(project, env, state, entry, root=root, runner=runner)
+
+
+def _continue_identity(project, env, state, entry, *, root, runner):
+    entry["phase"] = "identity-unknown"
     reconcile_identity(project, env, root=root, runner=runner,
                        before_execute=lambda: state.write(entry))
     # The protected workflow independently admits the exact main push/artifact,
     # derives its immutable receipt and checks DNS/Pages before publishing.
     entry["phase"] = "release-unknown"
     state.write(entry)
-    print("ONBOARD_GAME_REQUEST " + request_id, file=sys.stderr, flush=True)
-    dispatch(RELEASE, {"operation": "reconcile", "source_sha": source, "request_id": request_id},
+    print("ONBOARD_GAME_REQUEST " + entry["request_id"], file=sys.stderr, flush=True)
+    dispatch(RELEASE, {"operation": "reconcile", "source_sha": entry["source_sha"], "request_id": entry["request_id"]},
              runner=runner)
-    return _finish_pilot(project, source, request_id, state, root=root, runner=runner)
+    return _finish_pilot(project, entry["source_sha"], entry["request_id"], state, root=root, runner=runner)
 
 
 def _finish_pilot(project, source, request_id, state, *, root, runner):

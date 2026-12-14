@@ -135,6 +135,111 @@ class OnboardingTests(unittest.TestCase):
         self.assertIn("/runs/123/attempts/1/jobs", runner.call_args_list[2].args[0][-1])
         pause.assert_called_once_with(15)
 
+    def test_wait_bootstrap_requires_exact_run_and_all_bootstrap_steps(self):
+        row = self.correlated_row(display_title="Pawn Action bootstrap " + "c"*32,
+                                  path=".github/workflows/" + operator.BOOTSTRAP)
+        steps = [{"name": name, "status": "completed", "conclusion": "success"}
+                 for name in ("Validate optional operator correlation ID", *operator.bootstrap_evidence.STEPS)]
+        jobs = {"jobs": [{"name": operator.bootstrap_evidence.CONTRACTS, "status": "completed", "conclusion": "success"},
+                         {"name": operator.bootstrap_evidence.JOB, "status": "completed", "conclusion": "success", "steps": steps}]}
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout=json.dumps({"workflow_runs": [row]})),
+                                       SimpleNamespace(stdout=json.dumps(jobs))])
+        self.assertEqual(operator.wait_bootstrap("c"*32, runner=runner)["run_id"], 123)
+        steps[-1]["conclusion"] = "skipped"
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout=json.dumps({"workflow_runs": [row]})),
+                                       SimpleNamespace(stdout=json.dumps(jobs))])
+        with self.assertRaises(onboarding.OnboardingError):
+            operator.wait_bootstrap("c"*32, runner=runner)
+
+    def test_apply_bootstraps_missing_dns_then_continues_to_release(self):
+        env = {"PROJECT": "pawn-action", "MODE": "apply"}
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
+                                        SimpleNamespace(stdout="a"*40),
+                                        SimpleNamespace(stdout="a"*40)])
+        events = []
+        def dispatch(name, fields, **kwargs):
+            events.append((name, fields))
+        def identity(*args, **kwargs):
+            kwargs["before_execute"]()
+        with patch.object(operator.os, "geteuid", return_value=1000), \
+             patch.object(operator.sys.stdin, "isatty", return_value=True), \
+             patch.object(operator.uuid, "uuid4", return_value=SimpleNamespace(hex="c"*32)), \
+             patch.object(onboarding, "public_reachability", side_effect=[
+                 {"status": "blocked", "reason": "dns-unavailable"},
+                 {"status": "observed", "http_status": 503},
+                 {"status": "observed", "http_status": 401}]), \
+             patch.object(operator, "dispatch", side_effect=dispatch), \
+             patch.object(operator, "wait_bootstrap") as wait, \
+             patch.object(operator, "reconcile_identity", side_effect=identity), \
+             patch.object(operator, "wait_reconcile", return_value={"deployment": "verified-protected-release"}):
+            result = operator.run(env, runner=runner)
+        self.assertEqual([event[0] for event in events], [operator.BOOTSTRAP, operator.RELEASE])
+        self.assertEqual(events[0][1], {"operation": "bootstrap", "confirm": "pawn-action-staging:bootstrap", "request_id": "c"*32})
+        wait.assert_called_once_with("c"*32, runner=runner)
+        self.assertEqual(result["status"], "verified")
+        with operator.journal.session("pawn-action") as state:
+            self.assertIsNone(state.read())
+
+    def test_interrupted_bootstrap_is_observed_without_redispatch(self):
+        env = {"PROJECT": "pawn-action", "MODE": "apply"}
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"), SimpleNamespace(stdout="a"*40),
+                                        SimpleNamespace(stdout="evilsysadmin"), SimpleNamespace(stdout="a"*40)])
+        def identity(*args, **kwargs):
+            kwargs["before_execute"]()
+        with patch.object(operator.os, "geteuid", return_value=1000), \
+             patch.object(operator.sys.stdin, "isatty", return_value=True), \
+             patch.object(operator.uuid, "uuid4", return_value=SimpleNamespace(hex="c"*32)), \
+             patch.object(onboarding, "public_reachability", side_effect=[
+                 {"status": "blocked", "reason": "dns-unavailable"},
+                 {"status": "observed", "http_status": 503},
+                 {"status": "observed", "http_status": 401}]), \
+             patch.object(operator, "dispatch", side_effect=[TimeoutError(), None]) as dispatch, \
+             patch.object(operator, "wait_bootstrap") as wait, \
+             patch.object(operator, "reconcile_identity", side_effect=identity), \
+             patch.object(operator, "wait_reconcile", return_value={"deployment": "verified-protected-release"}):
+            with self.assertRaises(TimeoutError):
+                operator.run(env, runner=runner)
+            result = operator.run(env, runner=runner)
+        self.assertEqual([c.args[0] for c in dispatch.call_args_list], [operator.BOOTSTRAP, operator.RELEASE])
+        wait.assert_called_once_with("c"*32, runner=runner)
+        self.assertEqual(result["status"], "verified")
+
+    def test_bootstrap_blocks_when_source_unavailable_or_https_stays_unavailable(self):
+        env = {"PROJECT": "pawn-action", "MODE": "apply"}
+        for current, public in (("invalid", {"status": "observed", "http_status": 503}),
+                                ("a"*40, {"status": "blocked", "reason": "https-unavailable"})):
+            with self.subTest(current=current, public=public):
+                with operator.journal.session("pawn-action") as state:
+                    state.write({"version": 1, "project": "pawn-action", "phase": "bootstrap-unknown",
+                                 "source_sha": "a"*40, "request_id": "c"*32})
+                runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"), SimpleNamespace(stdout=current)])
+                with patch.object(operator.os, "geteuid", return_value=1000), \
+                     patch.object(operator.sys.stdin, "isatty", return_value=True), \
+                     patch.object(operator, "wait_bootstrap"), \
+                     patch.object(onboarding, "public_reachability", return_value=public), \
+                     patch.object(operator, "reconcile_identity") as identity, \
+                     patch.object(operator, "dispatch") as dispatch:
+                    with self.assertRaises(onboarding.OnboardingError):
+                        operator.run(env, runner=runner)
+                    identity.assert_not_called()
+                    dispatch.assert_not_called()
+                with operator.journal.session("pawn-action") as state:
+                    self.assertEqual(state.read()["phase"], "bootstrap-unknown")
+
+    def test_bootstrap_adopts_advanced_source_before_identity(self):
+        entry = {"version": 1, "project": "pawn-action", "phase": "bootstrap-unknown",
+                 "source_sha": "a"*40, "request_id": "c"*32}
+        with operator.journal.session("pawn-action") as state:
+            state.write(entry)
+            with patch.object(operator, "wait_bootstrap"), \
+                 patch.object(onboarding, "public_reachability", return_value={"status": "observed", "http_status": 503}), \
+                 patch.object(operator, "_continue_identity", return_value={"status": "fixture"}) as identity:
+                result = operator._continue_after_bootstrap("pawn-action", {}, state, entry,
+                    root=onboarding.ROOT, runner=MagicMock(return_value=SimpleNamespace(stdout="b"*40)))
+            self.assertEqual(result["status"], "fixture")
+            self.assertEqual(state.read()["source_sha"], "b"*40)
+            self.assertEqual(identity.call_args.args[3]["source_sha"], "b"*40)
+
     def test_wait_rejects_duplicate_wrong_actor_failed_and_rerun_requests(self):
         row = self.correlated_row()
         for rows in ([row, self.correlated_row(id=456)],
