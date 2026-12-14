@@ -54,7 +54,7 @@ if [[ "$actual" != "$expected" ]]; then
     fi
     block checkout-not-current-no-fetch-performed
 fi
-for name in a1_atlas_binding_inventory.py a1_atlas_doctor.py a1_atlas_grants.py a1_atlas_plan.py identity_staging_atlas.py identity_staging_atlas_consumer_config.py; do
+for name in a1_atlas_binding_inventory.py a1_atlas_doctor.py a1_atlas_mounted_inode.py a1_atlas_grants.py a1_atlas_plan.py identity_staging_atlas.py identity_staging_atlas_consumer_config.py; do
     trusted "$repo/scripts/$name"
     [[ -f "$repo/scripts/$name" ]] || block missing-source
 done
@@ -82,6 +82,7 @@ step() {
 cd "$repo"
 step binding_inventory /usr/bin/python3
 step doctor /usr/bin/python3
+step mounted_inode /usr/bin/python3
 step grants /opt/shadowops/oci-venv/bin/python
 step plan /usr/bin/python3
 final="$(gitro rev-parse --verify HEAD 2>/dev/null)" || block checkout-unavailable
@@ -129,7 +130,7 @@ def main(argv, env=None):
         args[-1:-1] = ["-T", "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no"]
         args.append(remote_command(expected))
         print("A1_ATLAS_EVIDENCE_REQUEST expected=" + expected, flush=True)
-        return subprocess.run(args, timeout=280).returncode
+        return subprocess.run(args, timeout=340).returncode
     except (access.Refused, OSError, subprocess.SubprocessError):
         print("A1_ATLAS_EVIDENCE_BLOCKED operator-or-transport-unavailable", file=sys.stderr)
         return 1
