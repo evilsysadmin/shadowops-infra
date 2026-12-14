@@ -24,6 +24,26 @@ A checkpoint (including Bridge Squad) is not automatically wrong or safe to
 remove. Never replace the active file with the base file solely because of its
 name: previous configs may lack newer consumer flags, roles or credentials.
 
+## Phase 2: private host config doctor (read-only)
+
+From the authorized A1, after reviewing the root-owned checkout, run:
+
+    sudo make -C /opt/shadowops-infra a1-atlas-doctor
+
+This derives allowed audiences from the existing platform contract, observes
+the mount, validates the corresponding private host file, and observes the
+binding again. The file must have its expected runtime UID, private permissions,
+and trusted parent directories. The report lists only registered configured
+audiences, the declared staging database and boolean policy results; it never
+prints URI, passwords, Mongo usernames, cluster hostname or consumer proofs.
+It rejects a local-Mongo binding rather than assuming an Atlas migration.
+
+Host file validation does not establish the running container's exact mounted
+bytes (a bind can retain an old inode after a replacement), Mongo connectivity,
+effective Atlas grants, live consumer availability, or permission to apply a
+migration. The doctor explicitly leaves those flags false. The repeated
+observation is a best-effort race check, not an atomic snapshot.
+
 ## Desired contract (future migration, not yet applied)
 
 - Infra owns a versioned per-environment service registry, including optional
