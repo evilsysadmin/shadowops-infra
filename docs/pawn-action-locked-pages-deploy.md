@@ -9,21 +9,22 @@ The previously reviewed \`pawn_action_pages_shell.py\` generator builds exactly:
 \`index.html\` (no game links, safe static fallback) and \`_headers\`
 (restrictive noncacheable defaults). It rejects extra files or modifications.
 
-1. First reserve the dedicated empty Direct Upload project using the existing
-   manually guarded \`pawn-action-pages-create.yml\`. The create-once script
-   must prove that the Pages project has **no** preview/production deployments,
-   custom domain or staging DNS. Existing content must never be overwritten.
-2. Dispatch \`Pawn Action · deploy locked Pages holding shell (manual only)\`
+1. Dispatch \`Pawn Action · deploy locked Pages holding shell (manual only)\`
    on protected Infra \`main\` with \`operation=deploy-locked\` and exactly
    \`confirm=pawn-action-staging:locked\`. The default \`plan\` does not deploy.
-3. The protected staging environment must contain distinct
+   After verifying the shell and current Infra main, the workflow uses the
+   existing create-once operator to reserve the dedicated project if absent.
+   An existing project is admitted only if it has no preview or production
+   deployments, custom domain or staging DNS; existing content is never overwritten.
+2. The protected staging environment must contain distinct
    \`CLOUDFLARE_API_TOKEN\` (read-only zone/Pages/DNS/deployment inventory)
-   and \`PAWN_ACTION_PAGES_DEPLOY_TOKEN\` (Pages deployment only) plus the
+   \`PAWN_ACTION_PAGES_PROVISION_TOKEN\` (project reservation), and
+   \`PAWN_ACTION_PAGES_DEPLOY_TOKEN\` (Pages deployment only) plus the
    exact \`CLOUDFLARE_ACCOUNT_ID\`. Never reuse production deployment tokens.
    The workflow checks Infra HEAD and performs a **fresh empty-project
    preflight before any Pages deployment**. On an uncertain result, stop
    and inspect manually: no retries or rollback/deletion are automatic.
-4. After the one deployment, read back the Pages project/deployments inventory
+3. After the one deployment, read back the Pages project/deployments inventory
    and require that anonymous GET and HEAD for every path in the
    canonical locked-host deny list, plus the status endpoint, return 404
    on the exact Cloudflare-assigned Pages alias. The alias is validated
