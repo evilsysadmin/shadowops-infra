@@ -18,6 +18,7 @@ import uuid
 import project_onboarding as onboarding
 import project_onboarding_journal as journal
 import pawn_action_bootstrap_evidence as bootstrap_evidence
+import pawn_action_source_admission as source_admission
 import oci_a1_ssh as access
 
 REPO = "github.com/evilsysadmin/shadowops-infra"
@@ -133,6 +134,24 @@ def github_json(path, runner):
     except (OSError, ValueError, subprocess.SubprocessError):
         raise onboarding.OnboardingError(
             "Cannot read workflow evidence; inspect the correlated run before retrying") from None
+
+
+def admit_source(sha, *, runner=subprocess.run):
+    """Use the same exact-main CI and artifact admission before any apply write."""
+    class SourceReader:
+        def get(self, path):
+            if not isinstance(path, str) or not path.startswith("/repos/evilsysadmin/pawn-action/") \
+                    or ".." in path or "//" in path:
+                raise source_admission.AdmissionError("Invalid source evidence path")
+            try:
+                return github_json(path[1:], runner)
+            except onboarding.OnboardingError:
+                raise source_admission.AdmissionError("Source evidence unavailable") from None
+    try:
+        return source_admission.admit(SourceReader(), sha)
+    except source_admission.AdmissionError:
+        raise onboarding.OnboardingError(
+            "Pawn Action source main lacks the required CI and visual artifact evidence") from None
 
 
 def wait_workflow(request_id, *, workflow, operation, job_names, evidence_job, required_steps,
@@ -349,6 +368,7 @@ def _apply_pilot_new(project, env, state, *, root, runner):
                     capture_output=True, text=True, timeout=30, check=True).stdout.strip()
     onboarding.require(re.fullmatch(r"[a-f0-9]{40}", source) is not None,
                        "Exact source main unavailable")
+    admit_source(source, runner=runner)
     public = onboarding.public_reachability(project, root=root)
     request_id = uuid.uuid4().hex
     entry = {"version": 1, "project": project, "phase": "identity-unknown",
@@ -379,6 +399,7 @@ def _continue_after_bootstrap(project, env, state, entry, *, root, runner):
         # release writes, durably adopt the latest source for later admission.
         entry["source_sha"] = current
         state.write(entry)
+    admit_source(current, runner=runner)
     public = onboarding.public_reachability(project, root=root)
     onboarding.require(public.get("status") == "observed" and public.get("http_status") in (401, 503),
                        "Bootstrap completed but local protected HTTPS unavailable")

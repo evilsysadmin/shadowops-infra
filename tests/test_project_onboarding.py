@@ -22,6 +22,9 @@ class OnboardingTests(unittest.TestCase):
         state_patch = patch.object(operator.journal, "state_directory", return_value=Path(state.name) / "state")
         state_patch.start()
         self.addCleanup(state_patch.stop)
+        self.source_gate = patch.object(operator, "admit_source", return_value={"source_sha": "fixture"})
+        self.source_gate.start()
+        self.addCleanup(self.source_gate.stop)
         self.identity = onboarding.load_json(onboarding.ROOT / "config/identity/platform-contract.json")
         self.item = onboarding.load_json(onboarding.ROOT / "config/projects/tactical-shadowops.json")
 
@@ -163,6 +166,39 @@ class OnboardingTests(unittest.TestCase):
         self.assertEqual(result["status"], "verified")
         self.assertEqual(result["deployment"], "verified-protected-release")
         self.assertEqual(result["authenticated_gameplay"], "not-verified")
+
+    def test_apply_source_admission_failure_blocks_all_mutations(self):
+        self.source_gate.stop()
+        runner = MagicMock(side_effect=[
+            SimpleNamespace(stdout="evilsysadmin"), SimpleNamespace(stdout="a"*40),
+            SimpleNamespace(stdout=json.dumps({"sha": "a"*40})),
+            SimpleNamespace(stdout=json.dumps({"workflow_runs": []}))])
+        with patch.object(operator.os, "geteuid", return_value=1000), \
+             patch.object(operator.sys.stdin, "isatty", return_value=True), \
+             patch.object(operator, "dispatch") as dispatch, \
+             patch.object(operator, "reconcile_identity") as identity, \
+             patch.object(onboarding, "public_reachability") as public:
+            with self.assertRaisesRegex(onboarding.OnboardingError, "source main lacks"):
+                operator.run({"PROJECT": "pawn-action", "MODE": "apply"}, runner=runner)
+            dispatch.assert_not_called()
+            identity.assert_not_called()
+            public.assert_not_called()
+        with operator.journal.session("pawn-action") as state:
+            self.assertIsNone(state.read())
+
+    def test_source_reader_limits_cli_to_exact_source_repository(self):
+        self.source_gate.stop()
+        runner = MagicMock(return_value=SimpleNamespace(stdout='{"ok": true}'))
+        def verify(reader, sha):
+            self.assertEqual(sha, "a"*40)
+            self.assertEqual(reader.get("/repos/evilsysadmin/pawn-action/commits/main"), {"ok": True})
+            for path in ("/repos/evilsysadmin/other/commits/main", "https://example.test/", "/repos/evilsysadmin/pawn-action/../other"):
+                with self.assertRaises(operator.source_admission.AdmissionError):
+                    reader.get(path)
+            return {"source_sha": sha}
+        with patch.object(operator.source_admission, "admit", side_effect=verify):
+            self.assertEqual(operator.admit_source("a"*40, runner=runner)["source_sha"], "a"*40)
+        runner.assert_called_once()
 
     def correlated_row(self, **overrides):
         row = {"id": 123, "display_title": "Pawn Action reconcile " + "c"*32,
@@ -351,6 +387,20 @@ class OnboardingTests(unittest.TestCase):
             self.assertEqual(result["status"], "fixture")
             self.assertEqual(state.read()["source_sha"], "b"*40)
             self.assertEqual(identity.call_args.args[3]["source_sha"], "b"*40)
+
+    def test_bootstrap_source_admission_failure_stops_before_custody(self):
+        entry = {"version": 1, "project": "pawn-action", "phase": "bootstrap-unknown",
+                 "source_sha": "a"*40, "request_id": "c"*32}
+        with operator.journal.session("pawn-action") as state:
+            state.write(entry)
+            with patch.object(operator, "wait_bootstrap"), \
+                 patch.object(operator, "admit_source", side_effect=onboarding.OnboardingError("source unready")), \
+                 patch.object(operator, "_start_custody") as custody:
+                with self.assertRaisesRegex(onboarding.OnboardingError, "source unready"):
+                    operator._continue_after_bootstrap("pawn-action", {}, state, entry,
+                        root=onboarding.ROOT, runner=MagicMock(return_value=SimpleNamespace(stdout="b"*40)))
+            custody.assert_not_called()
+            self.assertEqual(state.read()["phase"], "bootstrap-unknown")
 
     def test_wait_rejects_duplicate_wrong_actor_failed_and_rerun_requests(self):
         row = self.correlated_row()

@@ -7,6 +7,7 @@ on:
       - 'config/identity/platform-contract.json'
       - 'scripts/project_onboarding.py'
       - 'scripts/project_onboarding_operator.py'
+      - 'scripts/pawn_action_source_admission.py'
       - 'scripts/project_onboarding_journal.py'
       - 'scripts/project_registered_web_package.py'
       - 'scripts/project_protected_web_package.py'
@@ -67,6 +68,7 @@ on:
       - 'config/identity/platform-contract.json'
       - 'scripts/project_onboarding.py'
       - 'scripts/project_onboarding_operator.py'
+      - 'scripts/pawn_action_source_admission.py'
       - 'scripts/project_onboarding_journal.py'
       - 'scripts/project_registered_web_package.py'
       - 'scripts/project_protected_web_package.py'
@@ -156,6 +158,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -p test_project_onboarding.py -v
+      - run: python3 -m unittest discover -s tests -p test_pawn_action_source_admission.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_web_package.py -v
       - run: python3 -m unittest discover -s tests -p test_project_release_reconcile.py -v
       - run: python3 -m unittest discover -s tests -p test_project_source_read_matrix.py -v
