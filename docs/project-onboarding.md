@@ -636,3 +636,23 @@ procedure before using this behavior. It does not activate a consumer by
 itself. Existing live Pawn Action does not need another activation merely
 to exercise this code. Confirm its public Identity callback and continue
 with the source acceptance/private release workflow.
+
+
+### Safe activation diagnostics
+
+The shared Atlas root operator retains its nonzero exit status and legacy
+`IDENTITY_ATLAS_RADAR_BLOCKED` marker, now with an allowlisted reason code.
+Examples: `backup-invalid-or-expired`, `restore-evidence-invalid`,
+`consumer-custody`, `active-release-changed`, `image-attestation-failed`,
+`connectivity-preflight-failed`, and `candidate-failed-rollback-verified`.
+`rollback-unverified-stop` means the journal must be reconciled by an
+operator; never automatically retry it. Unknown exceptions produce
+`unclassified-stop`. No raw exception messages, provider bodies or secret
+configuration are emitted by this diagnostic path.
+
+The standalone read-only effective grants audit reports
+`driver-dependencies-missing` if PyMongo or dnspython cannot be imported.
+This was observed on A1 during Pawn Action onboarding and is distinct from
+an Atlas authentication or permissions failure. No runtime dependency
+installation is performed by these changes; the existing signed-image
+connectivity gate is unchanged.
