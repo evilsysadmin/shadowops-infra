@@ -27,7 +27,6 @@ from identity_staging_bundle import service_config
 from radar_atlas_release_pair import RadarCheckpoint, check_pair, _check_release, validate_compose
 import identity_staging_atlas_bridgesquad_release as bridge
 import identity_staging_atlas_pawn_action_release as pawn
-import identity_staging_atlas_canonical_release as canonical
 
 ROOT = Path("/etc/shadowops/identity-staging")
 STATE = Path("/var/lib/shadowops/identity-staging")
@@ -40,7 +39,12 @@ UP_COMMAND = ["up", "--detach", "--no-deps", "--wait", "--wait-timeout", "150",
 
 
 def compose_run(release, *, operation, executor=subprocess.run, include_bridgesquad=False, include_pawn_action=False, include_canonical=False):
-    (canonical.check_release if include_canonical else pawn.check_release if include_pawn_action else bridge.check_release if include_bridgesquad else _check_release)(release)
+    if include_canonical:
+        # Legacy installed operators do not need the new optional module.
+        from identity_staging_atlas_canonical_release import check_release
+        check_release(release)
+    else:
+        (pawn.check_release if include_pawn_action else bridge.check_release if include_bridgesquad else _check_release)(release)
     if operation not in ("config", "activate"):
         raise ActivationBlocked("Invalid fixed Compose operation")
     command = CONFIG_COMMAND if operation == "config" else UP_COMMAND
