@@ -2,6 +2,7 @@
 """One staging onboarding entrypoint; dispatch only existing reviewed workflows."""
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -11,11 +12,15 @@ REPO = "github.com/evilsysadmin/shadowops-infra"
 OWNER = "evilsysadmin"
 COMMON = "project-onboarding.yml"
 DNS = "pawn-action-domain-reconcile.yml"
+IDENTITY = "pawn-action-protected-pages.yml"
+RELEASE = "pawn-action-private-release.yml"
+RELEASE_MODES = {"release-prepare": "prepare", "release-activate": "activate", "release-audit": "audit"}
 
 
-def workflow(project, mode, confirm="", *, root=onboarding.ROOT):
+def workflow(project, mode, confirm="", *, source_sha="", root=onboarding.ROOT):
     item = onboarding.catalog(root).get(project)
     onboarding.require(item is not None, "Unknown staging project; use MODE=scaffold")
+    onboarding.require(not source_sha or mode in RELEASE_MODES, "SOURCE_SHA only accepted for release modes")
     if mode == "inspect":
         onboarding.require(not confirm, "Confirmation only accepted for MODE=dns")
         return COMMON, {"project": project, "mode": "inspect"}
@@ -32,6 +37,26 @@ def workflow(project, mode, confirm="", *, root=onboarding.ROOT):
             return DNS, {"action": "attach", "confirm": confirm}
         onboarding.require(not confirm, "Confirmation only accepted for MODE=dns")
         return DNS, {"action": "audit"}
+    if mode == "identity-check" or mode in RELEASE_MODES:
+        onboarding.require(project == "pawn-action"
+                           and item["identity"]["audience"] == "pawn-action"
+                           and item["frontend"]["hostname"] == "staging.pawnaction.shadowops.dpdns.org"
+                           and item["frontend"]["project"] == "pawn-action-staging",
+                           "No reviewed private release adapter for this project")
+        if mode == "identity-check":
+            onboarding.require(not confirm, "Unexpected confirmation")
+            return IDENTITY, {}
+        onboarding.require(re.fullmatch(r"[a-f0-9]{40}", source_sha) is not None,
+                           "Release requires exact SOURCE_SHA from reviewed current main")
+        operation = RELEASE_MODES[mode]
+        fields = {"operation": operation, "source_sha": source_sha}
+        if operation == "prepare":
+            onboarding.require(not confirm, "Prepare must not include confirmation")
+        else:
+            onboarding.require(re.fullmatch(r"pawn-action/releases/[a-f0-9]{16}", confirm) is not None,
+                               "Use exact CONFIRM from successful release-prepare receipt")
+            fields["confirm_release"] = confirm
+        return RELEASE, fields
     raise onboarding.OnboardingError("Unsupported remote operation")
 
 
@@ -51,6 +76,8 @@ def dispatch(name, fields, *, runner=subprocess.run):
 def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
     project, mode = env.get("PROJECT", ""), env.get("MODE", "plan")
     confirm = env.get("CONFIRM", "")
+    source_sha = env.get("SOURCE_SHA", "")
+    onboarding.require(not source_sha or mode in RELEASE_MODES, "SOURCE_SHA only accepted for release modes")
     onboarding.require(onboarding.matches(onboarding.SLUG, project),
                        "Set PROJECT to a valid project slug")
     if mode == "scaffold":
@@ -68,13 +95,19 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
             report["operator_commands"]["dns"] = (
                 "make onboard-game PROJECT=pawn-action MODE=dns CONFIRM=" + hostname)
             report["operator_commands"]["dns-audit"] = "make onboard-game PROJECT=pawn-action MODE=dns-audit"
+            report["operator_commands"].update({
+                "identity-check": "make onboard-game PROJECT=pawn-action MODE=identity-check",
+                "release-prepare": "make onboard-game PROJECT=pawn-action MODE=release-prepare SOURCE_SHA=EXACT_MAIN_SHA",
+                "release-activate": "make onboard-game PROJECT=pawn-action MODE=release-activate SOURCE_SHA=EXACT_MAIN_SHA CONFIRM=EXACT_PREPARE_RECEIPT",
+                "release-audit": "make onboard-game PROJECT=pawn-action MODE=release-audit SOURCE_SHA=EXACT_MAIN_SHA CONFIRM=EXACT_PREPARE_RECEIPT",
+            })
             report["delivery_runbook"] = "docs/pawn-action-staging.md"
         report["publication_authorized"] = False
         return report
     if mode == "public":
         onboarding.require(not confirm, "Unexpected confirmation")
         return onboarding.public_reachability(project, root=root)
-    name, fields = workflow(project, mode, confirm, root=root)
+    name, fields = workflow(project, mode, confirm, source_sha=source_sha, root=root)
     onboarding.require(not env.get("CI") and not env.get("GITHUB_ACTIONS"),
                        "Remote dispatch is operator-only, not CI")
     return dispatch(name, fields, runner=runner)
