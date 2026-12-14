@@ -11,12 +11,52 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import project_onboarding as onboarding
+import project_onboarding_operator as operator
+from types import SimpleNamespace
 
 
 class OnboardingTests(unittest.TestCase):
     def setUp(self):
         self.identity = onboarding.load_json(onboarding.ROOT / "config/identity/platform-contract.json")
         self.item = onboarding.load_json(onboarding.ROOT / "config/projects/tactical-shadowops.json")
+
+    def test_operator_default_plan_is_read_only_and_exposes_existing_dns_adapter(self):
+        runner = MagicMock()
+        report = operator.run({"PROJECT": "pawn-action"}, runner=runner)
+        self.assertIn("MODE=dns CONFIRM=staging.pawnaction.shadowops.dpdns.org",
+                      report["operator_commands"]["dns"])
+        self.assertFalse(report["publication_authorized"])
+        runner.assert_not_called()
+
+    def test_operator_explicit_dns_dispatch_and_account_boundary(self):
+        env = {"PROJECT": "pawn-action", "MODE": "dns",
+               "CONFIRM": "staging.pawnaction.shadowops.dpdns.org"}
+        runner = MagicMock(return_value=SimpleNamespace(stdout="evilsysadmin\n"))
+        result = operator.run(env, runner=runner)
+        self.assertEqual(result["status"], "dispatch-submitted")
+        self.assertEqual(result["game_ready"], "not-verified")
+        self.assertEqual(runner.call_args.args[0],
+                         ["gh", "workflow", "run", operator.DNS, "--ref", "main",
+                          "--repo", operator.REPO, "-f", "action=attach",
+                          "-f", "confirm=staging.pawnaction.shadowops.dpdns.org"])
+        for bad in ({**env, "CONFIRM": ""}, {**env, "PROJECT": "tactical-shadowops"},
+                    {**env, "CI": "true"}, {**env, "MODE": "apply"}):
+            runner.reset_mock()
+            with self.assertRaises(onboarding.OnboardingError):
+                operator.run(bad, runner=runner)
+            runner.assert_not_called()
+        runner.return_value = SimpleNamespace(stdout="other-account")
+        with self.assertRaises(onboarding.OnboardingError):
+            operator.run(env, runner=runner)
+        self.assertEqual(runner.call_count, 1)
+
+    def test_operator_common_inspection_and_locked_audit(self):
+        self.assertEqual(operator.workflow("tactical-shadowops", "inspect"),
+                         (operator.COMMON, {"project": "tactical-shadowops", "mode": "inspect"}))
+        self.assertEqual(operator.workflow("pawn-action", "dns-audit"),
+                         (operator.DNS, {"action": "audit"}))
+        with self.assertRaises(onboarding.OnboardingError):
+            operator.workflow("unknown", "inspect")
 
     def test_pawn_action_registered_without_generic_publish_authority(self):
         item = onboarding.catalog()["pawn-action"]
