@@ -73,6 +73,18 @@ class GrantsTests(unittest.TestCase):
         with self.assertRaises(grants.AuditBlocked):
             grants.validate_status(record, "runtime")
 
+    def test_missing_driver_is_distinct_and_other_errors_redacted(self):
+        from unittest.mock import patch
+        with patch.dict(sys.modules, {"pymongo": None}):
+            with self.assertRaisesRegex(grants.AuditBlocked, "^driver-dependencies-missing$"):
+                grants.query(self.config["mongo_uri"])
+            with self.assertRaisesRegex(grants.AuditBlocked, "^driver-dependencies-missing$"):
+                grants.audit(lambda: self.row, lambda _: self.config, self.registered)
+        def fail(uri):
+            raise grants.AuditBlocked(uri)
+        with self.assertRaisesRegex(grants.AuditBlocked, "^effective-grants-query-failed$"):
+            grants.audit(lambda: self.row, lambda _: self.config, self.registered, fail)
+
     def test_query_error_redacted(self):
         def fail(uri):
             raise RuntimeError(uri)
