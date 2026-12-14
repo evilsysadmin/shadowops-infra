@@ -22,6 +22,22 @@ ARGS = ["deploy-project", "tactical-shadowops", VAULT, "staradvs",
 
 
 class ProjectEntrypointTests(unittest.TestCase):
+    def test_diagnostics_allowlist_and_redaction(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        for message, code in (
+                ("Recent matching Atlas restore evidence required", "restore-evidence-invalid"),
+                ("Recent authenticated Atlas backup required", "backup-invalid-or-expired"),
+                ("Atlas rollback unverified; checkpoint retained", "rollback-unverified-stop"),
+                ("Candidate failed; previous release verified", "candidate-failed-rollback-verified"),
+                ("mongodb+srv://fixture:synthetic-secret@fixture.mongodb.net", "unclassified-stop")):
+            output = StringIO()
+            with patch.object(host, "execute_project", side_effect=ValueError(message)), \
+                 patch.object(sys, "argv", ["operator", *ARGS]), redirect_stderr(output):
+                self.assertEqual(host.main(), 1)
+            self.assertEqual(output.getvalue().strip(), "IDENTITY_ATLAS_RADAR_BLOCKED reason=" + code)
+        self.assertEqual(host.blocked_reason(BlockingIOError("fixture")), "lock-busy")
+
     def test_explicit_project_selects_exact_release_pair(self):
         project, vault, previous, candidate = host.parse_project(ARGS)
         self.assertEqual(project, "tactical-shadowops")
