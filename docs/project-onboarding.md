@@ -698,7 +698,10 @@ make onboard-game PROJECT=pawn-action MODE=apply
 ```
 
 The pilot discovers the exact current source main SHA via the authenticated
-GitHub CLI. If DNS or HTTPS is unavailable locally, it dispatches the protected
+GitHub CLI and uses the existing source admission policy to check the exact
+main push, CI jobs, Chromium evidence and artifact metadata before any
+provisioning or Identity write. The release workflow repeats this admission
+independently. If DNS or HTTPS is unavailable locally, it dispatches the protected
 bootstrap workflow, which admits only an absent or empty dedicated Pages
 project and verifies its locked shell, exact DNS and HTTPS. It waits for the
 correlated run and checks local HTTPS before proceeding. An unexpected HTTP
