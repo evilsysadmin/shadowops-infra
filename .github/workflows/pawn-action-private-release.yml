@@ -18,14 +18,14 @@ on:
     inputs:
       operation:
         type: choice
-        options: [prepare, publish, activate]
+        options: [prepare, publish, activate, audit]
         default: prepare
       source_sha:
         description: 'Exact reviewed, current Pawn Action main commit SHA'
         type: string
         required: true
       confirm_release:
-        description: 'Publish/activate: exact confirmation from prepare receipt'
+        description: 'Publish/activate/audit: exact confirmation from prepare receipt'
         type: string
         required: false
 
@@ -152,6 +152,26 @@ jobs:
       - name: Audit live canonical HTTPS, login shell and immutable aliases
         if: inputs.operation == 'activate'
         env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/pawn_action_first_cutover.py audit --source-sha "$SOURCE_SHA" --confirm-release "$CONFIRM_RELEASE"
+
+  audit:
+    needs: contracts
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && inputs.operation == 'audit'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Recheck deployed release without writes or upload credentials
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          CONFIRM_RELEASE: ${{ inputs.confirm_release }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
