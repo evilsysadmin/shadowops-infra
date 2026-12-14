@@ -18,7 +18,8 @@ PREDECESSORS = {"atlas": ROOT+"atlas-service.json",
 RADAR = ROOT+"atlas-cyberradar-service.json"
 PROJECT_CANDIDATES = {"cyberradar": RADAR,
                       "tactical-shadowops": ROOT+"atlas-tactical-service.json",
-                      "bridgesquad": ROOT+"atlas-bridgesquad-service.json"}
+                      "bridgesquad": ROOT+"atlas-bridgesquad-service.json",
+                      "pawn-action": ROOT+"atlas-pawn-action-service.json"}
 HELPERS = {"prepare":"shadowops-identity-atlas-prepare",
            "release_helper":"shadowops-identity-atlas-deploy",
            "preflight":"shadowops-identity-atlas-preflight",
@@ -68,10 +69,14 @@ def parse_project(argv):
         raise ValueError("Explicit reviewed project and release pair required")
     project = argv[1]
     predecessors = PREDECESSORS
-    if project == "bridgesquad":
+    if project in ("bridgesquad", "pawn-action"):
         predecessors = {**PREDECESSORS, "tactical": PROJECT_CANDIDATES["tactical-shadowops"],
                         "cyberradar": RADAR}
+    if project == "pawn-action":
+        predecessors = {**predecessors, "bridgesquad": PROJECT_CANDIDATES["bridgesquad"]}
     vault, previous, candidate = parse(["deploy", *argv[2:]], predecessors=predecessors)
+    if project == "pawn-action" and (previous["digest"] != candidate["digest"] or previous["source_sha"] != candidate["source_sha"]):
+        raise ValueError("Pawn Action must reuse the exact active image")
     candidate["config"] = PROJECT_CANDIDATES[project]
     return project, vault, previous, candidate
 
