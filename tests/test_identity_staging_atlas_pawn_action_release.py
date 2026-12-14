@@ -59,6 +59,10 @@ class PawnActionReleaseTests(unittest.TestCase):
                     custody_factory=lambda: custody, update=update)
         with patch.object(op, "service_config", return_value=vault), \
              patch.object(pawn, "PawnActionCheckpoint", return_value=journal):
+            with self.assertRaisesRegex(op.ActivationBlocked, "Consumer not active"):
+                op.reconcile_project_from_vault("pawn-action", verify_only=True, **args)
+            update.assert_not_called()
+            events.clear()
             result = op.reconcile_project_from_vault("pawn-action", **args)
             self.assertEqual(result["status"], "activated")
             update.assert_called_once()
@@ -68,6 +72,9 @@ class PawnActionReleaseTests(unittest.TestCase):
             result = op.reconcile_project_from_vault("pawn-action", **args)
             self.assertEqual(result["status"], "already-configured-callbacks-verified")
             self.assertFalse(result["activation_performed"])
+            update.assert_not_called()
+            verified = op.reconcile_project_from_vault("pawn-action", verify_only=True, **args)
+            self.assertEqual(verified["status"], "already-configured-callbacks-verified")
             update.assert_not_called()
             self.assertIn("pawn-action", observation.callbacks_ready.call_args.args[0])
             observation.callbacks_ready.return_value = False
@@ -93,6 +100,9 @@ class PawnActionReleaseTests(unittest.TestCase):
         self.assertEqual(reconcile.call_args.args, ("pawn-action",))
         self.assertEqual(reconcile.call_args.kwargs["vault"], VAULT)
         load.return_value.discover_staging_vault.assert_not_called()
+        host.execute_reconcile(["verify-project", "pawn-action", VAULT],
+                               uid=lambda: 0, load=load, reconcile=reconcile)
+        self.assertIs(reconcile.call_args.kwargs["verify_only"], True)
         load.return_value.discover_staging_vault.return_value = VAULT
         host.execute_reconcile(["reconcile-project", "pawn-action"],
                                uid=lambda: 0, load=load, reconcile=reconcile)

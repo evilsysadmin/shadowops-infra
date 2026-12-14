@@ -40,6 +40,8 @@ on:
       - 'scripts/identity_staging_atlas_activation.py'
       - 'scripts/radar_atlas_activation.py'
       - 'scripts/radar_atlas_host_operator.py'
+      - 'host/identity-atlas-staging-cyberradar.py'
+      - 'tests/test_identity_staging_atlas_pawn_action_release.py'
       - 'scripts/radar_atlas_private_config.py'
       - 'scripts/radar_atlas_host_observation.py'
       - 'tests/test_radar_atlas_host_operator.py'
@@ -98,6 +100,8 @@ on:
       - 'scripts/identity_staging_atlas_activation.py'
       - 'scripts/radar_atlas_activation.py'
       - 'scripts/radar_atlas_host_operator.py'
+      - 'host/identity-atlas-staging-cyberradar.py'
+      - 'tests/test_identity_staging_atlas_pawn_action_release.py'
       - 'scripts/radar_atlas_private_config.py'
       - 'scripts/radar_atlas_host_observation.py'
       - 'tests/test_radar_atlas_host_operator.py'
@@ -168,6 +172,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_identity_staging_atlas_activation.py -v
       - run: python3 -m unittest discover -s tests -p test_radar_atlas_activation.py -v
       - run: python3 -m unittest discover -s tests -p test_radar_atlas_host_operator.py -v
+      - run: python3 -m unittest discover -s tests -p test_identity_staging_atlas_pawn_action_release.py -v
       - run: python3 -m unittest discover -s tests -p test_staging_vault_locator.py -v
       - run: bash -n scripts/staging-vault-locate.sh
       - run: python3 scripts/project_onboarding.py --catalog

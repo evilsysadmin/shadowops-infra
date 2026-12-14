@@ -80,7 +80,8 @@ def dispatch(name, fields, *, runner=subprocess.run):
             "runs_url": "https://github.com/evilsysadmin/shadowops-infra/actions/workflows/" + name}
 
 
-def reconcile_identity(project, env, *, root=onboarding.ROOT, runner=subprocess.run, before_execute=None):
+def reconcile_identity(project, env, *, root=onboarding.ROOT, runner=subprocess.run, before_execute=None,
+                       verify_only=False):
     item = onboarding.catalog(root).get(project)
     onboarding.require(project == "pawn-action" and item is not None
                        and item["identity"]["audience"] == "pawn-action"
@@ -100,7 +101,7 @@ def reconcile_identity(project, env, *, root=onboarding.ROOT, runner=subprocess.
     args[args.index("StrictHostKeyChecking=ask")] = "StrictHostKeyChecking=yes"
     args[-1:-1] = ["-t", "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no"]
     remote = ["sudo", "--", "/usr/local/sbin/shadowops-identity-atlas-project",
-              "reconcile-project", project]
+              "verify-project" if verify_only else "reconcile-project", project]
     if vault:
         remote.append(vault)
     args.append(shlex.join(remote))
@@ -221,8 +222,20 @@ def apply_pilot(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
     with journal.session(project) as state:
         pending = state.read()
         if pending is not None:
-            onboarding.require(pending["phase"] == "release-unknown",
-                               "Previous Identity outcome unknown; inspect before retry")
+            if pending["phase"] == "identity-unknown":
+                # This command can only prove the already-active state under
+                # the host lock; it cannot start an Identity transition.
+                account = runner(["gh", "api", "--hostname", "github.com", "user", "--jq", ".login"],
+                                 capture_output=True, text=True, timeout=30, check=True)
+                onboarding.require(account.stdout.strip() == OWNER, "Select the evilsysadmin GitHub account")
+                reconcile_identity(project, env, root=root, runner=runner, verify_only=True)
+                pending["phase"] = "release-unknown"
+                state.write(pending)
+                print("ONBOARD_GAME_REQUEST " + pending["request_id"], file=sys.stderr, flush=True)
+                dispatch(RELEASE, {"operation": "reconcile", "source_sha": pending["source_sha"],
+                                   "request_id": pending["request_id"]}, runner=runner)
+                return _finish_pilot(project, pending["source_sha"], pending["request_id"], state,
+                                     root=root, runner=runner)
             print("ONBOARD_GAME_RESUMING " + pending["request_id"], file=sys.stderr, flush=True)
             result = resume_pilot(project, pending["request_id"], root=root, runner=runner)
             if result["status"] == "observed":
@@ -258,6 +271,10 @@ def _apply_pilot_new(project, env, state, *, root, runner):
     print("ONBOARD_GAME_REQUEST " + request_id, file=sys.stderr, flush=True)
     dispatch(RELEASE, {"operation": "reconcile", "source_sha": source, "request_id": request_id},
              runner=runner)
+    return _finish_pilot(project, source, request_id, state, root=root, runner=runner)
+
+
+def _finish_pilot(project, source, request_id, state, *, root, runner):
     evidence = wait_reconcile(request_id, runner=runner)
     public = onboarding.public_reachability(project, root=root)
     local_verified = public.get("status") == "observed" and public.get("http_status") == 401

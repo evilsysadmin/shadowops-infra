@@ -58,6 +58,11 @@ class OnboardingTests(unittest.TestCase):
                              ["sudo", "--", "/usr/local/sbin/shadowops-identity-atlas-project",
                               "reconcile-project", "pawn-action"])
             runner.reset_mock()
+            operator.reconcile_identity("pawn-action", env, runner=runner, verify_only=True)
+            self.assertEqual(operator.shlex.split(runner.call_args.args[0][-1]),
+                             ["sudo", "--", "/usr/local/sbin/shadowops-identity-atlas-project",
+                              "verify-project", "pawn-action", vault])
+            runner.reset_mock()
             for bad in ({**env, "VAULT_OCID": "bad"}, {**env, "PROJECT": "tactical-shadowops"},
                         {**env, "CI": "true"}, {**env, "CONFIRM": "unexpected"},
                         {**env, "SOURCE_SHA": "a"*40}):
@@ -223,11 +228,14 @@ class OnboardingTests(unittest.TestCase):
         with operator.journal.session("pawn-action") as state:
             self.assertIsNone(state.read())
 
-    def test_apply_blocks_unknown_identity_outcome_without_replaying(self):
+    def test_apply_unknown_identity_blocks_when_readonly_verification_fails(self):
         env = {"PROJECT": "pawn-action", "MODE": "apply"}
         runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
-                                        SimpleNamespace(stdout="a"*40)])
+                                        SimpleNamespace(stdout="a"*40),
+                                        SimpleNamespace(stdout="evilsysadmin")])
         def unknown(*args, **kwargs):
+            if kwargs.get("verify_only"):
+                raise onboarding.OnboardingError("verification blocked")
             kwargs["before_execute"]()
             raise TimeoutError
         with patch.object(operator.os, "geteuid", return_value=1000), \
@@ -237,10 +245,31 @@ class OnboardingTests(unittest.TestCase):
              patch.object(operator, "dispatch") as dispatch:
             with self.assertRaises(TimeoutError):
                 operator.run(env, runner=runner)
-            with self.assertRaisesRegex(onboarding.OnboardingError, "Identity outcome unknown"):
+            with self.assertRaisesRegex(onboarding.OnboardingError, "verification blocked"):
                 operator.run(env, runner=runner)
-            identity.assert_called_once()
+            self.assertEqual(identity.call_count, 2)
+            self.assertTrue(identity.call_args.kwargs["verify_only"])
             dispatch.assert_not_called()
+
+    def test_apply_recovers_verified_identity_without_repeating_activation(self):
+        env = {"PROJECT": "pawn-action", "MODE": "apply"}
+        entry = {"version": 1, "project": "pawn-action", "phase": "identity-unknown",
+                 "source_sha": "a"*40, "request_id": "c"*32}
+        with operator.journal.session("pawn-action") as state:
+            state.write(entry)
+        runner = MagicMock(return_value=SimpleNamespace(stdout="evilsysadmin"))
+        with patch.object(operator.os, "geteuid", return_value=1000), \
+             patch.object(operator.sys.stdin, "isatty", return_value=True), \
+             patch.object(operator, "reconcile_identity") as identity, \
+             patch.object(operator, "dispatch") as dispatch, \
+             patch.object(operator, "wait_reconcile", return_value={"deployment": "verified-protected-release"}), \
+             patch.object(onboarding, "public_reachability", return_value={"status": "observed", "http_status": 401}):
+            result = operator.run(env, runner=runner)
+        self.assertTrue(identity.call_args.kwargs["verify_only"])
+        self.assertEqual(dispatch.call_args.args[1], {"operation": "reconcile", "source_sha": "a"*40, "request_id": "c"*32})
+        self.assertEqual(result["status"], "verified")
+        with operator.journal.session("pawn-action") as state:
+            self.assertIsNone(state.read())
 
     def test_identity_preflight_failure_does_not_create_uncertain_journal(self):
         env = {"PROJECT": "pawn-action", "MODE": "apply"}

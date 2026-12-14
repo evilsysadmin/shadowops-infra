@@ -735,9 +735,13 @@ For new `MODE=apply` invocations, a private, locked workstation journal in
 the SSH and workflow operations. It contains no credentials. After interruption,
 the same `MODE=apply` resumes observing the stored release request without
 another dispatch or Identity operation. It retains unresolved state when the
-request cannot be found, a run fails, or local HTTPS is unavailable. An unknown
-Identity outcome stops before retry; it cannot safely be inferred from a missing
-workflow. Concurrent invocations, invalid state and unsafe journal permissions
+request cannot be found, a run fails, or local HTTPS is unavailable. When an
+Identity outcome is unknown, the installed host operator can prove the active
+consumer, Vault custody, callbacks and absence of a pending transition under
+the existing lock without activating anything. Only that proof permits the
+stored request to proceed; an inactive or ambiguous consumer remains blocked.
+This recovery requires the updated fixed host operator to be installed via the
+existing bootstrap. Concurrent invocations, invalid state and unsafe journal permissions
 also stop. The journal only covers invocations started after this feature was
 installed; the explicit `MODE=resume` remains available for earlier requests.
 
