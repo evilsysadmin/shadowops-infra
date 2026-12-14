@@ -526,6 +526,45 @@ class ReleaseTrainTests(unittest.TestCase):
         sleep.assert_not_called()
         self.assertEqual(read.call_count, 2)
 
+    def test_negative_candidate_verdicts_are_attributed_in_train_journal(self):
+        import contextlib
+        import io
+        for phase, reason in (
+            ("source-ancestry", "not-on-main"),
+            ("source-ci", "not-ready"),
+            ("staging-receipt-api", "missing-receipt"),
+            ("staging-receipt-pages", "missing-receipt"),
+        ):
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as tmp:
+                def read(path, token):
+                    return {"status": "diverged" if phase == "source-ancestry" else "ahead"}
+                def receipt(sha, kind, token, read):
+                    return phase != "staging-receipt-" + kind
+                def run(token, pinned, *, progress, scheduled):
+                    train.progress_stage(progress, "candidate-admission")
+                    admission.admit(SHA, token, read=read,
+                                    source_ci=lambda *_: "blocked" if phase == "source-ci" else "ready")
+                environ = {
+                    "GITHUB_REPOSITORY": train.INFRA,
+                    "GITHUB_REF": "refs/heads/main",
+                    "GITHUB_EVENT_NAME": "schedule",
+                    "GH_TOKEN": TOKEN, "RUNNER_TEMP": tmp,
+                }
+                stderr = io.StringIO()
+                with patch.dict(os.environ, environ, clear=True), \
+                        patch.object(train, "run", side_effect=run), \
+                        patch.object(admission, "verified_receipt", side_effect=receipt), \
+                        patch.object(admission.time, "sleep") as sleep, contextlib.redirect_stderr(stderr):
+                    self.assertEqual(train.main(), 1)
+                sleep.assert_not_called()
+                state = json.loads((Path(tmp) / "chronicles-production-train.json").read_text())
+                self.assertEqual(state["evidence_phase"], phase)
+                self.assertEqual(state["evidence_reason"], reason)
+                self.assertIsNone(state["api_run"])
+                self.assertIsNone(state["pages_run"])
+                self.assertIn(f"phase={phase} reason={reason}", stderr.getvalue())
+                self.assertNotIn(TOKEN, stderr.getvalue())
+
     def test_unchanged_prod_only_skipped_if_receipts_and_api_are_healthy(self):
         self.assertFalse(train.deployed_sha(
             SHA, TOKEN, manifest=lambda: {"build": OTHER},
