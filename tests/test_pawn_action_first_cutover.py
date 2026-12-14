@@ -169,6 +169,20 @@ class CutoverTests(unittest.TestCase):
             c.audit(reader, SHA, REV, request=probe)
         probe.assert_not_called()
 
+    def test_verify_workflow_is_read_only_and_requires_private_bucket(self):
+        workflow = (Path(__file__).resolve().parents[1] /
+                    ".github/workflows/pawn-action-private-release.yml").read_text()
+        audit_job = workflow.split("\n  audit:\n", 1)[1]
+        verify_steps = audit_job.split("      - name: Recheck deployed release", 1)[0]
+        self.assertIn("inputs.operation == 'verify'", verify_steps)
+        self.assertIn("pawn_action_private_release_prepare.py", verify_steps)
+        self.assertIn("pawn_action_private_r2.py require-private", verify_steps)
+        self.assertIn("pawn_action_first_cutover.py audit", verify_steps)
+        self.assertIn("CLOUDFLARE_INVENTORY_READ_TOKEN", verify_steps)
+        for credential in ("PAWN_ACTION_PAGES_PROVISION_TOKEN", "PAWN_ACTION_PAGES_DEPLOY_TOKEN",
+                           "PAWN_ACTION_PRIVATE_R2_SECRET_ACCESS_KEY", "OCI_PRIVATE_KEY"):
+            self.assertNotIn(credential, verify_steps)
+
 
 if __name__ == "__main__":
     unittest.main()

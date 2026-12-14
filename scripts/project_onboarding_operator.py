@@ -247,6 +247,14 @@ def wait_reconcile(request_id, **kwargs):
     return {**result, "deployment": "verified-protected-release", "game_ready": "not-verified"}
 
 
+def wait_verify(request_id, **kwargs):
+    return wait_workflow(request_id, workflow=RELEASE, operation="verify",
+        job_names=("contracts", "audit"), evidence_job="audit",
+        required_steps=("Admit source and derive immutable verification target",
+                        "Verify private R2 bucket without writes",
+                        "Verify canonical protected release without writes"), **kwargs)
+
+
 def wait_bootstrap(request_id, **kwargs):
     return wait_workflow(request_id, workflow=BOOTSTRAP, operation="bootstrap",
         job_names=(bootstrap_evidence.CONTRACTS, bootstrap_evidence.JOB),
@@ -469,6 +477,39 @@ def resume_pilot(project, request_id, *, root=onboarding.ROOT, runner=subprocess
             "identity": "not-rechecked", "authenticated_gameplay": "not-verified"}
 
 
+def verify_pilot(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
+    """Verify the current source and protected staging perimeter without writes."""
+    item = onboarding.catalog(root).get(project)
+    onboarding.require(project == "pawn-action" and item is not None
+                       and item["identity"]["audience"] == "pawn-action"
+                       and item["frontend"]["hostname"] == "staging.pawnaction.shadowops.dpdns.org"
+                       and item["frontend"]["project"] == "pawn-action-staging",
+                       "No reviewed verify adapter for this project")
+    onboarding.require(not env.get("CI") and not env.get("GITHUB_ACTIONS"),
+                       "Remote dispatch is operator-only, not CI")
+    account = runner(["gh", "api", "--hostname", "github.com", "user", "--jq", ".login"],
+                     capture_output=True, text=True, timeout=30, check=True)
+    onboarding.require(account.stdout.strip() == OWNER, "Select the evilsysadmin GitHub account")
+    source = runner(["gh", "api", "--hostname", "github.com",
+                     "repos/evilsysadmin/pawn-action/commits/main", "--jq", ".sha"],
+                    capture_output=True, text=True, timeout=30, check=True).stdout.strip()
+    onboarding.require(re.fullmatch(r"[a-f0-9]{40}", source) is not None,
+                       "Exact source main unavailable")
+    request_id = uuid.uuid4().hex
+    print("ONBOARD_GAME_VERIFY_REQUEST " + request_id, file=sys.stderr, flush=True)
+    dispatch(RELEASE, {"operation": "verify", "source_sha": source, "request_id": request_id},
+             runner=runner)
+    evidence = wait_verify(request_id, runner=runner)
+    public = onboarding.public_reachability(project, root=root)
+    protected = public.get("status") == "observed" and public.get("http_status") == 401
+    return {**evidence, "project": project, "source_sha": source,
+            "status": "observed" if protected else "blocked",
+            "deployment": "canonical-protected-release-observed",
+            "r2_privacy": "verified", "private_asset_access": "not-verified",
+            "local_https": "protected-login-observed" if protected else "not-verified",
+            "identity": "not-verified", "authenticated_gameplay": "not-verified"}
+
+
 def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
     project, mode = env.get("PROJECT", ""), env.get("MODE", "plan")
     confirm = env.get("CONFIRM", "")
@@ -496,6 +537,7 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
             report["operator_commands"]["dns-audit"] = "make onboard-game PROJECT=pawn-action MODE=dns-audit"
             report["operator_commands"].update({
                 "apply": "make onboard-game PROJECT=pawn-action MODE=apply",
+                "verify": "make onboard-game PROJECT=pawn-action MODE=verify",
                 "resume": "make onboard-game PROJECT=pawn-action MODE=resume REQUEST_ID=PRINTED_REQUEST_ID",
                 "identity-reconcile": "make onboard-game PROJECT=pawn-action MODE=identity-reconcile",
                 "identity-check": "make onboard-game PROJECT=pawn-action MODE=identity-check",
@@ -523,6 +565,9 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
     if mode == "apply":
         onboarding.require(not confirm, "Unexpected confirmation")
         return apply_pilot(project, env, root=root, runner=runner)
+    if mode == "verify":
+        onboarding.require(not confirm, "Unexpected confirmation")
+        return verify_pilot(project, env, root=root, runner=runner)
     if mode == "resume":
         onboarding.require(not confirm, "Unexpected confirmation")
         return resume_pilot(project, request_id, root=root, runner=runner)

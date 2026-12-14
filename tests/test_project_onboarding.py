@@ -75,6 +75,38 @@ class OnboardingTests(unittest.TestCase):
         with self.assertRaises(operator.journal.JournalError):
             operator.run({"PROJECT": "pawn-action", "MODE": "status"})
 
+    def test_verify_derives_target_and_observes_one_read_only_request(self):
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
+                                       SimpleNamespace(stdout="a" * 40)])
+        with patch.object(operator.uuid, "uuid4", return_value=SimpleNamespace(hex="b" * 32)), \
+             patch.object(operator, "dispatch") as dispatch, \
+             patch.object(operator, "wait_verify", return_value={"run_id": 123}) as wait, \
+             patch.object(onboarding, "public_reachability", return_value={"status": "observed", "http_status": 401}):
+            result = operator.run({"PROJECT": "pawn-action", "MODE": "verify"}, runner=runner)
+        dispatch.assert_called_once_with(operator.RELEASE,
+            {"operation": "verify", "source_sha": "a" * 40, "request_id": "b" * 32}, runner=runner)
+        wait.assert_called_once_with("b" * 32, runner=runner)
+        self.assertEqual(result["status"], "observed")
+        self.assertEqual(result["private_asset_access"], "not-verified")
+        self.assertEqual(result["authenticated_gameplay"], "not-verified")
+        self.assertFalse(operator.journal.state_directory().exists())
+
+    def test_verify_rejects_wrong_project_or_account_before_dispatch(self):
+        with patch.object(operator, "dispatch") as dispatch:
+            with self.assertRaises(onboarding.OnboardingError):
+                operator.run({"PROJECT": "tactical-shadowops", "MODE": "verify"})
+            with self.assertRaises(onboarding.OnboardingError):
+                operator.run({"PROJECT": "pawn-action", "MODE": "verify"},
+                             runner=MagicMock(return_value=SimpleNamespace(stdout="other")))
+            dispatch.assert_not_called()
+
+    def test_verify_requires_all_read_only_workflow_evidence(self):
+        with patch.object(operator, "wait_workflow", return_value={}) as wait:
+            operator.wait_verify("a" * 32)
+        self.assertEqual(wait.call_args.kwargs["job_names"], ("contracts", "audit"))
+        self.assertEqual(wait.call_args.kwargs["operation"], "verify")
+        self.assertEqual(len(wait.call_args.kwargs["required_steps"]), 3)
+
     def test_identity_reconcile_uses_fixed_existing_ssh_route(self):
         vault = "ocid1.vault.oc1.eu.fixtureidentifier"
         env = {"PROJECT": "pawn-action", "MODE": "identity-reconcile", "VAULT_OCID": vault}

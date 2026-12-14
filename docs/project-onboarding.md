@@ -554,6 +554,7 @@ for exact-main Godot admission, private R2 delivery and authenticated gameplay.
 make onboard-game PROJECT=pawn-action
 make onboard-game PROJECT=pawn-action MODE=public
 make onboard-game PROJECT=pawn-action MODE=status
+make onboard-game PROJECT=pawn-action MODE=verify
 make onboard-game PROJECT=pawn-action MODE=inspect
 ```
 
@@ -564,6 +565,10 @@ are disabled in CI. A submitted dispatch does not mean the job succeeded.
 Status observes local DNS/HTTPS and, for Pawn Action, an existing local journal
 without creating files or starting workflows. It is a point-in-time observation;
 it does not verify the current source, Identity, deployment or gameplay.
+For Pawn Action, verify discovers source main, dispatches one correlated
+read-only audit, derives the immutable release from the admitted CI artifact,
+and checks bucket privacy, the canonical protected Worker and workstation HTTPS.
+It does not check authenticated asset access or prove playable gameplay.
 
 For Pawn Action only, the already-reviewed locked-domain adapter from #972
 is also available through this same facade. After reviewing the inventory,
