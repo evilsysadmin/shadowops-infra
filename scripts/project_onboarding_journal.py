@@ -1,0 +1,111 @@
+"""Private workstation journal for interrupted staging onboarding requests."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import stat
+from contextlib import contextmanager
+
+
+class JournalError(ValueError):
+    pass
+
+
+def state_directory():
+    return Path.home() / ".shadowops-onboarding"
+
+
+def _private_file(fd):
+    st = os.fstat(fd)
+    if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid()
+            or stat.S_IMODE(st.st_mode) & 0o077 or st.st_nlink != 1):
+        raise JournalError("Unsafe onboarding journal file")
+
+
+class Session:
+    def __init__(self, directory, project):
+        self.directory = directory
+        self.name = project + ".json"
+
+    def read(self):
+        try:
+            fd = os.open(self.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=self.directory)
+        except FileNotFoundError:
+            return None
+        try:
+            _private_file(fd)
+            raw = os.read(fd, 4097)
+        finally:
+            os.close(fd)
+        if len(raw) > 4096:
+            raise JournalError("Invalid onboarding journal")
+        try:
+            data = json.loads(raw)
+        except (ValueError, UnicodeError):
+            raise JournalError("Invalid onboarding journal") from None
+        if (not isinstance(data, dict) or set(data) != {"version", "project", "phase", "source_sha", "request_id"}
+                or data["version"] != 1 or data["project"] != "pawn-action"
+                or data["phase"] not in ("identity-unknown", "release-unknown")
+                or not isinstance(data["source_sha"], str)
+                or not re.fullmatch(r"[a-f0-9]{40}", data["source_sha"])
+                or not isinstance(data["request_id"], str)
+                or not re.fullmatch(r"[a-f0-9]{32}", data["request_id"])):
+            raise JournalError("Invalid onboarding journal")
+        return data
+
+    def write(self, data):
+        raw = json.dumps(data, sort_keys=True, separators=(",", ":")).encode("ascii")
+        name = ".tmp-" + secrets.token_hex(16)
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600,
+                     dir_fd=self.directory)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(name, self.name, src_dir_fd=self.directory, dst_dir_fd=self.directory)
+            os.fsync(self.directory)
+        except BaseException:
+            try:
+                os.unlink(name, dir_fd=self.directory)
+            except FileNotFoundError:
+                pass
+            raise
+
+    def clear(self):
+        os.unlink(self.name, dir_fd=self.directory)
+        os.fsync(self.directory)
+
+
+@contextmanager
+def session(project):
+    if project != "pawn-action":
+        raise JournalError("Unsupported onboarding journal target")
+    path = state_directory()
+    path.mkdir(mode=0o700, exist_ok=True)
+    # Persist the directory entry before any external operation can start.
+    parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(parent)
+    finally:
+        os.close(parent)
+    directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        st = os.fstat(directory)
+        if st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) & 0o077:
+            raise JournalError("Unsafe onboarding journal directory")
+        fd = os.open(project + ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600,
+                     dir_fd=directory)
+        try:
+            _private_file(fd)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise JournalError("Onboarding already running") from None
+            yield Session(directory, project)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(directory)

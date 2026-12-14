@@ -17,6 +17,11 @@ from types import SimpleNamespace
 
 class OnboardingTests(unittest.TestCase):
     def setUp(self):
+        state = tempfile.TemporaryDirectory()
+        self.addCleanup(state.cleanup)
+        state_patch = patch.object(operator.journal, "state_directory", return_value=Path(state.name) / "state")
+        state_patch.start()
+        self.addCleanup(state_patch.stop)
         self.identity = onboarding.load_json(onboarding.ROOT / "config/identity/platform-contract.json")
         self.item = onboarding.load_json(onboarding.ROOT / "config/projects/tactical-shadowops.json")
 
@@ -66,6 +71,7 @@ class OnboardingTests(unittest.TestCase):
                                         SimpleNamespace(stdout="a"*40+"\n")])
         events = []
         def identity(*args, **kwargs):
+            kwargs["before_execute"]()
             events.append("identity")
         def release(name, fields, **kwargs):
             events.append("release")
@@ -193,6 +199,87 @@ class OnboardingTests(unittest.TestCase):
                                   runner=MagicMock(return_value=SimpleNamespace(stdout="evilsysadmin")))
         self.assertEqual(result["status"], "blocked")
         self.assertEqual(result["historical_run"], "verified-protected-release")
+
+    def test_apply_recovers_uncertain_dispatch_without_repeating_operations(self):
+        env = {"PROJECT": "pawn-action", "MODE": "apply"}
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
+                                        SimpleNamespace(stdout="a"*40)])
+        with patch.object(operator.os, "geteuid", return_value=1000), \
+             patch.object(operator.sys.stdin, "isatty", return_value=True), \
+             patch.object(onboarding, "public_reachability", return_value={"status": "observed", "http_status": 503}), \
+             patch.object(operator.uuid, "uuid4", return_value=SimpleNamespace(hex="c"*32)), \
+             patch.object(operator, "reconcile_identity") as identity, \
+             patch.object(operator, "dispatch", side_effect=TimeoutError) as dispatch:
+            with self.assertRaises(TimeoutError):
+                operator.run(env, runner=runner)
+            identity.assert_called_once()
+            dispatch.assert_called_once()
+            with patch.object(operator, "resume_pilot", return_value={"status": "observed", "deployment": "current-release-not-verified"}) as resume:
+                result = operator.run(env, runner=runner)
+            resume.assert_called_once_with("pawn-action", "c"*32, root=onboarding.ROOT, runner=runner)
+            self.assertEqual(result["status"], "observed")
+            identity.assert_called_once()
+            dispatch.assert_called_once()
+        with operator.journal.session("pawn-action") as state:
+            self.assertIsNone(state.read())
+
+    def test_apply_blocks_unknown_identity_outcome_without_replaying(self):
+        env = {"PROJECT": "pawn-action", "MODE": "apply"}
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
+                                        SimpleNamespace(stdout="a"*40)])
+        def unknown(*args, **kwargs):
+            kwargs["before_execute"]()
+            raise TimeoutError
+        with patch.object(operator.os, "geteuid", return_value=1000), \
+             patch.object(operator.sys.stdin, "isatty", return_value=True), \
+             patch.object(onboarding, "public_reachability", return_value={"status": "observed", "http_status": 503}), \
+             patch.object(operator, "reconcile_identity", side_effect=unknown) as identity, \
+             patch.object(operator, "dispatch") as dispatch:
+            with self.assertRaises(TimeoutError):
+                operator.run(env, runner=runner)
+            with self.assertRaisesRegex(onboarding.OnboardingError, "Identity outcome unknown"):
+                operator.run(env, runner=runner)
+            identity.assert_called_once()
+            dispatch.assert_not_called()
+
+    def test_identity_preflight_failure_does_not_create_uncertain_journal(self):
+        env = {"PROJECT": "pawn-action", "MODE": "apply"}
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
+                                        SimpleNamespace(stdout="a"*40)])
+        with patch.object(operator.os, "geteuid", return_value=1000), \
+             patch.object(operator.sys.stdin, "isatty", return_value=True), \
+             patch.object(onboarding, "public_reachability", return_value={"status": "observed", "http_status": 503}), \
+             patch.object(operator, "reconcile_identity", side_effect=onboarding.OnboardingError("preflight")):
+            with self.assertRaisesRegex(onboarding.OnboardingError, "preflight"):
+                operator.run(env, runner=runner)
+        with operator.journal.session("pawn-action") as state:
+            self.assertIsNone(state.read())
+
+    def test_journal_rejects_concurrent_and_corrupt_state(self):
+        with operator.journal.session("pawn-action") as state:
+            with self.assertRaisesRegex(ValueError, "already running"):
+                with operator.journal.session("pawn-action"):
+                    pass
+            path = operator.journal.state_directory() / "pawn-action.json"
+            path.write_text("{bad json")
+            path.chmod(0o600)
+            with self.assertRaisesRegex(ValueError, "Invalid onboarding journal"):
+                state.read()
+
+    def test_journal_refuses_symlink_or_insecure_permissions(self):
+        directory = operator.journal.state_directory()
+        directory.mkdir(mode=0o700)
+        path = directory / "pawn-action.json"
+        path.symlink_to(directory / "missing")
+        with operator.journal.session("pawn-action") as state:
+            with self.assertRaises(OSError):
+                state.read()
+        path.unlink()
+        path.write_text("{}")
+        path.chmod(0o644)
+        with operator.journal.session("pawn-action") as state:
+            with self.assertRaisesRegex(ValueError, "Unsafe onboarding journal file"):
+                state.read()
 
     def test_apply_pilot_blocks_before_release_if_identity_or_dns_fails(self):
         env = {"PROJECT": "pawn-action", "MODE": "apply"}

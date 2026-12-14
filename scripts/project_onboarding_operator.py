@@ -11,6 +11,7 @@ import time
 import uuid
 
 import project_onboarding as onboarding
+import project_onboarding_journal as journal
 import oci_a1_ssh as access
 
 REPO = "github.com/evilsysadmin/shadowops-infra"
@@ -79,7 +80,7 @@ def dispatch(name, fields, *, runner=subprocess.run):
             "runs_url": "https://github.com/evilsysadmin/shadowops-infra/actions/workflows/" + name}
 
 
-def reconcile_identity(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
+def reconcile_identity(project, env, *, root=onboarding.ROOT, runner=subprocess.run, before_execute=None):
     item = onboarding.catalog(root).get(project)
     onboarding.require(project == "pawn-action" and item is not None
                        and item["identity"]["audience"] == "pawn-action"
@@ -105,6 +106,8 @@ def reconcile_identity(project, env, *, root=onboarding.ROOT, runner=subprocess.
     args.append(shlex.join(remote))
     # Preserve the live remote operator's sanitized diagnostics. Never retry
     # an ambiguous SSH outcome or bypass root authorization.
+    if before_execute is not None:
+        before_execute()
     runner(args, timeout=900, check=True)
     return {"status": "identity-reconcile-completed", "project": project,
             "deployment": "not-verified", "game_ready": "not-verified",
@@ -215,6 +218,20 @@ def apply_pilot(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
     onboarding.require(not env.get("CI") and not env.get("GITHUB_ACTIONS")
                        and os.geteuid() != 0 and sys.stdin.isatty(),
                        "Interactive workstation operator required")
+    with journal.session(project) as state:
+        pending = state.read()
+        if pending is not None:
+            onboarding.require(pending["phase"] == "release-unknown",
+                               "Previous Identity outcome unknown; inspect before retry")
+            print("ONBOARD_GAME_RESUMING " + pending["request_id"], file=sys.stderr, flush=True)
+            result = resume_pilot(project, pending["request_id"], root=root, runner=runner)
+            if result["status"] == "observed":
+                state.clear()
+            return result
+        return _apply_pilot_new(project, env, state, root=root, runner=runner)
+
+
+def _apply_pilot_new(project, env, state, *, root, runner):
     # Validate credentials and source identity before contacting the A1.
     account = runner(["gh", "api", "--hostname", "github.com", "user", "--jq", ".login"],
                      capture_output=True, text=True, timeout=30, check=True)
@@ -229,16 +246,23 @@ def apply_pilot(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
     onboarding.require(public.get("status") == "observed"
                        and public.get("http_status") in (401, 503),
                        "Expected protected staging or holding response unavailable")
-    reconcile_identity(project, env, root=root, runner=runner)
+    request_id = uuid.uuid4().hex
+    entry = {"version": 1, "project": project, "phase": "identity-unknown",
+             "source_sha": source, "request_id": request_id}
+    reconcile_identity(project, env, root=root, runner=runner,
+                       before_execute=lambda: state.write(entry))
     # The protected workflow independently admits the exact main push/artifact,
     # derives its immutable receipt and checks DNS/Pages before publishing.
-    request_id = uuid.uuid4().hex
+    entry["phase"] = "release-unknown"
+    state.write(entry)
     print("ONBOARD_GAME_REQUEST " + request_id, file=sys.stderr, flush=True)
     dispatch(RELEASE, {"operation": "reconcile", "source_sha": source, "request_id": request_id},
              runner=runner)
     evidence = wait_reconcile(request_id, runner=runner)
     public = onboarding.public_reachability(project, root=root)
     local_verified = public.get("status") == "observed" and public.get("http_status") == 401
+    if local_verified:
+        state.clear()
     return {**evidence, "status": "verified" if local_verified else "blocked",
             "project": project, "scope": "existing-provisioned-staging",
             "identity": "reconcile-completed", "source_sha": source,
@@ -330,6 +354,9 @@ def main():
     try:
         result = run(os.environ)
     except onboarding.OnboardingError as exc:
+        print("ONBOARD_GAME_BLOCKED: " + str(exc), file=sys.stderr)
+        return 1
+    except journal.JournalError as exc:
         print("ONBOARD_GAME_BLOCKED: " + str(exc), file=sys.stderr)
         return 1
     except (OSError, ValueError, subprocess.SubprocessError):

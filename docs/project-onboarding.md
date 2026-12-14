@@ -730,6 +730,17 @@ missing terminal evidence. Discovery is bounded to 180 seconds and completion
 to 45 minutes. The exact run URL is printed as soon as it is known. A timeout
 or unknown outcome is not permission to retry; inspect that request/run first.
 
+For new `MODE=apply` invocations, a private, locked workstation journal in
+`~/.shadowops-onboarding` records the source SHA, request ID and phase before
+the SSH and workflow operations. It contains no credentials. After interruption,
+the same `MODE=apply` resumes observing the stored release request without
+another dispatch or Identity operation. It retains unresolved state when the
+request cannot be found, a run fails, or local HTTPS is unavailable. An unknown
+Identity outcome stops before retry; it cannot safely be inferred from a missing
+workflow. Concurrent invocations, invalid state and unsafe journal permissions
+also stop. The journal only covers invocations started after this feature was
+installed; the explicit `MODE=resume` remains available for earlier requests.
+
 To continue observing the original request after the workstation is
 interrupted, use the exact ID printed as `ONBOARD_GAME_REQUEST`:
 
