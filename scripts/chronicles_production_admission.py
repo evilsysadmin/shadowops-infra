@@ -36,10 +36,11 @@ class PromotionError(RuntimeError):
 class CandidateEvidenceError(PromotionError):
     """Safe, bounded diagnostic for a fixed read-only admission operation."""
 
-    def __init__(self, phase: str, reason: str):
+    def __init__(self, phase: str, reason: str, detail: str = ""):
         self.phase = phase
         self.reason = reason
-        super().__init__(f"candidate evidence phase={phase} reason={reason}")
+        super().__init__(f"candidate evidence phase={phase} reason={reason}"
+                         + (f" ({detail})" if detail else ""))
 
 
 def evidence_reason(exc: Exception) -> tuple[str, bool]:
@@ -153,13 +154,16 @@ def admit(sha: str, token: str, *, read: Callable = github_read,
     compare = candidate_read("source-ancestry",
                              lambda: read(f"repos/{SOURCE}/compare/{sha}...main", token))
     if compare.get("status") not in {"ahead", "identical"}:
-        raise PromotionError("Promotion source is not in protected main history")
+        raise CandidateEvidenceError("source-ancestry", "not-on-main",
+                                     "Promotion source is not in protected main history")
     if candidate_read("source-ci", lambda: source_ci(sha, token)) != "ready":
-        raise PromotionError("Exact source SHA did not pass all required CI")
+        raise CandidateEvidenceError("source-ci", "not-ready",
+                                     "Exact source SHA did not pass all required CI")
     for kind in ("api", "pages"):
         if not candidate_read("staging-receipt-" + kind,
                               lambda: verified_receipt(sha, kind, token, read)):
-            raise PromotionError(f"Missing successful exact-SHA staging {kind} receipt")
+            raise CandidateEvidenceError("staging-receipt-" + kind, "missing-receipt",
+                                         f"Missing successful exact-SHA staging {kind} receipt")
     print("CHRONICLES_PRODUCTION_STAGING_ADMITTED sha=" + sha)
 
 
