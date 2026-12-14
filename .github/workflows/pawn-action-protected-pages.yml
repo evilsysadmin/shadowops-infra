@@ -1,0 +1,51 @@
+name: Pawn Action · protected Pages activation contracts
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/pawn-action-protected-pages.yml'
+      - 'scripts/pawn_action*.py'
+      - 'workers/pawn-action-staging/**'
+      - 'tests/test_pawn_action*.py'
+      - 'tests/pawn_action*.mjs'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/pawn-action-protected-pages.yml'
+      - 'scripts/pawn_action*.py'
+      - 'workers/pawn-action-staging/**'
+      - 'tests/test_pawn_action*.py'
+      - 'tests/pawn_action*.mjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_protected_pages.py' -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/pawn_action_private_delivery.test.mjs tests/pawn_action_browser_auth.test.mjs tests/pawn_action_identity_gate.test.mjs tests/pawn_action_session_exchange.test.mjs
+      - name: Assemble protected Worker only and import the actual packaged entrypoint
+        run: |
+          set -euo pipefail
+          python3 scripts/pawn_action_protected_pages.py package --out "$RUNNER_TEMP/pawn-action-protected"
+          node --input-type=module -e 'const worker=(await import(process.argv[1])).default; const response=await worker.fetch(new Request("https://pawn-action-staging.pages.dev/index.wasm"), {}); if(response.status!==404) process.exit(1);' "$RUNNER_TEMP/pawn-action-protected/_worker.js/index.js"
+          test ! -e "$RUNNER_TEMP/pawn-action-protected/index.wasm"
+          test ! -e "$RUNNER_TEMP/pawn-action-protected/index.pck"
+  identity:
+    needs: contracts
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify live staging Identity recognizes the Pawn Action callback (no secrets or writes)
+        run: python3 scripts/pawn_action_protected_pages.py identity
