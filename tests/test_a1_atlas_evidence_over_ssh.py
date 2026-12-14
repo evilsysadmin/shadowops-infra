@@ -25,7 +25,7 @@ class EvidenceTests(unittest.TestCase):
         for forbidden in ("git fetch", "git pull", "git checkout", "docker restart",
                           "docker compose", "pip install"):
             self.assertNotIn(forbidden, args[5])
-        for step in ("binding_inventory", "doctor", "grants", "plan"):
+        for step in ("binding_inventory", "doctor", "mounted_inode", "grants", "plan"):
             self.assertIn("step " + step + " ", args[5])
         with self.assertRaises(evidence.access.Refused):
             evidence.remote_command("main; echo unexpected")
