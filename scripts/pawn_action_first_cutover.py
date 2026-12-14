@@ -25,6 +25,7 @@ from pawn_action_private_r2_publish import (
 from pawn_action_source_admission import GithubReader, admit
 from pawn_action_pages import HOST, PROJECT, inspect
 from pawn_action_domain_reconcile import FIRST_ALIAS, FIRST_SHA, inventory as holding_inventory
+import pawn_action_bootstrap_evidence as bootstrap
 from pawn_action_locked_pages_deploy import NoRedirect
 from pawn_action_staging_surface import DENIED
 import pawn_action_protected_pages as protected
@@ -55,7 +56,8 @@ def activate(candidate, sha, confirmation, env, sdk):
     creator, bucket, revision = require_release(candidate, sha, confirmation, env)
     reader = CloudflareReadClient(env)
     proof = protected.vault_proof(sdk, env)
-    return protected.bind(reader, bucket, creator, revision, proof)
+    return protected.bind(reader, bucket, creator, revision, proof,
+                          domain_inventory=lambda active: holding_gate(active, env))
 
 
 def probe(host, path, method):
@@ -81,6 +83,25 @@ def deployment_host(url):
     return parsed.hostname
 
 
+def deployment_hosts(reader, canonical_id):
+    root = f"/accounts/{reader.account}/pages/projects/{PROJECT}/deployments"
+    hosts, seen = set(), set()
+    for page in range(1, 7):
+        code, rows = reader.get(root + f"?per_page=50&page={page}")
+        if code != 200 or not isinstance(rows, list) or len(rows) > 50:
+            raise protected.ActivationError("Pages deployment inventory unverified")
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"] or row["id"] in seen:
+                raise protected.ActivationError("Pages deployment inventory ambiguous")
+            seen.add(row["id"])
+            hosts.add(deployment_host(row.get("url", "")))
+        if len(rows) < 50:
+            if canonical_id not in seen:
+                raise protected.ActivationError("Canonical deployment absent from inventory")
+            return hosts
+    raise protected.ActivationError("Pages deployment inventory exceeds limit")
+
+
 def audit(reader, sha, revision, *, request=probe):
     if not SHA.fullmatch(sha) or not protected.REVISION.fullmatch(revision):
         raise protected.ActivationError("Exact source and release required")
@@ -95,7 +116,7 @@ def audit(reader, sha, revision, *, request=probe):
     if (not canonical.get("id") or latest.get("id") != canonical["id"]
             or canonical.get("environment") != "production" or meta.get("commit_hash") != sha):
         raise protected.ActivationError("Exact canonical deployment not verified")
-    hosts = {ALIAS, FIRST_ALIAS, deployment_host(canonical.get("url", ""))}
+    hosts = {ALIAS, deployment_host(canonical.get("url", ""))} | deployment_hosts(reader, canonical["id"])
     checks = 0
 
     def check(host, path, method, expected, marker=None):
@@ -129,7 +150,28 @@ def audit(reader, sha, revision, *, request=probe):
             "guestChecks": checks, "authenticatedGameplay": "not-tested"}
 
 
-def reconcile_plan(reader, sha, revision, *, holding=holding_inventory, verify=audit):
+def holding_gate(reader, env, *, holding=holding_inventory, evidence=None):
+    """Admit the historical shell or independently proved fresh bootstrap."""
+    _, project = reader.get(f"/accounts/{reader.account}/pages/projects/{PROJECT}")
+    if not isinstance(project, dict):
+        raise protected.ActivationError("Holding Pages project unavailable")
+    canonical = project.get("canonical_deployment") or {}
+    meta = (canonical.get("deployment_trigger") or {}).get("metadata") or {}
+    holding_sha = meta.get("commit_hash")
+    if holding_sha == FIRST_SHA and canonical.get("url") == "https://" + FIRST_ALIAS:
+        return holding(reader)
+    if not isinstance(holding_sha, str) or not SHA.fullmatch(holding_sha):
+        raise protected.ActivationError("Unreviewed predecessor deployment")
+    try:
+        if evidence is None:
+            evidence = bootstrap.verify
+        evidence(bootstrap.Reader(env.get("INFRA_ACTIONS_READ_TOKEN", "")), holding_sha)
+        return holding(reader, fresh_sha=holding_sha)
+    except (bootstrap.EvidenceError, ValueError):
+        raise protected.ActivationError("Unverified fresh holding bootstrap") from None
+
+
+def reconcile_plan(reader, sha, revision, *, holding=holding_inventory, verify=audit, env=None):
     """First cutover or exact verified no-op; never repair unknown deployment state."""
     if not SHA.fullmatch(sha) or not protected.REVISION.fullmatch(revision):
         raise protected.ActivationError("Exact source and release required")
@@ -145,10 +187,7 @@ def reconcile_plan(reader, sha, revision, *, holding=holding_inventory, verify=a
         # to redeploy or fall back to the holding-shell path.
         verify(reader, sha, revision)
         return {"action": "noop", "sourceSha": sha, "release": revision}
-    if (meta.get("commit_hash") != FIRST_SHA
-            or canonical.get("url") != "https://" + FIRST_ALIAS):
-        raise protected.ActivationError("Unreviewed predecessor deployment")
-    state, _, _, _ = holding(reader)
+    state, _, _, _ = holding_gate(reader, env or {}, holding=holding)
     if state.get("dns") != "owned" or state.get("custom_domain") == "absent":
         raise protected.ActivationError("Canonical domain ownership not verified")
     return {"action": "activate", "sourceSha": sha, "release": revision}
@@ -173,7 +212,7 @@ def main():
                 raise protected.ActivationError("Exact confirmation required")
             reader = CloudflareReadClient(os.environ)
             if args.action == "reconcile-plan":
-                result = reconcile_plan(reader, args.source_sha, revision)
+                result = reconcile_plan(reader, args.source_sha, revision, env=os.environ)
                 print("PAWN_ACTION_CUTOVER_RECONCILE_PLAN " + json.dumps(result, sort_keys=True))
                 return 0
             # Read-only retry allows propagation, never repeats a write.

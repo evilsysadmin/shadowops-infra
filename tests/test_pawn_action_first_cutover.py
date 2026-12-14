@@ -35,7 +35,7 @@ class CutoverTests(unittest.TestCase):
             c.reconcile_plan(reader, SHA, REV, holding=holding, verify=verify)
         holding.assert_not_called()
         deployment["deployment_trigger"]["metadata"]["commit_hash"] = "f"*40
-        with self.assertRaisesRegex(c.protected.ActivationError, "Unreviewed predecessor"):
+        with self.assertRaisesRegex(c.protected.ActivationError, "Unverified fresh holding"):
             c.reconcile_plan(reader, SHA, REV, holding=holding, verify=verify)
         holding.assert_not_called()
 
@@ -52,6 +52,24 @@ class CutoverTests(unittest.TestCase):
         holding.reset_mock()
         with self.assertRaises(c.protected.ActivationError):
             c.reconcile_plan(reader, SHA, REV, holding=holding)
+        holding.assert_not_called()
+
+    def test_fresh_holding_requires_actions_evidence_before_inventory(self):
+        reader = Mock(account=ACCOUNT)
+        deployment = {"id": "d", "environment": "production", "url": "https://1234abcd." + c.ALIAS,
+                      "deployment_trigger": {"metadata": {"commit_hash": "f"*40}}}
+        reader.get.return_value = (200, {"latest_deployment": deployment, "canonical_deployment": deployment})
+        holding = Mock(return_value=({"dns": "owned", "custom_domain": "active"}, "", "", ""))
+        evidence = Mock()
+        with patch.object(c.bootstrap, "verify", evidence):
+            self.assertEqual(c.reconcile_plan(reader, SHA, REV, holding=holding,
+                             env={"INFRA_ACTIONS_READ_TOKEN": "fixture"})["action"], "activate")
+        evidence.assert_called_once()
+        holding.assert_called_once_with(reader, fresh_sha="f"*40)
+        holding.reset_mock()
+        with patch.object(c.bootstrap, "verify", side_effect=c.bootstrap.EvidenceError("blocked")):
+            with self.assertRaises(c.protected.ActivationError):
+                c.reconcile_plan(reader, SHA, REV, holding=holding, env={"INFRA_ACTIONS_READ_TOKEN": "fixture"})
         holding.assert_not_called()
 
     def test_wrong_confirmation_stops_before_source_or_cloud(self):
@@ -97,12 +115,25 @@ class CutoverTests(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(c.protected.ActivationError):
                 c.deployment_host(url)
 
+    def test_deployment_inventory_fails_closed_on_ambiguity_or_missing_canonical(self):
+        reader = Mock(account=ACCOUNT)
+        for rows in ([{"id": "x", "url": "https://aa." + c.ALIAS}],
+                     [{"id": "d", "url": "https://aa." + c.ALIAS}, {"id": "d", "url": "https://bb." + c.ALIAS}],
+                     [{"id": "d", "url": "https://foreign.invalid"}], None):
+            reader.get.return_value = (200, rows)
+            with self.assertRaises((c.protected.ActivationError, ValueError)):
+                c.deployment_hosts(reader, "d")
+
     def test_audit_denies_anonymous_bytes_on_all_known_hosts(self):
         reader = Mock(account=ACCOUNT)
         deployment = {"id": "d", "environment": "production",
                       "url": "https://new." + c.ALIAS,
                       "deployment_trigger": {"metadata": {"commit_hash": SHA}}}
-        reader.get.return_value = (200, {"latest_deployment": deployment, "canonical_deployment": deployment})
+        holding = {"id": "h", "url": "https://1234abcd." + c.ALIAS}
+        reader.get.side_effect = [(200, {"latest_deployment": deployment, "canonical_deployment": deployment}),
+                                  (200, [holding, deployment]),
+                                  (200, {"latest_deployment": deployment, "canonical_deployment": deployment}),
+                                  (200, [holding, deployment])]
         headers = {"cache-control": "no-store", "x-content-type-options": "nosniff"}
         def response(host, path, method):
             if host != c.HOST:
@@ -123,7 +154,7 @@ class CutoverTests(unittest.TestCase):
             self.assertEqual(result["authenticatedGameplay"], "not-tested")
             self.assertGreater(result["guestChecks"], 50)
             self.assertEqual({call.args[0] for call in probe.call_args_list},
-                             {c.HOST, c.ALIAS, c.FIRST_ALIAS, "new." + c.ALIAS})
+                             {c.HOST, c.ALIAS, "1234abcd." + c.ALIAS, "new." + c.ALIAS})
             with self.assertRaises(c.protected.ActivationError):
                 c.audit(reader, SHA, REV, request=lambda *args: (200, headers, b"leaked"))
 
