@@ -6,7 +6,7 @@ OCI_SSH_KEY ?=
 OCI_SSH_HOSTNAME ?= ssh-chess-studio-staging.shadowops.dpdns.org
 export OCI_SSH_USER OCI_SSH_KEY OCI_SSH_HOSTNAME
 export CKA_OPERATOR_SSH_KEY
-.PHONY: a1-atlas-evidence a1-atlas-grants a1-atlas-plan a1-atlas-doctor a1-atlas-binding-inventory fleet-observer-doctor help cka-retire-host cka-retire-inspect identity-staging-bootstrap \
+.PHONY: onboard-game a1-atlas-evidence a1-atlas-grants a1-atlas-plan a1-atlas-doctor a1-atlas-binding-inventory fleet-observer-doctor help cka-retire-host cka-retire-inspect identity-staging-bootstrap \
   oci-a1-ssh-check oci-a1-ssh \
   identity-prod-mongo-host-plan identity-prod-mongo-host-inspect identity-prod-mongo-host-start \
   identity-prod-mongo-material-plan identity-prod-mongo-material-verify \
@@ -26,6 +26,7 @@ export CKA_OPERATOR_SSH_KEY
   bridgesquad-prod-proof-inspect bridgesquad-prod-proof-bind bridgesquad-prod-release-plan
 help:
 	@printf '%s\n' \
+	  '  make onboard-game PROJECT=pawn-action [MODE=plan|public|inspect|dns|dns-audit|scaffold]' \
 	  'CKA is local-only; repository/history are retained.' \
 	  '  make cka-retire-host          Remove only CKA runtime/account/factory on the existing A1' \
 	  '  make cka-retire-inspect       Verify CKA is absent from the A1' \
@@ -293,3 +294,7 @@ a1-atlas-grants:
 # Explicit operator workstation only, no automatic remote source updates.
 a1-atlas-evidence:
 	@$(PYTHON) -B scripts/a1_atlas_evidence_over_ssh.py
+
+# Staging-only operator facade. Command-line Make variables reach the child environment.
+onboard-game:
+	@$(PYTHON) -B scripts/project_onboarding_operator.py
