@@ -11,6 +11,7 @@ import subprocess
 
 from identity_staging_atlas_lock import exclusive
 from identity_staging_atlas_admission import require_atlas_restore_evidence
+from identity_staging_backup import BackupError
 from shared_a1_host_guard import verify_shared_a1_containers
 from radar_atlas_activation import activate_radar, ActivationBlocked, ORIGINS
 from identity_staging_atlas_activation import activate_consumer
@@ -107,8 +108,26 @@ def _update(previous, candidate, *, prepare, release_helper, preflight, backup,
         def custody_ready():
             return vault_service() == supplied
 
+        restore_checked = False
+
         def restore_ready():
-            restore(backup.private_config(), STATE)
+            nonlocal restore_checked
+            # Only the initial admission may renew the receipt. The final
+            # gate remains read-only and refuses any changed/expired evidence.
+            if not restore_checked:
+                try:
+                    restore(backup.private_config(), STATE)
+                except BackupError:
+                    outcome = backup.ensure_restore_locked()
+                    if outcome not in ("reused", "refreshed"):
+                        raise ActivationBlocked("Restore refresh not verified")
+                    restore(backup.private_config(), STATE)
+                    print("IDENTITY_ATLAS_RESTORE_EVIDENCE " + outcome, flush=True)
+                else:
+                    print("IDENTITY_ATLAS_RESTORE_EVIDENCE reused", flush=True)
+                restore_checked = True
+            else:
+                restore(backup.private_config(), STATE)
             return True
 
         def probe(item):
