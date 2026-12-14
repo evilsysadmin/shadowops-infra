@@ -57,6 +57,15 @@ workflow. This path is restricted to the first attempt of the protected
 workflow; it does not adopt an already deployed shell or publish gameplay.
 The legacy `deploy-locked` operation remains unrouted.
 
+For a fresh shell, the private-release operator independently reads the
+protected Infra workflow run and requires its first attempt, successful
+contracts and every bootstrap step before admitting it as predecessor. It
+rechecks that evidence and the exact Pages deployment before binding private
+R2. The release audit inventories all Pages deployment aliases and tests
+their anonymous perimeter. The release workflow needs its own GitHub Actions
+read permission for this evidence; the source repository read credential is not
+used for it. No workflow success alone proves gameplay.
+
 PR/push jobs test contract logic offline only; the Cloudflare deployment is
 available solely through explicit \`workflow_dispatch\` under the staging
 environment. Successful offline tests never imply any live Pages resource.
