@@ -656,3 +656,34 @@ This was observed on A1 during Pawn Action onboarding and is distinct from
 an Atlas authentication or permissions failure. No runtime dependency
 installation is performed by these changes; the existing signed-image
 connectivity gate is unchanged.
+
+
+### Discover and reconcile the active Identity consumer from the L14
+
+The first config-only reconciliation adapter is Pawn Action. With the reviewed
+host wrapper installed using `make identity-staging-bootstrap`, run from a
+normal interactive operator workstation:
+
+```sh
+# Export the existing staging Vault reference once in the operator shell.
+export VAULT_OCID="<existing staging Vault OCID>"
+make onboard-game PROJECT=pawn-action MODE=identity-reconcile
+````
+
+The command uses the existing Cloudflare Access SSH route, a known host key,
+and the fixed root-only wrapper; it adds no sudo delegation. The Vault OCID
+is a resource reference, not a credential. The host discovers the current
+healthy immutable image and approved mount. It derives the config-only pair
+and delegates to the existing guarded operator, which rechecks the release
+under its exclusive lock before any transition. If the audience is already
+configured, it instead checks the private config against Vault and verifies
+all public callbacks and the public SHA; no service recreation or backup
+refresh is needed for this no-op. Pending transitions, unknown mounts and
+custody or callback drift fail closed. No auto-retry after SSH uncertainty.
+The no-op is not a proof of authenticated gameplay or current effective
+Atlas grants. The remaining delivery steps still need their own evidence.
+
+This is one phase of the planned full MODE=apply, not full onboarding yet.
+Other projects remain ineligible for automatic config-only reconciliation
+until their predecessor and successor policies are reviewed. The current
+adapter does not provision missing Vault credentials or upgrade the image.
