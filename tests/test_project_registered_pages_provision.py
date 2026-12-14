@@ -21,7 +21,8 @@ class FakeProvider:
     def __init__(self, state=registered.ABSENT):
         self.state = state
         self.writes = []
-        self.project = {"name": TARGET, "deployment_configs": {
+        self.deployments = []
+        self.project = {"name": TARGET, "latest_deployment": None, "canonical_deployment": None, "deployment_configs": {
             "production": {"fail_open": True, "compatibility_flags": ["nodejs_compat"]},
             "preview": {"fail_open": False, "compatibility_flags": ["global_fetch_strictly_public"]}}}
 
@@ -32,6 +33,8 @@ class FakeProvider:
             self.project if self.state[0] == "present" else None)
 
     def get(self, path):
+        if path.endswith("/deployments?per_page=1&page=1"):
+            return self.deployments
         if path != "/accounts/" + ENV["CLOUDFLARE_ACCOUNT_ID"] + "/pages/projects/" + TARGET:
             raise AssertionError("Unexpected path")
         return self.project
@@ -63,7 +66,8 @@ class RegisteredProvisionTests(unittest.TestCase):
 
     def review(self, provider):
         client = registered.Client(ENV, PROJECT, root=self.root)
-        with patch.object(registered.pages, "_inspect", side_effect=provider.snapshot):
+        with patch.object(registered.pages, "_inspect", side_effect=provider.snapshot), \
+             patch.object(registered.Client, "get", side_effect=provider.get):
             return onboarding.pages_provision_plan(PROJECT, client=client, root=self.root)
 
     def reconcile(self, provider, status, digest=None):
@@ -94,6 +98,45 @@ class RegisteredProvisionTests(unittest.TestCase):
         self.assertEqual(flags, ["global_fetch_strictly_public", "nodejs_compat"])
         self.assertEqual(self.reconcile(fake, "converged")["status"], "converged")
         self.assertEqual(len(fake.writes), 1)
+
+    def test_resume_empty_project_rechecks_and_never_recreates(self):
+        fake = FakeProvider(registered.EMPTY)
+        plan = self.review(fake)
+        self.assertEqual(plan["status"], "review-empty-policy-repair")
+        self.reconcile(fake, plan["status"], plan["review_digest"])
+        self.assertEqual([w[0] for w in fake.writes], ["PATCH"])
+        self.assertEqual(self.review(fake)["status"], "empty-converged")
+        self.reconcile(fake, "empty-converged")
+        self.assertEqual(len(fake.writes), 1)
+
+    def test_empty_project_with_deployment_or_unverified_inventory_is_blocked(self):
+        fake = FakeProvider(registered.EMPTY)
+        for value in ([{"id": "preview"}], None):
+            fake.deployments = value
+            self.assertEqual(self.review(fake)["status"], "blocked")
+            with self.assertRaises(registered.ProvisionError):
+                self.reconcile(fake, "review-empty-policy-repair")
+        fake.deployments = []
+        fake.project["canonical_deployment"] = {"id": "production"}
+        self.assertEqual(self.review(fake)["status"], "blocked")
+        self.assertEqual(fake.writes, [])
+
+    def test_preview_appearing_after_review_blocks_policy_write(self):
+        fake = FakeProvider(registered.EMPTY)
+        plan = self.review(fake)
+        original = fake.get
+        calls = 0
+        def get(path):
+            nonlocal calls
+            if path.endswith("/deployments?per_page=1&page=1"):
+                calls += 1
+                if calls >= 3:
+                    return [{"id": "preview"}]
+            return original(path)
+        fake.get = get
+        with self.assertRaises(ValueError):
+            self.reconcile(fake, plan["status"], plan["review_digest"])
+        self.assertEqual(fake.writes, [])
 
     def test_partial_ownership_and_stale_review_refuse_before_write(self):
         for state, status in ((registered.EMPTY, "review-first-activation"),

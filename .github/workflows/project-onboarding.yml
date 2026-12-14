@@ -128,7 +128,7 @@ on:
       review_status:
         description: Exact status from reviewed plan (apply only)
         type: choice
-        options: [review-first-activation, review-policy-repair, converged]
+        options: [review-first-activation, review-policy-repair, converged, review-empty-policy-repair, empty-converged]
         default: converged
       review_digest:
         description: Exact sha256 review digest (apply only)

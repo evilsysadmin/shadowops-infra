@@ -158,6 +158,19 @@ def inspect(client, *, project_name, hostname) -> dict[str, str]:
     return inventory
 
 
+def require_empty_deployments(client, *, project_name, snapshot):
+    """Prove both production and preview deployment inventories are empty."""
+    if (not isinstance(snapshot, dict) or "latest_deployment" not in snapshot
+            or "canonical_deployment" not in snapshot
+            or snapshot["latest_deployment"] is not None
+            or snapshot["canonical_deployment"] is not None):
+        raise InventoryError("Pages deployment metadata does not prove emptiness")
+    path = "/accounts/" + client.account + "/pages/projects/" + project_name
+    deployments = client.get(path + "/deployments?per_page=1&page=1")
+    if not isinstance(deployments, list) or deployments:
+        raise InventoryError("Pages deployment inventory not proven empty")
+
+
 def canonical_source_sha(deployment) -> str:
     """Strict direct-upload metadata only, not ownership or authentication proof."""
     if not isinstance(deployment, dict):

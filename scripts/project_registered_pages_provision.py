@@ -52,11 +52,13 @@ class Client(pages.CloudflareClient):
         return pages._inspect(self, project_name=self.project_name, hostname=self.hostname)
 
     def inspect(self):
-        inventory, _ = self.snapshot()
+        inventory, snapshot = self.snapshot()
         state = _states(inventory)
+        if self.initial_state == EMPTY:
+            pages.require_empty_deployments(self, project_name=self.project_name, snapshot=snapshot)
         allowed = ((ABSENT, EMPTY) if self.initial_state == ABSENT and self.created
                    else (self.initial_state,))
-        if self.initial_state not in (ABSENT, OWNED) or state not in allowed:
+        if self.initial_state not in (ABSENT, EMPTY, OWNED) or state not in allowed:
             raise ProvisionError("Registered Pages ownership changed")
         return inventory
 
@@ -77,11 +79,14 @@ class Client(pages.CloudflareClient):
         if method == "PATCH" and path == self.path:
             inventory, snapshot = self.snapshot()
             state = _states(inventory)
+            if self.initial_state == EMPTY:
+                pages.require_empty_deployments(self, project_name=self.project_name, snapshot=snapshot)
             if not ((self.initial_state == OWNED and state == OWNED)
+                    or (self.initial_state == EMPTY and state == EMPTY)
                     or (self.initial_state == ABSENT and self.created and state == EMPTY)):
                 raise ProvisionError("Pages policy ownership changed")
             settings, drift = provision.policy_settings(snapshot, error=ProvisionError)
-            if self.initial_state == OWNED and (
+            if self.initial_state in (EMPTY, OWNED) and (
                     self.reviewed_policy != onboarding.pages_policy_observation(snapshot)
                     or self.reviewed_settings != settings):
                 raise ProvisionError("Pages policy differs from reviewed plan")
@@ -95,10 +100,11 @@ class Client(pages.CloudflareClient):
 def reconcile(project, *, env, expected_status, expected_digest, root=onboarding.ROOT):
     """Re-observe and reconcile the reviewed project-only intent.
 
-    If creation succeeds but later configuration fails, stop; a subsequent
-    run sees partial ownership and must not silently adopt the empty project.
+    An interrupted empty project requires a fresh reviewed plan and a fresh
+    proof that neither preview nor production deployments exist.
     """
-    if expected_status not in ("review-first-activation", "review-policy-repair", "converged"):
+    if expected_status not in ("review-first-activation", "review-policy-repair", "converged",
+                                "review-empty-policy-repair", "empty-converged"):
         raise ProvisionError("Explicit supported review status required")
     if not isinstance(expected_digest, str) or not admission.DIGEST.fullmatch(expected_digest):
         raise ProvisionError("Explicit reviewed plan digest required")
@@ -110,7 +116,7 @@ def reconcile(project, *, env, expected_status, expected_digest, root=onboarding
     client.initial_state = _states(plan["inventory"])
     client.reviewed_policy = plan.get("observed_deployment_configs")
     client.reviewed_settings = plan.get("desired_deployment_configs")
-    if expected_status == "converged":
+    if expected_status in ("converged", "empty-converged"):
         # No writes or reconciliation of a project whose reviewed state is clean.
         return {"project": client.project_name, "status": "converged",
                 "deployed": "false", "publication_authorized": False,

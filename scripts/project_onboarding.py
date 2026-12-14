@@ -428,6 +428,13 @@ def pages_provision_plan(project, *, client, root=ROOT):
                         actions=["create-dedicated-pages-project", "enforce-pages-policy"],
                         policy={"fail_open": False, "required_flag": "global_fetch_strictly_public"}),
                         descriptor, client.account)
+        if states == ("present", "absent", "absent"):
+            pages.require_empty_deployments(client, project_name=target, snapshot=snapshot)
+            settings, needs_patch = provision.policy_settings(snapshot, error=pages.InventoryError)
+            return _pin_pages_plan(dict(result, status="review-empty-policy-repair" if needs_patch else "empty-converged",
+                        inventory=inventory, actions=["enforce-pages-policy"] if needs_patch else [],
+                        observed_deployment_configs=pages_policy_observation(snapshot),
+                        desired_deployment_configs=settings), descriptor, client.account)
         if states != ("present", "present", "present"):
             return dict(result, status="blocked", reason="partial-ownership",
                         inventory=inventory, actions=[])
