@@ -46,7 +46,7 @@ class OnboardingTests(unittest.TestCase):
             self.assertEqual(report["authenticated_gameplay"], "not-verified")
             self.assertFalse(operator.journal.state_directory().exists())
             other = operator.run({"PROJECT": "tactical-shadowops", "MODE": "status"}, runner=runner)
-            self.assertEqual(other["local_onboarding"]["status"], "journal-not-supported")
+            self.assertEqual(other["local_onboarding"]["status"], "no-pending-journal-observed")
         runner.assert_not_called()
 
     def test_status_reports_existing_journal_without_mutating_it(self):
@@ -115,6 +115,87 @@ class OnboardingTests(unittest.TestCase):
         self.assertEqual(wait.call_args.kwargs["job_names"], ("contracts", "audit"))
         self.assertEqual(wait.call_args.kwargs["operation"], "verify")
         self.assertEqual(len(wait.call_args.kwargs["required_steps"]), 3)
+
+    def registered_root(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        (root / "config/projects").mkdir(parents=True)
+        (root / "config/identity").mkdir()
+        proposal = onboarding.scaffold("example-game")
+        identity = onboarding.load_json(onboarding.ROOT / "config/identity/platform-contract.json")
+        identity["environments"]["staging"]["consumers"].append(proposal["identity_proposal"]["consumer"])
+        (root / proposal["descriptor_path"]).write_text(json.dumps(proposal["descriptor"]))
+        (root / "config/identity/platform-contract.json").write_text(json.dumps(identity))
+        return root
+
+    def test_registered_apply_resumes_exact_unknown_request_without_redispatch(self):
+        root = self.registered_root()
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
+                                       SimpleNamespace(stdout="d"*40),
+                                       SimpleNamespace(stdout="evilsysadmin")])
+        env = {"PROJECT": "example-game", "MODE": "apply"}
+        with patch.object(operator.os, "geteuid", return_value=1000), \
+             patch.object(operator.sys.stdin, "isatty", return_value=True), \
+             patch.object(operator.uuid, "uuid4", return_value=SimpleNamespace(hex="c"*32)), \
+             patch.object(operator, "registered_source", return_value="a"*40) as source, \
+             patch.object(operator, "dispatch", side_effect=TimeoutError()) as dispatch, \
+             patch.object(operator, "wait_registered_pages", return_value={"run_id": 123}) as wait:
+            with self.assertRaises(TimeoutError):
+                operator.run(env, root=root, runner=runner)
+            with operator.journal.session("example-game") as state:
+                self.assertEqual(state.read()["phase"], "pages-unknown")
+            result = operator.run(env, root=root, runner=runner)
+        self.assertEqual(dispatch.call_count, 1)
+        source.assert_called_once()
+        wait.assert_called_once_with("example-game", "c"*32, "d"*40, runner=runner)
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["deployment"], "not-verified")
+        self.assertEqual(result["reason"], "remaining-onboarding-adapters-not-available")
+        with operator.journal.session("example-game") as state:
+            self.assertIsNone(state.read())
+
+    def test_registered_apply_missing_source_evidence_makes_no_request(self):
+        root = self.registered_root()
+        with patch.object(operator.os, "geteuid", return_value=1000), \
+             patch.object(operator.sys.stdin, "isatty", return_value=True), \
+             patch.object(operator, "registered_source", side_effect=onboarding.OnboardingError("source unready")), \
+             patch.object(operator, "dispatch") as dispatch:
+            with self.assertRaisesRegex(onboarding.OnboardingError, "source unready"):
+                operator.run({"PROJECT": "example-game", "MODE": "apply"}, root=root,
+                             runner=MagicMock(return_value=SimpleNamespace(stdout="evilsysadmin")))
+        dispatch.assert_not_called()
+        with operator.journal.session("example-game") as state:
+            self.assertIsNone(state.read())
+
+    def test_registered_source_reader_restricts_paths(self):
+        root = self.registered_root()
+        runner = MagicMock(return_value=SimpleNamespace(stdout='{"sha":"' + 'a'*40 + '"}'))
+        def verify(reader, sha, policy):
+            self.assertEqual(reader.get("/repos/evilsysadmin/example-game/commits/main")["sha"], sha)
+            for path in ("/repos/evilsysadmin/other/commits/main", "https://evil.test/", "/repos/evilsysadmin/example-game/../other"):
+                with self.assertRaises(operator.releases.AdmissionError):
+                    reader.get(path)
+        with patch.object(operator.releases, "admit", side_effect=verify):
+            self.assertEqual(operator.registered_source("example-game", root=root, runner=runner), "a"*40)
+
+    def test_registered_pages_requires_exact_head_and_completed_steps(self):
+        row = self.correlated_row(display_title="Project Pages example-game reconcile " + "c"*32,
+                                  path=".github/workflows/" + operator.COMMON, head_sha="d"*40)
+        steps = [{"name": name, "status": "completed", "conclusion": "success"} for name in (
+            "Require current reviewed Infra main", "Reconcile only an absent or empty registered Pages project")]
+        jobs = {"jobs": [{"name": "plan-contract", "status": "completed", "conclusion": "success"},
+                         {"name": "registered-pages-reconcile-empty", "status": "completed",
+                          "conclusion": "success", "steps": steps}]}
+        def runner():
+            return MagicMock(side_effect=[SimpleNamespace(stdout=json.dumps({"workflow_runs": [row]})),
+                                         SimpleNamespace(stdout=json.dumps(jobs))])
+        self.assertEqual(operator.wait_registered_pages("example-game", "c"*32, "d"*40, runner=runner())["run_id"], 123)
+        steps[1]["conclusion"] = "skipped"
+        with self.assertRaises(onboarding.OnboardingError):
+            operator.wait_registered_pages("example-game", "c"*32, "d"*40, runner=runner())
+        with self.assertRaises(onboarding.OnboardingError):
+            operator.wait_registered_pages("example-game", "c"*32, "e"*40, runner=runner())
 
     def test_identity_reconcile_uses_fixed_existing_ssh_route(self):
         vault = "ocid1.vault.oc1.eu.fixtureidentifier"

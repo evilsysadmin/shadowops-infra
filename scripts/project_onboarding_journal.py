@@ -17,6 +17,12 @@ def state_directory():
     return Path.home() / ".shadowops-onboarding"
 
 
+def _project(project):
+    if (not isinstance(project, str) or len(project) > 128
+            or not re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", project)):
+        raise JournalError("Invalid onboarding journal target")
+
+
 def _private_file(fd):
     st = os.fstat(fd)
     if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid()
@@ -27,6 +33,7 @@ def _private_file(fd):
 class Session:
     def __init__(self, directory, project):
         self.directory = directory
+        self.project = project
         self.name = project + ".json"
 
     def read(self):
@@ -45,13 +52,20 @@ class Session:
             data = json.loads(raw)
         except (ValueError, UnicodeError):
             raise JournalError("Invalid onboarding journal") from None
-        if (not isinstance(data, dict) or set(data) != {"version", "project", "phase", "source_sha", "request_id"}
-                or data["version"] != 1 or data["project"] != "pawn-action"
-                or data["phase"] not in ("bootstrap-unknown", "custody-unknown", "identity-unknown", "release-unknown")
-                or not isinstance(data["source_sha"], str)
+        if (not isinstance(data, dict) or data.get("project") != self.project
+                or not isinstance(data.get("source_sha"), str)
                 or not re.fullmatch(r"[a-f0-9]{40}", data["source_sha"])
-                or not isinstance(data["request_id"], str)
+                or not isinstance(data.get("request_id"), str)
                 or not re.fullmatch(r"[a-f0-9]{32}", data["request_id"])):
+            raise JournalError("Invalid onboarding journal")
+        legacy = (set(data) == {"version", "project", "phase", "source_sha", "request_id"}
+                  and type(data["version"]) is int and data["version"] == 1 and self.project == "pawn-action"
+                  and data["phase"] in ("bootstrap-unknown", "custody-unknown", "identity-unknown", "release-unknown"))
+        registered = (set(data) == {"version", "project", "phase", "source_sha", "request_id", "infra_sha"}
+                      and type(data["version"]) is int and data["version"] == 2 and self.project != "pawn-action"
+                      and data["phase"] == "pages-unknown" and isinstance(data["infra_sha"], str)
+                      and re.fullmatch(r"[a-f0-9]{40}", data["infra_sha"]))
+        if not (legacy or registered):
             raise JournalError("Invalid onboarding journal")
         return data
 
@@ -85,8 +99,7 @@ def observe(project):
     Writes replace the journal atomically, so this is a point-in-time
     observation and does not authorize another operation.
     """
-    if project != "pawn-action":
-        raise JournalError("Unsupported onboarding journal target")
+    _project(project)
     try:
         directory = os.open(state_directory(), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except FileNotFoundError:
@@ -102,8 +115,7 @@ def observe(project):
 
 @contextmanager
 def session(project):
-    if project != "pawn-action":
-        raise JournalError("Unsupported onboarding journal target")
+    _project(project)
     path = state_directory()
     path.mkdir(mode=0o700, exist_ok=True)
     # Persist the directory entry before any external operation can start.
