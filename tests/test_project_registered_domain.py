@@ -69,6 +69,23 @@ class DomainTests(unittest.TestCase):
         self.assertTrue(perimeter.call_args.kwargs["require_owned"])
         self.writer.create.assert_not_called()
 
+    def test_auto_created_dns_is_adopted_without_second_post(self):
+        def create(*args):
+            self.state["domain"] = "present"
+        self.writer.create.side_effect = create
+        calls = 0
+        def perimeter(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 3:
+                self.state["dns"] = "present"
+        with patch.object(domain.pages, "_inspect", side_effect=self.inspect), \
+             patch.object(domain.holding, "postflight", side_effect=perimeter):
+            result = domain.reconcile(PROJECT, SHA, REQUEST, client=self.client, writer=self.writer,
+                                      actions=self.actions, root=self.root, verify=Mock(), check=Mock())
+        self.assertEqual(result["writes"], 1)
+        self.writer.create.assert_called_once()
+
     def test_partial_or_changed_alias_fails_before_dns_write(self):
         self.state["domain"] = "present"
         with patch.object(domain.pages, "_inspect", side_effect=self.inspect), \

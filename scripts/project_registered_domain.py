@@ -100,12 +100,15 @@ def reconcile(project, holding_sha, request_id, *, client, writer, actions, root
     if current != registered.OWNED:
         holding.postflight(project, holding_sha, client, root=root, check=check, allow_routing=True)
         state, observed = pages._inspect(client, project_name=name, hostname=host)
-        if (tuple(state[k] for k in ("project", "domain", "dns")) != ("present", "present", "absent")
-                or observed.get("subdomain") != alias or zone_id(client) != zone):
+        current = tuple(state[k] for k in ("project", "domain", "dns"))
+        if observed.get("subdomain") != alias or zone_id(client) != zone:
             raise DomainBlocked("DNS ownership changed before write")
-        writer.create("/zones/" + zone + "/dns_records",
-                      {"type": "CNAME", "name": host, "content": alias, "proxied": True, "ttl": 1}, host)
-        writes += 1
+        if current == ("present", "present", "absent"):
+            writer.create("/zones/" + zone + "/dns_records",
+                          {"type": "CNAME", "name": host, "content": alias, "proxied": True, "ttl": 1}, host)
+            writes += 1
+        elif current != registered.OWNED:
+            raise DomainBlocked("DNS ownership changed before write")
     return {"project": project, "hostname": host, "status": "domain-attached-pending-tls", "writes": writes}
 
 
