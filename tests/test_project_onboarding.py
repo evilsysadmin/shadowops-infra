@@ -55,6 +55,43 @@ class OnboardingTests(unittest.TestCase):
                     operator.run(bad, runner=runner)
             runner.assert_not_called()
 
+    def test_apply_pilot_discovers_source_then_reconciles_then_dispatches(self):
+        env = {"PROJECT": "pawn-action", "MODE": "apply", "VAULT_OCID": "ocid1.vault.oc1.eu.fixtureidentifier"}
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin\n"),
+                                        SimpleNamespace(stdout="a"*40+"\n")])
+        events = []
+        def identity(*args, **kwargs):
+            events.append("identity")
+        def release(name, fields, **kwargs):
+            events.append("release")
+            self.assertEqual(name, operator.RELEASE)
+            self.assertEqual(fields, {"operation": "reconcile", "source_sha": "a"*40})
+            return {"status": "dispatch-submitted", "deployment": "not-verified"}
+        with patch.object(operator.os, "geteuid", return_value=1000), \
+             patch.object(operator.sys.stdin, "isatty", return_value=True), \
+             patch.object(onboarding, "public_reachability", return_value={"status": "observed", "http_status": 503}), \
+             patch.object(operator, "reconcile_identity", side_effect=identity), \
+             patch.object(operator, "dispatch", side_effect=release):
+            result = operator.run(env, runner=runner)
+        self.assertEqual(events, ["identity", "release"])
+        self.assertEqual(result["status"], "dispatch-submitted")
+        self.assertEqual(result["authenticated_gameplay"], "not-verified")
+
+    def test_apply_pilot_blocks_before_release_if_identity_or_dns_fails(self):
+        env = {"PROJECT": "pawn-action", "MODE": "apply"}
+        for public in ({"status": "blocked"}, {"status": "observed", "http_status": 503}):
+            runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin\n"),
+                                            SimpleNamespace(stdout="a"*40+"\n")])
+            with patch.object(operator.os, "geteuid", return_value=1000), \
+                 patch.object(operator.sys.stdin, "isatty", return_value=True), \
+                 patch.object(onboarding, "public_reachability", return_value=public), \
+                 patch.object(operator, "reconcile_identity", side_effect=onboarding.OnboardingError("fixture")) as identity, \
+                 patch.object(operator, "dispatch") as release:
+                with self.assertRaises(onboarding.OnboardingError):
+                    operator.run(env, runner=runner)
+                release.assert_not_called()
+                self.assertEqual(identity.call_count, int(public["status"] == "observed"))
+
     def test_operator_explicit_dns_dispatch_and_account_boundary(self):
         env = {"PROJECT": "pawn-action", "MODE": "dns",
                "CONFIRM": "staging.pawnaction.shadowops.dpdns.org"}
