@@ -714,8 +714,29 @@ still applies.
 This first apply implementation assumes the dedicated Pages/DNS/R2 resources
 and Vault credential already exist. It does not create missing resources,
 upgrade an existing playable release, merge a draft source PR, or provision
-other games. The local command returns after dispatch, NOT workflow completion;
-check the linked workflow run for the final outcome. Authenticated gameplay
-still requires a browser check. Do not retry an uncertain SSH or dispatch
-outcome blindly. The next increment should correlate and observe the exact
-workflow run and add reusable provisioning phases.
+other games. The local command now correlates its own workflow request, waits for terminal
+success and verifies the required release job and evidence steps. It then
+checks local canonical HTTPS for the expected anonymous login response.
+Authenticated gameplay still requires a browser check. Do not retry an
+uncertain SSH or dispatch outcome blindly. Reusable provisioning phases
+remain a separate increment.
+
+
+### Correlated completion of MODE=apply
+
+Each apply dispatch includes a new 32-hex request ID in the workflow run
+name. The local operator prints the request ID before dispatch, locates exactly
+one matching main workflow_dispatch run by the authenticated owner, and
+polls that run ID without dispatching again. It rejects ambiguous requests,
+rerun attempts, changed identities, failed runs, skipped release jobs or
+missing terminal evidence. Discovery is bounded to 180 seconds and completion
+to 45 minutes. The exact run URL is printed as soon as it is known. A timeout
+or unknown outcome is not permission to retry; inspect that request/run first.
+
+`status=verified` means the workflow's protected release/no-op audit succeeded
+and the L14 observed the expected anonymous HTTP 401 response at the canonical
+HTTPS hostname. It does not claim an authenticated gameplay session. If the
+remote verification succeeds but local HTTPS does not, the report retains
+remote evidence and exits blocked. Existing manual workflow dispatch modes
+retain their previous submit-only behavior. No new cloud credentials or
+privileges are introduced.
