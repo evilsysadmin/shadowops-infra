@@ -218,7 +218,8 @@ class OnboardingTests(unittest.TestCase):
     def test_apply_pilot_discovers_source_then_reconciles_then_dispatches(self):
         env = {"PROJECT": "pawn-action", "MODE": "apply", "VAULT_OCID": "ocid1.vault.oc1.eu.fixtureidentifier"}
         runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin\n"),
-                                        SimpleNamespace(stdout="a"*40+"\n")])
+                                        SimpleNamespace(stdout="a"*40+"\n"),
+                                        SimpleNamespace(stdout="a"*40)])
         events = []
         def identity(*args, **kwargs):
             kwargs["before_execute"]()
@@ -381,7 +382,7 @@ class OnboardingTests(unittest.TestCase):
         env = {"PROJECT": "pawn-action", "MODE": "apply"}
         runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
                                         SimpleNamespace(stdout="a"*40),
-                                        SimpleNamespace(stdout="a"*40)])
+                                        SimpleNamespace(stdout="a"*40), SimpleNamespace(stdout="a"*40)])
         events = []
         def dispatch(name, fields, **kwargs):
             events.append((name, fields))
@@ -410,7 +411,8 @@ class OnboardingTests(unittest.TestCase):
     def test_interrupted_bootstrap_is_observed_without_redispatch(self):
         env = {"PROJECT": "pawn-action", "MODE": "apply"}
         runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"), SimpleNamespace(stdout="a"*40),
-                                        SimpleNamespace(stdout="evilsysadmin"), SimpleNamespace(stdout="a"*40)])
+                                        SimpleNamespace(stdout="evilsysadmin"), SimpleNamespace(stdout="a"*40),
+                                        SimpleNamespace(stdout="a"*40)])
         def identity(*args, **kwargs):
             kwargs["before_execute"]()
         with patch.object(operator.os, "geteuid", return_value=1000), \
@@ -555,7 +557,7 @@ class OnboardingTests(unittest.TestCase):
     def test_apply_recovers_uncertain_dispatch_without_repeating_operations(self):
         env = {"PROJECT": "pawn-action", "MODE": "apply"}
         runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
-                                        SimpleNamespace(stdout="a"*40)])
+                                        SimpleNamespace(stdout="a"*40), SimpleNamespace(stdout="a"*40)])
         with patch.object(operator.os, "geteuid", return_value=1000), \
              patch.object(operator.sys.stdin, "isatty", return_value=True), \
              patch.object(onboarding, "public_reachability", return_value={"status": "observed", "http_status": 503}), \
@@ -607,7 +609,8 @@ class OnboardingTests(unittest.TestCase):
                  "source_sha": "a"*40, "request_id": "c"*32}
         with operator.journal.session("pawn-action") as state:
             state.write(entry)
-        runner = MagicMock(return_value=SimpleNamespace(stdout="evilsysadmin"))
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
+                                       SimpleNamespace(stdout="a"*40)])
         with patch.object(operator.os, "geteuid", return_value=1000), \
              patch.object(operator.sys.stdin, "isatty", return_value=True), \
              patch.object(operator, "reconcile_identity") as identity, \
@@ -620,6 +623,36 @@ class OnboardingTests(unittest.TestCase):
         self.assertEqual(result["status"], "verified")
         with operator.journal.session("pawn-action") as state:
             self.assertIsNone(state.read())
+
+    def test_apply_refreshes_advanced_source_and_recovers_without_reactivating_identity(self):
+        env = {"PROJECT": "pawn-action", "MODE": "apply"}
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
+            SimpleNamespace(stdout="a"*40), SimpleNamespace(stdout="b"*40),
+            SimpleNamespace(stdout="evilsysadmin"), SimpleNamespace(stdout="b"*40)])
+        def identity(*args, **kwargs):
+            if not kwargs.get("verify_only"):
+                kwargs["before_execute"]()
+        with patch.object(operator.os, "geteuid", return_value=1000), \
+             patch.object(operator.sys.stdin, "isatty", return_value=True), \
+             patch.object(operator.uuid, "uuid4", return_value=SimpleNamespace(hex="c"*32)), \
+             patch.object(operator, "admit_source", side_effect=[None, onboarding.OnboardingError("new source CI pending"), None]), \
+             patch.object(onboarding, "public_reachability", return_value={"status": "observed", "http_status": 401}), \
+             patch.object(operator, "reconcile_identity", side_effect=identity) as identity_call, \
+             patch.object(operator, "wait_custody"), \
+             patch.object(operator, "wait_reconcile", return_value={"deployment": "verified-protected-release"}), \
+             patch.object(operator, "dispatch") as dispatch:
+            with self.assertRaisesRegex(onboarding.OnboardingError, "new source CI pending"):
+                operator.run(env, runner=runner)
+            self.assertEqual(dispatch.call_count, 1)
+            with operator.journal.session("pawn-action") as state:
+                pending = state.read()
+            self.assertEqual((pending["phase"], pending["source_sha"]), ("identity-unknown", "a"*40))
+            result = operator.run(env, runner=runner)
+        self.assertEqual(identity_call.call_count, 2)
+        self.assertTrue(identity_call.call_args.kwargs["verify_only"])
+        self.assertEqual(dispatch.call_count, 2)
+        self.assertEqual(dispatch.call_args.args[1]["source_sha"], "b"*40)
+        self.assertEqual(result["source_sha"], "b"*40)
 
     def test_identity_preflight_failure_does_not_create_uncertain_journal(self):
         env = {"PROJECT": "pawn-action", "MODE": "apply"}

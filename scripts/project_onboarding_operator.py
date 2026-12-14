@@ -351,13 +351,7 @@ def apply_pilot(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
                                  capture_output=True, text=True, timeout=30, check=True)
                 onboarding.require(account.stdout.strip() == OWNER, "Select the evilsysadmin GitHub account")
                 reconcile_identity(project, env, root=root, runner=runner, verify_only=True)
-                pending["phase"] = "release-unknown"
-                state.write(pending)
-                print("ONBOARD_GAME_REQUEST " + pending["request_id"], file=sys.stderr, flush=True)
-                dispatch(RELEASE, {"operation": "reconcile", "source_sha": pending["source_sha"],
-                                   "request_id": pending["request_id"]}, runner=runner)
-                return _finish_pilot(project, pending["source_sha"], pending["request_id"], state,
-                                     root=root, runner=runner)
+                return _dispatch_pilot_release(project, state, pending, root=root, runner=runner)
             print("ONBOARD_GAME_RESUMING " + pending["request_id"], file=sys.stderr, flush=True)
             result = resume_pilot(project, pending["request_id"], root=root, runner=runner)
             if result["status"] == "observed":
@@ -431,9 +425,23 @@ def _continue_identity(project, env, state, entry, *, root, runner):
     entry["phase"] = "identity-unknown"
     reconcile_identity(project, env, root=root, runner=runner,
                        before_execute=lambda: state.write(entry))
+    return _dispatch_pilot_release(project, state, entry, root=root, runner=runner)
+
+
+def _dispatch_pilot_release(project, state, entry, *, root, runner):
+    # Identity may take long enough for source main to advance. Re-admit the
+    # current revision before committing the release request to the journal.
+    # On a failed read or admission the journal remains identity-unknown, so
+    # a retry verifies Identity read-only rather than repeating its activation.
+    source = runner(["gh", "api", "--hostname", "github.com",
+                     "repos/evilsysadmin/pawn-action/commits/main", "--jq", ".sha"],
+                    capture_output=True, text=True, timeout=30, check=True).stdout.strip()
+    onboarding.require(re.fullmatch(r"[a-f0-9]{40}", source) is not None,
+                       "Exact source main unavailable")
+    admit_source(source, runner=runner)
     # The protected workflow independently admits the exact main push/artifact,
     # derives its immutable receipt and checks DNS/Pages before publishing.
-    entry["phase"] = "release-unknown"
+    entry = {**entry, "source_sha": source, "phase": "release-unknown"}
     state.write(entry)
     print("ONBOARD_GAME_REQUEST " + entry["request_id"], file=sys.stderr, flush=True)
     dispatch(RELEASE, {"operation": "reconcile", "source_sha": entry["source_sha"], "request_id": entry["request_id"]},
