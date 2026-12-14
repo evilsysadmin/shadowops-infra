@@ -99,6 +99,7 @@ class OnboardingTests(unittest.TestCase):
     def verified_jobs(self):
         names = ("Admit exact source main and download its authenticated CI ZIP",
                  "Classify live release and derive confirmation from admitted artifact",
+                 "Verify dedicated R2 bucket privacy",
                  "Record verified reconciliation outcome")
         return {"jobs": [
             {"name": "contracts", "status": "completed", "conclusion": "success"},

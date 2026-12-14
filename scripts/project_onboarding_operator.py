@@ -194,6 +194,7 @@ def wait_reconcile(request_id, *, runner=subprocess.run, clock=time.monotonic,
                        "Invalid release step evidence; inspect " + url)
     for name in ("Admit exact source main and download its authenticated CI ZIP",
                  "Classify live release and derive confirmation from admitted artifact",
+                 "Verify dedicated R2 bucket privacy",
                  "Record verified reconciliation outcome"):
         found = [step for step in steps if step.get("name") == name]
         onboarding.require(len(found) == 1 and found[0].get("status") == "completed"

@@ -21,6 +21,25 @@ ENV = {"CLOUDFLARE_ACCOUNT_ID": ACCOUNT,
        "PAWN_ACTION_PAGES_PROVISION_TOKEN": "separate-create-fixture"}
 
 
+class WorkflowIntegrationTests(unittest.TestCase):
+    def test_create_and_privacy_gates_precede_upload_and_cover_noop(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/pawn-action-private-release.yml").read_text()
+        main = workflow.index("- name: Require current reviewed infra main")
+        create_step = workflow.index("- name: Reconcile dedicated private R2 bucket")
+        privacy = workflow.index("- name: Verify dedicated R2 bucket privacy")
+        upload = workflow.index("- name: Upload only exact private immutable objects")
+        self.assertLess(main, create_step)
+        self.assertLess(create_step, privacy)
+        self.assertLess(privacy, upload)
+        create_block = workflow[create_step:privacy]
+        privacy_block = workflow[privacy:upload]
+        self.assertIn("steps.reconcile.outputs.action == 'activate'", create_block)
+        self.assertIn("create --confirm-bucket pawn-action-staging-private", create_block)
+        self.assertIn("inputs.operation == 'reconcile'", privacy_block)
+        self.assertNotIn("steps.reconcile.outputs.action", privacy_block)
+        self.assertIn("pawn_action_private_r2.py require-private", privacy_block)
+
+
 class ReadOnlyCloudflare:
     account = ACCOUNT
 
