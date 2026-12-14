@@ -54,7 +54,11 @@ def validate_status(reply, expected_user):
 def query(uri):
     # The existing host's OCI venv must supply PyMongo + DNS support.
     # No secrets in command arguments, process env, logging or output.
-    from pymongo import MongoClient
+    try:
+        from pymongo import MongoClient
+        import dns.resolver  # Required for Atlas mongodb+srv URIs.
+    except ImportError:
+        raise AuditBlocked("driver-dependencies-missing") from None
     with MongoClient(uri, connect=False, serverSelectionTimeoutMS=8000,
                      connectTimeoutMS=5000, socketTimeoutMS=5000,
                      timeoutMS=10000, maxPoolSize=1, retryReads=False) as client:
@@ -75,6 +79,10 @@ def audit(observe, load, registered, inspect=query):
         _, username = _connection(uri)
         try:
             response = inspect(uri)
+        except AuditBlocked as exc:
+            if str(exc) == "driver-dependencies-missing":
+                raise AuditBlocked("driver-dependencies-missing") from None
+            raise AuditBlocked("effective-grants-query-failed") from None
         except Exception:
             raise AuditBlocked("effective-grants-query-failed") from None
         validate_status(response, username)
