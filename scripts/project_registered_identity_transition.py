@@ -15,7 +15,7 @@ from identity_staging_atlas_transition import (
 )
 from identity_staging_atlas_release_pair import SHA, SOURCE, _guarded_pair
 from identity_staging_atlas_policy import _validate_fixed_config
-import identity_staging_atlas_bridgesquad_release as legacy
+import identity_staging_atlas_pawn_action_release as predecessor
 
 
 CONFIG_ROOT = Path("/etc/shadowops/identity-staging")
@@ -32,7 +32,7 @@ class ReleasePolicy:
         if not isinstance(release, dict):
             raise AtlasTransitionBlocked("Invalid registered release identity")
         if release.get("config") != self.candidate_config:
-            legacy.check_release(release)
+            predecessor.check_release(release)
             return
         if (set(release) != {"digest", "source_sha", "config"}
                 or not isinstance(release["digest"], str)
@@ -44,20 +44,20 @@ class ReleasePolicy:
     def check_pair(self, previous, candidate):
         self.check_release(previous)
         self.check_release(candidate)
-        # Initially admit only a reviewed legacy predecessor; a later project
-        # must not silently adopt a different registered consumer's mount.
-        legacy.check_release(previous)
+        # Admit the existing reviewed Pawn Action release as well as its
+        # approved predecessors; never adopt another registered config path.
+        predecessor.check_release(previous)
         if candidate["config"] != self.candidate_config:
             raise AtlasTransitionBlocked("Invalid registered candidate config")
-        if (previous["digest"] == candidate["digest"]
-                and previous["source_sha"] != candidate["source_sha"]):
-            raise AtlasTransitionBlocked("Conflicting image source identity")
+        if (previous["digest"] != candidate["digest"]
+                or previous["source_sha"] != candidate["source_sha"]):
+            raise AtlasTransitionBlocked("Registered onboarding must retain the active Identity image")
 
     def validate_compose(self, config, release):
         self.check_release(release)
         if release["config"] == self.candidate_config:
             return _validate_fixed_config(config, release["digest"], self.candidate_config)
-        return legacy.validate_compose(config, release)
+        return predecessor.validate_compose(config, release)
 
     def observe_release(self, rows):
         if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
@@ -68,7 +68,7 @@ class ReleasePolicy:
         sources = [m.get("Source") for m in mounts if isinstance(m, dict)
                    and m.get("Destination") == TARGET]
         if sources != [self.candidate_config]:
-            return legacy.observe_release(rows)
+            return predecessor.observe_release(rows)
         digest = _image_from_fixed_config(rows, self.candidate_config)
         labels = rows[0]["Config"]["Labels"]
         if labels.get("org.opencontainers.image.source") != SOURCE:
