@@ -122,6 +122,18 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+      - name: Reconcile dedicated private R2 bucket
+        if: inputs.operation == 'publish' || inputs.operation == 'activate' || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+        run: python3 scripts/pawn_action_private_r2_create.py create --confirm-bucket pawn-action-staging-private
+      - name: Verify dedicated R2 bucket privacy
+        if: inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'reconcile'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+        run: python3 scripts/pawn_action_private_r2.py require-private
       - name: Upload only exact private immutable objects and verify SHA256 readback
         if: inputs.operation == 'publish' || inputs.operation == 'activate' || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
         env:
