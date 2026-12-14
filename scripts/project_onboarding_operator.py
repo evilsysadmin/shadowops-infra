@@ -23,6 +23,7 @@ DNS = "pawn-action-domain-reconcile.yml"
 IDENTITY = "pawn-action-protected-pages.yml"
 RELEASE = "pawn-action-private-release.yml"
 BOOTSTRAP = "pawn-action-locked-pages-deploy.yml"
+CUSTODY = "identity-staging-operations.yml"
 RELEASE_MODES = {"release-prepare": "prepare", "release-activate": "activate", "release-audit": "audit"}
 
 
@@ -223,6 +224,13 @@ def wait_bootstrap(request_id, **kwargs):
         required_steps=("Validate optional operator correlation ID", *bootstrap_evidence.STEPS), **kwargs)
 
 
+def wait_custody(request_id, **kwargs):
+    return wait_workflow(request_id, workflow=CUSTODY, operation="custody",
+        job_names=("contracts", "pawn-action-custody"), evidence_job="pawn-action-custody",
+        required_steps=("Validate optional operator correlation ID", "Require current reviewed Infra main",
+                        "Reconcile only Pawn Action staging Vault credential"), **kwargs)
+
+
 def apply_pilot(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
     """First release on the existing provisioned staging infrastructure only."""
     item = onboarding.catalog(root).get(project)
@@ -237,6 +245,11 @@ def apply_pilot(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
     with journal.session(project) as state:
         pending = state.read()
         if pending is not None:
+            if pending["phase"] == "custody-unknown":
+                account = runner(["gh", "api", "--hostname", "github.com", "user", "--jq", ".login"],
+                                 capture_output=True, text=True, timeout=30, check=True)
+                onboarding.require(account.stdout.strip() == OWNER, "Select the evilsysadmin GitHub account")
+                return _continue_after_custody(project, env, state, pending, root=root, runner=runner)
             if pending["phase"] == "bootstrap-unknown":
                 account = runner(["gh", "api", "--hostname", "github.com", "user", "--jq", ".login"],
                                  capture_output=True, text=True, timeout=30, check=True)
@@ -290,7 +303,7 @@ def _apply_pilot_new(project, env, state, *, root, runner):
     onboarding.require(public.get("status") == "observed"
                        and public.get("http_status") in (401, 503),
                        "Expected protected staging or holding response unavailable")
-    return _continue_identity(project, env, state, entry, root=root, runner=runner)
+    return _start_custody(project, env, state, entry, root=root, runner=runner)
 
 
 def _continue_after_bootstrap(project, env, state, entry, *, root, runner):
@@ -307,6 +320,19 @@ def _continue_after_bootstrap(project, env, state, entry, *, root, runner):
     public = onboarding.public_reachability(project, root=root)
     onboarding.require(public.get("status") == "observed" and public.get("http_status") in (401, 503),
                        "Bootstrap completed but local protected HTTPS unavailable")
+    return _start_custody(project, env, state, entry, root=root, runner=runner)
+
+
+def _start_custody(project, env, state, entry, *, root, runner):
+    entry["phase"] = "custody-unknown"
+    state.write(entry)
+    print("ONBOARD_GAME_CUSTODY_REQUEST " + entry["request_id"], file=sys.stderr, flush=True)
+    dispatch(CUSTODY, {"action": "pawn-action-custody", "request_id": entry["request_id"]}, runner=runner)
+    return _continue_after_custody(project, env, state, entry, root=root, runner=runner)
+
+
+def _continue_after_custody(project, env, state, entry, *, root, runner):
+    wait_custody(entry["request_id"], runner=runner)
     return _continue_identity(project, env, state, entry, root=root, runner=runner)
 
 
