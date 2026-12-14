@@ -89,3 +89,56 @@ class AtlasNetworkOwnershipTests(unittest.TestCase):
     admit.assert_called_once_with({'fixture':True},state)
     self.assertEqual(output.getvalue().strip(),'IDENTITY_ATLAS_STAGING_BACKUP_VERIFIED')
    self.assertEqual(before,list(state.rglob('*')))
+
+
+class RestoreReconciliationTests(unittest.TestCase):
+ def setUp(self):
+  import importlib.util
+  import tempfile
+  from unittest.mock import patch
+  self.temp=tempfile.TemporaryDirectory()
+  self.addCleanup(self.temp.cleanup)
+  self.state=Path(self.temp.name)
+  path=Path(__file__).resolve().parents[1]/'host'/'identity-atlas-staging-backup.py'
+  spec=importlib.util.spec_from_file_location('atlas_backup_refresh_test',path)
+  self.module=importlib.util.module_from_spec(spec);spec.loader.exec_module(self.module)
+  self.cfg={'fixture':True}
+  for target,value in [('STATE',self.state),('DIRECTORY',self.state/'atlas-backups')]:
+   p=patch.object(self.module,target,value);p.start();self.addCleanup(p.stop)
+  for target,kwargs in [('trusted',{}),('private_config',{'return_value':self.cfg}),
+                         ('capture_snapshot',{'side_effect':AssertionError('no backup creation')}),
+                         ('atlas_lock',{'side_effect':AssertionError('no nested lock')})]:
+   p=patch.object(self.module,target,**kwargs);p.start();self.addCleanup(p.stop)
+  p=patch.object(self.module.os,'geteuid',return_value=0);p.start();self.addCleanup(p.stop)
+  p=patch.object(self.module,'rehearse_locked');self.rehearse=p.start();self.addCleanup(p.stop)
+
+ def test_current_restore_noop(self):
+  from unittest.mock import patch
+  with patch('identity_staging_atlas_admission.require_recent_atlas_backup') as backup,patch('identity_staging_atlas_admission.require_atlas_restore_evidence') as restore:
+   self.assertEqual(self.module.ensure_restore_locked(),'reused')
+   backup.assert_called_once_with(self.cfg,self.state)
+   restore.assert_called_once_with(self.cfg,self.state)
+   self.rehearse.assert_not_called()
+
+ def test_stale_restore_refreshed_once_and_reverified(self):
+  from unittest.mock import patch
+  with patch('identity_staging_atlas_admission.require_recent_atlas_backup'),patch('identity_staging_atlas_admission.require_atlas_restore_evidence',side_effect=[BackupError('stale'),{}]) as restore:
+   self.assertEqual(self.module.ensure_restore_locked(),'refreshed')
+   self.rehearse.assert_called_once_with(self.cfg)
+   self.assertEqual(restore.call_count,2)
+
+ def test_invalid_backup_or_pending_blocks_before_rehearsal(self):
+  from unittest.mock import patch
+  with patch('identity_staging_atlas_admission.require_recent_atlas_backup',side_effect=BackupError('invalid')) as backup:
+   with self.assertRaises(BackupError):self.module.ensure_restore_locked()
+   backup.assert_called_once()
+   (self.state/'atlas-deploy-pending.json').symlink_to(self.state/'absent')
+   with self.assertRaises(BackupError):self.module.ensure_restore_locked()
+   backup.assert_called_once()
+   self.rehearse.assert_not_called()
+
+ def test_failed_reverification_blocks(self):
+  from unittest.mock import patch
+  with patch('identity_staging_atlas_admission.require_recent_atlas_backup'),patch('identity_staging_atlas_admission.require_atlas_restore_evidence',side_effect=BackupError('invalid')):
+   with self.assertRaises(BackupError):self.module.ensure_restore_locked()
+   self.rehearse.assert_called_once()

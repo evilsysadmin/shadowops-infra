@@ -612,3 +612,27 @@ Draft PR merge, host activation, token provisioning or publication is implied
 by these facade commands. A dispatch receipt is not a successful run or an
 authenticated game journey; inspect the run and test the browser afterwards.
 Other registered games remain ineligible for these Pawn Action-specific modes.
+
+
+### Restore evidence reconciliation during consumer activation
+
+On 2026-12-14 the real Pawn Action activation stopped at restore admission:
+the existing encrypted Atlas backup verified successfully, but the matching
+quarantine restore receipt did not. A fresh rehearsal of that exact backup
+allowed the existing guarded operator to complete the config-only deployment
+with unchanged image SHA/digest. No new database or Mongo credentials were needed.
+
+The shared root-local consumer operator now reuses valid restore evidence;
+if it is missing, stale or mismatched and the authenticated backup still
+verifies, it runs the existing quarantine rehearsal under the already-held
+Atlas lock, verifies the resulting receipt, and continues. It emits only
+`IDENTITY_ATLAS_RESTORE_EVIDENCE reused` or `refreshed`. The final admission
+before cutover remains read-only. Pending transitions, unsafe receipt files,
+invalid backups and failed rehearsals block activation. There is deliberately
+no automatic new backup or repair of unsafe custody in this increment.
+
+Install the reviewed operator via the existing `make identity-staging-bootstrap`
+procedure before using this behavior. It does not activate a consumer by
+itself. Existing live Pawn Action does not need another activation merely
+to exercise this code. Confirm its public Identity callback and continue
+with the source acceptance/private release workflow.

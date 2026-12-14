@@ -85,6 +85,37 @@ class HostOperatorTests(unittest.TestCase):
                          ["config","activate","config","activate"])
         restore.assert_called_once_with(backup.private_config.return_value,op.STATE)
 
+    def test_restore_refresh_inside_lock_then_readonly_final_gate(self):
+        from contextlib import nullcontext
+        previous, candidate = pair(STARADVS_CONFIG), pair(RADAR_CONFIG, NEW, "d"*40)
+        backup = Mock()
+        backup.ensure_restore_locked.return_value = "refreshed"
+        journal = Mock()
+        journal.path.exists.return_value = False
+        journal.path.is_symlink.return_value = False
+        observer, custody = Mock(), Mock()
+        observer.observe.return_value = previous
+        restore = Mock(side_effect=[op.BackupError("expired"), {}, op.BackupError("changed")])
+        def orchestrate(old, new, **kw):
+            self.assertTrue(kw["restore_ready"]())
+            backup.ensure_restore_locked.assert_called_once_with()
+            with self.assertRaises(op.BackupError):
+                kw["restore_ready"]()
+            backup.ensure_restore_locked.assert_called_once_with()
+            return {"blocked": True}
+        compose = Mock()
+        with patch.object(op,"HostObservation",return_value=observer), \
+             patch.object(op,"PrivateConfig",return_value=custody), \
+             patch.object(op,"activate_radar",side_effect=orchestrate):
+            result = op.update(previous,candidate,prepare=Mock(),release_helper=Mock(),
+                               preflight=Mock(),backup=backup,vault_service=Mock(),
+                               image_admitted=Mock(),lock=lambda _:nullcontext(),
+                               check_shared=Mock(),restore=restore,compose=compose,
+                               checkpoint=lambda _:journal)
+        self.assertEqual(result, {"blocked": True})
+        compose.assert_not_called()
+        self.assertEqual(restore.call_count,3)
+
     def test_pending_journal_blocks_before_host_or_vault_access(self):
         @contextmanager
         def lock(_):
