@@ -1,0 +1,103 @@
+"""Offline tests for the first protected cutover, never real provider writes."""
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import pawn_action_first_cutover as c
+
+SHA = "a" * 40
+REV = "b" * 16
+CONFIRM = "pawn-action/releases/" + REV
+ACCOUNT = "c" * 32
+
+
+class CutoverTests(unittest.TestCase):
+    def test_wrong_confirmation_stops_before_source_or_cloud(self):
+        with patch.object(c, "entries_for", return_value=({"release": REV}, {})), \
+             patch.object(c, "admit") as admit, patch.object(c, "BucketCreator") as creator:
+            with self.assertRaises(c.protected.ActivationError):
+                c.require_release(Path("candidate"), SHA, "wrong", {})
+            admit.assert_not_called()
+            creator.assert_not_called()
+
+    def test_failed_release_readback_stops_before_binding(self):
+        with patch.object(c, "require_release", side_effect=c.protected.ActivationError("unverified")), \
+             patch.object(c.protected, "vault_proof") as proof, patch.object(c.protected, "bind") as bind:
+            with self.assertRaises(c.protected.ActivationError):
+                c.activate(Path("candidate"), SHA, CONFIRM, {}, Mock())
+            proof.assert_not_called()
+            bind.assert_not_called()
+
+    def test_release_checks_all_remote_objects_and_privacy_before_binding(self):
+        manifest = {"release": REV}
+        entries = {"first": (Path("first"), {"sha256": "x"}),
+                   "second": (Path("second"), {"sha256": "y"})}
+        creator, bucket, store = Mock(), Mock(), Mock()
+        with patch.object(c, "entries_for", return_value=(manifest, entries)), \
+             patch.object(c, "GithubReader"), patch.object(c, "admit"), \
+             patch.object(c, "require_receipt") as receipt, \
+             patch.object(c, "BucketCreator", return_value=creator), \
+             patch.object(c, "BucketInventory", return_value=bucket), \
+             patch.object(c, "private") as privacy, \
+             patch.object(c, "create_client", return_value=store), \
+             patch.object(c, "verify_remote") as verify:
+            self.assertEqual(c.require_release(Path("candidate"), SHA, CONFIRM, {}),
+                             (creator, bucket, REV))
+            receipt.assert_called_once()
+            self.assertEqual(privacy.call_count, 2)
+            self.assertEqual([x.args[1] for x in verify.call_args_list], ["first", "second"])
+
+    def test_immutable_host_allowlist(self):
+        self.assertEqual(c.deployment_host("https://a1b2." + c.ALIAS), "a1b2." + c.ALIAS)
+        for url in ("http://a." + c.ALIAS, "https://a." + c.ALIAS + ".evil.example",
+                    "https://other.example", "https://" + c.ALIAS,
+                    "https://user@a." + c.ALIAS, "https://a." + c.ALIAS + "/path"):
+            with self.subTest(url=url), self.assertRaises(c.protected.ActivationError):
+                c.deployment_host(url)
+
+    def test_audit_denies_anonymous_bytes_on_all_known_hosts(self):
+        reader = Mock(account=ACCOUNT)
+        deployment = {"id": "d", "environment": "production",
+                      "url": "https://new." + c.ALIAS,
+                      "deployment_trigger": {"metadata": {"commit_hash": SHA}}}
+        reader.get.return_value = (200, {"latest_deployment": deployment, "canonical_deployment": deployment})
+        headers = {"cache-control": "no-store", "x-content-type-options": "nosniff"}
+        def response(host, path, method):
+            if host != c.HOST:
+                return 404, headers, b""
+            if path == c.STATUS:
+                return 200, headers, b'{"application":"pawn-action","game_ready":false}'
+            if path in ("/", "/?shadowops=central"):
+                return 401, headers, b"Accede con ShadowOps ID"
+            if path == "/_shadowops/session.js":
+                return 200, headers, b"/api/pawn-action/session"
+            if path in c.ASSETS:
+                return 401, headers, b""
+            return 404, headers, b""
+        probe = Mock(side_effect=response)
+        with patch.object(c, "inspect", return_value={"dns": "owned", "custom_domain": "active"}), \
+             patch.object(c.protected, "verify_bindings"):
+            result = c.audit(reader, SHA, REV, request=probe)
+            self.assertEqual(result["authenticatedGameplay"], "not-tested")
+            self.assertGreater(result["guestChecks"], 50)
+            self.assertEqual({call.args[0] for call in probe.call_args_list},
+                             {c.HOST, c.ALIAS, c.FIRST_ALIAS, "new." + c.ALIAS})
+            with self.assertRaises(c.protected.ActivationError):
+                c.audit(reader, SHA, REV, request=lambda *args: (200, headers, b"leaked"))
+
+    def test_wrong_canonical_sha_stops_before_public_probes(self):
+        reader = Mock(account=ACCOUNT)
+        deployment = {"id": "d", "environment": "production",
+                      "deployment_trigger": {"metadata": {"commit_hash": "f" * 40}}}
+        reader.get.return_value = (200, {"latest_deployment": deployment, "canonical_deployment": deployment})
+        probe = Mock()
+        with patch.object(c, "inspect", return_value={"dns": "owned", "custom_domain": "active"}), \
+             patch.object(c.protected, "verify_bindings"), self.assertRaises(c.protected.ActivationError):
+            c.audit(reader, SHA, REV, request=probe)
+        probe.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
