@@ -79,6 +79,10 @@ class OnboardingTests(unittest.TestCase):
             kwargs["before_execute"]()
             events.append("identity")
         def release(name, fields, **kwargs):
+            if name == operator.CUSTODY:
+                events.append("custody")
+                self.assertEqual(fields, {"action": "pawn-action-custody", "request_id": "c"*32})
+                return
             events.append("release")
             self.assertEqual(name, operator.RELEASE)
             self.assertEqual(fields, {"operation": "reconcile", "source_sha": "a"*40, "request_id": "c"*32})
@@ -89,9 +93,10 @@ class OnboardingTests(unittest.TestCase):
              patch.object(operator.uuid, "uuid4", return_value=SimpleNamespace(hex="c"*32)), \
              patch.object(operator, "reconcile_identity", side_effect=identity), \
              patch.object(operator, "dispatch", side_effect=release), \
+             patch.object(operator, "wait_custody"), \
              patch.object(operator, "wait_reconcile", return_value={"deployment": "verified-protected-release"}) as wait:
             result = operator.run(env, runner=runner)
-        self.assertEqual(events, ["identity", "release"])
+        self.assertEqual(events, ["custody", "identity", "release"])
         wait.assert_called_once_with("c"*32, runner=runner)
         self.assertEqual(result["status"], "verified")
         self.assertEqual(result["deployment"], "verified-protected-release")
@@ -151,6 +156,39 @@ class OnboardingTests(unittest.TestCase):
         with self.assertRaises(onboarding.OnboardingError):
             operator.wait_bootstrap("c"*32, runner=runner)
 
+    def test_wait_custody_requires_exact_run_and_unskipped_write_gate(self):
+        row = self.correlated_row(display_title="Pawn Action custody " + "c"*32,
+                                  path=".github/workflows/" + operator.CUSTODY)
+        steps = [{"name": name, "status": "completed", "conclusion": "success"}
+                 for name in ("Validate optional operator correlation ID", "Require current reviewed Infra main",
+                              "Reconcile only Pawn Action staging Vault credential")]
+        jobs = {"jobs": [{"name": "contracts", "status": "completed", "conclusion": "success"},
+                         {"name": "pawn-action-custody", "status": "completed", "conclusion": "success", "steps": steps}]}
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout=json.dumps({"workflow_runs": [row]})),
+                                       SimpleNamespace(stdout=json.dumps(jobs))])
+        self.assertEqual(operator.wait_custody("c"*32, runner=runner)["run_id"], 123)
+        steps[-1]["conclusion"] = "skipped"
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout=json.dumps({"workflow_runs": [row]})),
+                                       SimpleNamespace(stdout=json.dumps(jobs))])
+        with self.assertRaises(onboarding.OnboardingError):
+            operator.wait_custody("c"*32, runner=runner)
+
+    def test_interrupted_custody_is_observed_without_repeating_dispatch(self):
+        entry = {"version": 1, "project": "pawn-action", "phase": "custody-unknown",
+                 "source_sha": "a"*40, "request_id": "c"*32}
+        with operator.journal.session("pawn-action") as state:
+            state.write(entry)
+        with patch.object(operator.os, "geteuid", return_value=1000), \
+             patch.object(operator.sys.stdin, "isatty", return_value=True), \
+             patch.object(operator, "wait_custody") as wait, \
+             patch.object(operator, "_continue_identity", return_value={"status": "fixture"}), \
+             patch.object(operator, "dispatch") as dispatch:
+            result = operator.run({"PROJECT": "pawn-action", "MODE": "apply"},
+                                  runner=MagicMock(return_value=SimpleNamespace(stdout="evilsysadmin")))
+        wait.assert_called_once()
+        dispatch.assert_not_called()
+        self.assertEqual(result["status"], "fixture")
+
     def test_apply_bootstraps_missing_dns_then_continues_to_release(self):
         env = {"PROJECT": "pawn-action", "MODE": "apply"}
         runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
@@ -170,10 +208,11 @@ class OnboardingTests(unittest.TestCase):
                  {"status": "observed", "http_status": 401}]), \
              patch.object(operator, "dispatch", side_effect=dispatch), \
              patch.object(operator, "wait_bootstrap") as wait, \
+             patch.object(operator, "wait_custody"), \
              patch.object(operator, "reconcile_identity", side_effect=identity), \
              patch.object(operator, "wait_reconcile", return_value={"deployment": "verified-protected-release"}):
             result = operator.run(env, runner=runner)
-        self.assertEqual([event[0] for event in events], [operator.BOOTSTRAP, operator.RELEASE])
+        self.assertEqual([event[0] for event in events], [operator.BOOTSTRAP, operator.CUSTODY, operator.RELEASE])
         self.assertEqual(events[0][1], {"operation": "bootstrap", "confirm": "pawn-action-staging:bootstrap", "request_id": "c"*32})
         wait.assert_called_once_with("c"*32, runner=runner)
         self.assertEqual(result["status"], "verified")
@@ -193,14 +232,15 @@ class OnboardingTests(unittest.TestCase):
                  {"status": "blocked", "reason": "dns-unavailable"},
                  {"status": "observed", "http_status": 503},
                  {"status": "observed", "http_status": 401}]), \
-             patch.object(operator, "dispatch", side_effect=[TimeoutError(), None]) as dispatch, \
+             patch.object(operator, "dispatch", side_effect=[TimeoutError(), None, None]) as dispatch, \
              patch.object(operator, "wait_bootstrap") as wait, \
+             patch.object(operator, "wait_custody"), \
              patch.object(operator, "reconcile_identity", side_effect=identity), \
              patch.object(operator, "wait_reconcile", return_value={"deployment": "verified-protected-release"}):
             with self.assertRaises(TimeoutError):
                 operator.run(env, runner=runner)
             result = operator.run(env, runner=runner)
-        self.assertEqual([c.args[0] for c in dispatch.call_args_list], [operator.BOOTSTRAP, operator.RELEASE])
+        self.assertEqual([c.args[0] for c in dispatch.call_args_list], [operator.BOOTSTRAP, operator.CUSTODY, operator.RELEASE])
         wait.assert_called_once_with("c"*32, runner=runner)
         self.assertEqual(result["status"], "verified")
 
@@ -233,7 +273,7 @@ class OnboardingTests(unittest.TestCase):
             state.write(entry)
             with patch.object(operator, "wait_bootstrap"), \
                  patch.object(onboarding, "public_reachability", return_value={"status": "observed", "http_status": 503}), \
-                 patch.object(operator, "_continue_identity", return_value={"status": "fixture"}) as identity:
+                 patch.object(operator, "_start_custody", return_value={"status": "fixture"}) as identity:
                 result = operator._continue_after_bootstrap("pawn-action", {}, state, entry,
                     root=onboarding.ROOT, runner=MagicMock(return_value=SimpleNamespace(stdout="b"*40)))
             self.assertEqual(result["status"], "fixture")
@@ -319,17 +359,18 @@ class OnboardingTests(unittest.TestCase):
              patch.object(onboarding, "public_reachability", return_value={"status": "observed", "http_status": 503}), \
              patch.object(operator.uuid, "uuid4", return_value=SimpleNamespace(hex="c"*32)), \
              patch.object(operator, "reconcile_identity") as identity, \
-             patch.object(operator, "dispatch", side_effect=TimeoutError) as dispatch:
+             patch.object(operator, "wait_custody"), \
+             patch.object(operator, "dispatch", side_effect=[None, TimeoutError()]) as dispatch:
             with self.assertRaises(TimeoutError):
                 operator.run(env, runner=runner)
             identity.assert_called_once()
-            dispatch.assert_called_once()
+            self.assertEqual(dispatch.call_count, 2)
             with patch.object(operator, "resume_pilot", return_value={"status": "observed", "deployment": "current-release-not-verified"}) as resume:
                 result = operator.run(env, runner=runner)
             resume.assert_called_once_with("pawn-action", "c"*32, root=onboarding.ROOT, runner=runner)
             self.assertEqual(result["status"], "observed")
             identity.assert_called_once()
-            dispatch.assert_called_once()
+            self.assertEqual(dispatch.call_count, 2)
         with operator.journal.session("pawn-action") as state:
             self.assertIsNone(state.read())
 
@@ -347,6 +388,7 @@ class OnboardingTests(unittest.TestCase):
              patch.object(operator.sys.stdin, "isatty", return_value=True), \
              patch.object(onboarding, "public_reachability", return_value={"status": "observed", "http_status": 503}), \
              patch.object(operator, "reconcile_identity", side_effect=unknown) as identity, \
+             patch.object(operator, "wait_custody"), \
              patch.object(operator, "dispatch") as dispatch:
             with self.assertRaises(TimeoutError):
                 operator.run(env, runner=runner)
@@ -354,7 +396,8 @@ class OnboardingTests(unittest.TestCase):
                 operator.run(env, runner=runner)
             self.assertEqual(identity.call_count, 2)
             self.assertTrue(identity.call_args.kwargs["verify_only"])
-            dispatch.assert_not_called()
+            dispatch.assert_called_once()
+            self.assertEqual(dispatch.call_args.args[0], operator.CUSTODY)
 
     def test_apply_recovers_verified_identity_without_repeating_activation(self):
         env = {"PROJECT": "pawn-action", "MODE": "apply"}
@@ -383,11 +426,12 @@ class OnboardingTests(unittest.TestCase):
         with patch.object(operator.os, "geteuid", return_value=1000), \
              patch.object(operator.sys.stdin, "isatty", return_value=True), \
              patch.object(onboarding, "public_reachability", return_value={"status": "observed", "http_status": 503}), \
+             patch.object(operator, "dispatch"), patch.object(operator, "wait_custody"), \
              patch.object(operator, "reconcile_identity", side_effect=onboarding.OnboardingError("preflight")):
             with self.assertRaisesRegex(onboarding.OnboardingError, "preflight"):
                 operator.run(env, runner=runner)
         with operator.journal.session("pawn-action") as state:
-            self.assertIsNone(state.read())
+            self.assertEqual(state.read()["phase"], "custody-unknown")
 
     def test_journal_rejects_concurrent_and_corrupt_state(self):
         with operator.journal.session("pawn-action") as state:
@@ -424,10 +468,11 @@ class OnboardingTests(unittest.TestCase):
                  patch.object(operator.sys.stdin, "isatty", return_value=True), \
                  patch.object(onboarding, "public_reachability", return_value=public), \
                  patch.object(operator, "reconcile_identity", side_effect=onboarding.OnboardingError("fixture")) as identity, \
+                 patch.object(operator, "wait_custody"), \
                  patch.object(operator, "dispatch") as release:
                 with self.assertRaises(onboarding.OnboardingError):
                     operator.run(env, runner=runner)
-                release.assert_not_called()
+                self.assertEqual(release.call_count, int(public["status"] == "observed"))
                 self.assertEqual(identity.call_count, int(public["status"] == "observed"))
 
     def test_operator_explicit_dns_dispatch_and_account_boundary(self):

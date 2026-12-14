@@ -712,8 +712,14 @@ perimeter controls remain mandatory. Unexpected predecessors or failed audits
 stop rather than cause a blind redeployment. The staging environment approval
 still applies.
 
-This pilot can bootstrap an absent/empty Pages project and create the dedicated
-private R2 bucket, but still assumes the Vault credential exists. It does not
+This pilot can bootstrap an absent/empty Pages project, create the dedicated
+private R2 bucket, and reconcile the independent Pawn Action credential in the
+existing staging Vault bundle. Vault reconciliation is serialized with the
+existing staging host operations, reuses a valid credential without writes,
+and uses a single ETag-conditional update with verified readback if absent.
+It does not create an Identity Vault or replace the existing bundle. An unknown
+custody workflow outcome stays in the workstation journal and is observed
+without re-dispatch. It does not
 automatically adopt an ambiguous partially configured Pages state, upgrade an
 existing playable release, merge a draft source PR, or provision
 other games. The local command now correlates its own workflow request, waits for terminal

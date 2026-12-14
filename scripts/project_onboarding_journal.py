@@ -47,7 +47,7 @@ class Session:
             raise JournalError("Invalid onboarding journal") from None
         if (not isinstance(data, dict) or set(data) != {"version", "project", "phase", "source_sha", "request_id"}
                 or data["version"] != 1 or data["project"] != "pawn-action"
-                or data["phase"] not in ("bootstrap-unknown", "identity-unknown", "release-unknown")
+                or data["phase"] not in ("bootstrap-unknown", "custody-unknown", "identity-unknown", "release-unknown")
                 or not isinstance(data["source_sha"], str)
                 or not re.fullmatch(r"[a-f0-9]{40}", data["source_sha"])
                 or not isinstance(data["request_id"], str)
