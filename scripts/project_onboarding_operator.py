@@ -495,6 +495,9 @@ def verify_pilot(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
                     capture_output=True, text=True, timeout=30, check=True).stdout.strip()
     onboarding.require(re.fullmatch(r"[a-f0-9]{40}", source) is not None,
                        "Exact source main unavailable")
+    # Fail locally before starting an audit when current source cannot pass the
+    # same evidence gate; the protected workflow independently repeats it.
+    admit_source(source, runner=runner)
     request_id = uuid.uuid4().hex
     print("ONBOARD_GAME_VERIFY_REQUEST " + request_id, file=sys.stderr, flush=True)
     dispatch(RELEASE, {"operation": "verify", "source_sha": source, "request_id": request_id},

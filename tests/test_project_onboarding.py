@@ -100,6 +100,15 @@ class OnboardingTests(unittest.TestCase):
                              runner=MagicMock(return_value=SimpleNamespace(stdout="other")))
             dispatch.assert_not_called()
 
+    def test_verify_missing_source_evidence_does_not_dispatch(self):
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
+                                       SimpleNamespace(stdout="a" * 40)])
+        with patch.object(operator, "admit_source", side_effect=onboarding.OnboardingError("source unready")), \
+             patch.object(operator, "dispatch") as dispatch:
+            with self.assertRaisesRegex(onboarding.OnboardingError, "source unready"):
+                operator.run({"PROJECT": "pawn-action", "MODE": "verify"}, runner=runner)
+            dispatch.assert_not_called()
+
     def test_verify_requires_all_read_only_workflow_evidence(self):
         with patch.object(operator, "wait_workflow", return_value={}) as wait:
             operator.wait_verify("a" * 32)
