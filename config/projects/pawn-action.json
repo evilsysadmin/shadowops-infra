@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "project": "pawn-action",
+  "environment": "staging",
+  "source": {
+    "repository": "evilsysadmin/pawn-action",
+    "access": "public",
+    "read_secret": null
+  },
+  "identity": {
+    "audience": "pawn-action"
+  },
+  "frontend": {
+    "provider": "cloudflare-pages",
+    "project": "pawn-action-staging",
+    "hostname": "staging.pawnaction.shadowops.dpdns.org"
+  },
+  "backend": null,
+  "persistence": null
+}
