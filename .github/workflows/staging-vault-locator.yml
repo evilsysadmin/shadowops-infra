@@ -34,7 +34,8 @@ jobs:
           LOCATOR_PUBLIC_KEY: ${{ inputs.public_key }}
           LOCATOR_REQUEST_ID: ${{ inputs.request_id }}
         run: python3 scripts/staging_vault_locator.py
-      - uses: actions/upload-artifact@v4
+      - name: Upload encrypted staging Vault reference
+        uses: actions/upload-artifact@v4
         with:
           name: vault-locator-${{ inputs.request_id }}
           path: vault-locator.enc

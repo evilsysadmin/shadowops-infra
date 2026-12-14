@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """One staging onboarding entrypoint; dispatch only existing reviewed workflows."""
+import base64
+import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 
@@ -24,6 +29,7 @@ IDENTITY = "pawn-action-protected-pages.yml"
 RELEASE = "pawn-action-private-release.yml"
 BOOTSTRAP = "pawn-action-locked-pages-deploy.yml"
 CUSTODY = "identity-staging-operations.yml"
+VAULT_LOCATOR = "staging-vault-locator.yml"
 RELEASE_MODES = {"release-prepare": "prepare", "release-activate": "activate", "release-audit": "audit"}
 
 
@@ -100,13 +106,14 @@ def reconcile_identity(project, env, *, root=onboarding.ROOT, runner=subprocess.
     cloudflared, ssh = shutil.which("cloudflared"), shutil.which("ssh")
     onboarding.require(bool(cloudflared and ssh), "Cloudflared and SSH required")
     access.check_edge_tls(host)
+    if not vault:
+        vault = locate_staging_vault(runner=runner)
     args = access.command(cloudflared, ssh, host, user, key)
     args[args.index("StrictHostKeyChecking=ask")] = "StrictHostKeyChecking=yes"
     args[-1:-1] = ["-t", "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no"]
     remote = ["sudo", "--", "/usr/local/sbin/shadowops-identity-atlas-project",
               "verify-project" if verify_only else "reconcile-project", project]
-    if vault:
-        remote.append(vault)
+    remote.append(vault)
     args.append(shlex.join(remote))
     # Preserve the live remote operator's sanitized diagnostics. Never retry
     # an ambiguous SSH outcome or bypass root authorization.
@@ -130,11 +137,12 @@ def github_json(path, runner):
 
 def wait_workflow(request_id, *, workflow, operation, job_names, evidence_job, required_steps,
                   runner=subprocess.run, clock=time.monotonic, sleep=time.sleep,
-                  discovery_seconds=180, completion_seconds=2700):
+                  discovery_seconds=180, completion_seconds=2700, title_prefix="Pawn Action",
+                  expected_head=None):
     """Observe exactly one request; never dispatch or retry a provider write."""
     onboarding.require(re.fullmatch(r"[a-f0-9]{32}", request_id) is not None,
                        "Invalid reconciliation request ID")
-    title = "Pawn Action " + operation + " " + request_id
+    title = title_prefix + " " + operation + " " + request_id
     workflow_path = ".github/workflows/" + workflow
     base = "repos/" + REPO_PATH + "/actions"
     endpoint = base + "/workflows/" + workflow + "/runs?event=workflow_dispatch&branch=main&per_page=100"
@@ -157,6 +165,8 @@ def wait_workflow(request_id, *, workflow, operation, job_names, evidence_job, r
     onboarding.require(type(rid) is int and rid > 0
                        and isinstance(head, str) and re.fullmatch(r"[a-f0-9]{40}", head) is not None,
                        "Invalid correlated workflow identity")
+    onboarding.require(expected_head is None or head == expected_head,
+                       "Workflow revision differs from reviewed main")
     url = "https://github.com/" + REPO_PATH + "/actions/runs/" + str(rid)
 
     def verify_identity(row):
@@ -165,8 +175,9 @@ def wait_workflow(request_id, *, workflow, operation, job_names, evidence_job, r
                 and row.get("event") == "workflow_dispatch" and row.get("head_branch") == "main"
                 and row.get("path") in (workflow_path, workflow_path + "@refs/heads/main")
                 and row.get("run_attempt") == 1
-                and (row.get("actor") or {}).get("login") == OWNER
-                and (row.get("head_repository") or {}).get("full_name") == REPO_PATH)
+                and isinstance(row.get("actor"), dict) and row["actor"].get("login") == OWNER
+                and isinstance(row.get("head_repository"), dict)
+                and row["head_repository"].get("full_name") == REPO_PATH)
 
     onboarding.require(verify_identity(initial), "Correlated workflow identity differs; do not redispatch")
     print("ONBOARD_GAME_RUN " + url, file=sys.stderr, flush=True)
@@ -229,6 +240,57 @@ def wait_custody(request_id, **kwargs):
         job_names=("contracts", "pawn-action-custody"), evidence_job="pawn-action-custody",
         required_steps=("Validate optional operator correlation ID", "Require current reviewed Infra main",
                         "Reconcile only Pawn Action staging Vault credential"), **kwargs)
+
+
+def locate_staging_vault(*, runner=subprocess.run):
+    """Use the existing read-only protected locator; never log the reference."""
+    account = runner(["gh", "api", "--hostname", "github.com", "user", "--jq", ".login"],
+                     capture_output=True, text=True, timeout=30, check=True)
+    onboarding.require(account.stdout.strip() == OWNER, "Select the evilsysadmin GitHub account")
+    main = runner(["gh", "api", "--hostname", "github.com", "repos/" + REPO_PATH + "/commits/main", "--jq", ".sha"],
+                  capture_output=True, text=True, timeout=30, check=True).stdout.strip()
+    onboarding.require(re.fullmatch(r"[a-f0-9]{40}", main) is not None, "Exact Infra main unavailable")
+    with tempfile.TemporaryDirectory(prefix="shadowops-vault-locator-") as temporary:
+        root = Path(temporary)
+        private, public = root / "private.pem", root / "public.pem"
+        runner(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:4096", "-out", str(private)],
+               capture_output=True, timeout=90, check=True)
+        info = private.lstat()
+        onboarding.require(stat.S_ISREG(info.st_mode) and not info.st_mode & 0o077,
+                           "Unsafe ephemeral locator key")
+        runner(["openssl", "pkey", "-in", str(private), "-pubout", "-out", str(public)],
+               capture_output=True, timeout=10, check=True)
+        pem = public.read_bytes()
+        onboarding.require(len(pem) <= 2048 and pem.startswith(b"-----BEGIN PUBLIC KEY-----\n")
+                           and pem.endswith(b"-----END PUBLIC KEY-----\n"), "Invalid locator public key")
+        request = hashlib.sha256(pem).hexdigest()[:32]
+        dispatch(VAULT_LOCATOR, {"request_id": request, "public_key": base64.b64encode(pem).decode("ascii")},
+                 runner=runner)
+        evidence = wait_workflow(request, workflow=VAULT_LOCATOR, operation="locator", title_prefix="Staging Vault",
+            expected_head=main, job_names=("locate",), evidence_job="locate",
+            required_steps=("Resolve existing staging Vault and encrypt identifier",
+                            "Upload encrypted staging Vault reference"), runner=runner)
+        destination = root / "artifact"
+        destination.mkdir(mode=0o700)
+        runner(["gh", "run", "download", str(evidence["run_id"]), "--repo", REPO,
+                "--name", "vault-locator-" + request, "--dir", str(destination)],
+               capture_output=True, text=True, timeout=60, check=True)
+        artifact = destination / "vault-locator.enc"
+        onboarding.require({p.name for p in destination.iterdir()} == {artifact.name},
+                           "Unexpected locator artifact")
+        info = artifact.lstat()
+        onboarding.require(stat.S_ISREG(info.st_mode) and info.st_size == 512,
+                           "Invalid locator artifact")
+        result = runner(["openssl", "pkeyutl", "-decrypt", "-inkey", str(private),
+                         "-pkeyopt", "rsa_padding_mode:oaep", "-pkeyopt", "rsa_oaep_md:sha256"],
+                        input=artifact.read_bytes(), capture_output=True, timeout=10, check=True)
+        try:
+            vault = result.stdout.decode("ascii")
+        except (UnicodeError, AttributeError):
+            raise onboarding.OnboardingError("Invalid locator result") from None
+        onboarding.require(re.fullmatch(r"ocid1\.vault\.[A-Za-z0-9._-]{10,200}", vault) is not None,
+                           "Invalid locator result")
+        return vault
 
 
 def apply_pilot(project, env, *, root=onboarding.ROOT, runner=subprocess.run):

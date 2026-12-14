@@ -40,6 +40,7 @@ class OnboardingTests(unittest.TestCase):
         with patch.object(operator.os, "geteuid", return_value=1000), \
              patch.object(operator.sys.stdin, "isatty", return_value=True), \
              patch.object(operator.shutil, "which", side_effect=lambda name: "/usr/bin/" + name), \
+             patch.object(operator, "locate_staging_vault", return_value=vault) as locate, \
              patch.object(operator.access, "check_edge_tls") as tls:
             result = operator.run(env, runner=runner)
             self.assertEqual(result["status"], "identity-reconcile-completed")
@@ -56,7 +57,8 @@ class OnboardingTests(unittest.TestCase):
             operator.run({**env, "VAULT_OCID": ""}, runner=runner)
             self.assertEqual(operator.shlex.split(runner.call_args.args[0][-1]),
                              ["sudo", "--", "/usr/local/sbin/shadowops-identity-atlas-project",
-                              "reconcile-project", "pawn-action"])
+                              "reconcile-project", "pawn-action", vault])
+            locate.assert_called_once_with(runner=runner)
             runner.reset_mock()
             operator.reconcile_identity("pawn-action", env, runner=runner, verify_only=True)
             self.assertEqual(operator.shlex.split(runner.call_args.args[0][-1]),
@@ -69,6 +71,66 @@ class OnboardingTests(unittest.TestCase):
                 with self.assertRaises(onboarding.OnboardingError):
                     operator.run(bad, runner=runner)
             runner.assert_not_called()
+
+    def test_locator_uses_exact_evidence_encrypted_artifact_and_never_logs_vault(self):
+        vault = "ocid1.vault.oc1.eu-frankfurt-1.syntheticlocator"
+        public = b"-----BEGIN PUBLIC KEY-----\nfixture\n-----END PUBLIC KEY-----\n"
+        calls = []
+        def runner(args, **kwargs):
+            calls.append(args)
+            if args[:2] == ["gh", "api"]:
+                return SimpleNamespace(stdout="evilsysadmin" if args[-1] == ".login" else "b"*40)
+            if args[:2] == ["openssl", "genpkey"]:
+                path = Path(args[args.index("-out") + 1])
+                path.write_bytes(b"private")
+                path.chmod(0o600)
+                return SimpleNamespace(stdout=b"")
+            if args[:2] == ["openssl", "pkey"]:
+                Path(args[args.index("-out") + 1]).write_bytes(public)
+                return SimpleNamespace(stdout=b"")
+            if args[:3] == ["gh", "run", "download"]:
+                (Path(args[args.index("--dir") + 1]) / "vault-locator.enc").write_bytes(b"x"*512)
+                return SimpleNamespace(stdout="")
+            if args[:2] == ["openssl", "pkeyutl"]:
+                return SimpleNamespace(stdout=vault.encode())
+            raise AssertionError(args)
+        with patch.object(operator, "dispatch") as dispatch, \
+             patch.object(operator, "wait_workflow", return_value={"run_id": 123}) as wait:
+            self.assertEqual(operator.locate_staging_vault(runner=runner), vault)
+        request = operator.hashlib.sha256(public).hexdigest()[:32]
+        self.assertEqual(dispatch.call_args.args[0], operator.VAULT_LOCATOR)
+        self.assertEqual(dispatch.call_args.args[1]["request_id"], request)
+        self.assertEqual(wait.call_args.kwargs["expected_head"], "b"*40)
+        self.assertEqual(wait.call_args.kwargs["job_names"], ("locate",))
+        self.assertTrue(any(args[:3] == ["gh", "run", "download"] for args in calls))
+        self.assertNotIn(vault, repr(calls))
+
+    def test_locator_refuses_foreign_account_before_key_or_dispatch(self):
+        runner = MagicMock(return_value=SimpleNamespace(stdout="nullforgeops"))
+        with patch.object(operator, "dispatch") as dispatch:
+            with self.assertRaises(onboarding.OnboardingError):
+                operator.locate_staging_vault(runner=runner)
+        runner.assert_called_once()
+        dispatch.assert_not_called()
+
+    def test_locator_real_ephemeral_key_roundtrip_with_synthetic_workflow(self):
+        from staging_vault_locator import encrypt_identifier
+        import subprocess
+        vault = "ocid1.vault.oc1.eu-frankfurt-1.syntheticlocator"
+        captured = {}
+        def fake_dispatch(name, fields, **kwargs):
+            captured.update(fields)
+        def runner(args, **kwargs):
+            if args[:2] == ["gh", "api"]:
+                return SimpleNamespace(stdout="evilsysadmin" if args[-1] == ".login" else "b"*40)
+            if args[:3] == ["gh", "run", "download"]:
+                cipher = encrypt_identifier(vault, captured["public_key"], captured["request_id"])
+                (Path(args[args.index("--dir") + 1]) / "vault-locator.enc").write_bytes(cipher)
+                return SimpleNamespace(stdout="")
+            return subprocess.run(args, **kwargs)
+        with patch.object(operator, "dispatch", side_effect=fake_dispatch), \
+             patch.object(operator, "wait_workflow", return_value={"run_id": 123}):
+            self.assertEqual(operator.locate_staging_vault(runner=runner), vault)
 
     def test_apply_pilot_discovers_source_then_reconciles_then_dispatches(self):
         env = {"PROJECT": "pawn-action", "MODE": "apply", "VAULT_OCID": "ocid1.vault.oc1.eu.fixtureidentifier"}
@@ -139,6 +201,16 @@ class OnboardingTests(unittest.TestCase):
         self.assertIn("/runs/123", runner.call_args_list[1].args[0][-1])
         self.assertIn("/runs/123/attempts/1/jobs", runner.call_args_list[2].args[0][-1])
         pause.assert_called_once_with(15)
+
+    def test_wait_locator_rejects_advanced_or_unreviewed_workflow_revision(self):
+        row = self.correlated_row(display_title="Staging Vault locator " + "c"*32,
+                                  path=".github/workflows/" + operator.VAULT_LOCATOR)
+        runner = MagicMock(return_value=SimpleNamespace(stdout=json.dumps({"workflow_runs": [row]})))
+        with self.assertRaisesRegex(onboarding.OnboardingError, "revision differs"):
+            operator.wait_workflow("c"*32, workflow=operator.VAULT_LOCATOR,
+                operation="locator", title_prefix="Staging Vault", expected_head="d"*40,
+                job_names=("locate",), evidence_job="locate", required_steps=(), runner=runner)
+        runner.assert_called_once()
 
     def test_wait_bootstrap_requires_exact_run_and_all_bootstrap_steps(self):
         row = self.correlated_row(display_title="Pawn Action bootstrap " + "c"*32,

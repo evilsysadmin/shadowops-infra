@@ -669,8 +669,9 @@ make onboard-game PROJECT=pawn-action MODE=identity-reconcile
 ````
 
 The command uses the existing Cloudflare Access SSH route, a known host key,
-and the fixed root-only wrapper; it adds no sudo delegation. The host resolves
-the existing staging Vault by default; an explicit VAULT_OCID override remains available. The host discovers the current
+and the fixed root-only wrapper; it adds no sudo delegation. The workstation
+uses the protected read-only Vault locator by default; an explicit VAULT_OCID
+override remains available. The host discovers the current
 healthy immutable image and approved mount. It derives the config-only pair
 and delegates to the existing guarded operator, which rechecks the release
 under its exclusive lock before any transition. If the audience is already
@@ -702,7 +703,8 @@ bootstrap workflow, which admits only an absent or empty dedicated Pages
 project and verifies its locked shell, exact DNS and HTTPS. It waits for the
 correlated run and checks local HTTPS before proceeding. An unexpected HTTP
 response or ambiguous Cloudflare state stops the operation. It then reconciles
-Identity over the existing SSH route (discovering the staging Vault on the A1 by default). Only after that succeeds does it dispatch the existing
+Identity over the existing SSH route (resolving the staging Vault through the
+protected locator by default). Only after that succeeds does it dispatch the existing
 protected private-release workflow in reconcile mode. The workflow independently
 admits the source push and artifact, derives the exact immutable confirmation
 from that artifact, and uses read-only Pages inventory to choose an audited
@@ -780,22 +782,19 @@ retain their previous submit-only behavior. No new cloud credentials or
 privileges are introduced.
 
 
-### Default staging Vault discovery on the A1
+### Staging Vault discovery
 
 After updating the installed wrappers with `make identity-staging-bootstrap`,
 normal `MODE=identity-reconcile` and `MODE=apply` do not require a Vault
-OCID in the workstation environment. The root-only local reader uses IMDSv2
-on the adopted staging A1, checks the expected instance name and shape and
-lists Vaults in that instance's compartment using the existing instance
-principal in eu-frankfurt-1. It admits exactly one ACTIVE
-`chess-studio-staging` Vault in the same compartment. Pagination is bounded;
-unknown, ambiguous or unavailable inventory fails closed with
-`vault-discovery-blocked`. The usual existing bundle and active custody
-checks still apply. No credentials or resource IDs are printed by discovery.
+OCID in the workstation environment. The workstation uses the existing
+staging-environment locator with an ephemeral RSA key, verifies the exact
+workflow run and required steps at the observed Infra main SHA, and decrypts
+the reference locally. It passes the reference over the existing SSH route;
+neither reference nor credentials are logged. An explicit `VAULT_OCID` skips
+the locator. Locator failure stops the operation without an automatic fallback.
 
-This change does not add IAM permissions. Whether the current A1 principal
-can list Vaults must be verified on the live host. If discovery is denied,
-the existing explicit `VAULT_OCID` environment/Make argument remains an
-operator-authorized alternative, not an automatic fallback. Do not expand
-the principal's IAM permissions just to bypass this check without review.
-No vault or secret is created by discovery.
+The host's direct no-argument Instance Principals discovery remains available
+for authorized operators. On 2026-12-14 the A1's list call returned HTTP 404;
+the explicit reference was successfully verified without activating a
+consumer. A 404 alone does not establish its cause. No IAM permissions are
+added and no Vault or secret is created by discovery.
