@@ -148,6 +148,34 @@ The combined output is a sequential observation, not an atomic snapshot,
 signed receipt, complete fleet audit or authorization to apply. A failed
 step returns nonzero. No runtime, secret, database or production mutation.
 
+## Phase 7: staging persistence registry (offline)
+
+`config/identity/a1-persistence-registry.json` references the canonical
+Identity binding contract and its existing custody secret name (not a
+credential). Product keys must match the staging Identity audience allowlist.
+Each product explicitly declares one of:
+
+- `unclassified`: actual persistence requirement/ownership not yet reviewed.
+- `none-requested`: no product database requested by the reviewed descriptor;
+  does not prove that no legacy database exists.
+- `dedicated-atlas-proposed`: deterministic staging database and separate
+  runtime/backup secret names; not permission to provision or adopt resources.
+
+All initial product entries are unclassified. Shared Identity authentication
+does not authorize access to Identity's database. The registry rejects
+missing/unknown products, extra fields, production scope, reused custody and
+database names, and any attempt to enable apply. Provider-specific role and
+credential admission is a future separate gate; no roles or users are created.
+Products using other persistence providers require a separate reviewed schema
+extension rather than pretending they have no persistence.
+
+Run locally without sudo or network:
+
+    python3 -B scripts/a1_atlas_persistence_registry.py
+
+Synthetic tests are included in the existing A1 Atlas CI discovery.
+This is a desired-state inventory contract, not live Atlas resource discovery.
+
 ## Desired contract (future migration, not yet applied)
 
 - Infra owns a versioned per-environment service registry, including optional
