@@ -135,13 +135,13 @@ Uses the existing Cloudflare Access SSH route and known host key; optional
 noninteractive sudo authorization on A1. No CI, no new permissions.
 
 Resolves current Infra main over Git, then compares it with the root-owned
-A1 checkout before invoking the four fixed diagnostics. Reports exact SHAs,
+A1 checkout before invoking the five fixed diagnostics. Reports exact SHAs,
 and ahead/behind counts if the expected commit is already available locally
 on A1. Dirty, untrusted or mismatched checkout blocks diagnostics; it never
 fetches, switches branches, resets, installs dependencies or repairs source.
 Update a stale checkout separately after reviewing its state, then retry.
 
-Runs inventory, doctor, grants and plan, recording each result and continuing
+Runs inventory, doctor, mounted-inode audit, grants and plan, recording each result and continuing
 after individual diagnostic failures. Uses the existing OCI Python venv for
 grants; missing dependencies are a blocker, not an installation request.
 The combined output is a sequential observation, not an atomic snapshot,
@@ -175,6 +175,26 @@ Run locally without sudo or network:
 
 Synthetic tests are included in the existing A1 Atlas CI discovery.
 This is a desired-state inventory contract, not live Atlas resource discovery.
+
+## Phase 8: live bind-mount inode check
+
+The evidence request now compares metadata of the host config with the file
+visible through the running Identity process's root namespace, using the
+fixed local Docker socket and the observed container PID. It compares device,
+inode, size, mode, owner/group and modification/change timestamps, then
+rechecks the process start identity, container observation and file metadata.
+It never opens the private file or prints its contents, hashes or inode IDs.
+
+On the authorized A1, independently:
+
+    sudo python3 -B /opt/shadowops-infra/scripts/a1_atlas_mounted_inode.py
+
+A mismatch blocks this diagnostic, detecting e.g. an old bind after an
+atomic replacement of the host config. Unavailable procfs access, missing
+or untrusted metadata and observed races fail closed. A same-inode result
+does not prove the bytes already parsed into the running process, a stable
+atomic snapshot, runtime Mongo permissions, or migration admission.
+No process restart, repair or configuration change is attempted.
 
 ## Desired contract (future migration, not yet applied)
 
