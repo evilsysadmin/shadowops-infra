@@ -86,8 +86,8 @@ def reconcile_identity(project, env, *, root=onboarding.ROOT, runner=subprocess.
                        and item["frontend"]["hostname"] == "staging.pawnaction.shadowops.dpdns.org",
                        "No reviewed config-only reconciliation for this project")
     vault = env.get("VAULT_OCID", "")
-    onboarding.require(re.fullmatch(r"ocid1\.vault\.[A-Za-z0-9._-]{10,200}", vault) is not None,
-                       "Set the existing staging VAULT_OCID")
+    onboarding.require(not vault or re.fullmatch(r"ocid1\.vault\.[A-Za-z0-9._-]{10,200}", vault) is not None,
+                       "Invalid explicit staging VAULT_OCID")
     onboarding.require(not env.get("CI") and not env.get("GITHUB_ACTIONS")
                        and os.geteuid() != 0 and sys.stdin.isatty(),
                        "Interactive workstation operator required")
@@ -98,8 +98,11 @@ def reconcile_identity(project, env, *, root=onboarding.ROOT, runner=subprocess.
     args = access.command(cloudflared, ssh, host, user, key)
     args[args.index("StrictHostKeyChecking=ask")] = "StrictHostKeyChecking=yes"
     args[-1:-1] = ["-t", "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no"]
-    args.append(shlex.join(["sudo", "--", "/usr/local/sbin/shadowops-identity-atlas-project",
-                            "reconcile-project", project, vault]))
+    remote = ["sudo", "--", "/usr/local/sbin/shadowops-identity-atlas-project",
+              "reconcile-project", project]
+    if vault:
+        remote.append(vault)
+    args.append(shlex.join(remote))
     # Preserve the live remote operator's sanitized diagnostics. Never retry
     # an ambiguous SSH outcome or bypass root authorization.
     runner(args, timeout=900, check=True)
