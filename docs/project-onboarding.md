@@ -546,3 +546,36 @@ release. Compare the workstation result with the runner's result when ISP
 blocking is suspected. No DNS write, identity activation or publication is
 performed by inspect. Continue with the existing Pawn Action staging runbook
 for exact-main Godot admission, private R2 delivery and authenticated gameplay.
+
+
+### Single operator entrypoint (staging only)
+
+```sh
+make onboard-game PROJECT=pawn-action
+make onboard-game PROJECT=pawn-action MODE=public
+make onboard-game PROJECT=pawn-action MODE=inspect
+```
+
+Default plan and scaffold are offline. Public checks DNS/HTTPS from this
+workstation; inspect dispatches the existing read-only protected-main workflow.
+Remote requests require the authenticated evilsysadmin GitHub CLI account and
+are disabled in CI. A submitted dispatch does not mean the job succeeded.
+
+For Pawn Action only, the already-reviewed locked-domain adapter from #972
+is also available through this same facade. After reviewing the inventory,
+explicitly request its canonical DNS reconciliation:
+
+```sh
+make onboard-game PROJECT=pawn-action MODE=dns CONFIRM=staging.pawnaction.shadowops.dpdns.org
+make onboard-game PROJECT=pawn-action MODE=dns-audit
+```
+
+The DNS action delegates to pawn-action-domain-reconcile.yml on main and
+retains its first-holding-deployment and deny-only alias checks, protected
+staging environment, confirmation and HTTPS audit. It never deploys gameplay
+or changes Identity/R2. Other games have no DNS mutation adapter through
+this facade yet. Review workflow outcomes before retrying an unknown result.
+
+For a new project, use MODE=scaffold (optionally SOURCE_ACCESS=public), then
+review and register the proposed descriptor and Identity audience before
+calling plan/inspect. Generic publication is not granted by registration.
