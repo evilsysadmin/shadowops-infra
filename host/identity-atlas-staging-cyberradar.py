@@ -119,10 +119,27 @@ def execute_project(argv, *, uid=os.geteuid, load=load_helper, update=installed_
     return update(project, previous, candidate, vault=vault, **helpers)
 
 
+def installed_reconcile(project, **kwargs):
+    prepare_imports()
+    from radar_atlas_host_operator import reconcile_project_from_vault
+    return reconcile_project_from_vault(project, **kwargs)
+
+
+def execute_reconcile(argv, *, uid=os.geteuid, load=load_helper, reconcile=installed_reconcile):
+    if uid() != 0:
+        raise ValueError("Root operator only")
+    if len(argv) != 3 or argv[:2] != ["reconcile-project", "pawn-action"] or not VAULT.fullmatch(argv[2]):
+        raise ValueError("Invalid config-only reconciliation request")
+    helpers = {name: load(name, SBIN / filename) for name, filename in HELPERS.items()}
+    return reconcile(argv[1], vault=argv[2], **helpers)
+
+
 # Exact, fixed messages only. Never print raw exception text, traceback,
 # provider output, secrets, file contents or unreviewed exception types.
 BLOCK_REASONS = {
     "Root operator only": "root-required",
+    "Invalid config-only reconciliation request": "invalid-reconcile-request",
+    "Consumer custody differs": "consumer-custody",
     "Explicit release pair required": "invalid-release-pair",
     "Explicit reviewed project and release pair required": "invalid-project-or-release-pair",
     "Invalid release pair": "invalid-release-pair",
@@ -179,6 +196,13 @@ def blocked_reason(exc):
 
 def main():
     try:
+        if sys.argv[1:2] == ["reconcile-project"]:
+            result = execute_reconcile(sys.argv[1:])
+            if result["status"] not in ("activated", "already-configured-callbacks-verified"):
+                raise ValueError("Unknown reconciliation result")
+            print("IDENTITY_ATLAS_PROJECT_RECONCILE_OK status=" + result["status"]
+                  + " source_sha=" + result["source_sha"] + " digest=" + result["digest"])
+            return 0
         if sys.argv[1:2] == ["deploy-project"]:
             result = execute_project(sys.argv[1:])
             marker = "IDENTITY_ATLAS_PROJECT_DEPLOY_OK"
