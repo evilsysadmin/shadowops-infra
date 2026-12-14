@@ -7,12 +7,15 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
+import uuid
 
 import project_onboarding as onboarding
 import oci_a1_ssh as access
 
 REPO = "github.com/evilsysadmin/shadowops-infra"
 OWNER = "evilsysadmin"
+REPO_PATH = "evilsysadmin/shadowops-infra"
 COMMON = "project-onboarding.yml"
 DNS = "pawn-action-domain-reconcile.yml"
 IDENTITY = "pawn-action-protected-pages.yml"
@@ -105,6 +108,98 @@ def reconcile_identity(project, env, *, root=onboarding.ROOT, runner=subprocess.
             "authenticated_gameplay": "not-verified"}
 
 
+def github_json(path, runner):
+    try:
+        result = runner(["gh", "api", "--hostname", "github.com", path],
+                        capture_output=True, text=True, timeout=30, check=True)
+        return json.loads(result.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise onboarding.OnboardingError(
+            "Cannot read workflow evidence; inspect the correlated run before retrying") from None
+
+
+def wait_reconcile(request_id, *, runner=subprocess.run, clock=time.monotonic,
+                   sleep=time.sleep, discovery_seconds=180, completion_seconds=2700):
+    """Observe exactly one request; never dispatch or retry a provider write."""
+    onboarding.require(re.fullmatch(r"[a-f0-9]{32}", request_id) is not None,
+                       "Invalid reconciliation request ID")
+    title = "Pawn Action reconcile " + request_id
+    workflow_path = ".github/workflows/" + RELEASE
+    base = "repos/" + REPO_PATH + "/actions"
+    endpoint = base + "/workflows/" + RELEASE + "/runs?event=workflow_dispatch&branch=main&per_page=100"
+    deadline = clock() + discovery_seconds
+    while True:
+        response = github_json(endpoint, runner)
+        rows = response.get("workflow_runs") if isinstance(response, dict) else None
+        onboarding.require(isinstance(rows, list) and all(isinstance(row, dict) for row in rows),
+                           "Invalid workflow run inventory")
+        matches = [row for row in rows if row.get("display_title") == title]
+        onboarding.require(len(matches) <= 1, "Ambiguous reconciliation request; do not redispatch")
+        if matches:
+            initial = matches[0]
+            break
+        onboarding.require(clock() < deadline,
+                           "Request not visible yet; inspect Actions using the printed request ID before retrying")
+        sleep(5)
+    rid = initial.get("id")
+    head = initial.get("head_sha")
+    onboarding.require(type(rid) is int and rid > 0
+                       and isinstance(head, str) and re.fullmatch(r"[a-f0-9]{40}", head) is not None,
+                       "Invalid correlated workflow identity")
+    url = "https://github.com/" + REPO_PATH + "/actions/runs/" + str(rid)
+
+    def verify_identity(row):
+        return (isinstance(row, dict) and row.get("id") == rid
+                and row.get("display_title") == title and row.get("head_sha") == head
+                and row.get("event") == "workflow_dispatch" and row.get("head_branch") == "main"
+                and row.get("path") in (workflow_path, workflow_path + "@refs/heads/main")
+                and row.get("run_attempt") == 1
+                and (row.get("actor") or {}).get("login") == OWNER
+                and (row.get("head_repository") or {}).get("full_name") == REPO_PATH)
+
+    onboarding.require(verify_identity(initial), "Correlated workflow identity differs; do not redispatch")
+    print("ONBOARD_GAME_RUN " + url, file=sys.stderr, flush=True)
+    deadline = clock() + completion_seconds
+    row = initial
+    while True:
+        onboarding.require(verify_identity(row), "Workflow identity changed; inspect " + url)
+        status = row.get("status")
+        if status == "completed":
+            onboarding.require(row.get("conclusion") == "success",
+                               "Release workflow did not succeed; inspect " + url)
+            break
+        onboarding.require(status in ("queued", "in_progress", "waiting", "pending", "requested"),
+                           "Unexpected workflow status; inspect " + url)
+        onboarding.require(clock() < deadline, "Workflow outcome still pending; inspect " + url)
+        print("ONBOARD_GAME_WAITING status=" + status, file=sys.stderr, flush=True)
+        sleep(15)
+        row = github_json(base + "/runs/" + str(rid), runner)
+
+    # Success of a skipped job or unrelated contract suite is not deployment proof.
+    response = github_json(base + "/runs/" + str(rid) + "/attempts/1/jobs?per_page=100", runner)
+    jobs = response.get("jobs") if isinstance(response, dict) else None
+    onboarding.require(isinstance(jobs, list) and all(isinstance(job, dict) for job in jobs),
+                       "Invalid workflow job evidence; inspect " + url)
+    for name in ("contracts", "release"):
+        found = [job for job in jobs if job.get("name") == name]
+        onboarding.require(len(found) == 1 and found[0].get("status") == "completed"
+                           and found[0].get("conclusion") == "success",
+                           "Required workflow job not verified; inspect " + url)
+    release = next(job for job in jobs if job["name"] == "release")
+    steps = release.get("steps")
+    onboarding.require(isinstance(steps, list) and all(isinstance(step, dict) for step in steps),
+                       "Invalid release step evidence; inspect " + url)
+    for name in ("Admit exact source main and download its authenticated CI ZIP",
+                 "Classify live release and derive confirmation from admitted artifact",
+                 "Record verified reconciliation outcome"):
+        found = [step for step in steps if step.get("name") == name]
+        onboarding.require(len(found) == 1 and found[0].get("status") == "completed"
+                           and found[0].get("conclusion") == "success",
+                           "Required release verification step missing; inspect " + url)
+    return {"run_id": rid, "run_url": url, "request_id": request_id,
+            "deployment": "verified-protected-release", "game_ready": "not-verified"}
+
+
 def apply_pilot(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
     """First release on the existing provisioned staging infrastructure only."""
     item = onboarding.catalog(root).get(project)
@@ -133,9 +228,18 @@ def apply_pilot(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
     reconcile_identity(project, env, root=root, runner=runner)
     # The protected workflow independently admits the exact main push/artifact,
     # derives its immutable receipt and checks DNS/Pages before publishing.
-    result = dispatch(RELEASE, {"operation": "reconcile", "source_sha": source}, runner=runner)
-    return {**result, "project": project, "scope": "existing-provisioned-staging",
-            "identity": "reconcile-completed", "authenticated_gameplay": "not-verified"}
+    request_id = uuid.uuid4().hex
+    print("ONBOARD_GAME_REQUEST " + request_id, file=sys.stderr, flush=True)
+    dispatch(RELEASE, {"operation": "reconcile", "source_sha": source, "request_id": request_id},
+             runner=runner)
+    evidence = wait_reconcile(request_id, runner=runner)
+    public = onboarding.public_reachability(project, root=root)
+    local_verified = public.get("status") == "observed" and public.get("http_status") == 401
+    return {**evidence, "status": "verified" if local_verified else "blocked",
+            "project": project, "scope": "existing-provisioned-staging",
+            "identity": "reconcile-completed", "source_sha": source,
+            "local_https": "protected-login-observed" if local_verified else "not-verified",
+            "authenticated_gameplay": "not-verified"}
 
 
 def run(env, *, root=onboarding.ROOT, runner=subprocess.run):

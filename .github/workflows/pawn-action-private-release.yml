@@ -1,4 +1,5 @@
 name: Pawn Action · private immutable release
+run-name: Pawn Action ${{ inputs.operation || github.event_name }} ${{ inputs.request_id || github.run_id }}
 
 on:
   pull_request:
@@ -24,6 +25,10 @@ on:
         description: 'Exact reviewed, current Pawn Action main commit SHA'
         type: string
         required: true
+      request_id:
+        description: 'Optional local reconciler correlation ID (32 lowercase hex characters)'
+        type: string
+        required: false
       confirm_release:
         description: 'Publish/activate/audit: exact confirmation from prepare receipt'
         type: string
@@ -64,6 +69,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Validate optional operator correlation ID
+        env:
+          REQUEST_ID: ${{ inputs.request_id }}
+        run: |
+          set -euo pipefail
+          [[ -z "$REQUEST_ID" || "$REQUEST_ID" =~ ^[a-f0-9]{32}$ ]]
       - name: Admit exact source main and download its authenticated CI ZIP
         env:
           GH_TOKEN: ${{ secrets.PAWN_ACTION_SOURCE_READ_TOKEN }}
@@ -174,6 +185,15 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/pawn_action_first_cutover.py audit --source-sha "$SOURCE_SHA" --confirm-release "$CONFIRM_RELEASE"
+
+      - name: Record verified reconciliation outcome
+        if: inputs.operation == 'reconcile'
+        env:
+          RECONCILE_ACTION: ${{ steps.reconcile.outputs.action }}
+        run: |
+          set -euo pipefail
+          [[ "$RECONCILE_ACTION" == activate || "$RECONCILE_ACTION" == noop ]]
+          printf 'PAWN_ACTION_RECONCILE_VERIFIED action=%s source_sha=%s\n' "$RECONCILE_ACTION" "$SOURCE_SHA"
 
   audit:
     needs: contracts
