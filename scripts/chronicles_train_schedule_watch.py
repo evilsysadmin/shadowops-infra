@@ -6,7 +6,7 @@ production release still serves traffic when today's train never started.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 import json
 import os
 import sys
@@ -169,6 +169,23 @@ def scheduled_today(runs: list, now: datetime) -> int | None:
     return run["id"] if run is not None else None
 
 
+def latest_due_observation(now: datetime) -> datetime:
+    """Observe the most recent elapsed Madrid audit deadline, not a future train.
+
+    A delayed native watchdog can arrive after midnight but before 09:15.
+    Use the previous local day's end in that case. Do not forgive late or
+    missing trains, or let an early audit credit a future scheduled run.
+    """
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ScheduleError("timezone-aware clock required")
+    local = now.astimezone(ZONE)
+    deadline = datetime.combine(local.date(), time(9, 15), tzinfo=ZONE)
+    if local < deadline:
+        previous_day = local.date() - timedelta(days=1)
+        return datetime.combine(previous_day, time.max, tzinfo=ZONE)
+    return local
+
+
 def completed_train_today(runs: list, now: datetime) -> int:
     """A past healthy production build cannot mask a failed/stalled train."""
     run = latest_scheduled_run(runs, now)
@@ -265,8 +282,10 @@ def main() -> int:
                 or os.environ.get("GITHUB_REF") != "refs/heads/main"):
             raise ScheduleError("scheduled audit main only")
         token = os.environ.get("GH_TOKEN", "")
+        observation = latest_due_observation(datetime.now(timezone.utc))
+        print(f"CHRONICLES_TRAIN_SCHEDULE_OBSERVATION madrid_day={observation.date().isoformat()}", flush=True)
         run_id = completed_train_today(fetch_runs(token) + fetch_external_runs(token),
-                                       datetime.now(timezone.utc))
+                                       observation)
         if not train_job_succeeded(fetch_train_jobs(run_id, token)):
             raise ScheduleError("JOB_NOT_SUCCESSFUL")
     except (ScheduleError, urllib.error.URLError, ValueError, TypeError,
