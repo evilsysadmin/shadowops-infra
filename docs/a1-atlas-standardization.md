@@ -70,6 +70,38 @@ contract is an allowlist, NOT a desired activation list. No dormant consumer
 is activated by planning. The repeated reads are best-effort race checks.
 No mutation is available, even when the candidate matches.
 
+## Phase 4: config-only release and rollback contract (offline)
+
+`scripts/identity_staging_atlas_canonical_release.py` reuses the established
+Atlas image/config release-pair, Compose validation and exclusive transition
+journal. A known Atlas predecessor can transition to the product-neutral
+path only with the same digest, source SHA and complete parsed private config.
+A local Mongo predecessor, unknown path, change of credential, consumer or
+any other value is rejected. External admission must return literal true,
+and config equivalence is checked again after admission.
+
+On candidate verification failure, the existing guarded pair attempts to
+restore the exact previous image/config identity. A failed rollback leaves
+the pending journal intact. Tests use synthetic callbacks; no new privileged
+host operator or apply command is exposed here. Future integration must
+hold the existing shared staging lock throughout and independently verify
+actual mounted content, admitted image, backup, Mongo privileges and
+authenticated journeys. No existing deployment path is changed.
+
+### Existing effective-permissions contract
+
+The current Identity service's `verifyDatabaseScopedReadWrite` in
+`services/identity/runtime/service.go` queries MongoDB using
+`connectionStatus` with `showPrivileges: true`. For database-scoped mode
+it checks one authenticated principal, exactly the built-in readWrite role
+on the staging Identity database, and no reported privileges on other
+databases or cluster-wide resources. Both runtime and inventory use this
+same database-wide role in that mode, even though their configured
+credentials differ. This is isolation by database, not least privilege by
+collection. Do not silently change RBAC during canonicalization; tighter
+roles require a separate reviewed migration. Source-level verification of
+the existing preflight is not a live Atlas receipt.
+
 ## Desired contract (future migration, not yet applied)
 
 - Infra owns a versioned per-environment service registry, including optional
