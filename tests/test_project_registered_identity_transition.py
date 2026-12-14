@@ -14,7 +14,7 @@ import project_registered_identity_transition as transition
 from identity_staging_atlas_activation import ActivationBlocked
 from identity_staging_atlas_transition import AtlasTransitionBlocked
 from test_radar_atlas_activation import Fixture
-from test_identity_staging_atlas_release_pair import pair, NEW
+from test_identity_staging_atlas_release_pair import inspect, pair, NEW
 from test_cyberradar_identity_custody import key
 
 
@@ -34,7 +34,7 @@ class RegisteredTransitionTests(unittest.TestCase):
 
     def fixture(self, directory):
         f = Fixture(directory)
-        f.candidate = pair(self.policy.candidate_config, NEW, "d"*40)
+        f.candidate = {**f.previous, "config": self.policy.candidate_config}
         f.journal = self.policy.checkpoint(directory, expected_uid=os.getuid())
         f.vault["consumers"]["example-game"] = "soc1_" + key(6)
         return f
@@ -96,10 +96,30 @@ class RegisteredTransitionTests(unittest.TestCase):
                          f.previous["config"]):
                 with self.assertRaises(AtlasTransitionBlocked):
                     self.policy.check_pair(f.previous, {**f.candidate, "config": path})
-            with self.assertRaises(AtlasTransitionBlocked):
-                self.policy.check_pair(f.previous, {**f.candidate, "digest": f.previous["digest"]})
+            for change in ({"digest": NEW}, {"source_sha": "d"*40},
+                           {"digest": NEW, "source_sha": "d"*40}):
+                with self.assertRaises(AtlasTransitionBlocked):
+                    self.policy.check_pair(f.previous, {**f.candidate, **change})
             with self.assertRaises(AtlasTransitionBlocked):
                 self.policy.check_pair(f.candidate, f.previous)
+
+    def test_registered_consumer_preserves_existing_pawn_action_and_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            f = self.fixture(directory)
+            pawn = transition.predecessor.PAWN_CONFIG
+            f.previous = pair(pawn)
+            f.current = f.previous
+            f.candidate = {**f.previous, "config": self.policy.candidate_config}
+            f.active["consumers"]["pawn-action"] = "soc1_" + key(8)
+            f.vault["consumers"]["pawn-action"] = f.active["consumers"]["pawn-action"]
+            f.configs = {pawn: deepcopy(f.active)}
+            self.assertEqual(self.policy.observe_release(inspect(pawn)), f.previous)
+            result = self.run_transition(f)
+            self.assertEqual(result["source_sha"], f.previous["source_sha"])
+            self.assertEqual(result["digest"], f.previous["digest"])
+            self.assertEqual(f.configs[f.candidate["config"]]["consumers"]["pawn-action"],
+                             f.active["consumers"]["pawn-action"])
+            self.assertIn("pawn-action", f.callbacks[-1])
 
     def test_pending_journal_and_foreign_policy_refuse_before_activation(self):
         with tempfile.TemporaryDirectory() as directory:
