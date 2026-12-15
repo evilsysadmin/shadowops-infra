@@ -41,6 +41,7 @@ class RegisteredIdentityTests(unittest.TestCase):
         result = policy.candidate_config(self.active, self.vault)
         expected = deepcopy(self.active)
         expected["consumers"]["example-game"] = self.vault["consumers"]["example-game"]
+        expected["registered_origins"] = {"example-game": "https://staging.example-game.shadowops.dpdns.org"}
         self.assertEqual(result, expected)
         self.assertNotIn("cyberradar", result["consumers"])
         self.assertEqual((self.active, self.vault), old)
@@ -51,6 +52,20 @@ class RegisteredIdentityTests(unittest.TestCase):
                          "consumers": {"cka-simulator": "fixture", "pawn-action": "fixture"}}),
                          {"cka-simulator": "https://staging.cka.shadowops.dpdns.org/?shadowops=central",
                           "pawn-action": "https://staging.pawnaction.shadowops.dpdns.org/?shadowops=central"})
+
+    def test_runtime_origins_are_derived_only_from_reviewed_active_consumers(self):
+        policy = self.policy()
+        result = policy.candidate_config(self.active, self.vault)
+        for origins in ({}, {"example-game": "https://staging.other-game.shadowops.dpdns.org"},
+                        {**result["registered_origins"], "cyberradar": "https://staging.cyberradar.shadowops.dpdns.org"}):
+            changed = deepcopy(result)
+            changed["registered_origins"] = origins
+            with self.assertRaises(registered.RegisteredIdentityBlocked):
+                policy.callbacks_for(changed)
+        supplied = deepcopy(self.vault)
+        supplied["registered_origins"] = result["registered_origins"]
+        with self.assertRaises(registered.RegisteredIdentityBlocked):
+            policy.candidate_config(self.active, supplied)
 
     def test_public_plan_contains_no_private_values_and_grants_no_authority(self):
         plan = self.policy().plan()
