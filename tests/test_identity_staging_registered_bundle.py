@@ -66,6 +66,40 @@ class RegisteredBundleTests(unittest.TestCase):
         with self.assertRaises(bundle.BundleError):
             bundle.validate(second)  # Existing fixed operators remain fail-closed.
 
+    def test_existing_conditional_operators_preserve_registered_proofs(self):
+        import identity_staging_pawn_custody as pawn
+        import radar_identity_vault as radar
+
+        for operator in ("pawn-action", "cyberradar"):
+            with self.subTest(operator=operator):
+                fake = Fake()
+                with patch.object(bundle, "random32", return_value=key(8)):
+                    fake.bundle = bundle.registered_candidate(fake.bundle, "first-game", root=self.root)
+                before = deepcopy(fake.bundle)
+
+                def operate(root=None):
+                    if operator == "pawn-action":
+                        return pawn.reconcile(fake.sdk, {}, "vault", "compartment",
+                                              registered_root=root, sleep=lambda _: None)
+                    return radar.operate(fake.sdk, {}, "vault", "compartment",
+                                         "enable", fake.version, registered_root=root,
+                                         sleep=lambda _: None)
+
+                # Legacy callers still fail closed without an explicit catalog.
+                with self.assertRaises(bundle.BundleError):
+                    operate()
+                self.assertEqual(fake.writes, [])
+                with patch.object(bundle, "random32", return_value=key(9)):
+                    self.assertTrue(operate(self.root)["changed"])
+                    self.assertFalse(operate(self.root)["changed"])
+                before["consumers"][operator] = "soc1_" + key(9)
+                self.assertEqual(fake.bundle, before)
+                self.assertEqual(len(fake.writes), 1)
+                fake.bundle["consumers"]["foreign-game"] = "soc1_" + key(10)
+                with self.assertRaises(bundle.BundleError):
+                    operate(self.root)
+                self.assertEqual(len(fake.writes), 1)
+
     def test_foreign_consumer_and_reused_proof_are_rejected(self):
         original = Fake().bundle
         for project in ('unknown-game', 'tactical-shadowops', '../first-game'):

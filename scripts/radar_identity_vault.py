@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Explicit staging Radar custody operator. No tunnel, DNS, host or service writes."""
 import base64
+from functools import partial
+from pathlib import Path
 import json
 import os
 import sys
@@ -47,7 +49,7 @@ def snapshot(client, reader, secret_id, vault, compartment, *, validator=validat
     return bundle, version, etag
 
 
-def operate(sdk, config, vault, compartment, mode="check", expected_version=None, sleep=time.sleep):
+def operate(sdk, config, vault, compartment, mode="check", expected_version=None, sleep=time.sleep, *, registered_root=None):
     require(mode in ("check", "enable"), "Invalid operation")
     require((mode == "check" and expected_version is None) or
             (mode == "enable" and type(expected_version) is int and expected_version > 0),
@@ -59,16 +61,17 @@ def operate(sdk, config, vault, compartment, mode="check", expected_version=None
     require(len(rows) == 1 and rows[0].lifecycle_state == "ACTIVE",
             "Unique existing active custody required")
     secret_id = rows[0].id
-    old, version, etag = snapshot(client, reader, secret_id, vault, compartment)
+    validator = partial(validate, registered_root=registered_root)
+    old, version, etag = snapshot(client, reader, secret_id, vault, compartment, validator=validator)
     if mode == "check":
         return {"status": "present" if AUDIENCE in old["consumers"] else "absent",
                 "version": version, "changed": False}
     require(version == expected_version, "Observed version is stale")
     if AUDIENCE in old["consumers"]:
         return {"status": "present", "version": version, "changed": False}
-    new = enable_cyberradar(old)
+    new = enable_cyberradar(old, registered_root=registered_root)
     stored_version = commit_candidate(sdk, client, reader, secret_id, vault, compartment,
-                                      new, version=version, etag=etag, sleep=sleep)
+                                      new, version=version, etag=etag, validator=validator, sleep=sleep)
     return {"status": "present", "version": stored_version, "changed": True}
 
 
@@ -112,7 +115,8 @@ def main(argv):
         compartment, _ = resolve_existing_host(oci, config)
         vault, _, _ = resolve_vault(oci, config, compartment)
         print(json.dumps(operate(oci, config, vault, compartment, argv[0],
-                                 int(argv[1]) if len(argv) == 2 else None)))
+                                 int(argv[1]) if len(argv) == 2 else None,
+                                 registered_root=Path(__file__).resolve().parents[1])))
         return 0
     except Exception as exc:
         # Do not emit SDK responses, private identifiers or credential material.

@@ -188,14 +188,14 @@ def enable_football(bundle: dict) -> dict:
     return result
 
 
-def enable_pawn_action(bundle: dict) -> dict:
+def enable_pawn_action(bundle: dict, *, registered_root=None) -> dict:
     """Explicit staging-only Pawn Action opt-in; preserve existing Vault material."""
-    validate(bundle)
+    validate(bundle, registered_root=registered_root)
     result = dict(bundle)
     result['consumers'] = dict(bundle['consumers'])
     if 'pawn-action' not in result['consumers']:
         result['consumers']['pawn-action'] = 'soc1_' + random32()
-    validate(result)
+    validate(result, registered_root=registered_root)
     return result
 
 
@@ -231,14 +231,14 @@ def enable_snooker(bundle: dict) -> dict:
     return result
 
 
-def enable_cyberradar(bundle: dict) -> dict:
+def enable_cyberradar(bundle: dict, *, registered_root=None) -> dict:
     """Explicit offline opt-in; preserve all established custody, never rotate."""
     from copy import deepcopy
-    validate(bundle)
+    validate(bundle, registered_root=registered_root)
     result = deepcopy(bundle)
     if 'cyberradar' not in result['consumers']:
         result['consumers']['cyberradar'] = 'soc1_' + random32()
-    validate(result)
+    validate(result, registered_root=registered_root)
     return result
 
 
