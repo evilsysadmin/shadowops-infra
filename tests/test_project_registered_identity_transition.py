@@ -28,6 +28,22 @@ from types import SimpleNamespace
 from contextlib import nullcontext
 
 
+def public_fixture_descriptor(project):
+    """Public synthetic source: no credential value or secret-name reference.
+
+    These tests exercise Identity custody/activation, not source authentication.
+    Keep the real descriptor schema and registry validation.
+    """
+    return {"schema_version": 1, "project": project, "environment": "staging",
+            "source": {"repository": "evilsysadmin/" + project,
+                       "access": "public", "read_secret": None},
+            "identity": {"audience": project},
+            "frontend": {"provider": "cloudflare-pages", "project": project + "-staging",
+                         "hostname": "staging." + project + ".shadowops.dpdns.org"},
+            "backend": None, "persistence": None,
+            "release": {"profile": "protected-web-v1", "max_zip": 30 * 1024 * 1024}}
+
+
 class RegisteredTransitionTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -35,10 +51,10 @@ class RegisteredTransitionTests(unittest.TestCase):
         self.root = Path(tmp.name)
         (self.root / "config/projects").mkdir(parents=True)
         (self.root / "config/identity").mkdir()
-        proposal = onboarding.scaffold("example-game")
+        proposal = onboarding.scaffold("example-game", access="public")
         identity = onboarding.load_json(onboarding.ROOT / "config/identity/platform-contract.json")
         identity["environments"]["staging"]["consumers"].append(proposal["identity_proposal"]["consumer"])
-        (self.root / proposal["descriptor_path"]).write_text(json.dumps(proposal["descriptor"]))
+        (self.root / proposal["descriptor_path"]).write_text(json.dumps(public_fixture_descriptor("example-game")))
         (self.root / "config/identity/platform-contract.json").write_text(json.dumps(identity))
         self.policy = transition.ReleasePolicy("example-game", root=self.root)
 
@@ -132,12 +148,12 @@ class RegisteredTransitionTests(unittest.TestCase):
             self.assertIn("pawn-action", f.callbacks[-1])
 
     def test_second_registered_game_preserves_first_game_and_image(self):
-        proposal = onboarding.scaffold("first-game")
+        proposal = onboarding.scaffold("first-game", access="public")
         registry_path = self.root / "config/identity/platform-contract.json"
         identity = onboarding.load_json(registry_path)
         identity["environments"]["staging"]["consumers"].append(proposal["identity_proposal"]["consumer"])
         registry_path.write_text(json.dumps(identity))
-        (self.root / proposal["descriptor_path"]).write_text(json.dumps(proposal["descriptor"]))
+        (self.root / proposal["descriptor_path"]).write_text(json.dumps(public_fixture_descriptor("first-game")))
         self.policy = transition.ReleasePolicy("example-game", root=self.root)
         with tempfile.TemporaryDirectory() as directory:
             f = self.fixture(directory)
@@ -197,12 +213,12 @@ class RegisteredTransitionTests(unittest.TestCase):
                           "/etc/shadowops/identity-staging/../identity-staging/atlas-registered-example-game-service.json"):
             with self.subTest(untrusted=untrusted), self.assertRaises(AtlasTransitionBlocked):
                 self.policy.config_path({**candidate, "config": untrusted})
-        proposal = onboarding.scaffold("later-game")
+        proposal = onboarding.scaffold("later-game", access="public")
         registry_path = self.root / "config/identity/platform-contract.json"
         identity = onboarding.load_json(registry_path)
         identity["environments"]["staging"]["consumers"].append(proposal["identity_proposal"]["consumer"])
         registry_path.write_text(json.dumps(identity))
-        (self.root / proposal["descriptor_path"]).write_text(json.dumps(proposal["descriptor"]))
+        (self.root / proposal["descriptor_path"]).write_text(json.dumps(public_fixture_descriptor("later-game")))
         later = str(transition.CONFIG_ROOT / "atlas-registered-later-game-service.json")
         with self.assertRaises(AtlasTransitionBlocked):
             self.policy.config_path({**candidate, "config": later})
