@@ -3,6 +3,8 @@
 
 The remote checkout must already match current protected Infra main.
 No fetch, checkout, install, repair, deploy or container restart on A1.
+Installed custody reader fingerprints are code parity evidence only; they do
+not establish compatibility with a future registered consumer bundle.
 """
 from __future__ import annotations
 
@@ -31,7 +33,7 @@ trusted() {
     mode="$(stat -c %a "$path")"
     (( (8#$mode & 8#022) == 0 )) || block untrusted-source
 }
-for path in /opt "$repo" "$repo/.git" "$repo/scripts" "$repo/config" "$repo/config/identity"; do
+for path in /opt "$repo" "$repo/.git" "$repo/scripts" "$repo/host" "$repo/config" "$repo/config/identity"; do
     trusted "$path"
     [[ -d "$path" ]] || block untrusted-source
 done
@@ -63,6 +65,70 @@ for name in platform-contract.json a1-atlas-binding.json; do
     [[ -f "$repo/config/identity/$name" ]] || block missing-contract
 done
 failed=0
+# Compare only fixed installed executable/module code, never runtime configs,
+# Vault contents or credentials. A clean checkout is not proof of installation.
+code_file_state() {
+    local source="$1" installed="$2" mode="$3" size
+    if [[ -L "$source" || ! -f "$source" || "$(stat -c %u "$source")" != 0 ]]; then
+        printf '%s' unsafe-source
+        return
+    fi
+    local source_mode
+    source_mode="$(stat -c %a "$source")"
+    if (( (8#$source_mode & 8#022) != 0 )); then
+        printf '%s' unsafe-source
+        return
+    fi
+    if [[ ! -e "$installed" && ! -L "$installed" ]]; then
+        printf '%s' missing
+        return
+    fi
+    if [[ -L "$installed" || ! -f "$installed" || "$(stat -c %u "$installed")" != 0 ||
+          "$(stat -c %a "$installed")" != "$mode" ]]; then
+        printf '%s' unsafe
+        return
+    fi
+    size="$(stat -c %s "$source")"
+    if [[ ! "$size" =~ ^[0-9]+$ ]] || (( size == 0 || size > 1048576 )); then
+        printf '%s' unsafe-source
+        return
+    fi
+    if [[ "$(stat -c %s "$installed")" != "$size" ]]; then
+        printf '%s' outdated
+    elif cmp -s -- "$source" "$installed"; then
+        printf '%s' current
+    else
+        printf '%s' outdated-or-unreadable
+    fi
+}
+installed_code() {
+    local name="$1" source="$2" installed="$3" mode="$4" status
+    status="$(code_file_state "$repo/$source" "$installed" "$mode")"
+    printf 'A1_ATLAS_INSTALLED_CODE name=%s status=%s\n' "$name" "$status"
+    [[ "$status" == current ]] || failed=1
+}
+# All parent directories must be root-owned and non-writable by other users.
+# Do not follow symlinked installed directories.
+if (
+    for path in /usr /usr/local /usr/local/sbin /usr/local/lib /usr/local/lib/shadowops; do
+        [[ ! -L "$path" && -d "$path" && "$(stat -c %u "$path")" == 0 ]] || exit 1
+        mode="$(stat -c %a "$path")"
+        (( (8#$mode & 8#022) == 0 )) || exit 1
+    done
+); then
+    installed_code bundle scripts/identity_staging_bundle.py /usr/local/lib/shadowops/identity_staging_bundle.py 644
+    installed_code legacy-deploy host/identity-staging-deploy.py /usr/local/sbin/shadowops-identity-staging 755
+    installed_code legacy-backup host/identity-staging-backup.py /usr/local/sbin/shadowops-identity-staging-backup 755
+    installed_code atlas-prepare host/identity-atlas-staging-prepare.py /usr/local/sbin/shadowops-identity-atlas-prepare 755
+    installed_code atlas-project host/identity-atlas-staging-cyberradar.py /usr/local/sbin/shadowops-identity-atlas-project 700
+    installed_code atlas-radar host/identity-atlas-staging-cyberradar.py /usr/local/sbin/shadowops-identity-atlas-cyberradar 700
+    installed_code atlas-operator scripts/radar_atlas_host_operator.py /usr/local/lib/shadowops/radar_atlas_host_operator.py 644
+    installed_code atlas-backup host/identity-atlas-staging-backup.py /usr/local/sbin/shadowops-identity-atlas-backup 755
+else
+    printf '%s\n' 'A1_ATLAS_INSTALLED_CODE status=unsafe-or-missing-directories'
+    failed=1
+fi
+printf '%s\n' 'A1_ATLAS_CUSTODY_READER_COMPATIBILITY status=not-verified'
 step() {
     local name="$1" python="$2" rc
     if [[ ! -x "$python" ]]; then

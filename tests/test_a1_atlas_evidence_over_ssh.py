@@ -5,6 +5,7 @@ from pathlib import Path
 import shlex
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -27,8 +28,49 @@ class EvidenceTests(unittest.TestCase):
             self.assertNotIn(forbidden, args[5])
         for step in ("binding_inventory", "doctor", "mounted_inode", "grants", "plan"):
             self.assertIn("step " + step + " ", args[5])
+        for name in ("bundle", "legacy-deploy", "legacy-backup", "atlas-prepare",
+                     "atlas-project", "atlas-radar", "atlas-operator", "atlas-backup"):
+            self.assertIn("installed_code " + name + " ", args[5])
+        self.assertIn("A1_ATLAS_CUSTODY_READER_COMPATIBILITY status=not-verified", args[5])
+        self.assertIn('cmp -s -- "$source" "$installed"', args[5])
         with self.assertRaises(evidence.access.Refused):
             evidence.remote_command("main; echo unexpected")
+
+    def test_installed_code_comparison_is_read_only_and_fail_closed(self):
+        # Exercise the actual fixed shell helper, using fixtures rather than A1.
+        helper = evidence.REMOTE.split("code_file_state() {", 1)[1].split(
+            "\ninstalled_code() {", 1)[0]
+        script = ("set -eu\n"
+                  "stat() { if [[ $1 == -c && $2 == %u ]]; then "
+                  "printf '0\\n'; else command stat \"$@\"; fi; }\n"
+                  "code_file_state() {" + helper + "\n"
+                  "code_file_state \"$1\" \"$2\" \"$3\"\n")
+        with tempfile.TemporaryDirectory() as directory:
+            source, installed = (Path(directory) / name for name in ("source", "installed"))
+            source.write_bytes(b"fixture")
+            source.chmod(0o644)
+
+            def status():
+                result = subprocess.run(["bash", "-c", script, "fixture", str(source),
+                                         str(installed), "644"], text=True,
+                                        capture_output=True, timeout=5, check=True)
+                return result.stdout
+
+            self.assertEqual(status(), "missing")
+            installed.write_bytes(b"fixture")
+            installed.chmod(0o644)
+            before = (installed.stat().st_mtime_ns, installed.read_bytes())
+            self.assertEqual(status(), "current")
+            self.assertEqual(before, (installed.stat().st_mtime_ns, installed.read_bytes()))
+            installed.write_bytes(b"changed")
+            self.assertEqual(status(), "outdated-or-unreadable")
+            installed.write_bytes(b"longer fixture")
+            self.assertEqual(status(), "outdated")
+            installed.chmod(0o666)
+            self.assertEqual(status(), "unsafe")
+            installed.unlink()
+            installed.symlink_to(source)
+            self.assertEqual(status(), "unsafe")
 
     def test_main_resolution_requires_exact_single_ref(self):
         for stdout, rc in (("bad", 0), ("a" * 40 + "\trefs/heads/other\n", 0),
