@@ -97,6 +97,41 @@ class RegisteredPackageTests(unittest.TestCase):
             registered.download_artifact(policy, {"artifact_id": "../foreign"}, self.root / "bad.zip",
                                          token="fixture-reader", directory=self.root, runner=runner)
 
+    def test_first_publication_plan_and_bound_holding_use_exact_catalog_identity(self):
+        import project_pages_publish as publisher
+        import project_registered_holding as holding
+        from copy import deepcopy
+        digest = self.archive()
+        self.prepare(digest)
+        plan = publisher.plan_registered_upload("example-game", self.bundle, SHA, digest, root=self.root)
+        self.assertEqual(plan["pages_project"], "example-game-staging")
+        self.assertEqual(plan["environment"], "staging")
+        self.assertFalse(plan["publication_authorized"])
+        self.assertEqual(plan["argv"][plan["argv"].index("--project-name") + 1], "example-game-staging")
+        with self.assertRaises(ValueError):
+            publisher.plan_registered_upload("other-example", self.bundle, SHA, digest, root=self.root)
+        policy = {"fail_open": False, "compatibility_flags": ["global_fetch_strictly_public"]}
+        name = "SHADOWOPS_EXAMPLE_GAME_SERVICE_CREDENTIAL"
+        snapshot = {"deployment_configs": {"production": {**policy, "env_vars": {
+                    name: {"type": "secret_text"}}}, "preview": deepcopy(policy)}}
+        ownership = {"project": "present", "domain": "present", "dns": "present"}
+        with patch.object(holding.pages, "_inspect", return_value=(ownership, snapshot)):
+            with self.assertRaises(holding.HoldingBlocked):
+                holding.inventory("example-game", object(), root=self.root, empty=False, allow_routing=True)
+            self.assertEqual(holding.inventory("example-game", object(), root=self.root, empty=False,
+                                                allow_routing=True, bound=True)[0], "example-game-staging")
+            for bad in ({"FOREIGN_CREDENTIAL": {"type": "secret_text"}},
+                        {name: {"type": "plain_text"}}, {}):
+                snapshot["deployment_configs"]["production"]["env_vars"] = bad
+                with self.assertRaises(holding.HoldingBlocked):
+                    holding.inventory("example-game", object(), root=self.root, empty=False,
+                                      allow_routing=True, bound=True)
+            snapshot["deployment_configs"]["production"]["env_vars"] = {name: {"type": "secret_text"}}
+            snapshot["deployment_configs"]["preview"]["env_vars"] = {name: {"type": "secret_text"}}
+            with self.assertRaises(holding.HoldingBlocked):
+                holding.inventory("example-game", object(), root=self.root, empty=False,
+                                  allow_routing=True, bound=True)
+
     def test_scaffold_to_package_and_verify_with_isolated_identity(self):
         digest = self.archive({"art/maps/level.webp": "image", "audio/sfx/step.wav": "sound"})
         with patch.object(onboarding.pages, "CloudflareClient") as cloud, \
