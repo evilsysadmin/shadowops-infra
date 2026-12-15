@@ -23,16 +23,25 @@ SIGNER = REPO + "/.github/workflows/identity-service.yml"
 PROVENANCE = "https://slsa.dev/provenance/v1"
 
 
-def command(release, *, include_bridgesquad=False, include_pawn_action=False):
-    (check_pawn if include_pawn_action else check_bridge if include_bridgesquad else _check_release)(release)
+def command(release, *, include_bridgesquad=False, include_pawn_action=False, registered_policy=None):
+    if registered_policy is not None:
+        from project_registered_identity_transition import ReleasePolicy
+        if not isinstance(registered_policy, ReleasePolicy) or include_bridgesquad or include_pawn_action:
+            raise ActivationBlocked("Untrusted registered release policy")
+        registered_policy.check_release(release)
+    else:
+        (check_pawn if include_pawn_action else check_bridge if include_bridgesquad else _check_release)(release)
     return ["gh", "attestation", "verify", "oci://" + IMAGE + "@" + release["digest"],
             "--bundle-from-oci", "--repo", REPO, "--signer-workflow", SIGNER,
             "--source-ref", "refs/heads/main", "--source-digest", release["source_sha"],
             "--predicate-type", PROVENANCE, "--format", "json"]
 
 
-def verify_image(release, *, runner=subprocess.run, include_bridgesquad=False, include_pawn_action=False):
-    args = (command(release, include_pawn_action=True) if include_pawn_action else
+def verify_image(release, *, runner=subprocess.run, include_bridgesquad=False, include_pawn_action=False,
+                 registered_policy=None):
+    args = (command(release, registered_policy=registered_policy, include_bridgesquad=include_bridgesquad,
+                    include_pawn_action=include_pawn_action) if registered_policy is not None else
+            command(release, include_pawn_action=True) if include_pawn_action else
             command(release, include_bridgesquad=True) if include_bridgesquad else command(release))
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "GH_HOST": "github.com",
            "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"}

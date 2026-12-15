@@ -17,11 +17,16 @@ LIMIT = 131072
 
 
 class PrivateConfig:
-    def __init__(self, prepare, *, candidate_source=RADAR_CONFIG):
-        if candidate_source not in (RADAR_CONFIG, TACTICAL_CONFIG, BRIDGESQUAD_CONFIG, PAWN_CONFIG):
+    def __init__(self, prepare, *, candidate_source=RADAR_CONFIG, registered_policy=None):
+        if registered_policy is not None:
+            from project_registered_identity_transition import ReleasePolicy
+            if not isinstance(registered_policy, ReleasePolicy) or candidate_source != registered_policy.candidate_config:
+                raise ActivationBlocked("Unreviewed candidate path")
+        elif candidate_source not in (RADAR_CONFIG, TACTICAL_CONFIG, BRIDGESQUAD_CONFIG, PAWN_CONFIG):
             raise ActivationBlocked("Unreviewed candidate path")
         self.prepare = prepare
         self.candidate_source = candidate_source
+        self.registered_policy = registered_policy
 
     def _path(self, source):
         allowed = ALLOWED_CONFIGS | {RADAR_CONFIG}
@@ -29,9 +34,20 @@ class PrivateConfig:
             allowed = allowed | {BRIDGESQUAD_CONFIG}
         if self.candidate_source == PAWN_CONFIG:
             allowed = allowed | {PAWN_CONFIG}
-        if not isinstance(source, str) or source not in allowed:
+        if self.registered_policy is not None:
+            allowed = allowed | {BRIDGESQUAD_CONFIG, PAWN_CONFIG}
+            try:
+                registered = self.registered_policy.registered_path(source)
+            except ValueError:
+                raise ActivationBlocked("Untrusted private config path") from None
+        else:
+            registered = None
+        if not isinstance(source, str):
             raise ActivationBlocked("Untrusted private config path")
-        path = Path(source)
+        path = registered if registered is not None else next(
+            (Path(item) for item in allowed if item == source), None)
+        if path is None:
+            raise ActivationBlocked("Untrusted private config path")
         self.prepare.trusted_dir(path.parent)
         return path
 

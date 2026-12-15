@@ -16,6 +16,32 @@ from identity_staging_atlas_transition import AtlasTransitionBlocked
 from test_radar_atlas_activation import Fixture
 from test_identity_staging_atlas_release_pair import inspect, pair, NEW
 from test_cyberradar_identity_custody import key
+from test_radar_atlas_private_config import Fixture as PrivateFixture
+from radar_atlas_private_config import PrivateConfig
+from radar_atlas_host_observation import HostObservation, HOST
+from test_radar_atlas_connectivity import preflight, metadata
+from test_radar_identity_image_admission import records
+import radar_atlas_connectivity as connectivity
+import radar_identity_image_admission as image_admission
+import radar_atlas_host_operator as host_operator
+from types import SimpleNamespace
+from contextlib import nullcontext
+
+
+def public_fixture_descriptor(project):
+    """Public synthetic source: no credential value or secret-name reference.
+
+    These tests exercise Identity custody/activation, not source authentication.
+    Keep the real descriptor schema and registry validation.
+    """
+    return {"schema_version": 1, "project": project, "environment": "staging",
+            "source": {"repository": "evilsysadmin/" + project,
+                       "access": "public", "read_secret": None},
+            "identity": {"audience": project},
+            "frontend": {"provider": "cloudflare-pages", "project": project + "-staging",
+                         "hostname": "staging." + project + ".shadowops.dpdns.org"},
+            "backend": None, "persistence": None,
+            "release": {"profile": "protected-web-v1", "max_zip": 30 * 1024 * 1024}}
 
 
 class RegisteredTransitionTests(unittest.TestCase):
@@ -25,10 +51,10 @@ class RegisteredTransitionTests(unittest.TestCase):
         self.root = Path(tmp.name)
         (self.root / "config/projects").mkdir(parents=True)
         (self.root / "config/identity").mkdir()
-        proposal = onboarding.scaffold("example-game")
+        proposal = onboarding.scaffold("example-game", access="public")
         identity = onboarding.load_json(onboarding.ROOT / "config/identity/platform-contract.json")
         identity["environments"]["staging"]["consumers"].append(proposal["identity_proposal"]["consumer"])
-        (self.root / proposal["descriptor_path"]).write_text(json.dumps(proposal["descriptor"]))
+        (self.root / proposal["descriptor_path"]).write_text(json.dumps(public_fixture_descriptor("example-game")))
         (self.root / "config/identity/platform-contract.json").write_text(json.dumps(identity))
         self.policy = transition.ReleasePolicy("example-game", root=self.root)
 
@@ -121,6 +147,40 @@ class RegisteredTransitionTests(unittest.TestCase):
                              f.active["consumers"]["pawn-action"])
             self.assertIn("pawn-action", f.callbacks[-1])
 
+    def test_second_registered_game_preserves_first_game_and_image(self):
+        proposal = onboarding.scaffold("first-game", access="public")
+        registry_path = self.root / "config/identity/platform-contract.json"
+        identity = onboarding.load_json(registry_path)
+        identity["environments"]["staging"]["consumers"].append(proposal["identity_proposal"]["consumer"])
+        registry_path.write_text(json.dumps(identity))
+        (self.root / proposal["descriptor_path"]).write_text(json.dumps(public_fixture_descriptor("first-game")))
+        self.policy = transition.ReleasePolicy("example-game", root=self.root)
+        with tempfile.TemporaryDirectory() as directory:
+            f = self.fixture(directory)
+            path = str(transition.CONFIG_ROOT / "atlas-registered-first-game-service.json")
+            f.previous = pair(path)
+            f.current = f.previous
+            f.candidate = {**f.previous, "config": self.policy.candidate_config}
+            f.active["consumers"]["first-game"] = "soc1_" + key(8)
+            f.vault["consumers"]["first-game"] = f.active["consumers"]["first-game"]
+            f.configs = {path: deepcopy(f.active)}
+            self.assertEqual(self.policy.observe_release(inspect(path)), f.previous)
+            result = self.run_transition(f)
+            self.assertEqual(result["source_sha"], f.previous["source_sha"])
+            self.assertEqual(f.configs[f.candidate["config"]]["consumers"]["first-game"],
+                             f.active["consumers"]["first-game"])
+            self.assertIn("first-game", f.callbacks[-1])
+            with patch.object(transition, "_validate_fixed_config") as validate:
+                self.policy.validate_compose({}, f.previous)
+                validate.assert_called_once_with({}, f.previous["digest"], path)
+            for invalid in (path + ".bak", str(transition.CONFIG_ROOT / "atlas-registered-foreign-service.json")):
+                with self.assertRaises(AtlasTransitionBlocked):
+                    self.policy.check_pair({**f.previous, "config": invalid}, f.candidate)
+            with self.assertRaises(AtlasTransitionBlocked):
+                self.policy.check_pair(f.candidate, f.candidate)
+            with self.assertRaises(AtlasTransitionBlocked):
+                self.policy.check_pair(f.previous, {**f.candidate, "digest": NEW})
+
     def test_pending_journal_and_foreign_policy_refuse_before_activation(self):
         with tempfile.TemporaryDirectory() as directory:
             f = self.fixture(directory)
@@ -142,6 +202,139 @@ class RegisteredTransitionTests(unittest.TestCase):
                 validate.assert_called_once_with({}, f.candidate["digest"], self.policy.candidate_config)
             with self.assertRaises(AtlasTransitionBlocked):
                 self.policy.validate_compose({}, {**f.candidate, "config": "/tmp/foreign"})
+
+    def test_registered_paths_are_pinned_to_reviewed_catalog(self):
+        candidate = pair(self.policy.candidate_config)
+        self.assertEqual(self.policy.config_path(candidate), Path(self.policy.candidate_config))
+        legacy = pair(transition.predecessor.PAWN_CONFIG)
+        self.assertEqual(self.policy.config_path(legacy), Path(transition.predecessor.PAWN_CONFIG))
+        for untrusted in ("/tmp/foreign", self.policy.candidate_config + ".bak",
+                          "/etc/shadowops/identity-staging/atlas-registered-foreign-service.json",
+                          "/etc/shadowops/identity-staging/../identity-staging/atlas-registered-example-game-service.json"):
+            with self.subTest(untrusted=untrusted), self.assertRaises(AtlasTransitionBlocked):
+                self.policy.config_path({**candidate, "config": untrusted})
+        proposal = onboarding.scaffold("later-game", access="public")
+        registry_path = self.root / "config/identity/platform-contract.json"
+        identity = onboarding.load_json(registry_path)
+        identity["environments"]["staging"]["consumers"].append(proposal["identity_proposal"]["consumer"])
+        registry_path.write_text(json.dumps(identity))
+        (self.root / proposal["descriptor_path"]).write_text(json.dumps(public_fixture_descriptor("later-game")))
+        later = str(transition.CONFIG_ROOT / "atlas-registered-later-game-service.json")
+        with self.assertRaises(AtlasTransitionBlocked):
+            self.policy.config_path({**candidate, "config": later})
+        refreshed = transition.ReleasePolicy("example-game", root=self.root)
+        self.assertEqual(refreshed.config_path({**candidate, "config": later}), Path(later))
+
+    def test_registered_private_config_stages_only_exact_candidate(self):
+        fixture = PrivateFixture()
+        adapter = PrivateConfig(fixture, candidate_source=self.policy.candidate_config,
+                                registered_policy=self.policy)
+        config = {"environment": "staging", "consumers": {"example-game": "fixture"}}
+        with patch.object(Path, "lstat", lambda p: fixture.lstat(p)):
+            adapter.stage(self.policy.candidate_config, config)
+            self.assertEqual(adapter.load(self.policy.candidate_config), config)
+            with self.assertRaises(ActivationBlocked):
+                adapter.stage("/tmp/foreign", config)
+            with self.assertRaises(ActivationBlocked):
+                adapter.load("/etc/shadowops/identity-staging/atlas-registered-foreign-service.json")
+        self.assertEqual(fixture.writes, [self.policy.candidate_config])
+
+    def test_registered_observer_requires_registered_exact_callback(self):
+        expected = "https://staging.example-game.shadowops.dpdns.org/?shadowops=central"
+        def runner(args, *, timeout):
+            if args[:2] == ["docker", "ps"]:
+                return "a"*64
+            if args[:2] == ["docker", "inspect"]:
+                return json.dumps(inspect(self.policy.candidate_config))
+            if args[-1] == HOST + "/login?app=example-game":
+                return '<body data-return-url="' + expected + '">\n200'
+            raise AssertionError("Unexpected command")
+        observer = HostObservation(runner, registered_policy=self.policy)
+        self.assertEqual(observer.observe(), pair(self.policy.candidate_config))
+        self.assertTrue(observer.callbacks_ready({"example-game": expected}))
+        for callbacks in ({"foreign-game": expected}, {"example-game": expected + ".evil"}):
+            with self.assertRaises(ActivationBlocked):
+                observer.callbacks_ready(callbacks)
+
+    def test_registered_image_and_connectivity_keep_existing_gates(self):
+        candidate = pair(self.policy.candidate_config)
+        image_runner = unittest.mock.Mock(return_value=SimpleNamespace(
+            returncode=0, stdout=json.dumps(records(candidate))))
+        self.assertTrue(image_admission.verify_image(candidate, runner=image_runner, registered_policy=self.policy))
+        self.assertIn(candidate['source_sha'], image_runner.call_args.args[0])
+        calls = []
+        def runner(args, timeout=120):
+            calls.append(args)
+            if args[1:3] == ["image", "inspect"]:
+                return json.dumps({"org.opencontainers.image.revision": candidate['source_sha'],
+                    "org.opencontainers.image.source": "https://github.com/evilsysadmin/shadowops-infra"})
+            return ""
+        with patch.object(Path, 'lstat', metadata):
+            self.assertTrue(connectivity.connectivity(candidate, preflight=preflight,
+                image_admitted=lambda _: True, runner=runner, nonce="c"*24, registered_policy=self.policy))
+        self.assertIn("type=bind,src=" + self.policy.candidate_config +
+                      ",dst=/run/secrets/identity-staging.json,readonly", next(c for c in calls if c[1] == "run"))
+        calls.clear()
+        with self.assertRaises(ValueError):
+            connectivity.connectivity({**candidate, 'config': '/tmp/untrusted'}, preflight=preflight,
+                image_admitted=lambda _: True, runner=runner, registered_policy=self.policy)
+        self.assertEqual(calls, [])
+
+    def test_registered_host_adapter_reuses_shared_guarded_operator(self):
+        previous = pair(transition.predecessor.PAWN_CONFIG)
+        candidate = {**previous, 'config': self.policy.candidate_config}
+        helpers = {name: unittest.mock.Mock() for name in ('prepare', 'release_helper', 'preflight', 'backup', 'vault_service')}
+        with patch.object(host_operator, '_update', return_value={'source_sha': previous['source_sha']}) as update:
+            result = host_operator.update_registered('example-game', previous, candidate, root=self.root, **helpers)
+        self.assertEqual(result['source_sha'], previous['source_sha'])
+        args = update.call_args.kwargs
+        policy = args['registered_policy']
+        policy.check_pair(previous, candidate)
+        self.assertIs(args['activation'].__self__, policy)
+        self.assertIs(args['checkpoint'].__self__, policy)
+        self.assertEqual(args['custody_factory'](helpers['prepare']).candidate_source, candidate['config'])
+        self.assertIs(args['observation_factory'](unittest.mock.Mock()).registered_policy, policy)
+        with self.assertRaises(ValueError):
+            policy.check_pair(previous, {**candidate, 'config': '/tmp/untrusted'})
+
+    def test_registered_host_adapter_runs_locked_transition_and_rollback(self):
+        for rollback in (False, True):
+            with self.subTest(rollback=rollback), tempfile.TemporaryDirectory() as directory:
+                f = self.fixture(directory)
+                f.bad_candidate = rollback
+                observer = unittest.mock.Mock()
+                observer.observe.side_effect = lambda: f.current
+                observer.public_sha.side_effect = lambda: f.current['source_sha']
+                observer.callbacks_ready.side_effect = f.ready
+                private = unittest.mock.Mock()
+                private.load.side_effect = lambda path: deepcopy(f.configs[path])
+                private.stage.side_effect = f.stage
+                def compose(item, *, operation, **kwargs):
+                    if operation == 'activate':
+                        f.activate(item)
+                    return {}
+                with patch.object(host_operator, 'STATE', Path(directory)), \
+                     patch.object(host_operator, 'HostObservation', return_value=observer), \
+                     patch.object(host_operator, 'PrivateConfig', return_value=private), \
+                     patch.object(host_operator, 'compose_run', side_effect=compose), \
+                     patch.object(host_operator, 'verify_image', return_value=True), \
+                     patch.object(host_operator, 'connectivity', side_effect=lambda item, **kwargs: f.probe(item)), \
+                     patch.object(transition.ReleasePolicy, 'validate_compose'), \
+                     patch.object(transition.ReleasePolicy, 'checkpoint',
+                                  lambda policy, path: transition.RegisteredCheckpoint(path, policy=policy, expected_uid=os.getuid())):
+                    kwargs = dict(root=self.root, prepare=unittest.mock.Mock(), release_helper=unittest.mock.Mock(),
+                        preflight=unittest.mock.Mock(), backup=unittest.mock.Mock(),
+                        vault_service=lambda: deepcopy(f.vault), lock=lambda _: nullcontext(),
+                        check_shared=lambda: None, restore=lambda *args: None)
+                    if rollback:
+                        with self.assertRaises(AtlasTransitionBlocked):
+                            host_operator.update_registered('example-game', f.previous, f.candidate, **kwargs)
+                        self.assertEqual(f.changes, [f.candidate, f.previous])
+                    else:
+                        result = host_operator.update_registered('example-game', f.previous, f.candidate, **kwargs)
+                        self.assertEqual(result['consumer_count'], len(f.active['consumers']) + 1)
+                        self.assertEqual(f.changes, [f.candidate])
+                self.assertEqual(f.probes, [f.previous, f.candidate])
 
 
 if __name__ == "__main__":
