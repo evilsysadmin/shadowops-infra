@@ -76,6 +76,13 @@ async function readPrivateAsset(env, file, method) {
   // R2 streams are length-bound by their own metadata. Do not set a
   // synthetic Content-Length on a streamed Worker Response.
   const headers = {...SECURITY, 'Content-Type': FILES[file]};
+  // Identify the exact authenticated document that booted, not a later
+  // pointer lookup. Navigation Timing exposes this Server-Timing metric
+  // to the same-origin game; HEAD can compare the current admitted release.
+  if (file === 'index.html') {
+    headers['X-Pawn-Action-Release'] = revision;
+    headers['Server-Timing'] = 'pawn-release;desc="' + revision + '"';
+  }
   return new Response(method === 'HEAD' ? null : object.body, {status: 200, headers});
 }
 async function handle(request, env, options = {}) {
