@@ -1,6 +1,6 @@
 # Production Identity is a separate, opt-in binary. No production credentials
 # or private configuration ever enter the build context or image.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS build
 ARG TARGETOS
 ARG TARGETARCH
 ARG IDENTITY_SOURCE_SHA
@@ -10,10 +10,10 @@ COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY . .
 RUN printf '%s' "$IDENTITY_SOURCE_SHA" | grep -Eq '^[0-9a-f]{40}$' && \
-    test "$(go env GOVERSION)" = go1.27.4 && \
+    test "$(go env GOVERSION)" = go1.27.5 && \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags="-s -w" -o /out/identity-production ./cmd/service-production && \
-    test "$(go version /out/identity-production)" = "/out/identity-production: go1.27.4" && \
+    test "$(go version /out/identity-production)" = "/out/identity-production: go1.27.5" && \
     go version -m /out/identity-production | grep -Fqx "$(printf '\tbuild\tGOOS=%s' "$TARGETOS")" && \
     go version -m /out/identity-production | grep -Fqx "$(printf '\tbuild\tGOARCH=%s' "$TARGETARCH")"
 
