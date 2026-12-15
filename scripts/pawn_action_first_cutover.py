@@ -96,16 +96,21 @@ def deployment_host(url):
 def deployment_hosts(reader, canonical_id):
     root = f"/accounts/{reader.account}/pages/projects/{PROJECT}/deployments"
     hosts, seen = set(), set()
-    for page in range(1, 7):
-        code, rows = reader.get(root + f"?per_page=50&page={page}")
-        if code != 200 or not isinstance(rows, list) or len(rows) > 50:
+    # Use the API's documented example page size, preserving the previous
+    # 300-deployment safety bound and allowing one terminal empty page.
+    for page in range(1, 32):
+        try:
+            code, rows = reader.get(root + f"?per_page=10&page={page}")
+        except InventoryError as exc:
+            raise protected.ActivationError("Pages deployment listing: " + failure_reason(exc)) from None
+        if code != 200 or not isinstance(rows, list) or len(rows) > 10 or len(seen) + len(rows) > 300:
             raise protected.ActivationError("Pages deployment inventory unverified")
         for row in rows:
             if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"] or row["id"] in seen:
                 raise protected.ActivationError("Pages deployment inventory ambiguous")
             seen.add(row["id"])
             hosts.add(deployment_host(row.get("url", "")))
-        if len(rows) < 50:
+        if len(rows) < 10:
             if canonical_id not in seen:
                 raise protected.ActivationError("Canonical deployment absent from inventory")
             return hosts
@@ -115,10 +120,16 @@ def deployment_hosts(reader, canonical_id):
 def audit(reader, sha, revision, *, request=probe):
     if not SHA.fullmatch(sha) or not protected.REVISION.fullmatch(revision):
         raise protected.ActivationError("Exact source and release required")
-    state = inspect(reader)
+    try:
+        state = inspect(reader)
+    except InventoryError as exc:
+        raise protected.ActivationError("Pages domain inventory: " + failure_reason(exc)) from None
     if state["dns"] != "owned" or state["custom_domain"] == "absent":
         raise protected.ActivationError("Canonical domain ownership not verified")
-    _, project = reader.get(f"/accounts/{reader.account}/pages/projects/{PROJECT}")
+    try:
+        _, project = reader.get(f"/accounts/{reader.account}/pages/projects/{PROJECT}")
+    except InventoryError as exc:
+        raise protected.ActivationError("Pages project readback: " + failure_reason(exc)) from None
     protected.verify_bindings(project, revision)
     latest = project.get("latest_deployment") or {}
     canonical = project.get("canonical_deployment") or {}
