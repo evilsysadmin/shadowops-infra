@@ -94,8 +94,11 @@ class RegisteredBundleTests(unittest.TestCase):
         with patch.object(bundle, 'random32', return_value=key(8)):
             result = custody.reconcile(fake.sdk, {}, 'vault', 'compartment', 'first-game',
                                        readers_compatible=lambda: True, root=self.root, sleep=lambda _: None)
+            with self.assertRaises(custody.CustodyBlocked):
+                custody.reconcile(fake.sdk, {}, 'vault', 'compartment', 'first-game',
+                                  readers_compatible=lambda: False, root=self.root, sleep=lambda _: None)
             again = custody.reconcile(fake.sdk, {}, 'vault', 'compartment', 'first-game',
-                                      readers_compatible=lambda: False, root=self.root, sleep=lambda _: None)
+                                      readers_compatible=lambda: True, root=self.root, sleep=lambda _: None)
         before['consumers']['first-game'] = 'soc1_' + key(8)
         self.assertEqual(fake.bundle, before)
         self.assertEqual((result['changed'], result['version']), (True, 8))

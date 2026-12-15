@@ -44,11 +44,11 @@ def reconcile(sdk, config, vault, compartment, project, *, readers_compatible,
     """
     policy = ConsumerPolicy(project, root=root)
     client, reader, secret_id, old, version, etag = _read(sdk, config, vault, compartment, root=root)
+    require(callable(readers_compatible) and readers_compatible() is True,
+            'Staging custody reader compatibility not verified')
     if policy.audience in old['consumers']:
         return {'project': policy.project, 'status': 'present', 'version': version,
                 'changed': False, 'activation': 'not-verified'}
-    require(callable(readers_compatible) and readers_compatible() is True,
-            'Staging custody reader compatibility not verified')
     new = registered_candidate(old, project, root=root)
     content = sdk.vault.models.Base64SecretContentDetails(
         content_type='BASE64', stage='CURRENT', content=base64.b64encode(json.dumps(new).encode()).decode())
