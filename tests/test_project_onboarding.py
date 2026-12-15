@@ -168,6 +168,7 @@ class OnboardingTests(unittest.TestCase):
              patch.object(operator.uuid, "uuid4", side_effect=uuids), \
              patch.object(operator, "registered_source", return_value="a"*40), \
              patch.object(operator, "project_deploy_credential_present", return_value=True) as credential, \
+             patch.object(operator, "project_domain_credential_present", return_value=False), \
              patch.object(operator, "dispatch", side_effect=[None, TimeoutError()]) as dispatch, \
              patch.object(operator, "wait_registered_pages") as pages, \
              patch.object(operator, "wait_registered_holding") as holding:
@@ -183,9 +184,55 @@ class OnboardingTests(unittest.TestCase):
         holding.assert_called_once_with("example-game", "f"*32, "e"*40, runner=runner)
         credential.assert_called_once()
         self.assertEqual(result["holding"], "historical-run-verified-current-not-rechecked")
+        self.assertEqual(result["reason"], "project-domain-credential-not-provisioned")
         self.assertEqual(again["deployment"], "not-verified")
         with operator.journal.session("example-game") as state:
             self.assertEqual(state.read()["phase"], "holding-ready")
+
+    def test_domain_uncertain_dispatch_is_resumed_once_with_original_holding_evidence(self):
+        root = self.registered_root()
+        with operator.journal.session("example-game") as state:
+            state.write({"version": 2, "project": "example-game", "phase": "holding-ready",
+                         "source_sha": "a"*40, "infra_sha": "e"*40, "request_id": "f"*32})
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"), SimpleNamespace(stdout="d"*40),
+                                       SimpleNamespace(stdout="evilsysadmin"), SimpleNamespace(stdout="evilsysadmin")])
+        env = {"PROJECT": "example-game", "MODE": "apply"}
+        with patch.object(operator.os, "geteuid", return_value=1000), \
+             patch.object(operator.sys.stdin, "isatty", return_value=True), \
+             patch.object(operator.uuid, "uuid4", return_value=SimpleNamespace(hex="c"*32)), \
+             patch.object(operator, "project_domain_credential_present", return_value=True), \
+             patch.object(operator, "dispatch", side_effect=TimeoutError()) as dispatch, \
+             patch.object(operator, "wait_registered_domain") as wait:
+            with self.assertRaises(TimeoutError):
+                operator.run(env, root=root, runner=runner)
+            with operator.journal.session("example-game") as state:
+                self.assertEqual(state.read()["phase"], "domain-unknown")
+            result = operator.run(env, root=root, runner=runner)
+            operator.run(env, root=root, runner=runner)
+        dispatch.assert_called_once()
+        fields = dispatch.call_args.args[1]
+        self.assertEqual((fields["holding_sha"], fields["holding_request_id"]), ("e"*40, "f"*32))
+        wait.assert_called_once_with("example-game", "c"*32, "d"*40, runner=runner)
+        self.assertEqual(result["dns"], "historical-locked-https-verified")
+        self.assertEqual(result["deployment"], "not-verified")
+
+    def test_domain_workflow_requires_all_evidence(self):
+        row = self.correlated_row(display_title="Project Domain example-game reconcile " + "a"*32,
+                                  path=".github/workflows/" + operator.COMMON, head_sha="b"*40)
+        names = ("Validate domain request and project-scoped credential",
+                 "Reconcile exact domain behind verified holding shell", "Verify exact locked HTTPS and DNS")
+        steps = [{"name": name, "status": "completed", "conclusion": "success"} for name in names]
+        jobs = {"jobs": [{"name": "plan-contract", "status": "completed", "conclusion": "success"},
+                         {"name": "registered-domain", "status": "completed", "conclusion": "success", "steps": steps}]}
+        def runner():
+            return MagicMock(side_effect=[SimpleNamespace(stdout=json.dumps({"workflow_runs": [row]})),
+                                         SimpleNamespace(stdout=json.dumps(jobs))])
+        self.assertEqual(operator.wait_registered_domain("example-game", "a"*32, "b"*40, runner=runner())["run_id"], 123)
+        steps[-1]["conclusion"] = "skipped"
+        with self.assertRaises(onboarding.OnboardingError):
+            operator.wait_registered_domain("example-game", "a"*32, "b"*40, runner=runner())
+        with self.assertRaises(onboarding.OnboardingError):
+            operator.wait_registered_domain("example-game", "a"*32, "d"*40, runner=runner())
 
     def test_project_deploy_credential_reads_metadata_only_and_rejects_unknown(self):
         absent = SimpleNamespace(returncode=1, stderr="gh: Not Found (HTTP 404)")
@@ -198,6 +245,9 @@ class OnboardingTests(unittest.TestCase):
         denied = SimpleNamespace(returncode=1, stderr="gh: Forbidden (HTTP 403)")
         with self.assertRaises(onboarding.OnboardingError):
             operator.project_deploy_credential_present("example-game", runner=MagicMock(return_value=denied))
+        domain_runner = MagicMock(return_value=present)
+        self.assertTrue(operator.project_domain_credential_present("example-game", runner=domain_runner))
+        self.assertIn("SHADOWOPS_EXAMPLE_GAME_PAGES_PROVISION_TOKEN", domain_runner.call_args.args[0][-1])
 
     def test_registered_apply_missing_source_evidence_makes_no_request(self):
         root = self.registered_root()
