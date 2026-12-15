@@ -110,6 +110,23 @@ class PrivateR2AdmissionTests(unittest.TestCase):
         with self.assertRaises(InventoryError):
             r2.inspect(Broken())
 
+    def test_denied_reads_identify_phase_and_keep_other_errors_unchanged(self):
+        for suffix, phase in ((r2.BUCKET, "bucket"), ("/managed", "managed-domain"),
+                              ("/custom", "custom-domains")):
+            for status in (401, 403):
+                class Denied(FakeCloudflare):
+                    def get(self, path, **kwargs):
+                        if path.endswith(suffix):
+                            raise InventoryError(f"Cloudflare read-only request failed (HTTP {status})")
+                        return super().get(path, **kwargs)
+                with self.subTest(phase=phase, status=status), self.assertRaises(InventoryError) as error:
+                    r2.inspect(Denied())
+                self.assertIn("R2 " + phase + " read denied", str(error.exception))
+                self.assertIn("read-only R2 permissions", str(error.exception))
+        with self.assertRaisesRegex(InventoryError, "HTTP 500"):
+            r2.read_r2(type("ServerError", (), {"get": lambda *a, **k: (_ for _ in ()).throw(
+                InventoryError("Cloudflare read-only request failed (HTTP 500)"))})(), "/", "bucket")
+
     def test_require_private_cli_fails_when_absent_without_cloud_mutation(self):
         with patch.object(r2, "CloudflareReadClient",
                           return_value=FakeCloudflare(exists=False)), \
@@ -132,6 +149,18 @@ class PrivateR2AdmissionTests(unittest.TestCase):
             self.assertNotIn(forbidden, code)
         self.assertNotEqual(r2.BUCKET, r2.SHARED_PUBLIC_BUCKET)
         self.assertEqual(r2.BINDING, "PAWN_ACTION_PRIVATE_R2")
+
+    def test_preflight_uses_the_same_read_only_r2_token_as_release_verification(self):
+        root = Path(r2.__file__).resolve().parents[1]
+        preflight = (root / '.github/workflows/pawn-action-staging-domain.yml').read_text()
+        release = (root / '.github/workflows/pawn-action-private-release.yml').read_text()
+        for name in ('Observe Pawn Action private R2 ownership and public exposure (read only)',
+                     'Require privately owned R2 bucket for a future release (no writes)'):
+            step = preflight.split('- name: ' + name, 1)[1].split('\n      - ', 1)[0]
+            self.assertIn('secrets.CLOUDFLARE_INVENTORY_READ_TOKEN', step)
+            self.assertNotIn('PAWN_ACTION_PAGES_PROVISION_TOKEN', step)
+        step = release.split('- name: Verify private R2 bucket without writes', 1)[1].split('\n      - ', 1)[0]
+        self.assertIn('secrets.CLOUDFLARE_INVENTORY_READ_TOKEN', step)
 
 
 if __name__ == "__main__":

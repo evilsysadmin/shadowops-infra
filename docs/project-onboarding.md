@@ -750,6 +750,11 @@ Authenticated gameplay still requires a browser check. Do not retry an
 uncertain SSH or dispatch outcome blindly. Reusable provisioning phases
 remain a separate increment.
 
+R2 verification uses the general read-only inventory credential. A denied
+bucket, managed-domain or custom-domain read reports the failing phase and
+points to the account and read-only R2 permissions; it does not switch to a
+write-capable credential. A denial is not proof that the bucket is absent.
+
 
 ### Correlated completion of MODE=apply
 
