@@ -141,6 +141,11 @@ class DeliveryTests(unittest.TestCase):
   inventory={'project':'absent','domain':'absent','dns':'absent'}
   with patch.object(pub.readiness,'inspect',return_value=inventory):
    self.assertEqual(pub.plan_automatic_release(None,SHA,check_issuer=lambda:None),{'publish':True,'reason':'first-activation'})
+   def unexpected_issuer():
+    raise AssertionError('ordinary release must not enter first activation')
+   with self.assertRaises(pub.ReadinessBlocked) as blocked:
+    pub.plan_automatic_release(None,SHA,check_issuer=unexpected_issuer,existing_only=True)
+   self.assertEqual(blocked.exception.stage,'explicit-first-activation-required')
    with self.assertRaises(RuntimeError):pub.plan_automatic_release(None,SHA,check_issuer=lambda:(_ for _ in ()).throw(RuntimeError()))
   with patch.object(pub.readiness,'inspect',return_value={**inventory,'project':'present'}):
    with self.assertRaises(pub.ProvisionError):pub.plan_automatic_release(None,SHA,check_issuer=lambda:None)
