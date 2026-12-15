@@ -196,7 +196,7 @@ jobs:
         if: inputs.operation == 'activate' || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
         run: |
           set -euo pipefail
           python3 scripts/pawn_action_first_cutover.py audit --source-sha "$SOURCE_SHA" --confirm-release "$CONFIRM_RELEASE"

@@ -17,7 +17,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from cloudflare_control_plane import CloudflareReadClient
+from cloudflare_control_plane import CloudflareReadClient, InventoryError
 from pawn_action_private_r2_create import BucketCreator, BucketInventory
 from pawn_action_private_r2_publish import (
     create_client, entries_for, require_receipt, private, verify_remote,
@@ -193,6 +193,50 @@ def reconcile_plan(reader, sha, revision, *, holding=holding_inventory, verify=a
     return {"action": "activate", "sourceSha": sha, "release": revision}
 
 
+def audit_with_retry(reader, sha, revision, *, sleep=time.sleep):
+    # All attempts are read-only, including provider inventory failures.
+    for attempt in range(6):
+        try:
+            return audit(reader, sha, revision)
+        except (protected.ActivationError, InventoryError, ValueError, OSError):
+            if attempt == 5:
+                raise
+            sleep(10)
+
+
+def failure_reason(exc):
+    if isinstance(exc, protected.ActivationError):
+        return str(exc)
+    if isinstance(exc, InventoryError):
+        # Only known constant messages from the Pawn domain inventory or the
+        # shared read client. Never disclose unexpected exception arguments.
+        message = str(exc)
+        safe = {
+            "ShadowOps Cloudflare read credentials are not configured",
+            "Cloudflare account identity malformed",
+            "Unsafe Cloudflare path",
+            "Cloudflare did not return JSON",
+            "Cloudflare API did not confirm success",
+            "Pawn Action Pages project has an unexpected assigned hostname",
+            "Unexpected Pawn Action staging host or Cloudflare zone",
+            "Pawn Action zone lookup is incomplete",
+            "Pawn Action zone must have exactly one known owner",
+            "Pawn Action Pages project read failed",
+            "Foreign Pages project under Pawn Action staging name",
+            "Pawn Action Pages project has an unexpected source or branch",
+            "Pawn Action Pages project contains foreign custom domains",
+            "Pawn Action Pages custom domain is foreign or unhealthy",
+            "Pawn Action Pages domain lookup failed",
+            "Pawn Action DNS response is incomplete or malformed",
+            "Ambiguous Pawn Action staging DNS ownership",
+            "Pawn Action DNS exists without its verified Pages project/domain",
+            "Foreign Pawn Action staging DNS record; refusing adoption",
+        }
+        if message in safe or re.fullmatch(r"Cloudflare read-only request failed \(HTTP [1-5][0-9]{2}\)", message):
+            return "InventoryError: " + message
+    return type(exc).__name__
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("bind", "audit", "reconcile-plan"))
@@ -215,20 +259,11 @@ def main():
                 result = reconcile_plan(reader, args.source_sha, revision, env=os.environ)
                 print("PAWN_ACTION_CUTOVER_RECONCILE_PLAN " + json.dumps(result, sort_keys=True))
                 return 0
-            # Read-only retry allows propagation, never repeats a write.
-            for attempt in range(6):
-                try:
-                    result = audit(reader, args.source_sha, revision)
-                    break
-                except (protected.ActivationError, ValueError, OSError):
-                    if attempt == 5:
-                        raise
-                    time.sleep(10)
+            result = audit_with_retry(reader, args.source_sha, revision)
         print("PAWN_ACTION_CUTOVER_" + args.action.upper() + " " + json.dumps(result, sort_keys=True))
         return 0
     except Exception as exc:
-        print("PAWN_ACTION_CUTOVER_BLOCKED " + (str(exc) if isinstance(exc, protected.ActivationError)
-              else type(exc).__name__), file=sys.stderr)
+        print("PAWN_ACTION_CUTOVER_BLOCKED " + failure_reason(exc), file=sys.stderr)
         return 1
 
 
