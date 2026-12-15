@@ -70,11 +70,19 @@ test('every one of nine Godot files requires live authentication and streams onl
   assert.equal(yes.headers.get('Cross-Origin-Resource-Policy'),'same-origin');
   assert.equal(yes.headers.get('Access-Control-Allow-Origin'),null);
   const csp=yes.headers.get('Content-Security-Policy');
-  assert.match(csp, /(?:^|; )connect-src 'self' https:\/\/assets\.chess-studio\.shadowops\.dpdns\.org;/);
-  assert.match(csp, /(?:^|; )script-src 'self' blob: 'unsafe-inline' 'wasm-unsafe-eval';/);
-  assert.match(csp, /(?:^|; )img-src 'self' data: blob:;/);
-  assert.ok(!csp.includes("'unsafe-eval'"));
-  assert.ok(!csp.includes("cloudflareinsights.com"));
+  // Assert the complete policy, not URL substrings. Extra sources or
+  // directives (including script-src-elem overrides) must fail this contract.
+  assert.equal(csp, [
+   "default-src 'self'",
+   "object-src 'none'",
+   "base-uri 'none'",
+   "frame-ancestors 'none'",
+   "script-src 'self' blob: 'unsafe-inline' 'wasm-unsafe-eval'",
+   "connect-src 'self' https://assets.chess-studio.shadowops.dpdns.org",
+   "worker-src 'self' blob:",
+   "img-src 'self' data: blob:",
+   "style-src 'self' 'unsafe-inline'",
+  ].join('; '));
   assert.deepEqual(f.hits.at(-1),['get','pawn-action/releases/'+RELEASE+'/'+file]);
  }
  const home=await fetchPrivate(req(HOST+'/',token),env(f),options(f));
