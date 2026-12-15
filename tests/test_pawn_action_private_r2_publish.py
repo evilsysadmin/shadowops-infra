@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -308,6 +308,24 @@ class PrivatePublisherTests(unittest.TestCase):
         ):
             with self.assertRaises(AdmissionError):
                 pub.create_client(env)
+
+    def test_cloudflare_token_derivation_uses_only_verified_active_token(self):
+        token = 'fixture-token'
+        def response(status='active', token_id='a' * 32):
+            return io.BytesIO(json.dumps({'success': True, 'result': {
+                'id': token_id, 'status': status}}).encode())
+        opener = Mock()
+        opener.open.return_value = response()
+        key_id, secret = pub.derived_credentials(token, opener=opener)
+        self.assertEqual(key_id, 'a' * 32)
+        self.assertEqual(secret, hashlib.sha256(token.encode()).hexdigest())
+        request = opener.open.call_args.args[0]
+        self.assertEqual(request.full_url, 'https://api.cloudflare.com/client/v4/user/tokens/verify')
+        self.assertEqual(request.get_header('Authorization'), 'Bearer ' + token)
+        for data in (response(status='expired'), response(token_id='not-an-id'), io.BytesIO(b'invalid')):
+            opener.open.return_value = data
+            with self.assertRaisesRegex(AdmissionError, 'verification unavailable'):
+                pub.derived_credentials(token, opener=opener)
 
 
 if __name__ == "__main__":

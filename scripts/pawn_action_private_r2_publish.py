@@ -4,7 +4,7 @@
 Never upload to chess-studio-assets, publish CDN URLs, modify a pointer,
 delete an object, change DNS/Pages or enable public bucket access.
 An actual upload requires manual confirmation, current-green source evidence,
-a verifiably private bucket and independent bucket-scoped S3 credentials.
+a verifiably private bucket and explicitly configured R2 credentials.
 """
 from __future__ import annotations
 
@@ -15,11 +15,14 @@ import os
 from pathlib import Path
 import re
 import sys
+import urllib.error
+import urllib.request
 
 from cloudflare_control_plane import InventoryError
 from pawn_action_private_r2_create import BucketCreator, BucketInventory, ProvisionError, WRITE_TOKEN
 from pawn_action_private_r2 import ACCOUNT, BUCKET, inspect
 from pawn_action_source_admission import AdmissionError, GithubReader, admit
+from pawn_action_locked_pages_deploy import NoRedirect
 import pawn_action_web_package as pkg
 
 PREFIX = "pawn-action/releases/"
@@ -217,15 +220,39 @@ def publish(client, reader, candidate: Path, sha: str, receipt: dict) -> dict:
             "reused": len(entries) - created, **projection}
 
 
+def derived_credentials(token, *, opener=None):
+    """Derive S3 credentials from the configured Cloudflare token in memory."""
+    if not isinstance(token, str) or not token or len(token) > 1024:
+        raise AdmissionError("Cloudflare R2 token required")
+    request = urllib.request.Request(
+        "https://api.cloudflare.com/client/v4/user/tokens/verify",
+        headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
+    client = opener or urllib.request.build_opener(NoRedirect())
+    try:
+        with client.open(request, timeout=20) as response:
+            data = json.loads(response.read(16385))
+        result = data.get("result") if isinstance(data, dict) and data.get("success") is True else None
+        if (not isinstance(result, dict) or result.get("status") != "active"
+                or not isinstance(result.get("id"), str)
+                or not re.fullmatch(r"[a-f0-9]{32}", result["id"])):
+            raise ValueError("Invalid token verification")
+        return result["id"], hashlib.sha256(token.encode("utf-8")).hexdigest()
+    except (OSError, ValueError, UnicodeError, urllib.error.URLError):
+        raise AdmissionError("Cloudflare R2 token verification unavailable") from None
+
+
 def create_client(environ):
     account = environ.get("CLOUDFLARE_ACCOUNT_ID", "")
     if not isinstance(account, str) or not ACCOUNT.fullmatch(account):
         raise AdmissionError("Exact Cloudflare account required")
-    if any(not environ.get(key) for key in S3_KEYS):
-        raise AdmissionError("Dedicated private-bucket S3 credentials required")
-    if (environ.get(WRITE_TOKEN) in
-            (environ[S3_KEYS[0]], environ[S3_KEYS[1]])):
-        raise AdmissionError("Provisioning credential must be distinct from S3 credentials")
+    if environ.get("PAWN_ACTION_R2_USE_CF_TOKEN") == "1":
+        access_key, secret_key = derived_credentials(environ.get("CLOUDFLARE_API_TOKEN", ""))
+    else:
+        if any(not environ.get(key) for key in S3_KEYS):
+            raise AdmissionError("Dedicated private-bucket S3 credentials required")
+        access_key, secret_key = (environ[key] for key in S3_KEYS)
+        if environ.get(WRITE_TOKEN) in (access_key, secret_key):
+            raise AdmissionError("Provisioning credential must be distinct from S3 credentials")
     try:
         import boto3
         from botocore.config import Config
@@ -233,8 +260,8 @@ def create_client(environ):
         raise AdmissionError("boto3 required only for manual private upload") from None
     return boto3.client(
         "s3", endpoint_url=f"https://{account}.r2.cloudflarestorage.com",
-        region_name="auto", aws_access_key_id=environ[S3_KEYS[0]],
-        aws_secret_access_key=environ[S3_KEYS[1]],
+        region_name="auto", aws_access_key_id=access_key,
+        aws_secret_access_key=secret_key,
         config=Config(retries={"mode": "standard", "max_attempts": 1}),
     )
 

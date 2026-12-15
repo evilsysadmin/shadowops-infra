@@ -142,9 +142,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PAWN_ACTION_R2_USE_CF_TOKEN: '1'
           PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
-          PAWN_ACTION_PRIVATE_R2_ACCESS_KEY_ID: ${{ secrets.PAWN_ACTION_PRIVATE_R2_ACCESS_KEY_ID }}
-          PAWN_ACTION_PRIVATE_R2_SECRET_ACCESS_KEY: ${{ secrets.PAWN_ACTION_PRIVATE_R2_SECRET_ACCESS_KEY }}
         run: |
           set -euo pipefail
           python3 scripts/pawn_action_private_r2_publish.py apply --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/pawn-action-release/candidate" --confirm-immutable-upload "$CONFIRM_RELEASE"
@@ -170,9 +170,8 @@ jobs:
           INFRA_ACTIONS_READ_TOKEN: ${{ github.token }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PAWN_ACTION_R2_USE_CF_TOKEN: '1'
           PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
-          PAWN_ACTION_PRIVATE_R2_ACCESS_KEY_ID: ${{ secrets.PAWN_ACTION_PRIVATE_R2_ACCESS_KEY_ID }}
-          PAWN_ACTION_PRIVATE_R2_SECRET_ACCESS_KEY: ${{ secrets.PAWN_ACTION_PRIVATE_R2_SECRET_ACCESS_KEY }}
           OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
           OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
           OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
@@ -240,6 +239,16 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
         run: python3 scripts/pawn_action_private_r2.py require-private
+      - name: Verify shared token can read private R2 without writes
+        if: inputs.operation == 'verify'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PAWN_ACTION_R2_USE_CF_TOKEN: '1'
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check 'boto3==1.40.45'
+          PYTHONPATH=scripts python3 -c 'import os, pawn_action_private_r2_publish as p; p.inventory(p.create_client(os.environ)); print("PAWN_ACTION_SHARED_R2_READ_OK")'
       - name: Verify canonical protected release without writes
         if: inputs.operation == 'verify'
         env:
