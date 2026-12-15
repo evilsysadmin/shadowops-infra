@@ -351,6 +351,10 @@ def reconcile_registered(project, *, root, prepare, release_helper, preflight, b
             # without changing its current config path or rotating anything.
             without = deepcopy(active)
             del without["consumers"][audience]
+            origins = without.get("registered_origins", {})
+            origins.pop(audience, None)
+            if not origins:
+                without.pop("registered_origins", None)
             if policy.consumer.candidate_config(without, supplied) != active:
                 raise ActivationBlocked("Consumer custody differs")
             if (not verify_image(previous, registered_policy=policy)

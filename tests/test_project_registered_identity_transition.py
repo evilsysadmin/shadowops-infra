@@ -162,6 +162,7 @@ class RegisteredTransitionTests(unittest.TestCase):
             f.current = f.previous
             f.candidate = {**f.previous, "config": self.policy.candidate_config}
             f.active["consumers"]["first-game"] = "soc1_" + key(8)
+            f.active["registered_origins"] = {"first-game": "https://staging.first-game.shadowops.dpdns.org"}
             f.vault["consumers"]["first-game"] = f.active["consumers"]["first-game"]
             f.configs = {path: deepcopy(f.active)}
             self.assertEqual(self.policy.observe_release(inspect(path)), f.previous)
@@ -170,6 +171,9 @@ class RegisteredTransitionTests(unittest.TestCase):
             self.assertEqual(f.configs[f.candidate["config"]]["consumers"]["first-game"],
                              f.active["consumers"]["first-game"])
             self.assertIn("first-game", f.callbacks[-1])
+            self.assertEqual(f.configs[f.candidate["config"]]["registered_origins"], {
+                "first-game": "https://staging.first-game.shadowops.dpdns.org",
+                "example-game": "https://staging.example-game.shadowops.dpdns.org"})
             with patch.object(transition, "_validate_fixed_config") as validate:
                 self.policy.validate_compose({}, f.previous)
                 validate.assert_called_once_with({}, f.previous["digest"], path)

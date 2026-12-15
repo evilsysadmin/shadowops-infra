@@ -4,10 +4,12 @@ No Vault access, secret creation, filesystem writes, host transition or CLI.
 Only a trusted locked host adapter may supply private active/Vault configs.
 Registration and successful derivation do not authorize an activation.
 """
+from copy import deepcopy
 from functools import partial
 import re
 
 import project_onboarding as onboarding
+from identity_staging_bundle import LEGACY_CONSUMERS
 from identity_staging_atlas_consumer_config import (
     candidate_config as derive_candidate, ConsumerConfigBlocked,
 )
@@ -19,6 +21,8 @@ class RegisteredIdentityBlocked(ValueError):
 
 ORIGIN = re.compile(r"https://staging\.[a-z][a-z0-9-]*\.shadowops\.dpdns\.org\Z")
 PENDING = "explicit-opt-in-required-not-activated"
+LEGACY_RUNTIME_AUDIENCES = LEGACY_CONSUMERS | {"chess-studio"}
+MAX_RUNTIME_CONSUMERS = 25
 
 
 def _registry(root):
@@ -50,7 +54,8 @@ class ConsumerPolicy:
 
     def __init__(self, project, *, root=onboarding.ROOT):
         try:
-            descriptor = onboarding.catalog(root).get(project)
+            catalog = onboarding.catalog(root)
+            descriptor = catalog.get(project)
             records = _registry(root)
         except onboarding.OnboardingError:
             raise RegisteredIdentityBlocked("Invalid project catalog") from None
@@ -60,7 +65,8 @@ class ConsumerPolicy:
         audience = descriptor["identity"]["audience"]
         origin = "https://" + descriptor["frontend"]["hostname"]
         entry = records.get(audience, {})
-        if (audience != project or len(audience) > 45
+        if (audience != project or audience in LEGACY_RUNTIME_AUDIENCES or len(audience) > 45
+                or origin != "https://staging." + audience + ".shadowops.dpdns.org"
                 or entry.get("origin") != origin or entry.get("status") != PENDING):
             raise RegisteredIdentityBlocked("Explicit pending staging registration required")
         self.project = project
@@ -68,8 +74,26 @@ class ConsumerPolicy:
         self.origin = origin
         self._callbacks = {name: record["origin"] + "/?shadowops=central"
                            for name, record in records.items()}
+        self._registered_origins = {}
+        for name, item in catalog.items():
+            record = records.get(name, {})
+            expected = "https://staging." + name + ".shadowops.dpdns.org"
+            if (name not in LEGACY_RUNTIME_AUDIENCES and len(name) <= 45
+                    and item.get("release", {}).get("profile") == "protected-web-v1"
+                    and item["identity"]["audience"] == name
+                    and "https://" + item["frontend"]["hostname"] == expected
+                    and record.get("origin") == expected and record.get("status") == PENDING):
+                self._registered_origins[name] = expected
         self._derive = partial(derive_candidate, audience=audience,
                                registered=frozenset(records), allow_dormant=True)
+
+    def _runtime_origins(self, consumers):
+        if not isinstance(consumers, dict) or not 0 < len(consumers) <= MAX_RUNTIME_CONSUMERS:
+            raise RegisteredIdentityBlocked("Invalid runtime consumer inventory")
+        added = set(consumers) - LEGACY_RUNTIME_AUDIENCES
+        if not added <= set(self._registered_origins):
+            raise RegisteredIdentityBlocked("Unreviewed runtime origin")
+        return {name: self._registered_origins[name] for name in sorted(added)}
 
     def callbacks_for(self, config):
         if not isinstance(config, dict) or config.get("environment") != "staging":
@@ -78,6 +102,8 @@ class ConsumerPolicy:
         if (not isinstance(consumers, dict) or not consumers
                 or not set(consumers) <= set(self._callbacks)):
             raise RegisteredIdentityBlocked("Unknown staging consumer")
+        if config.get("registered_origins", {}) != self._runtime_origins(consumers):
+            raise RegisteredIdentityBlocked("Registered runtime origins differ from catalog")
         return {name: self._callbacks[name] for name in sorted(consumers)}
 
     def callback_for(self, audience):
@@ -87,11 +113,21 @@ class ConsumerPolicy:
 
     def candidate_config(self, active, vault_service):
         """Add exactly one independently provisioned proof; preserve Atlas custody."""
+        previous = self.callbacks_for(active)
+        if not isinstance(vault_service, dict) or "registered_origins" in vault_service:
+            raise RegisteredIdentityBlocked("Vault service must not supply runtime origins")
+        if not isinstance(vault_service.get("consumers"), dict):
+            raise RegisteredIdentityBlocked("Invalid Vault consumer inventory")
+        self._runtime_origins(vault_service["consumers"])
+        base = deepcopy(active)
+        base.pop("registered_origins", None)
         try:
-            result = self._derive(active, vault_service)
+            result = self._derive(base, vault_service)
         except ConsumerConfigBlocked:
             raise RegisteredIdentityBlocked("Consumer custody derivation blocked") from None
-        previous = self.callbacks_for(active)
+        origins = self._runtime_origins(result["consumers"])
+        if origins:
+            result["registered_origins"] = origins
         wanted = self.callbacks_for(result)
         if wanted != {**previous, self.audience: self.origin + "/?shadowops=central"}:
             raise RegisteredIdentityBlocked("Unexpected callback transition")
