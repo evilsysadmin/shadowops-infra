@@ -143,11 +143,23 @@ class PromotionPublisherTests(unittest.TestCase):
                       "latest_stage": {"status": "success"},
                       "deployment_trigger": {"type": "ad_hoc", "metadata": {
                           "branch": "main", "commit_dirty": False, "commit_hash": A}}}
+        project = {"canonical_deployment": deployment, "deployment_configs": {
+            "production": {"env_vars": {adapter.publisher.KEY: {"type": "secret_text"}}},
+            "preview": {"env_vars": {}},
+        }}
         with patch.object(adapter.pages, "observe_canonical_identity", return_value=LIVE), \
-             patch.object(adapter.publisher, "require_private",
-                          return_value={"canonical_deployment": deployment}) as private:
+             patch.object(adapter.publisher, "require_private", return_value=project) as private:
             self.assertEqual(adapter.canonical_identity(None), LIVE)
             private.assert_called_once_with(None)
+            project["deployment_configs"]["preview"]["env_vars"] = {"foreign": {}}
+            with self.assertRaisesRegex(admission.AdmissionError, "binding metadata"):
+                adapter.canonical_identity(None)
+            project["deployment_configs"]["preview"]["env_vars"] = {}
+            project["deployment_configs"]["production"]["env_vars"] = {}
+            with self.assertRaisesRegex(admission.AdmissionError, "binding metadata"):
+                adapter.canonical_identity(None)
+            project["deployment_configs"]["production"]["env_vars"] = {
+                adapter.publisher.KEY: {"type": "secret_text"}}
             deployment["id"] = OTHER_ID
             with self.assertRaises(admission.AdmissionError):
                 adapter.canonical_identity(None)
@@ -166,6 +178,9 @@ class PromotionPublisherTests(unittest.TestCase):
         self.assertNotIn("steps.decide.outputs.publish",writes)
         self.assertNotIn("steps.source.outputs.sha",writes)
         self.assertEqual(writes.count("tactical_promotion_publish.py fence"),2)
+        for command in ("tactical_pages_provision.py project", "tactical_staging_publish.py bind",
+                        "tactical_staging_publish.py domain"):
+            self.assertIn('if [[ "$PROMOTION" == "false" ]]; then\n            python3 scripts/' + command, writes)
         self.assertLess(writes.index("tactical_promotion_publish.py fence"),
                         writes.index("tactical_pages_provision.py project"))
         self.assertLess(writes.rindex("tactical_promotion_publish.py fence"),

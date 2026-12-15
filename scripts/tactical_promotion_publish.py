@@ -22,6 +22,10 @@ def canonical_identity(client):
         client, project_name="tactical-staging",
         hostname="staging.tactical.shadowops.dpdns.org")
     private = publisher.require_private(client)
+    try:
+        publisher.require_existing_binding(private)
+    except publisher.ReadinessBlocked:
+        raise admission.AdmissionError("Existing Tactical binding metadata invalid") from None
     actual = pages.canonical_identity(private.get("canonical_deployment"))
     try:
         pages.require_same_canonical_identity(observed, actual)
