@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """Reconcile only Pawn Action's independent staging Identity Vault proof."""
-import base64
+from functools import partial
+from pathlib import Path
 import json
 import os
 import sys
 import time
 
-from identity_staging_bundle import enable_pawn_action
-from radar_identity_vault import SECRET_NAME, CustodyBlocked, require, snapshot
+from identity_staging_bundle import enable_pawn_action, validate
+from radar_identity_vault import SECRET_NAME, CustodyBlocked, require, snapshot, commit_candidate
 
 
-def reconcile(sdk, config, vault, compartment, *, sleep=time.sleep):
+def reconcile(sdk, config, vault, compartment, *, sleep=time.sleep, registered_root=None):
     client = sdk.vault.VaultsClient(config)
     reader = sdk.secrets.SecretsClient(config)
     rows = sdk.pagination.list_call_get_all_results(
@@ -18,26 +19,14 @@ def reconcile(sdk, config, vault, compartment, *, sleep=time.sleep):
     require(isinstance(rows, list) and len(rows) == 1 and rows[0].lifecycle_state == "ACTIVE",
             "Unique existing active staging custody required")
     secret_id = rows[0].id
-    old, version, etag = snapshot(client, reader, secret_id, vault, compartment)
+    validator = partial(validate, registered_root=registered_root)
+    old, version, etag = snapshot(client, reader, secret_id, vault, compartment, validator=validator)
     if "pawn-action" in old["consumers"]:
         return {"status": "present", "changed": False}
-    new = enable_pawn_action(old)
-    content = sdk.vault.models.Base64SecretContentDetails(
-        content_type="BASE64", stage="CURRENT",
-        content=base64.b64encode(json.dumps(new).encode()).decode())
-    # One conditional write, with SDK retries disabled. Never log the bundle.
-    client.update_secret(secret_id, sdk.vault.models.UpdateSecretDetails(secret_content=content),
-                         if_match=etag, retry_strategy=sdk.retry.NoneRetryStrategy())
-    for _ in range(30):
-        current = client.get_secret(secret_id).data
-        if current.lifecycle_state == "ACTIVE" and current.current_version_number != version:
-            stored, stored_version, _ = snapshot(client, reader, secret_id, vault, compartment)
-            require(stored == new and stored_version > version, "Custody readback mismatch")
-            return {"status": "present", "changed": True}
-        if current.lifecycle_state not in ("ACTIVE", "UPDATING"):
-            raise CustodyBlocked("Unexpected custody state; inspect before retry")
-        sleep(2)
-    raise CustodyBlocked("Update not verified; inspect before retry")
+    new = enable_pawn_action(old, registered_root=registered_root)
+    commit_candidate(sdk, client, reader, secret_id, vault, compartment,
+                     new, version=version, etag=etag, validator=validator, sleep=sleep)
+    return {"status": "present", "changed": True}
 
 
 def main(argv):
@@ -49,7 +38,8 @@ def main(argv):
         config = config_from_env(oci, os.environ)
         compartment, _ = resolve_existing_host(oci, config)
         vault, _, _ = resolve_vault(oci, config, compartment)
-        result = reconcile(oci, config, vault, compartment)
+        result = reconcile(oci, config, vault, compartment,
+                           registered_root=Path(__file__).resolve().parents[1])
         print("PAWN_ACTION_CUSTODY_VERIFIED " + json.dumps(result, sort_keys=True))
         return 0
     except Exception as exc:
