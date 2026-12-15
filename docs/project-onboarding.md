@@ -581,6 +581,11 @@ reports the remaining Identity and game-publication adapters as blocked.
 Interrupted Pages, holding and domain requests are observed by their saved
 request IDs and are not automatically submitted again. These phases require
 the existing staging workflow enable flag and credentials.
+For other eligible registered projects, MODE=verify admits current source
+metadata and checks the deny-only HTTPS holding surface without dispatching
+a workflow or creating/updating the local journal. It remains blocked for
+playable staging until Identity and game publication can be verified; neither
+historical journal evidence nor a locked HTTP response proves provider ownership.
 For Pawn Action, verify discovers source main, dispatches one correlated
 read-only audit, derives the immutable release from the admitted CI artifact,
 and checks bucket privacy, the canonical protected Worker and workstation HTTPS.
@@ -598,8 +603,9 @@ make onboard-game PROJECT=pawn-action MODE=dns-audit
 The DNS action delegates to pawn-action-domain-reconcile.yml on main and
 retains its first-holding-deployment and deny-only alias checks, protected
 staging environment, confirmation and HTTPS audit. It never deploys gameplay
-or changes Identity/R2. Other games have no DNS mutation adapter through
-this facade yet. Review workflow outcomes before retrying an unknown result.
+or changes Identity/R2. Eligible registered projects instead use the shared
+MODE=apply domain phase described above. Review workflow outcomes before
+retrying an unknown result.
 
 For a new project, use MODE=scaffold (optionally SOURCE_ACCESS=public), then
 review and register the proposed descriptor and Identity audience before

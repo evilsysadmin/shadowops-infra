@@ -183,6 +183,64 @@ class OnboardingTests(unittest.TestCase):
         (root / "config/identity/platform-contract.json").write_text(json.dumps(identity))
         return root
 
+    def test_registered_verify_checks_current_source_and_holding_without_mutation(self):
+        root = self.registered_root()
+        runner = MagicMock(return_value=SimpleNamespace(stdout="evilsysadmin"))
+        env = {"PROJECT": "example-game", "MODE": "verify"}
+        with patch.object(operator, "registered_source", return_value="a"*40) as source, \
+             patch.object(operator.holding, "probe") as probe, \
+             patch.object(operator, "dispatch") as dispatch:
+            result = operator.run(env, root=root, runner=runner)
+        source.assert_called_once_with("example-game", root=root, runner=runner)
+        self.assertEqual(probe.call_count, 8)
+        self.assertEqual({call.args[0] for call in probe.call_args_list},
+                         {"staging.example-game.shadowops.dpdns.org"})
+        self.assertEqual(result["source_sha"], "a"*40)
+        self.assertEqual(result["local_https"], "locked-shell-observed")
+        self.assertEqual(result["status"], "blocked")
+        for key in ("provider_ownership", "identity", "deployment", "authenticated_gameplay"):
+            self.assertEqual(result[key], "not-verified")
+        self.assertFalse(operator.journal.state_directory().exists())
+        dispatch.assert_not_called()
+
+    def test_registered_verify_retains_journal_and_blocks_unverified_https(self):
+        root = self.registered_root()
+        entry = {"version": 3, "project": "example-game", "phase": "domain-ready",
+                 "source_sha": "a"*40, "infra_sha": "b"*40, "request_id": "c"*32,
+                 "holding_sha": "d"*40, "holding_request_id": "e"*32}
+        with operator.journal.session("example-game") as state:
+            state.write(entry)
+        path = operator.journal.state_directory() / "example-game.json"
+        before = (path.stat().st_mtime_ns, path.read_bytes())
+        with patch.object(operator, "registered_source", return_value="f"*40), \
+             patch.object(operator.holding, "probe", side_effect=operator.holding.HoldingBlocked("fixture")), \
+             patch.object(operator, "dispatch") as dispatch:
+            result = operator.run({"PROJECT": "example-game", "MODE": "verify"}, root=root,
+                                  runner=MagicMock(return_value=SimpleNamespace(stdout="evilsysadmin")))
+        self.assertEqual(result["local_onboarding"], entry)
+        self.assertEqual(result["source_sha"], "f"*40)
+        self.assertEqual(result["reason"], "local-locked-https-unverified")
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(before, (path.stat().st_mtime_ns, path.read_bytes()))
+        dispatch.assert_not_called()
+
+    def test_registered_verify_rejects_ci_wrong_account_or_unadmitted_source(self):
+        root = self.registered_root()
+        env = {"PROJECT": "example-game", "MODE": "verify"}
+        with patch.object(operator, "registered_source", side_effect=onboarding.OnboardingError("source unready")), \
+             patch.object(operator.holding, "probe") as probe, \
+             patch.object(operator, "dispatch") as dispatch:
+            runner = MagicMock()
+            with self.assertRaises(onboarding.OnboardingError):
+                operator.run({**env, "CI": "true"}, root=root, runner=runner)
+            runner.assert_not_called()
+            for login in ("other", "evilsysadmin"):
+                with self.assertRaises(onboarding.OnboardingError):
+                    operator.run(env, root=root, runner=MagicMock(return_value=SimpleNamespace(stdout=login)))
+        probe.assert_not_called()
+        dispatch.assert_not_called()
+        self.assertFalse(operator.journal.state_directory().exists())
+
     def test_registered_apply_resumes_exact_unknown_request_without_redispatch(self):
         root = self.registered_root()
         runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),

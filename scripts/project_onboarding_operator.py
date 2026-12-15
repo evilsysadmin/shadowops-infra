@@ -617,13 +617,49 @@ def project_deploy_credential_present(project, *, runner):
     return project_credential_present(project, "DEPLOY", runner=runner)
 
 
-def apply_registered(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
-    """Reconcile Pages, deny-only holding and staging domain phases for a registered game."""
+def registered_project(project, *, root):
     item = onboarding.catalog(root).get(project)
     onboarding.require(item is not None and project not in ("pawn-action", "tactical-shadowops")
                        and len(project) <= 45
                        and item.get("release", {}).get("profile") == "protected-web-v1",
-                       "No reviewed registered apply adapter for this project")
+                       "No reviewed registered adapter for this project")
+    return item
+
+
+def observe_registered_holding(item):
+    """Observe only the deny-only HTTP contract, not provider ownership."""
+    hostname = item["frontend"]["hostname"]
+    for path in ("/", "/index.html", "/release.json", "/assets/probe.js"):
+        for method in ("GET", "HEAD"):
+            holding.probe(hostname, path, method)
+
+
+def verify_registered(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
+    """Read-only current-source and holding observation, no deploy or journal writes."""
+    item = registered_project(project, root=root)
+    onboarding.require(not env.get("CI") and not env.get("GITHUB_ACTIONS"),
+                       "Verification is workstation-only, not CI")
+    account = runner(["gh", "api", "--hostname", "github.com", "user", "--jq", ".login"],
+                     capture_output=True, text=True, timeout=30, check=True)
+    onboarding.require(account.stdout.strip() == OWNER, "Select the evilsysadmin GitHub account")
+    source = registered_source(project, root=root, runner=runner)
+    pending = journal.observe(project)
+    report = {"project": project, "environment": "staging", "status": "blocked",
+              "mode": "read-only", "source_sha": source, "source": "metadata-admitted",
+              "local_onboarding": pending if pending is not None else {"status": "no-pending-journal-observed"},
+              "provider_ownership": "not-verified", "identity": "not-verified",
+              "deployment": "not-verified", "authenticated_gameplay": "not-verified"}
+    try:
+        observe_registered_holding(item)
+    except holding.HoldingBlocked:
+        return {**report, "reason": "local-locked-https-unverified", "local_https": "not-verified"}
+    return {**report, "reason": "identity-and-game-publication-not-verified",
+            "local_https": "locked-shell-observed"}
+
+
+def apply_registered(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
+    """Reconcile Pages, deny-only holding and staging domain phases for a registered game."""
+    item = registered_project(project, root=root)
     onboarding.require(not env.get("CI") and not env.get("GITHUB_ACTIONS")
                        and os.geteuid() != 0 and sys.stdin.isatty(),
                        "Interactive workstation operator required")
@@ -695,11 +731,8 @@ def apply_registered(project, env, *, root=onboarding.ROOT, runner=subprocess.ru
             wait_registered_domain(project, entry["request_id"], entry["infra_sha"], runner=runner)
             entry = {**entry, "phase": "domain-ready"}
             state.write(entry)
-        hostname = item["frontend"]["hostname"]
         try:
-            for path in ("/", "/index.html", "/release.json", "/assets/probe.js"):
-                for method in ("GET", "HEAD"):
-                    holding.probe(hostname, path, method)
+            observe_registered_holding(item)
         except holding.HoldingBlocked:
             return {"project": project, "status": "blocked", "reason": "local-locked-https-unverified",
                     "domain": "historical-run-verified-current-not-rechecked", "local_https": "not-verified",
@@ -815,6 +848,10 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
                 "apply": "make onboard-game PROJECT=tactical-shadowops MODE=apply",
                 "verify": "make onboard-game PROJECT=tactical-shadowops MODE=verify"})
             report["delivery_runbook"] = "docs/tactical-staging.md"
+        elif report.get("release", {}).get("profile") == "protected-web-v1" and len(project) <= 45:
+            report["operator_commands"].update({
+                "apply": "make onboard-game PROJECT=" + project + " MODE=apply",
+                "verify": "make onboard-game PROJECT=" + project + " MODE=verify"})
         report["publication_authorized"] = False
         return report
     if mode == "public":
@@ -840,7 +877,9 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
         onboarding.require(not confirm, "Unexpected confirmation")
         if project == "tactical-shadowops":
             return verify_tactical(project, env, root=root, runner=runner)
-        return verify_pilot(project, env, root=root, runner=runner)
+        if project == "pawn-action":
+            return verify_pilot(project, env, root=root, runner=runner)
+        return verify_registered(project, env, root=root, runner=runner)
     if mode == "resume":
         onboarding.require(not confirm, "Unexpected confirmation")
         return resume_pilot(project, request_id, root=root, runner=runner)
