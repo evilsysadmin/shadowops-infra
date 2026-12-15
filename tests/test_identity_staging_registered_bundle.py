@@ -106,6 +106,19 @@ class RegisteredBundleTests(unittest.TestCase):
         self.assertEqual(len(fake.writes), 1)
         self.assertNotIn('soc1_', json.dumps(result))
 
+    def test_registered_reconcile_delegates_to_shared_cas(self):
+        fake = Fake()
+        from radar_identity_vault import commit_candidate
+        with patch.object(bundle, 'random32', return_value=key(8)), \
+             patch.object(custody, 'commit_candidate', wraps=commit_candidate) as commit:
+            result = custody.reconcile(fake.sdk, {}, 'vault', 'compartment', 'first-game',
+                                       readers_compatible=lambda: True, root=self.root, sleep=lambda _: None)
+        commit.assert_called_once()
+        self.assertEqual(result['version'], 8)
+        self.assertEqual(len(fake.writes), 1)
+        self.assertEqual(commit.call_args.kwargs['version'], 7)
+        self.assertEqual(commit.call_args.kwargs['etag'], '7')
+
     def test_reconcile_never_retries_uncertain_write_or_mismatched_readback(self):
         for flag, error in (('reject_update', RuntimeError), ('bad_readback', custody.CustodyBlocked)):
             fake = Fake()

@@ -4,14 +4,12 @@ Callers must independently resolve the existing staging Vault and hold the
 appropriate operator boundary. This does not authorize creation or activation.
 """
 from functools import partial
-import base64
-import json
 import time
 
 import project_onboarding as onboarding
 from project_registered_identity import ConsumerPolicy
 from identity_staging_bundle import validate, registered_candidate
-from radar_identity_vault import SECRET_NAME, CustodyBlocked, require, snapshot
+from radar_identity_vault import SECRET_NAME, CustodyBlocked, require, snapshot, commit_candidate
 
 
 def _read(sdk, config, vault, compartment, *, root):
@@ -50,19 +48,8 @@ def reconcile(sdk, config, vault, compartment, project, *, readers_compatible,
         return {'project': policy.project, 'status': 'present', 'version': version,
                 'changed': False, 'activation': 'not-verified'}
     new = registered_candidate(old, project, root=root)
-    content = sdk.vault.models.Base64SecretContentDetails(
-        content_type='BASE64', stage='CURRENT', content=base64.b64encode(json.dumps(new).encode()).decode())
-    client.update_secret(secret_id, sdk.vault.models.UpdateSecretDetails(secret_content=content),
-                         if_match=etag, retry_strategy=sdk.retry.NoneRetryStrategy())
-    for _ in range(30):
-        current = client.get_secret(secret_id).data
-        if current.lifecycle_state == 'ACTIVE' and current.current_version_number != version:
-            stored, stored_version, _ = snapshot(client, reader, secret_id, vault, compartment,
-                                                validator=partial(validate, registered_root=root))
-            require(stored == new and stored_version > version, 'Custody readback mismatch')
-            return {'project': policy.project, 'status': 'present', 'version': stored_version,
-                    'changed': True, 'activation': 'not-verified'}
-        if current.lifecycle_state not in ('ACTIVE', 'UPDATING'):
-            raise CustodyBlocked('Unexpected custody state; inspect before retry')
-        sleep(2)
-    raise CustodyBlocked('Update not verified; inspect before retry')
+    stored_version = commit_candidate(
+        sdk, client, reader, secret_id, vault, compartment, new,
+        version=version, etag=etag, validator=partial(validate, registered_root=root), sleep=sleep)
+    return {'project': policy.project, 'status': 'present', 'version': stored_version,
+            'changed': True, 'activation': 'not-verified'}
