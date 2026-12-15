@@ -21,7 +21,7 @@ def require(ok, message):
         raise CustodyBlocked(message)
 
 
-def snapshot(client, reader, secret_id, vault, compartment):
+def snapshot(client, reader, secret_id, vault, compartment, *, validator=validate):
     response = client.get_secret(secret_id)
     meta = response.data
     version = meta.current_version_number
@@ -40,7 +40,7 @@ def snapshot(client, reader, secret_id, vault, compartment):
     raw = base64.b64decode(encoded, validate=True)
     require(len(raw) <= 24000, "Invalid bundle size")
     bundle = json.loads(raw)
-    validate(bundle)
+    validator(bundle)
     final = client.get_secret(secret_id)
     require(final.headers.get("etag") == etag and final.data.current_version_number == version
             and final.data.lifecycle_state == "ACTIVE", "Concurrent custody change")
@@ -67,6 +67,21 @@ def operate(sdk, config, vault, compartment, mode="check", expected_version=None
     if AUDIENCE in old["consumers"]:
         return {"status": "present", "version": version, "changed": False}
     new = enable_cyberradar(old)
+    stored_version = commit_candidate(sdk, client, reader, secret_id, vault, compartment,
+                                      new, version=version, etag=etag, sleep=sleep)
+    return {"status": "present", "version": stored_version, "changed": True}
+
+
+def commit_candidate(sdk, client, reader, secret_id, vault, compartment, new, *,
+                     version, etag, validator=validate, sleep=time.sleep):
+    """Shared conditional custody write; caller holds authority and observed snapshot.
+
+    Validate before the single write. Never retry an uncertain mutation and
+    accept completion only after a stable, strictly newer exact readback.
+    """
+    require(type(version) is int and version > 0 and isinstance(etag, str) and bool(etag.strip()),
+            "Exact observed custody version required")
+    validator(new)
     content = sdk.vault.models.Base64SecretContentDetails(
         content_type="BASE64", stage="CURRENT",
         content=base64.b64encode(json.dumps(new).encode()).decode())
@@ -76,9 +91,9 @@ def operate(sdk, config, vault, compartment, mode="check", expected_version=None
     for _ in range(30):
         current = client.get_secret(secret_id).data
         if current.lifecycle_state == "ACTIVE" and current.current_version_number != version:
-            stored, stored_version, _ = snapshot(client, reader, secret_id, vault, compartment)
+            stored, stored_version, _ = snapshot(client, reader, secret_id, vault, compartment, validator=validator)
             require(stored == new and stored_version > version, "Custody readback mismatch")
-            return {"status": "present", "version": stored_version, "changed": True}
+            return stored_version
         if current.lifecycle_state not in ("ACTIVE", "UPDATING"):
             raise CustodyBlocked("Unexpected custody state; inspect before retry")
         sleep(2)

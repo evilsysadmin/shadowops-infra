@@ -17,6 +17,8 @@ KEYS = frozenset({'schema', 'environment', 'ca_certificate_pem', 'ca_private_key
                   'mongo_certificate_key_pem', 'mongo_replica_key', 'mongo_root_password',
                   'mongo_application_password', 'signing_seed', 'tls_certificate_pem',
                   'tls_private_key_pem', 'consumers', 'backup_key', 'tunnel_token'})
+LEGACY_CONSUMERS = frozenset({'chronicles', 'cka-simulator', 'football', 'pawn-action', 'snooker',
+                              'staradvs', 'bridgesquad', 'cyberradar', 'tactical'})
 
 
 class BundleError(ValueError):
@@ -69,7 +71,7 @@ def generate(tunnel_token: str) -> dict:
         return bundle
 
 
-def validate(bundle: dict) -> None:
+def validate(bundle: dict, *, registered_root=None) -> None:
     if not isinstance(bundle, dict) or set(bundle) not in (KEYS, KEYS | {'admin_inventory'}) or type(bundle['schema']) is not int or bundle['schema'] != SCHEMA or bundle['environment'] != 'staging':
         raise BundleError('Invalid staging operator schema')
     for key in KEYS - {'schema', 'consumers'}:
@@ -89,8 +91,20 @@ def validate(bundle: dict) -> None:
     if not re.fullmatch('[A-Za-z0-9_-]{43}', bundle['signing_seed']):
         raise BundleError('Invalid independent signing seed')
     consumers = bundle['consumers']
+    if isinstance(consumers, dict) and registered_root is not None:
+        from project_registered_identity import ConsumerPolicy, RegisteredIdentityBlocked
+        for audience in set(consumers) - LEGACY_CONSUMERS:
+            try:
+                policy = ConsumerPolicy(audience, root=registered_root)
+            except (RegisteredIdentityBlocked, TypeError):
+                raise BundleError('Unregistered staging consumer') from None
+            if policy.audience != audience:
+                raise BundleError('Unregistered staging consumer')
+        allowed = LEGACY_CONSUMERS | set(consumers)
+    else:
+        allowed = LEGACY_CONSUMERS
     if (not isinstance(consumers, dict) or 'chronicles' not in consumers
-            or not set(consumers) <= {'chronicles', 'cka-simulator', 'football', 'pawn-action', 'snooker', 'staradvs', 'bridgesquad', 'cyberradar', 'tactical'}
+            or not set(consumers) <= allowed
             or any(not isinstance(v, str) or not re.fullmatch('soc1_[A-Za-z0-9_-]{43}', v) for v in consumers.values())
             or len(set(consumers.values())) != len(consumers)
             or any(v[5:] in {bundle['signing_seed'], bundle['backup_key'].rstrip('=')} for v in consumers.values())):
@@ -109,8 +123,24 @@ def validate(bundle: dict) -> None:
         raise BundleError('Invalid tunnel credential')
 
 
-def service_config(bundle: dict) -> dict:
-    validate(bundle)
+def registered_candidate(bundle: dict, project: str, *, root: Path) -> dict:
+    """Derive a registered staging custody candidate; never write or activate it."""
+    from project_registered_identity import ConsumerPolicy, RegisteredIdentityBlocked
+    try:
+        policy = ConsumerPolicy(project, root=root)
+    except (RegisteredIdentityBlocked, TypeError):
+        raise BundleError('Unregistered staging consumer') from None
+    validate(bundle, registered_root=root)
+    result = dict(bundle)
+    result['consumers'] = dict(bundle['consumers'])
+    if policy.audience not in result['consumers']:
+        result['consumers'][policy.audience] = 'soc1_' + random32()
+    validate(result, registered_root=root)
+    return result
+
+
+def service_config(bundle: dict, *, registered_root=None) -> dict:
+    validate(bundle, registered_root=registered_root)
     result = {
         'environment': 'staging',
         'mongo_uri': 'mongodb://identity_runtime:' + bundle['mongo_application_password'] +
