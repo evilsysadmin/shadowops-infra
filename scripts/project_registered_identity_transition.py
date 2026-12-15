@@ -5,9 +5,10 @@ this orchestration. Existing fixed operators remain unchanged. The candidate
 path is derived from the validated catalog, never passed in by an operator.
 """
 from pathlib import Path
+import re
 
 import project_onboarding as onboarding
-from project_registered_identity import ConsumerPolicy
+from project_registered_identity import ConsumerPolicy, RegisteredIdentityBlocked
 from identity_staging_atlas_activation import activate_consumer
 from identity_staging_atlas_transition import (
     AtlasTransitionBlocked, TransitionCheckpoint, DIGEST, TARGET,
@@ -23,15 +24,29 @@ CONFIG_ROOT = Path("/etc/shadowops/identity-staging")
 
 class ReleasePolicy:
     def __init__(self, project, *, root=onboarding.ROOT):
+        self.root = root
         self.consumer = ConsumerPolicy(project, root=root)
         # Separate namespace prevents collisions with all historical adapters.
         self.candidate_config = str(CONFIG_ROOT / (
             "atlas-registered-" + self.consumer.audience + "-service.json"))
 
+    def registered_config(self, path):
+        """Admit only the exact path of another independently registered consumer."""
+        if not isinstance(path, str):
+            return False
+        match = re.fullmatch(re.escape(str(CONFIG_ROOT)) + r"/atlas-registered-([a-z][a-z0-9]*(?:-[a-z0-9]+)*)-service\.json", path)
+        if match is None:
+            return False
+        try:
+            consumer = ConsumerPolicy(match.group(1), root=self.root)
+        except (RegisteredIdentityBlocked, onboarding.OnboardingError):
+            raise AtlasTransitionBlocked("Unregistered Atlas config") from None
+        return path == str(CONFIG_ROOT / ("atlas-registered-" + consumer.audience + "-service.json"))
+
     def check_release(self, release):
         if not isinstance(release, dict):
             raise AtlasTransitionBlocked("Invalid registered release identity")
-        if release.get("config") != self.candidate_config:
+        if release.get("config") != self.candidate_config and not self.registered_config(release.get("config")):
             predecessor.check_release(release)
             return
         if (set(release) != {"digest", "source_sha", "config"}
@@ -44,9 +59,10 @@ class ReleasePolicy:
     def check_pair(self, previous, candidate):
         self.check_release(previous)
         self.check_release(candidate)
-        # Admit the existing reviewed Pawn Action release as well as its
-        # approved predecessors; never adopt another registered config path.
-        predecessor.check_release(previous)
+        # Admit reviewed legacy releases and exact registered predecessor paths.
+        # A same-path replay is not a transition to a new consumer.
+        if previous["config"] == self.candidate_config:
+            raise AtlasTransitionBlocked("Registered candidate already active")
         if candidate["config"] != self.candidate_config:
             raise AtlasTransitionBlocked("Invalid registered candidate config")
         if (previous["digest"] != candidate["digest"]
@@ -55,8 +71,8 @@ class ReleasePolicy:
 
     def validate_compose(self, config, release):
         self.check_release(release)
-        if release["config"] == self.candidate_config:
-            return _validate_fixed_config(config, release["digest"], self.candidate_config)
+        if self.registered_config(release["config"]):
+            return _validate_fixed_config(config, release["digest"], release["config"])
         return predecessor.validate_compose(config, release)
 
     def observe_release(self, rows):
@@ -67,14 +83,14 @@ class ReleasePolicy:
             raise AtlasTransitionBlocked("Ambiguous Atlas mounts")
         sources = [m.get("Source") for m in mounts if isinstance(m, dict)
                    and m.get("Destination") == TARGET]
-        if sources != [self.candidate_config]:
+        if len(sources) != 1 or not self.registered_config(sources[0]):
             return predecessor.observe_release(rows)
-        digest = _image_from_fixed_config(rows, self.candidate_config)
+        digest = _image_from_fixed_config(rows, sources[0])
         labels = rows[0]["Config"]["Labels"]
         if labels.get("org.opencontainers.image.source") != SOURCE:
             raise AtlasTransitionBlocked("Untrusted Atlas source identity")
         result = {"digest": digest, "source_sha": labels.get("org.opencontainers.image.revision"),
-                  "config": self.candidate_config}
+                  "config": sources[0]}
         self.check_release(result)
         return result
 

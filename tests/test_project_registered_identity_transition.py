@@ -121,6 +121,40 @@ class RegisteredTransitionTests(unittest.TestCase):
                              f.active["consumers"]["pawn-action"])
             self.assertIn("pawn-action", f.callbacks[-1])
 
+    def test_second_registered_game_preserves_first_game_and_image(self):
+        proposal = onboarding.scaffold("first-game")
+        registry_path = self.root / "config/identity/platform-contract.json"
+        identity = onboarding.load_json(registry_path)
+        identity["environments"]["staging"]["consumers"].append(proposal["identity_proposal"]["consumer"])
+        registry_path.write_text(json.dumps(identity))
+        (self.root / proposal["descriptor_path"]).write_text(json.dumps(proposal["descriptor"]))
+        self.policy = transition.ReleasePolicy("example-game", root=self.root)
+        with tempfile.TemporaryDirectory() as directory:
+            f = self.fixture(directory)
+            path = str(transition.CONFIG_ROOT / "atlas-registered-first-game-service.json")
+            f.previous = pair(path)
+            f.current = f.previous
+            f.candidate = {**f.previous, "config": self.policy.candidate_config}
+            f.active["consumers"]["first-game"] = "soc1_" + key(8)
+            f.vault["consumers"]["first-game"] = f.active["consumers"]["first-game"]
+            f.configs = {path: deepcopy(f.active)}
+            self.assertEqual(self.policy.observe_release(inspect(path)), f.previous)
+            result = self.run_transition(f)
+            self.assertEqual(result["source_sha"], f.previous["source_sha"])
+            self.assertEqual(f.configs[f.candidate["config"]]["consumers"]["first-game"],
+                             f.active["consumers"]["first-game"])
+            self.assertIn("first-game", f.callbacks[-1])
+            with patch.object(transition, "_validate_fixed_config") as validate:
+                self.policy.validate_compose({}, f.previous)
+                validate.assert_called_once_with({}, f.previous["digest"], path)
+            for invalid in (path + ".bak", str(transition.CONFIG_ROOT / "atlas-registered-foreign-service.json")):
+                with self.assertRaises(AtlasTransitionBlocked):
+                    self.policy.check_pair({**f.previous, "config": invalid}, f.candidate)
+            with self.assertRaises(AtlasTransitionBlocked):
+                self.policy.check_pair(f.candidate, f.candidate)
+            with self.assertRaises(AtlasTransitionBlocked):
+                self.policy.check_pair(f.previous, {**f.candidate, "digest": NEW})
+
     def test_pending_journal_and_foreign_policy_refuse_before_activation(self):
         with tempfile.TemporaryDirectory() as directory:
             f = self.fixture(directory)
