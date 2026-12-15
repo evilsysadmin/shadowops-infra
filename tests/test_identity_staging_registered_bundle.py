@@ -100,6 +100,48 @@ class RegisteredBundleTests(unittest.TestCase):
                     operate(self.root)
                 self.assertEqual(len(fake.writes), 1)
 
+    def test_legacy_provisioner_preserves_registered_custody_with_exact_cas(self):
+        import identity_staging_provision as provision
+        from types import SimpleNamespace
+
+        fake = Fake()
+        with patch.object(bundle, "random32", return_value=key(8)):
+            fake.bundle = bundle.registered_candidate(fake.bundle, "first-game", root=self.root)
+        before = deepcopy(fake.bundle)
+        with self.assertRaises(provision.ProvisionError):
+            provision.load_existing(fake.sdk, {}, "vault", "compartment")
+        cf = SimpleNamespace(account="fixture", call=lambda *args: before["tunnel_token"])
+        with patch.object(provision, "config_from_env", return_value={}), \
+             patch.object(provision, "resolve_existing_host", return_value=("compartment", "instance")), \
+             patch.object(provision, "resolve_vault", return_value=("vault", "key", "compartment")), \
+             patch.object(provision, "ensure_tunnel", return_value="fixture"), \
+             patch.object(provision, "dns_plan", return_value=("zone", "target", True)), \
+             patch.object(bundle, "random32", return_value=key(9)):
+            for _ in range(2):
+                provision.provision(fake.sdk, {"IDENTITY_STAGING_FOOTBALL": "enable"}, cf,
+                                    registered_root=self.root)
+        before["consumers"]["football"] = "soc1_" + key(9)
+        self.assertEqual(fake.bundle, before)
+        self.assertEqual(len(fake.writes), 1)
+        self.assertEqual(fake.writes[0]["if_match"], "7")
+
+    def test_legacy_provisioner_rejects_stale_or_appearing_custody(self):
+        import identity_staging_provision as provision
+
+        fake = Fake()
+        observed = provision.load_existing(fake.sdk, {}, "vault", "compartment")
+        candidate = deepcopy(observed.bundle)
+        candidate["tunnel_token"] = "replacement-token-" + "a"*64
+        with self.assertRaises(provision.ProvisionError):
+            provision.store(fake.sdk, {}, "compartment", "vault", "key", candidate)
+        self.assertEqual(fake.writes, [])
+        # Simulate the provider rejecting the single stale conditional update.
+        fake.reject_update = True
+        with self.assertRaises(RuntimeError):
+            provision.store(fake.sdk, {}, "compartment", "vault", "key", candidate, existing=observed)
+        self.assertEqual(len(fake.writes), 1)
+        self.assertEqual(fake.bundle, observed.bundle)
+
     def test_foreign_consumer_and_reused_proof_are_rejected(self):
         original = Fake().bundle
         for project in ('unknown-game', 'tactical-shadowops', '../first-game'):
