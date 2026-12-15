@@ -340,7 +340,7 @@ class RegisteredTransitionTests(unittest.TestCase):
                         self.assertEqual(update.call_args.args, ("example-game", f.previous, f.candidate))
                     self.assertEqual(result["authenticated_gameplay"], "not-verified")
                     private.stage.assert_not_called()
-                    pending = self.policy.checkpoint(Path(directory), expected_uid=os.getuid())
+                    pending = transition.RegisteredCheckpoint(Path(directory), policy=self.policy, expected_uid=os.getuid())
                     pending.begin(f.previous, f.candidate)
                     update.reset_mock()
                     with self.assertRaisesRegex(ActivationBlocked, "Pending"):
