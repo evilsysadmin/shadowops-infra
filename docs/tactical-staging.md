@@ -131,3 +131,8 @@ promoted `ac63df4acd21f7cab7b587d35276e0645e3789c1` on 2026-12-10 while main
 was `7e07b91f0262d079fbca0aecd07c0270c9ec4c67`. Both Infra fences, guest denial,
 public Identity login/JWKS and canonical verification passed. Authenticated
 continuity was not tested; see #889 and [promotion contract](immutable-release-promotion.md).
+
+
+### Independent publisher revision changes
+
+The Tactical revision fence runs before Pages provisioning and again immediately before publication. Exact Infra main is preferred. A complete forward-only GitHub comparison may also admit Markdown-only changes or modifications to the explicit reviewed Pawn-only paths in `tactical_infra_revision.py` (`mode=project-isolated`). This prevents a Pawn Action Worker refresh from invalidating an unrelated Tactical run. Changes to shared admission, packaging, Identity, project descriptors, Tactical code, unknown paths, additions/removals/renames in the isolated scope, duplicate/truncated comparison entries or another main advancement still block. The existing source admission, canonical deployment and guest/Identity checks remain mandatory. No broad path-prefix exemption or cross-project credential changes.

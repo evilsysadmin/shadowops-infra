@@ -1,8 +1,8 @@
-"""Conservative trusted publisher revision fence: only docs-only advancement.
+"""Trusted Tactical publisher revision fence with reviewed project isolation.
 
-No exception for code, policy, workflow, tests, or other runtime inputs.
-Compare exact immutable revisions; ambiguous, truncated or divergent evidence
-fails closed. This is not a general permission to execute older Infra code.
+Only markdown and exact known Pawn-only files can advance independently.
+All shared inputs, Tactical files, unknown paths and ambiguous evidence still
+fail closed. This is not a general permission to execute older Infra code.
 """
 import json
 import os
@@ -13,6 +13,20 @@ import sys
 REPO = "evilsysadmin/shadowops-infra"
 SHA = re.compile(r"[a-f0-9]{40}\Z")
 DOC = re.compile(r"docs/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.md\Z")
+
+# These existing files are scoped to the Pawn Action publisher and are not
+# imported or executed by Tactical's packaging, admission or deployment.
+# No wildcard exemptions: a new file, rename, shared dependency or policy
+# change requires the latest Infra checkout and separate scope review.
+ISOLATED_PAWN_FILES = frozenset({
+    ".github/workflows/pawn-action-private-release.yml",
+    "scripts/pawn_action_first_cutover.py",
+    "tests/pawn_action_browser_auth.test.mjs",
+    "tests/pawn_action_private_delivery.test.mjs",
+    "tests/test_pawn_action_first_cutover.py",
+    "workers/pawn-action-staging/browser-auth.mjs",
+    "workers/pawn-action-staging/private-delivery.mjs",
+})
 
 class RevisionBlocked(ValueError):
     pass
@@ -25,7 +39,7 @@ def sha(value):
 def markdown(path):
     return isinstance(path, str) and DOC.fullmatch(path) is not None
 
-def docs_only(evidence, old, new):
+def classify_advancement(evidence, old, new):
     if not isinstance(evidence, dict):
         return False
     base = evidence.get("base_commit")
@@ -40,18 +54,34 @@ def docs_only(evidence, old, new):
         return False
     # GitHub compare exposes at most 300 changed files, on the first page.
     # Refuse the boundary instead of trusting a potentially incomplete list.
+    seen = set()
+    isolated = False
     for entry in files:
-        if not isinstance(entry, dict) or not markdown(entry.get("filename")):
+        if not isinstance(entry, dict):
             return False
+        path = entry.get("filename")
         status = entry.get("status")
-        if status not in {"added", "removed", "modified", "renamed"}:
+        if not isinstance(path, str) or path in seen:
+            return False
+        seen.add(path)
+        if path in ISOLATED_PAWN_FILES:
+            # Only modifications to reviewed existing paths are exempt.
+            if status != "modified" or "previous_filename" in entry:
+                return False
+            isolated = True
+            continue
+        if not markdown(path) or status not in {"added", "removed", "modified", "renamed"}:
             return False
         if status == "renamed":
             if not markdown(entry.get("previous_filename")):
                 return False
         elif "previous_filename" in entry:
             return False
-    return True
+    return "project-isolated" if isolated else "docs-only"
+
+def docs_only(evidence, old, new):
+    # Preserve the existing strict predicate for any external tests/callers.
+    return classify_advancement(evidence, old, new) == "docs-only"
 
 def read_api(path):
     # Call only fixed repository paths with validated immutable SHAs.
@@ -74,11 +104,12 @@ def fence(reader, reviewed):
     if latest == reviewed:
         return "exact"
     evidence = reader(f"repos/{REPO}/compare/{reviewed}...{latest}?per_page=1")
-    if not docs_only(evidence, reviewed, latest):
+    mode = classify_advancement(evidence, reviewed, latest)
+    if not mode:
         raise RevisionBlocked("Infra runtime or unclassified revision changed")
     if head(reader) != latest:
         raise RevisionBlocked("Infra advanced during revision check")
-    return "docs-only"
+    return mode
 
 def main():
     try:
