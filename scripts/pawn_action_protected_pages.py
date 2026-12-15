@@ -81,14 +81,8 @@ def identity_login():
 
 
 def vault_proof(sdk, env):
-    from identity_staging_provision import load_existing
-    from chronicles_api_provision import resolve_vault
-    from oci_control_plane import config_from_env, resolve_existing_host
-    config = config_from_env(sdk, env)
-    compartment, _ = resolve_existing_host(sdk, config)
-    vault, _, _ = resolve_vault(sdk, config, compartment)
-    bundle = load_existing(sdk, config, vault, compartment)
-    value = (bundle or {}).get("consumers", {}).get("pawn-action")
+    from identity_staging_provision import read_consumer_proof
+    value = read_consumer_proof(sdk, env, "pawn-action")
     if not isinstance(value, str) or not PROOF.fullmatch(value):
         raise ActivationError("Dedicated Pawn Action proof missing or malformed")
     return value
