@@ -141,7 +141,7 @@ on:
       mode:
         description: Read-only inspect/plan or explicitly reviewed project-only apply
         type: choice
-        options: [inspect, plan, apply, reconcile-empty, holding-shell, domain]
+        options: [inspect, plan, apply, reconcile-empty, holding-shell, domain, package]
         default: plan
         required: true
       review_status:
@@ -160,6 +160,9 @@ on:
         type: string
       request_id:
         description: Correlation ID for registered Pages reconciliation
+        type: string
+      source_sha:
+        description: Exact admitted source main SHA (package only)
         type: string
       holding_sha:
         description: Infra SHA of the verified holding deployment
@@ -484,3 +487,59 @@ jobs:
             sleep 15
           done
           exit 1
+
+
+  registered-package:
+    needs: plan-contract
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.ref == 'refs/heads/main' && inputs.mode == 'package'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment:
+      name: staging
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Fence Infra revision and select reviewed source credential
+        id: target
+        env:
+          PROJECT: ${{ inputs.project }}
+          REVIEWED_INFRA_SHA: ${{ inputs.infra_sha }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$REVIEWED_INFRA_SHA" =~ ^[a-f0-9]{40}$ && "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$REVIEWED_INFRA_SHA" = "$GITHUB_SHA"
+          test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          python3 - <<'PY'
+          import os, sys
+          sys.path.insert(0, "scripts")
+          import project_onboarding as onboarding
+          import project_registered_web_package as package
+          project = os.environ["PROJECT"]
+          package._context(project, onboarding.ROOT)
+          source = onboarding.catalog()[project]["source"]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print("secret=" + (source["read_secret"] or ""), file=output)
+          PY
+      - name: Prepare and verify exact admitted candidate without publication
+        env:
+          PROJECT: ${{ inputs.project }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          PRIVATE_SOURCE_TOKEN: ${{ secrets[steps.target.outputs.secret] }}
+          PUBLIC_SOURCE_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          directory="$(mktemp -d "$RUNNER_TEMP/registered-package.XXXXXXXX")"
+          trap 'rm -rf -- "$directory"' EXIT
+          python3 scripts/project_registered_web_package.py prepare-admitted "$PROJECT" "$SOURCE_SHA" "$directory/bundle" >> "$GITHUB_STEP_SUMMARY"
+      - name: Recheck Infra revision after local packaging
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
