@@ -39,6 +39,45 @@ class CutoverTests(unittest.TestCase):
             c.reconcile_plan(reader, SHA, REV, holding=holding, verify=verify)
         holding.assert_not_called()
 
+    def test_update_requires_exact_audited_distinct_predecessor(self):
+        reader = Mock(account=ACCOUNT)
+        previous_sha, previous_rev = "f"*40, "c"*16
+        deployment = {"id": "previous-deployment", "environment": "production",
+                      "deployment_trigger": {"metadata": {"commit_hash": previous_sha}}}
+        project = {"name": c.PROJECT, "canonical_deployment": deployment,
+                   "latest_deployment": deployment}
+        reader.get.return_value = (200, project)
+        verify = Mock(return_value={"deploymentId": "previous-deployment"})
+        with patch.object(c.protected, "verify_bindings") as bindings:
+            result = c.update_plan(reader, SHA, REV, previous_sha, previous_rev, verify=verify)
+            self.assertEqual(result["action"], "update")
+            verify.assert_called_once_with(reader, previous_sha, previous_rev)
+            bindings.assert_called_once_with(project, previous_rev)
+            with self.assertRaises(c.protected.ActivationError):
+                c.update_plan(reader, SHA, REV, SHA, previous_rev, verify=verify)
+            with self.assertRaises(c.protected.ActivationError):
+                c.previous_deployment(project, previous_sha, previous_rev, expected_id="other")
+            project["latest_deployment"] = {"id": "other"}
+            with self.assertRaises(c.protected.ActivationError):
+                c.update_plan(reader, SHA, REV, previous_sha, previous_rev, verify=verify)
+
+    def test_update_binding_uses_audited_predecessor_guard(self):
+        previous_sha, previous_rev = "f"*40, "c"*16
+        creator, bucket, reader = Mock(), Mock(), Mock(account=ACCOUNT)
+        plan = {"previousDeploymentId": "previous-deployment"}
+        with patch.object(c, "require_release", return_value=(creator, bucket, REV)), \
+             patch.object(c, "CloudflareReadClient", return_value=reader), \
+             patch.object(c.protected, "vault_proof", return_value="fixture"), \
+             patch.object(c, "update_plan", return_value=plan) as admit, \
+             patch.object(c.protected, "bind") as bind, \
+             patch.object(c, "previous_deployment") as guard:
+            c.activate(Path("candidate"), SHA, CONFIRM, {}, Mock(),
+                       previous_sha=previous_sha, previous_revision=previous_rev)
+            admit.assert_called_once_with(reader, SHA, REV, previous_sha, previous_rev)
+            bind.call_args.kwargs["previous_check"]({"name": c.PROJECT})
+            guard.assert_called_once_with({"name": c.PROJECT}, previous_sha, previous_rev,
+                                          expected_id="previous-deployment")
+
     def test_reconcile_missing_dns_or_ambiguous_deployment_blocks(self):
         reader = Mock(account=ACCOUNT)
         deployment = {"id": "d", "environment": "production",

@@ -196,8 +196,8 @@ def patch_project(account, token, body):
 
 
 def bind(reader, bucket_reader, creator, revision, proof, *, check_identity=identity_login,
-         domain_inventory=inventory, writer=patch_project):
-    """First cutover from the proven holding shell; no deployment here."""
+         domain_inventory=inventory, writer=patch_project, previous_check=None):
+    """Bind after proven holding or explicit existing-release admission."""
     if reader.account != creator.account or bucket_reader.account != creator.account:
         raise ActivationError("Cloudflare account mismatch")
     state, path, _, _ = domain_inventory(reader)
@@ -206,6 +206,8 @@ def bind(reader, bucket_reader, creator, revision, proof, *, check_identity=iden
     private(bucket_reader)
     check_identity()
     _, project = reader.get(path)
+    if previous_check is not None:
+        previous_check(project)
     body = configs(project, revision, proof)
     writer(creator.account, creator.token, body)
     _, after = reader.get(path)
