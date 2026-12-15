@@ -562,6 +562,14 @@ Default plan and scaffold are offline. Public checks DNS/HTTPS from this
 workstation; inspect dispatches the existing read-only protected-main workflow.
 Remote requests require the authenticated evilsysadmin GitHub CLI account and
 are disabled in CI. A submitted dispatch does not mean the job succeeded.
+For Tactical, `make onboard-game PROJECT=tactical-shadowops MODE=apply` invokes
+the existing protected reconciler and waits for its exact correlated run and
+guest-denial and deployed-SHA checks. It records a pending request before
+dispatch; rerunning the command observes an uncertain request without sending
+it again. Success reports what that run verified, not authenticated gameplay.
+The staging environment approval and existing source/Identity gates still apply.
+`make onboard-game PROJECT=tactical-shadowops MODE=verify` runs the existing
+read-only audit and waits for its correlated result; it never publishes.
 Status observes local DNS/HTTPS and any existing local onboarding journal
 without creating files or starting workflows. It is a point-in-time observation;
 it does not verify the current source, Identity, deployment or gameplay.
@@ -750,6 +758,11 @@ checks local canonical HTTPS for the expected anonymous login response.
 Authenticated gameplay still requires a browser check. Do not retry an
 uncertain SSH or dispatch outcome blindly. Reusable provisioning phases
 remain a separate increment.
+
+R2 verification uses the general read-only inventory credential. A denied
+bucket, managed-domain or custom-domain read reports the failing phase and
+points to the account and read-only R2 permissions; it does not switch to a
+write-capable credential. A denial is not proof that the bucket is absent.
 
 
 ### Correlated completion of MODE=apply

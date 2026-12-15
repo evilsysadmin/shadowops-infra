@@ -53,27 +53,35 @@ class Session:
         except (ValueError, UnicodeError):
             raise JournalError("Invalid onboarding journal") from None
         if (not isinstance(data, dict) or data.get("project") != self.project
-                or not isinstance(data.get("source_sha"), str)
-                or not re.fullmatch(r"[a-f0-9]{40}", data["source_sha"])
                 or not isinstance(data.get("request_id"), str)
                 or not re.fullmatch(r"[a-f0-9]{32}", data["request_id"])):
             raise JournalError("Invalid onboarding journal")
+        source_ok = (isinstance(data.get("source_sha"), str)
+                     and re.fullmatch(r"[a-f0-9]{40}", data["source_sha"]) is not None)
         legacy = (set(data) == {"version", "project", "phase", "source_sha", "request_id"}
                   and type(data["version"]) is int and data["version"] == 1 and self.project == "pawn-action"
+                  and source_ok
                   and data["phase"] in ("bootstrap-unknown", "custody-unknown", "identity-unknown", "release-unknown"))
         registered = (set(data) == {"version", "project", "phase", "source_sha", "request_id", "infra_sha"}
                       and type(data["version"]) is int and data["version"] == 2 and self.project != "pawn-action"
+                      and source_ok
                       and data["phase"] in ("pages-unknown", "pages-ready", "holding-unknown", "holding-ready")
                       and isinstance(data["infra_sha"], str)
                       and re.fullmatch(r"[a-f0-9]{40}", data["infra_sha"]))
+        tactical = (set(data) == {"version", "project", "phase", "request_id", "infra_sha"}
+                    and type(data["version"]) is int and data["version"] == 4
+                    and self.project == "tactical-shadowops" and data["phase"] == "reconcile-unknown"
+                    and isinstance(data["infra_sha"], str)
+                    and re.fullmatch(r"[a-f0-9]{40}", data["infra_sha"]))
         domain = (set(data) == {"version", "project", "phase", "source_sha", "request_id", "infra_sha",
                                 "holding_sha", "holding_request_id"}
                   and type(data["version"]) is int and data["version"] == 3 and self.project != "pawn-action"
+                  and source_ok
                   and data["phase"] in ("domain-unknown", "domain-ready")
                   and isinstance(data["infra_sha"], str) and re.fullmatch(r"[a-f0-9]{40}", data["infra_sha"])
                   and isinstance(data["holding_sha"], str) and re.fullmatch(r"[a-f0-9]{40}", data["holding_sha"])
                   and isinstance(data["holding_request_id"], str) and re.fullmatch(r"[a-f0-9]{32}", data["holding_request_id"]))
-        if not (legacy or registered or domain):
+        if not (legacy or registered or domain or tactical):
             raise JournalError("Invalid onboarding journal")
         return data
 
