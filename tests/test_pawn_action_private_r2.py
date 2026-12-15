@@ -150,6 +150,18 @@ class PrivateR2AdmissionTests(unittest.TestCase):
         self.assertNotEqual(r2.BUCKET, r2.SHARED_PUBLIC_BUCKET)
         self.assertEqual(r2.BINDING, "PAWN_ACTION_PRIVATE_R2")
 
+    def test_preflight_uses_the_same_read_only_r2_token_as_release_verification(self):
+        root = Path(r2.__file__).resolve().parents[1]
+        preflight = (root / '.github/workflows/pawn-action-staging-domain.yml').read_text()
+        release = (root / '.github/workflows/pawn-action-private-release.yml').read_text()
+        for name in ('Observe Pawn Action private R2 ownership and public exposure (read only)',
+                     'Require privately owned R2 bucket for a future release (no writes)'):
+            step = preflight.split('- name: ' + name, 1)[1].split('\n      - ', 1)[0]
+            self.assertIn('secrets.CLOUDFLARE_INVENTORY_READ_TOKEN', step)
+            self.assertNotIn('PAWN_ACTION_PAGES_PROVISION_TOKEN', step)
+        step = release.split('- name: Verify private R2 bucket without writes', 1)[1].split('\n      - ', 1)[0]
+        self.assertIn('secrets.CLOUDFLARE_INVENTORY_READ_TOKEN', step)
+
 
 if __name__ == "__main__":
     unittest.main()
