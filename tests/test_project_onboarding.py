@@ -920,6 +920,68 @@ class OnboardingTests(unittest.TestCase):
                                         discovery_seconds=0, completion_seconds=0)
             runner.assert_called_once()
 
+    def failed_binding_jobs(self):
+        names = {
+            "Admit exact source main and download its authenticated CI ZIP": "success",
+            "Classify live release and derive confirmation from admitted artifact": "success",
+            "Verify live Identity and build protected Worker before any release write": "success",
+            "Verify dedicated R2 bucket privacy": "success",
+            "Upload only exact private immutable objects and verify SHA256 readback": "success",
+            "Verify all private release bytes and bind only Pawn Action staging": "failure",
+            "Deploy only the protected Worker, never Godot assets": "skipped",
+            "Audit live canonical HTTPS, login shell and immutable aliases": "skipped",
+            "Record verified reconciliation outcome": "skipped",
+        }
+        return {"jobs": [
+            {"name": "contracts", "status": "completed", "conclusion": "success"},
+            {"name": "release", "status": "completed", "conclusion": "failure",
+             "steps": [{"name": n, "status": "completed", "conclusion": c} for n, c in names.items()]}]}
+
+    def test_recover_requires_exact_terminal_predeploy_failure(self):
+        row = self.correlated_row(conclusion="failure")
+        jobs = self.failed_binding_jobs()
+        with patch.object(operator, "github_json", side_effect=[{"workflow_runs": [row]}, row, jobs]):
+            self.assertTrue(operator.failed_pilot_before_deploy("c"*32, runner=MagicMock()).endswith("/123"))
+        for bad in (self.correlated_row(conclusion="success"), self.correlated_row(status="in_progress"),
+                    self.correlated_row(conclusion="failure", run_attempt=2)):
+            with patch.object(operator, "github_json", return_value={"workflow_runs": [bad]}):
+                with self.assertRaises(onboarding.OnboardingError):
+                    operator.failed_pilot_before_deploy("c"*32, runner=MagicMock())
+        for conclusion in ("success", "failure", None):
+            bad_jobs = self.failed_binding_jobs()
+            step = next(s for s in bad_jobs["jobs"][1]["steps"] if s["name"].startswith("Deploy only"))
+            step["conclusion"] = conclusion
+            with patch.object(operator, "github_json", side_effect=[{"workflow_runs": [row]}, row, bad_jobs]):
+                with self.assertRaises(onboarding.OnboardingError):
+                    operator.failed_pilot_before_deploy("c"*32, runner=MagicMock())
+
+    def test_recover_replaces_journal_only_for_explicit_failed_request(self):
+        pending = {"version": 1, "project": "pawn-action", "phase": "release-unknown",
+                   "request_id": "c"*32, "source_sha": "a"*40}
+        with operator.journal.session("pawn-action") as state:
+            state.write(pending)
+        env = {"PROJECT": "pawn-action", "MODE": "recover", "REQUEST_ID": "c"*32}
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
+                                       SimpleNamespace(stdout="a"*40)])
+        with patch.object(operator.os, "geteuid", return_value=1000), \
+             patch.object(operator.sys.stdin, "isatty", return_value=True), \
+             patch.object(operator, "failed_pilot_before_deploy", return_value="https://example.invalid/123") as failed, \
+             patch.object(onboarding, "public_reachability", return_value={"status": "observed", "http_status": 503}), \
+             patch.object(operator.uuid, "uuid4", return_value=SimpleNamespace(hex="d"*32)), \
+             patch.object(operator, "dispatch", side_effect=TimeoutError()) as dispatch, \
+             patch.object(operator, "reconcile_identity") as identity:
+            with self.assertRaises(onboarding.OnboardingError):
+                operator.run({**env, "REQUEST_ID": "b"*32}, runner=runner)
+            failed.assert_not_called()
+            self.assertEqual(operator.journal.observe("pawn-action"), pending)
+            with self.assertRaises(TimeoutError):
+                operator.run(env, runner=runner)
+            failed.assert_called_once_with("c"*32, runner=runner)
+            dispatch.assert_called_once_with(operator.RELEASE,
+                {"operation": "reconcile", "source_sha": "a"*40, "request_id": "d"*32}, runner=runner)
+            identity.assert_not_called()
+        self.assertEqual(operator.journal.observe("pawn-action"), {**pending, "request_id": "d"*32})
+
     def test_resume_observes_same_request_without_repeating_writes(self):
         runner = MagicMock(return_value=SimpleNamespace(stdout="evilsysadmin\n"))
         evidence = {"run_id": 123, "run_url": "https://example.invalid/run/123",

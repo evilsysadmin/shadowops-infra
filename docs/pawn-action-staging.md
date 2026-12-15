@@ -668,3 +668,8 @@ DNS or Pages changes are introduced by this operation. If the currently
 running image cannot admit Pawn Action, stop and separately review its
 image upgrade. After a successful receipt, rerun
 `pawn-action-protected-pages.yml` to confirm the public login callback.
+
+
+### Recover a failed pre-deployment reconciliation
+
+If the exact local Pawn Action release request completed with a binding-step failure after successful private R2 upload/readback, and the protected Worker deployment and final audit were skipped, an operator may explicitly start a new reconciliation with `make onboard-game PROJECT=pawn-action MODE=recover REQUEST_ID=FAILED_REQUEST_ID`. The command verifies the exact terminal first-attempt run and its job/step evidence, requires the matching pending local journal and observed holding HTTP 503, and re-admits current source before atomically recording a new request. The protected workflow must independently reclassify the live holding release and verify all bindings and immutable bytes; this does not repeat custody or Identity activation. Do not use this route after deployment began, for uncertain/active runs, or to repair an unrelated live release. `MODE=resume` remains observation-only; never delete the journal to retry an unknown write.
