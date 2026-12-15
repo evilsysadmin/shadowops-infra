@@ -66,6 +66,48 @@ class RegisteredBundleTests(unittest.TestCase):
         with self.assertRaises(bundle.BundleError):
             bundle.validate(second)  # Existing fixed operators remain fail-closed.
 
+    def test_shared_publisher_reader_uses_versioned_custody_and_exact_audience(self):
+        import identity_staging_provision as provision
+        from project_registered_identity import RegisteredIdentityBlocked
+        fake = Fake()
+        with patch.object(bundle, "random32", return_value=key(8)):
+            fake.bundle = bundle.registered_candidate(fake.bundle, "first-game", root=self.root)
+        before = deepcopy(fake.bundle)
+        with patch.object(provision, "config_from_env", return_value={}) as config, \
+             patch.object(provision, "resolve_existing_host", return_value=("compartment", "instance")), \
+             patch.object(provision, "resolve_vault", return_value=("vault", "key", "compartment")) as vault:
+            self.assertEqual(provision.read_consumer_proof(fake.sdk, {}, "chronicles", root=self.root),
+                             before["consumers"]["chronicles"])
+            self.assertEqual(provision.read_consumer_proof(fake.sdk, {}, "first-game", root=self.root),
+                             before["consumers"]["first-game"])
+            self.assertIsNone(provision.read_consumer_proof(fake.sdk, {}, "second-game", root=self.root))
+            self.assertEqual(config.call_count, 3)
+            with self.assertRaises(RegisteredIdentityBlocked):
+                provision.read_consumer_proof(fake.sdk, {}, "foreign-game", root=self.root)
+            self.assertEqual(config.call_count, 3)
+            vault.return_value = ("vault", "key", "foreign")
+            with self.assertRaises(provision.ProvisionError):
+                provision.read_consumer_proof(fake.sdk, {}, "chronicles", root=self.root)
+        self.assertEqual(fake.bundle, before)
+        self.assertEqual(fake.writes, [])
+
+    def test_existing_publishers_delegate_to_single_read_only_consumer(self):
+        import identity_staging_provision as provision
+        import tactical_staging_publish as tactical
+        import snooker_staging_publish as snooker
+        import staradvs_identity_binding as staradvs
+        from types import SimpleNamespace
+        sdk = SimpleNamespace()
+        proof = "soc1_" + key(8)
+        with patch.dict(sys.modules, {"oci": sdk}), \
+             patch.object(provision, "read_consumer_proof", return_value=proof) as read:
+            self.assertEqual(tactical.current_proof(), proof)
+            self.assertEqual(read.call_args.args[2], "tactical")
+            self.assertEqual(snooker.current_proof(), proof)
+            self.assertEqual(read.call_args.args[2], "snooker")
+            self.assertEqual(staradvs.vault_proof(sdk, {}), proof)
+            self.assertEqual(read.call_args.args, (sdk, {}, "staradvs"))
+
     def test_existing_conditional_operators_preserve_registered_proofs(self):
         import identity_staging_pawn_custody as pawn
         import radar_identity_vault as radar

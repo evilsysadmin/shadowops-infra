@@ -176,14 +176,8 @@ def identity_public_probe():
 def current_proof():
     # Existing dedicated OCI Vault custody. Never print or export its full bundle.
     import oci
-    from identity_staging_provision import load_existing
-    from chronicles_api_provision import resolve_vault
-    from oci_control_plane import config_from_env, resolve_existing_host
-    config = config_from_env(oci, os.environ)
-    compartment, _ = resolve_existing_host(oci, config)
-    vault, _, _ = resolve_vault(oci, config, compartment)
-    bundle = load_existing(oci, config, vault, compartment)
-    proof = (bundle or {}).get("consumers", {}).get("tactical")
+    from identity_staging_provision import read_consumer_proof
+    proof = read_consumer_proof(oci, os.environ, "tactical")
     if not isinstance(proof, str) or not PROOF.fullmatch(proof):
         raise ReadinessBlocked("identity-proof-not-provisioned")
     return proof

@@ -12,7 +12,7 @@ import urllib.parse
 
 from chronicles_api_provision import validate_tunnel_plan, validate_tunnel_dns
 from chronicles_api_provision import Cloudflare, ProvisionError, UUID_RE, resolve_vault
-from identity_staging_bundle import HOST, BundleError, generate, validate, enable_football, enable_pawn_action, enable_snooker, enable_staradvs, enable_bridgesquad, enable_tactical, enable_admin_inventory
+from identity_staging_bundle import LEGACY_CONSUMERS, HOST, BundleError, generate, validate, enable_football, enable_pawn_action, enable_snooker, enable_staradvs, enable_bridgesquad, enable_tactical, enable_admin_inventory
 from oci_control_plane import config_from_env, resolve_existing_host
 from radar_identity_vault import snapshot, commit_candidate
 
@@ -85,6 +85,28 @@ def load_existing(sdk, config, vault_id, compartment, *, registered_root=None):
     except Exception:
         # Never disclose SDK errors or regenerate after an ambiguous read.
         raise ProvisionError('Existing Identity custody unavailable; no regeneration allowed') from None
+
+
+def read_consumer_proof(sdk, env, audience, *, root=Path(__file__).resolve().parents[1]):
+    """Read only one existing staging consumer proof, never create or rotate custody.
+
+    Legacy names retain their fixed authority; additional audiences require a
+    reviewed registered descriptor. Both use the same versioned Vault reader.
+    """
+    if not isinstance(audience, str):
+        raise ProvisionError("Invalid staging consumer")
+    if audience not in LEGACY_CONSUMERS:
+        from project_registered_identity import ConsumerPolicy
+        ConsumerPolicy(audience, root=root)
+    config = config_from_env(sdk, env)
+    compartment, _ = resolve_existing_host(sdk, config)
+    vault, _, observed_compartment = resolve_vault(sdk, config, compartment)
+    if observed_compartment != compartment:
+        raise ProvisionError("Staging Vault scope changed")
+    existing = load_existing(sdk, config, vault, compartment, registered_root=root)
+    if existing is None:
+        return None
+    return existing.bundle["consumers"].get(audience)
 
 
 def store(sdk, config, compartment, vault, key, bundle, *, existing=None, registered_root=None):

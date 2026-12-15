@@ -114,14 +114,8 @@ def issuer_ready(reader=None):
 def current_proof():
     # Existing dedicated OCI Vault custody. Never print or export its full bundle.
     import oci
-    from identity_staging_provision import load_existing
-    from chronicles_api_provision import resolve_vault
-    from oci_control_plane import config_from_env, resolve_existing_host
-    config = config_from_env(oci, os.environ)
-    compartment, _ = resolve_existing_host(oci, config)
-    vault, _, _ = resolve_vault(oci, config, compartment)
-    bundle = load_existing(oci, config, vault, compartment)
-    proof = (bundle or {}).get("consumers", {}).get("snooker")
+    from identity_staging_provision import read_consumer_proof
+    proof = read_consumer_proof(oci, os.environ, "snooker")
     if not isinstance(proof, str) or not PROOF.fullmatch(proof):
         raise ProvisionError("Snooker Identity has not been explicitly provisioned")
     return proof
