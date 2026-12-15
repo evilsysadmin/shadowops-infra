@@ -37,14 +37,17 @@ class PrivateConfig:
         if self.registered_policy is not None:
             allowed = allowed | {BRIDGESQUAD_CONFIG, PAWN_CONFIG}
             try:
-                registered = self.registered_policy.registered_config(source)
+                registered = self.registered_policy.registered_path(source)
             except ValueError:
                 raise ActivationBlocked("Untrusted private config path") from None
         else:
-            registered = False
-        if not isinstance(source, str) or (source not in allowed and not registered):
+            registered = None
+        if not isinstance(source, str):
             raise ActivationBlocked("Untrusted private config path")
-        path = Path(source)
+        path = registered if registered is not None else next(
+            (Path(item) for item in allowed if item == source), None)
+        if path is None:
+            raise ActivationBlocked("Untrusted private config path")
         self.prepare.trusted_dir(path.parent)
         return path
 

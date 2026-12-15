@@ -26,22 +26,45 @@ class ReleasePolicy:
     def __init__(self, project, *, root=onboarding.ROOT):
         self.root = root
         self.consumer = ConsumerPolicy(project, root=root)
-        # Separate namespace prevents collisions with all historical adapters.
+        # Derive a fixed snapshot of admissible paths from reviewed registration,
+        # never reconstruct a filesystem path from a Docker or journal string.
+        self._registered_paths = {}
+        for name in onboarding.catalog(root):
+            try:
+                consumer = ConsumerPolicy(name, root=root)
+            except RegisteredIdentityBlocked:
+                continue
+            path = CONFIG_ROOT / ("atlas-registered-" + consumer.audience + "-service.json")
+            self._registered_paths[str(path)] = path
         self.candidate_config = str(CONFIG_ROOT / (
             "atlas-registered-" + self.consumer.audience + "-service.json"))
+        if self.candidate_config not in self._registered_paths:
+            raise AtlasTransitionBlocked("Selected registered config absent from reviewed catalog")
 
-    def registered_config(self, path):
-        """Admit only the exact path of another independently registered consumer."""
-        if not isinstance(path, str):
-            return False
-        match = re.fullmatch(re.escape(str(CONFIG_ROOT)) + r"/atlas-registered-([a-z][a-z0-9]*(?:-[a-z0-9]+)*)-service\.json", path)
-        if match is None:
-            return False
-        try:
-            consumer = ConsumerPolicy(match.group(1), root=self.root)
-        except (RegisteredIdentityBlocked, onboarding.OnboardingError):
-            raise AtlasTransitionBlocked("Unregistered Atlas config") from None
-        return path == str(CONFIG_ROOT / ("atlas-registered-" + consumer.audience + "-service.json"))
+    def registered_path(self, source):
+        """Return the reviewed Path object, not the untrusted observation."""
+        if not isinstance(source, str):
+            return None
+        path = self._registered_paths.get(source)
+        if path is None and re.fullmatch(
+                re.escape(str(CONFIG_ROOT)) + r"/atlas-registered-[a-z][a-z0-9]*(?:-[a-z0-9]+)*-service\.json", source):
+            raise AtlasTransitionBlocked("Unregistered Atlas config")
+        return path
+
+    def registered_config(self, source):
+        return self.registered_path(source) is not None
+
+    def config_path(self, release):
+        self.check_release(release)
+        source = release["config"]
+        path = self.registered_path(source)
+        if path is not None:
+            return path
+        # The predecessor contract is an explicit finite set of legacy paths.
+        for legacy in predecessor.PREDECESSORS | {predecessor.PAWN_CONFIG}:
+            if source == legacy:
+                return Path(legacy)
+        raise AtlasTransitionBlocked("Untrusted Atlas config")
 
     def check_release(self, release):
         if not isinstance(release, dict):
@@ -71,8 +94,9 @@ class ReleasePolicy:
 
     def validate_compose(self, config, release):
         self.check_release(release)
-        if self.registered_config(release["config"]):
-            return _validate_fixed_config(config, release["digest"], release["config"])
+        path = self.registered_path(release["config"])
+        if path is not None:
+            return _validate_fixed_config(config, release["digest"], str(path))
         return predecessor.validate_compose(config, release)
 
     def observe_release(self, rows):
@@ -83,14 +107,15 @@ class ReleasePolicy:
             raise AtlasTransitionBlocked("Ambiguous Atlas mounts")
         sources = [m.get("Source") for m in mounts if isinstance(m, dict)
                    and m.get("Destination") == TARGET]
-        if len(sources) != 1 or not self.registered_config(sources[0]):
+        path = self.registered_path(sources[0]) if len(sources) == 1 else None
+        if path is None:
             return predecessor.observe_release(rows)
-        digest = _image_from_fixed_config(rows, sources[0])
+        digest = _image_from_fixed_config(rows, str(path))
         labels = rows[0]["Config"]["Labels"]
         if labels.get("org.opencontainers.image.source") != SOURCE:
             raise AtlasTransitionBlocked("Untrusted Atlas source identity")
         result = {"digest": digest, "source_sha": labels.get("org.opencontainers.image.revision"),
-                  "config": sources[0]}
+                  "config": str(path)}
         self.check_release(result)
         return result
 

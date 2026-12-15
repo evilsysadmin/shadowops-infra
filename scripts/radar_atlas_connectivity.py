@@ -25,7 +25,8 @@ def connectivity(release, *, preflight, image_admitted, runner, nonce=None, incl
         (check_pawn if include_pawn_action else check_bridge if include_bridgesquad else _check_release)(release)
     if image_admitted(dict(release)) is not True:
         raise ActivationBlocked("Image provenance not admitted")
-    path = Path(release["config"])
+    path = (registered_policy.config_path(release) if registered_policy is not None
+            else Path(release["config"]))
     for parent in path.parents:
         meta = parent.lstat()
         if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != 0 or meta.st_mode & 0o022:

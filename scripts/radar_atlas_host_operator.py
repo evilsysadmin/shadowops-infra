@@ -52,6 +52,8 @@ def compose_run(release, *, operation, executor=subprocess.run, include_bridgesq
         check_release(release)
     else:
         (pawn.check_release if include_pawn_action else bridge.check_release if include_bridgesquad else _check_release)(release)
+    config_source = (str(registered_policy.config_path(release)) if registered_policy is not None
+                     else release["config"])
     if operation not in ("config", "activate"):
         raise ActivationBlocked("Invalid fixed Compose operation")
     command = CONFIG_COMMAND if operation == "config" else UP_COMMAND
@@ -60,7 +62,7 @@ def compose_run(release, *, operation, executor=subprocess.run, include_bridgesq
                           timeout=45 if operation == "config" else 195,
                           env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "NO_PROXY": "*",
                                "IDENTITY_IMAGE_DIGEST": release["digest"],
-                               "IDENTITY_ATLAS_SERVICE_CONFIG": release["config"]})
+                               "IDENTITY_ATLAS_SERVICE_CONFIG": config_source})
     except (OSError, subprocess.SubprocessError):
         raise ActivationBlocked("Fixed Compose operation unavailable") from None
     if result.returncode or not isinstance(result.stdout, str) or len(result.stdout) > 1048576:

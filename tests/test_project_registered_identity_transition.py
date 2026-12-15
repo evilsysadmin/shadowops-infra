@@ -187,6 +187,28 @@ class RegisteredTransitionTests(unittest.TestCase):
             with self.assertRaises(AtlasTransitionBlocked):
                 self.policy.validate_compose({}, {**f.candidate, "config": "/tmp/foreign"})
 
+    def test_registered_paths_are_pinned_to_reviewed_catalog(self):
+        candidate = pair(self.policy.candidate_config)
+        self.assertEqual(self.policy.config_path(candidate), Path(self.policy.candidate_config))
+        legacy = pair(transition.predecessor.PAWN_CONFIG)
+        self.assertEqual(self.policy.config_path(legacy), Path(transition.predecessor.PAWN_CONFIG))
+        for untrusted in ("/tmp/foreign", self.policy.candidate_config + ".bak",
+                          "/etc/shadowops/identity-staging/atlas-registered-foreign-service.json",
+                          "/etc/shadowops/identity-staging/../identity-staging/atlas-registered-example-game-service.json"):
+            with self.subTest(untrusted=untrusted), self.assertRaises(AtlasTransitionBlocked):
+                self.policy.config_path({**candidate, "config": untrusted})
+        proposal = onboarding.scaffold("later-game")
+        registry_path = self.root / "config/identity/platform-contract.json"
+        identity = onboarding.load_json(registry_path)
+        identity["environments"]["staging"]["consumers"].append(proposal["identity_proposal"]["consumer"])
+        registry_path.write_text(json.dumps(identity))
+        (self.root / proposal["descriptor_path"]).write_text(json.dumps(proposal["descriptor"]))
+        later = str(transition.CONFIG_ROOT / "atlas-registered-later-game-service.json")
+        with self.assertRaises(AtlasTransitionBlocked):
+            self.policy.config_path({**candidate, "config": later})
+        refreshed = transition.ReleasePolicy("example-game", root=self.root)
+        self.assertEqual(refreshed.config_path({**candidate, "config": later}), Path(later))
+
     def test_registered_private_config_stages_only_exact_candidate(self):
         fixture = PrivateFixture()
         adapter = PrivateConfig(fixture, candidate_source=self.policy.candidate_config,
