@@ -37,6 +37,20 @@ class ProtectedPagesTests(unittest.TestCase):
             with self.assertRaises(p.ActivationError):
                 p.package(target)
 
+    def test_publisher_reads_only_existing_pawn_consumer_through_shared_reader(self):
+        sdk, env = Mock(), {}
+        with patch("identity_staging_provision.read_consumer_proof", return_value=PROOF) as read:
+            self.assertEqual(p.vault_proof(sdk, env), PROOF)
+            read.assert_called_once_with(sdk, env, "pawn-action")
+            for invalid in (None, {}, "malformed"):
+                read.return_value = invalid
+                with self.assertRaisesRegex(p.ActivationError, "Dedicated Pawn Action proof missing or malformed"):
+                    p.vault_proof(sdk, env)
+        with patch("identity_staging_provision.read_consumer_proof",
+                   side_effect=ValueError("custody unavailable")):
+            with self.assertRaises(ValueError):
+                p.vault_proof(sdk, env)
+
     def test_exact_bindings_and_preview_has_no_secrets(self):
         before = project()
         pristine = copy.deepcopy(before)
