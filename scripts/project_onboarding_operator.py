@@ -681,17 +681,13 @@ def apply_tactical(project, env, *, root=onboarding.ROOT, runner=subprocess.run)
                          capture_output=True, text=True, timeout=30, check=True)
         onboarding.require(account.stdout.strip() == OWNER, "Select the evilsysadmin GitHub account")
         if entry is None:
-            source = runner(["gh", "api", "--hostname", "github.com",
-                             "repos/evilsysadmin/tactical-shadowops/commits/main", "--jq", ".sha"],
-                            capture_output=True, text=True, timeout=30, check=True).stdout.strip()
             infra = runner(["gh", "api", "--hostname", "github.com",
                             "repos/evilsysadmin/shadowops-infra/commits/main", "--jq", ".sha"],
                            capture_output=True, text=True, timeout=30, check=True).stdout.strip()
-            onboarding.require(re.fullmatch(r"[a-f0-9]{40}", source) is not None
-                               and re.fullmatch(r"[a-f0-9]{40}", infra) is not None,
-                               "Exact source and Infra main required")
+            onboarding.require(re.fullmatch(r"[a-f0-9]{40}", infra) is not None,
+                               "Exact Infra main required")
             entry = {"version": 4, "project": project, "phase": "reconcile-unknown",
-                     "source_sha": source, "infra_sha": infra, "request_id": uuid.uuid4().hex}
+                     "infra_sha": infra, "request_id": uuid.uuid4().hex}
             state.write(entry)
             print("ONBOARD_GAME_TACTICAL_REQUEST " + entry["request_id"], file=sys.stderr, flush=True)
             dispatch(TACTICAL, {"mode": "reconcile", "request_id": entry["request_id"]}, runner=runner)

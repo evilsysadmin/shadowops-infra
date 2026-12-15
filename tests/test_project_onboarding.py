@@ -111,7 +111,7 @@ class OnboardingTests(unittest.TestCase):
 
     def test_tactical_apply_resumes_uncertain_dispatch_without_repeating_it(self):
         runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
-            SimpleNamespace(stdout="a"*40), SimpleNamespace(stdout="b"*40),
+            SimpleNamespace(stdout="b"*40),
             SimpleNamespace(stdout="evilsysadmin")])
         env = {"PROJECT": "tactical-shadowops", "MODE": "apply"}
         with patch.object(operator.os, "geteuid", return_value=1000), \
@@ -129,6 +129,8 @@ class OnboardingTests(unittest.TestCase):
         wait.assert_called_once_with("c"*32, "b"*40, runner=runner)
         self.assertEqual(result["deployment"], "verified-at-run")
         self.assertEqual(result["authenticated_gameplay"], "not-verified")
+        self.assertTrue(all("tactical-shadowops/commits" not in " ".join(call.args[0])
+                            for call in runner.call_args_list))
         with operator.journal.session("tactical-shadowops") as state:
             self.assertIsNone(state.read())
 
