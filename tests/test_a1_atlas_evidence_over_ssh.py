@@ -27,6 +27,11 @@ class EvidenceTests(unittest.TestCase):
             self.assertNotIn(forbidden, args[5])
         for step in ("binding_inventory", "doctor", "mounted_inode", "grants", "plan"):
             self.assertIn("step " + step + " ", args[5])
+        for name in ("bundle", "legacy-deploy", "legacy-backup", "atlas-prepare",
+                     "atlas-project", "atlas-radar", "atlas-operator", "atlas-backup"):
+            self.assertIn("installed_code " + name + " ", args[5])
+        self.assertIn("A1_ATLAS_CUSTODY_READER_COMPATIBILITY status=not-verified", args[5])
+        self.assertIn('cmp -s -- "$source" "$installed"', args[5])
         with self.assertRaises(evidence.access.Refused):
             evidence.remote_command("main; echo unexpected")
 
