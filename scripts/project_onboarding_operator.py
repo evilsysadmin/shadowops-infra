@@ -513,6 +513,109 @@ def _finish_pilot(project, source, request_id, state, *, root, runner):
             "authenticated_gameplay": "not-verified"}
 
 
+def failed_pilot_before_deploy(request_id, *, runner):
+    """Admit only the exact terminal first-attempt failure before Worker upload."""
+    onboarding.require(isinstance(request_id, str) and re.fullmatch(r"[a-f0-9]{32}", request_id),
+                       "Recovery requires exact failed REQUEST_ID")
+    title = "Pawn Action reconcile " + request_id
+    base = "repos/" + REPO_PATH + "/actions"
+    endpoint = base + "/workflows/" + RELEASE + "/runs?event=workflow_dispatch&branch=main&per_page=100"
+    response = github_json(endpoint, runner)
+    rows = response.get("workflow_runs") if isinstance(response, dict) else None
+    onboarding.require(isinstance(rows, list) and all(isinstance(row, dict) for row in rows),
+                       "Invalid recovery workflow inventory")
+    matches = [row for row in rows if row.get("display_title") == title]
+    onboarding.require(len(matches) == 1, "Exact failed request not uniquely visible")
+    initial = matches[0]
+    rid, head = initial.get("id"), initial.get("head_sha")
+    onboarding.require(type(rid) is int and rid > 0 and isinstance(head, str)
+                       and re.fullmatch(r"[a-f0-9]{40}", head), "Invalid failed workflow identity")
+    url = "https://github.com/" + REPO_PATH + "/actions/runs/" + str(rid)
+
+    def exact_failure(row):
+        return (isinstance(row, dict) and row.get("id") == rid
+                and row.get("display_title") == title and row.get("head_sha") == head
+                and row.get("event") == "workflow_dispatch" and row.get("head_branch") == "main"
+                and row.get("path") in (".github/workflows/" + RELEASE,
+                                        ".github/workflows/" + RELEASE + "@refs/heads/main")
+                and row.get("run_attempt") == 1 and row.get("status") == "completed"
+                and row.get("conclusion") == "failure"
+                and isinstance(row.get("actor"), dict) and row["actor"].get("login") == OWNER
+                and isinstance(row.get("head_repository"), dict)
+                and row["head_repository"].get("full_name") == REPO_PATH)
+
+    onboarding.require(exact_failure(initial), "Recovery requires terminal failed first attempt; inspect " + url)
+    onboarding.require(exact_failure(github_json(base + "/runs/" + str(rid), runner)),
+                       "Failed workflow identity changed; inspect " + url)
+    response = github_json(base + "/runs/" + str(rid) + "/attempts/1/jobs?per_page=100", runner)
+    jobs = response.get("jobs") if isinstance(response, dict) else None
+    onboarding.require(isinstance(jobs, list) and all(isinstance(job, dict) for job in jobs),
+                       "Invalid failed workflow job evidence")
+    def exact(items, name, conclusion):
+        found = [item for item in items if item.get("name") == name]
+        onboarding.require(len(found) == 1 and found[0].get("status") == "completed"
+                           and found[0].get("conclusion") == conclusion,
+                           "Recovery boundary not proven; inspect " + url)
+        return found[0]
+    exact(jobs, "contracts", "success")
+    release = exact(jobs, "release", "failure")
+    steps = release.get("steps")
+    onboarding.require(isinstance(steps, list) and all(isinstance(step, dict) for step in steps),
+                       "Invalid failed release step evidence")
+    for name in ("Admit exact source main and download its authenticated CI ZIP",
+                 "Classify live release and derive confirmation from admitted artifact",
+                 "Verify live Identity and build protected Worker before any release write",
+                 "Verify dedicated R2 bucket privacy",
+                 "Upload only exact private immutable objects and verify SHA256 readback"):
+        exact(steps, name, "success")
+    exact(steps, "Verify all private release bytes and bind only Pawn Action staging", "failure")
+    for name in ("Deploy only the protected Worker, never Godot assets",
+                 "Audit live canonical HTTPS, login shell and immutable aliases",
+                 "Record verified reconciliation outcome"):
+        exact(steps, name, "skipped")
+    return url
+
+
+def recover_pilot(project, request_id, env, *, root=onboarding.ROOT, runner=subprocess.run):
+    """Explicit fresh reconcile after a proven failed pre-deployment request.
+
+    No automatic retry, custody write, journal deletion, or old-run rerun.
+    The new protected workflow re-admits the exact source, reclassifies the
+    live canonical holding release, revalidates existing bindings and all
+    immutable R2 bytes before any deployment.
+    """
+    item = onboarding.catalog(root).get(project)
+    onboarding.require(project == "pawn-action" and item is not None
+                       and item["identity"]["audience"] == "pawn-action"
+                       and item["frontend"]["hostname"] == "staging.pawnaction.shadowops.dpdns.org"
+                       and item["frontend"]["project"] == "pawn-action-staging",
+                       "No reviewed recovery adapter for this project")
+    onboarding.require(not env.get("CI") and not env.get("GITHUB_ACTIONS")
+                       and os.geteuid() != 0 and sys.stdin.isatty(),
+                       "Interactive workstation operator required")
+    with journal.session(project) as state:
+        pending = state.read()
+        onboarding.require(pending is not None and pending["phase"] == "release-unknown"
+                           and pending["request_id"] == request_id,
+                           "Recovery requires exact pending release request")
+        account = runner(["gh", "api", "--hostname", "github.com", "user", "--jq", ".login"],
+                         capture_output=True, text=True, timeout=30, check=True)
+        onboarding.require(account.stdout.strip() == OWNER, "Select the evilsysadmin GitHub account")
+        old_url = failed_pilot_before_deploy(request_id, runner=runner)
+        public = onboarding.public_reachability(project, root=root)
+        onboarding.require(public.get("status") == "observed" and public.get("http_status") == 503,
+                           "Recovery requires observed holding response")
+        replacement = uuid.uuid4().hex
+        onboarding.require(replacement != request_id, "New recovery request required")
+        # Existing dispatch helper re-admits source before replacing the
+        # journal. If dispatch becomes uncertain the new request remains
+        # authoritative and normal apply/resume only observe it.
+        print("ONBOARD_GAME_RECOVERY previous=" + old_url + " request=" + replacement,
+              file=sys.stderr, flush=True)
+        return _dispatch_pilot_release(project, state, {**pending, "request_id": replacement},
+                                       root=root, runner=runner)
+
+
 def resume_pilot(project, request_id, *, root=onboarding.ROOT, runner=subprocess.run):
     """Observe an existing release request without repeating any operation."""
     item = onboarding.catalog(root).get(project)
@@ -853,7 +956,7 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
     confirm = env.get("CONFIRM", "")
     source_sha = env.get("SOURCE_SHA", "")
     request_id = env.get("REQUEST_ID", "")
-    onboarding.require(not request_id or mode == "resume", "REQUEST_ID only accepted for MODE=resume")
+    onboarding.require(not request_id or mode in ("resume", "recover"), "REQUEST_ID only accepted for MODE=resume or recover")
     onboarding.require(not source_sha or mode in RELEASE_MODES, "SOURCE_SHA only accepted for release modes")
     onboarding.require(onboarding.matches(onboarding.SLUG, project),
                        "Set PROJECT to a valid project slug")
@@ -877,6 +980,7 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
                 "apply": "make onboard-game PROJECT=pawn-action MODE=apply",
                 "verify": "make onboard-game PROJECT=pawn-action MODE=verify",
                 "resume": "make onboard-game PROJECT=pawn-action MODE=resume REQUEST_ID=PRINTED_REQUEST_ID",
+                "recover": "make onboard-game PROJECT=pawn-action MODE=recover REQUEST_ID=FAILED_REQUEST_ID",
                 "identity-reconcile": "make onboard-game PROJECT=pawn-action MODE=identity-reconcile",
                 "identity-check": "make onboard-game PROJECT=pawn-action MODE=identity-check",
                 "release-prepare": "make onboard-game PROJECT=pawn-action MODE=release-prepare SOURCE_SHA=EXACT_MAIN_SHA",
@@ -923,6 +1027,9 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
         if project == "pawn-action":
             return verify_pilot(project, env, root=root, runner=runner)
         return verify_registered(project, env, root=root, runner=runner)
+    if mode == "recover":
+        onboarding.require(not confirm, "Unexpected confirmation")
+        return recover_pilot(project, request_id, env, root=root, runner=runner)
     if mode == "resume":
         onboarding.require(not confirm, "Unexpected confirmation")
         if project == "pawn-action":
