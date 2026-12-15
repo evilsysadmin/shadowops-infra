@@ -123,6 +123,59 @@ class ProjectEntrypointTests(unittest.TestCase):
             with self.assertRaises(CatalogBlocked):
                 trusted_catalog_root(**kwargs)
 
+    def test_registered_verify_reuses_fixed_helpers_and_discovered_vault(self):
+        from types import SimpleNamespace
+        root = Path("/opt/shadowops-infra")
+        local = Mock()
+        local.discover_staging_vault.return_value = VAULT
+        helpers = {name: Mock() for name in host.HELPERS}
+        helpers["local_reader"] = local
+        load = Mock(side_effect=lambda name, path: helpers[name])
+        policy = Mock(return_value=(SimpleNamespace(project="example-game"), root))
+        registered = Mock(return_value={"status": "already-configured-callbacks-verified"})
+        legacy = Mock()
+        result = host.execute_reconcile(["verify-project", "example-game"],
+            uid=lambda: 0, load=load, policy_for=policy, registered=registered, reconcile=legacy)
+        self.assertEqual(result["status"], "already-configured-callbacks-verified")
+        policy.assert_called_once_with("example-game")
+        local.discover_staging_vault.assert_called_once_with()
+        registered.assert_called_once_with("example-game", root=root, vault=VAULT, verify_only=True, **helpers)
+        legacy.assert_not_called()
+
+    def test_registered_route_blocks_mutations_overrides_and_unknown_before_helpers(self):
+        load, registered, policy = Mock(), Mock(), Mock(side_effect=ValueError("Unknown project"))
+        for argv, uid in [
+            (["verify-project", "example-game"], 1000),
+            (["verify-project", "../foreign"], 0),
+            (["verify-project", "example-game", VAULT], 0),
+            (["reconcile-project", "example-game"], 0),
+            (["verify-project", "unknown"], 0),
+        ]:
+            with self.assertRaises(ValueError):
+                host.execute_reconcile(argv, uid=lambda: uid, load=load,
+                                       policy_for=policy, registered=registered)
+        policy.assert_called_once_with("unknown")
+        load.assert_not_called()
+        registered.assert_not_called()
+
+    def test_registered_adapter_reads_current_custody_only_through_trusted_reader(self):
+        root = Path("/opt/shadowops-infra")
+        local = Mock()
+        with patch.object(host, "prepare_imports"), \
+             patch("identity_staging_host_catalog.trusted_catalog_root", return_value=root) as trusted, \
+             patch.object(op, "reconcile_registered") as reconcile:
+            host.installed_registered_reconcile("example-game", root=root, vault=VAULT,
+                                                local_reader=local, verify_only=True)
+            local.registered_service_config.assert_not_called()
+            self.assertTrue(reconcile.call_args.kwargs["verify_only"])
+            current = reconcile.call_args.kwargs["vault_service"]
+            self.assertIs(current(), local.registered_service_config.return_value)
+            local.registered_service_config.assert_called_once_with(VAULT)
+            trusted.return_value = Path("/foreign")
+            with self.assertRaises(ValueError):
+                current()
+            local.registered_service_config.assert_called_once_with(VAULT)
+
     def test_installation_preserves_root_only_scope(self):
         installer = (ROOT / "host/install-identity-staging.sh").read_text()
         sudoers = (ROOT / "host/identity-staging.sudoers").read_text()

@@ -125,27 +125,70 @@ def installed_reconcile(project, **kwargs):
     return reconcile_project_from_vault(project, **kwargs)
 
 
-def execute_reconcile(argv, *, uid=os.geteuid, load=load_helper, reconcile=installed_reconcile):
+def registered_policy(project):
+    prepare_imports()
+    from identity_staging_host_catalog import trusted_catalog_root
+    from project_registered_identity import ConsumerPolicy
+    root = trusted_catalog_root()
+    return ConsumerPolicy(project, root=root), root
+
+
+def installed_registered_reconcile(project, *, root, vault, local_reader, **helpers):
+    prepare_imports()
+    from identity_staging_host_catalog import trusted_catalog_root
+    from radar_atlas_host_operator import reconcile_registered
+
+    def current():
+        if trusted_catalog_root() != root:
+            raise ValueError("Staging catalog checkout changed")
+        return local_reader.registered_service_config(vault)
+
+    return reconcile_registered(project, root=root, vault_service=current, **helpers)
+
+
+def execute_reconcile(argv, *, uid=os.geteuid, load=load_helper, reconcile=installed_reconcile,
+                      policy_for=registered_policy, registered=installed_registered_reconcile):
     if uid() != 0:
         raise ValueError("Root operator only")
     if (len(argv) not in (2, 3) or argv[0] not in ("reconcile-project", "verify-project")
-            or argv[1] != "pawn-action"
+            or not re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", argv[1])
+            or len(argv[1]) > 45
             or (len(argv) == 3 and not VAULT.fullmatch(argv[2]))):
         raise ValueError("Invalid config-only reconciliation request")
+    project = argv[1]
+    if project != "pawn-action":
+        # Read-only registered verification is safe before the remaining
+        # shared readers are migrated. Never admit a new activation or an
+        # arbitrary Vault reference through this entrypoint yet.
+        if len(argv) != 2 or argv[0] != "verify-project":
+            raise ValueError("Registered activation requires reader compatibility")
+        policy, root = policy_for(project)
+        if policy.project != project:
+            raise ValueError("Invalid config-only reconciliation request")
+        # Use the same validated fixed root rather than accepting a CLI path.
+        helpers = {name: load(name, SBIN / filename) for name, filename in HELPERS.items()}
+        vault = helpers["local_reader"].discover_staging_vault()
+        if not isinstance(vault, str) or not VAULT.fullmatch(vault):
+            raise ValueError("Staging Vault discovery blocked")
+        print("IDENTITY_ATLAS_VAULT_REFERENCE discovered", flush=True)
+        return registered(project, root=root, vault=vault, verify_only=True, **helpers)
     helpers = {name: load(name, SBIN / filename) for name, filename in HELPERS.items()}
     vault = argv[2] if len(argv) == 3 else helpers["local_reader"].discover_staging_vault()
     if not isinstance(vault, str) or not VAULT.fullmatch(vault):
         raise ValueError("Staging Vault discovery blocked")
     print("IDENTITY_ATLAS_VAULT_REFERENCE " + ("explicit" if len(argv) == 3 else "discovered"), flush=True)
     if argv[0] == "verify-project":
-        return reconcile(argv[1], vault=vault, verify_only=True, **helpers)
-    return reconcile(argv[1], vault=vault, **helpers)
+        return reconcile(project, vault=vault, verify_only=True, **helpers)
+    return reconcile(project, vault=vault, **helpers)
 
 
 # Exact, fixed messages only. Never print raw exception text, traceback,
 # provider output, secrets, file contents or unreviewed exception types.
 BLOCK_REASONS = {
     "Root operator only": "root-required",
+    "Registered activation requires reader compatibility": "reader-compatibility-unverified",
+    "No eligible registered staging application": "invalid-project-or-release-pair",
+    "Explicit pending staging registration required": "invalid-project-or-release-pair",
     "Invalid config-only reconciliation request": "invalid-reconcile-request",
     "Staging Vault discovery blocked": "vault-discovery-blocked",
     "Consumer custody differs": "consumer-custody",
