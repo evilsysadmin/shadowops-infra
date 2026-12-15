@@ -164,3 +164,30 @@ test('session exchange followed by private GET succeeds; unauthenticated holding
  assert.equal(legacy.status,503);
  assert.deepEqual(await legacy.json(),{error:'staging_locked'});
 });
+
+test('release identity belongs only to successful authenticated document GET and HEAD',async()=>{
+ const f=await fixture(),token=await f.sign();
+ for(const path of ['/', '/index.html']){
+  for(const method of ['GET','HEAD']){
+   const yes=await fetchPrivate(req(HOST+path,token,method),env(f),options(f));
+   assert.equal(yes.status,200);
+   assert.equal(yes.headers.get('X-Pawn-Action-Release'),RELEASE);
+   assert.equal(yes.headers.get('Server-Timing'),'pawn-release;desc="'+RELEASE+'"');
+   const no=await fetchPrivate(req(HOST+path,null,method),env(f),options(f));
+   assert.equal(no.status,401);
+   assert.equal(no.headers.get('X-Pawn-Action-Release'),null);
+   assert.equal(no.headers.get('Server-Timing'),null);
+  }
+ }
+ const asset=await fetchPrivate(req(HOST+'/index.pck',token),env(f),options(f));
+ assert.equal(asset.headers.get('X-Pawn-Action-Release'),null);
+ const other='1111111111111111';
+ f.objects.set('pawn-action/releases/'+other+'/index.html',Buffer.from('next release'));
+ const next=await fetchPrivate(req(HOST+'/',token,'HEAD'),
+  {...env(f),PAWN_ACTION_PRIVATE_RELEASE:other},options(f));
+ assert.equal(next.headers.get('X-Pawn-Action-Release'),other);
+ f.revoke();
+ const revoked=await fetchPrivate(req(HOST+'/',token,'HEAD'),env(f),options(f));
+ assert.equal(revoked.status,401);
+ assert.equal(revoked.headers.get('X-Pawn-Action-Release'),null);
+});
