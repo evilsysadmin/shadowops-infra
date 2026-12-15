@@ -241,6 +241,81 @@ class OnboardingTests(unittest.TestCase):
         dispatch.assert_not_called()
         self.assertFalse(operator.journal.state_directory().exists())
 
+    def test_registered_resume_observes_only_selected_phase(self):
+        root = self.registered_root()
+        runner = MagicMock(return_value=SimpleNamespace(stdout="evilsysadmin"))
+        env = {"PROJECT": "example-game", "MODE": "resume", "REQUEST_ID": "c"*32}
+        for phase in ("pages", "holding", "domain"):
+            with self.subTest(phase=phase):
+                entry = {"version": 3 if phase == "domain" else 2, "project": "example-game",
+                         "phase": phase + "-unknown", "source_sha": "a"*40,
+                         "infra_sha": "b"*40, "request_id": "c"*32}
+                if phase == "domain":
+                    entry.update(holding_sha="d"*40, holding_request_id="e"*32)
+                with operator.journal.session("example-game") as state:
+                    state.write(entry)
+                with patch.object(operator.os, "geteuid", return_value=1000), \
+                     patch.object(operator.sys.stdin, "isatty", return_value=True), \
+                     patch.object(operator, "wait_registered_" + phase, return_value={"run_id": 123}) as wait, \
+                     patch.object(operator, "dispatch") as dispatch, \
+                     patch.object(operator, "project_credential_present") as credential:
+                    result = operator.run(env, root=root, runner=runner)
+                    again = operator.run(env, root=root, runner=runner)
+                wait.assert_called_once_with("example-game", "c"*32, "b"*40, runner=runner)
+                dispatch.assert_not_called()
+                credential.assert_not_called()
+                self.assertEqual(result["phase"], phase + "-ready")
+                self.assertEqual(result["run_id"], 123)
+                self.assertEqual(again["phase"], phase + "-ready")
+                self.assertEqual(result["deployment"], "not-verified")
+                with operator.journal.session("example-game") as state:
+                    self.assertEqual(state.read(), {**entry, "phase": phase + "-ready"})
+
+    def test_registered_resume_rejects_missing_mismatched_and_failed_requests(self):
+        root = self.registered_root()
+        env = {"PROJECT": "example-game", "MODE": "resume", "REQUEST_ID": "c"*32}
+        runner = MagicMock(return_value=SimpleNamespace(stdout="evilsysadmin"))
+        entry = {"version": 2, "project": "example-game", "phase": "pages-unknown",
+                 "source_sha": "a"*40, "infra_sha": "b"*40, "request_id": "c"*32}
+        with patch.object(operator.os, "geteuid", return_value=1000), \
+             patch.object(operator.sys.stdin, "isatty", return_value=True), \
+             patch.object(operator, "dispatch") as dispatch, \
+             patch.object(operator, "wait_registered_pages", side_effect=onboarding.OnboardingError("fixture")) as wait:
+            with self.assertRaises(onboarding.OnboardingError):
+                operator.run(env, root=root, runner=runner)
+            with operator.journal.session("example-game") as state:
+                state.write(entry)
+            for request in ("", "d"*32):
+                with self.assertRaises(onboarding.OnboardingError):
+                    operator.run({**env, "REQUEST_ID": request}, root=root, runner=runner)
+            wait.assert_not_called()
+            with self.assertRaisesRegex(onboarding.OnboardingError, "fixture"):
+                operator.run(env, root=root, runner=runner)
+            dispatch.assert_not_called()
+        with operator.journal.session("example-game") as state:
+            self.assertEqual(state.read(), entry)
+
+    def test_tactical_explicit_resume_never_dispatches(self):
+        env = {"PROJECT": "tactical-shadowops", "MODE": "resume", "REQUEST_ID": "c"*32}
+        entry = {"version": 4, "project": "tactical-shadowops", "phase": "reconcile-unknown",
+                 "infra_sha": "b"*40, "request_id": "c"*32}
+        runner = MagicMock(return_value=SimpleNamespace(stdout="evilsysadmin"))
+        with patch.object(operator.os, "geteuid", return_value=1000), \
+             patch.object(operator.sys.stdin, "isatty", return_value=True), \
+             patch.object(operator, "dispatch") as dispatch, \
+             patch.object(operator, "wait_tactical", return_value={"run_id": 123}) as wait:
+            with self.assertRaises(onboarding.OnboardingError):
+                operator.run(env, runner=runner)
+            with operator.journal.session("tactical-shadowops") as state:
+                state.write(entry)
+            with self.assertRaises(onboarding.OnboardingError):
+                operator.run({**env, "REQUEST_ID": "d"*32}, runner=runner)
+            self.assertEqual(operator.run(env, runner=runner)["run_id"], 123)
+            wait.assert_called_once_with("c"*32, "b"*40, runner=runner)
+            dispatch.assert_not_called()
+        with operator.journal.session("tactical-shadowops") as state:
+            self.assertIsNone(state.read())
+
     def test_registered_apply_resumes_exact_unknown_request_without_redispatch(self):
         root = self.registered_root()
         runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),

@@ -581,6 +581,13 @@ reports the remaining Identity and game-publication adapters as blocked.
 Interrupted Pages, holding and domain requests are observed by their saved
 request IDs and are not automatically submitted again. These phases require
 the existing staging workflow enable flag and credentials.
+For Tactical and eligible registered games, use
+`make onboard-game PROJECT=<slug> MODE=resume REQUEST_ID=<printed-id>`
+to observe only the matching local pending request without dispatching
+another workflow. A successful registered phase records its ready state;
+a subsequent explicit MODE=apply may continue to the next phase. Failed
+or uncertain evidence preserves the journal. This is not a live deployment
+audit or an authenticated gameplay check.
 For other eligible registered projects, MODE=verify admits current source
 metadata and checks the deny-only HTTPS holding surface without dispatching
 a workflow or creating/updating the local journal. It remains blocked for
