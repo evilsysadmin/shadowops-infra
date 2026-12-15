@@ -30,6 +30,23 @@ def open_no_redirect(req, *, timeout):
     return urllib.request.build_opener(RejectRedirects()).open(req, timeout=timeout)
 
 
+def safe_http_reason(exc: urllib.error.HTTPError) -> str:
+    """Expose only fixed status classes, never provider messages or bodies."""
+    status = exc.code
+    if type(status) is not int or not 100 <= status <= 599:
+        return "reason=invalid-http-status"
+    reason = (
+        "authentication-or-scope" if status in (401, 403)
+        else "bad-request" if status == 400
+        else "not-found" if status == 404
+        else "rate-limited" if status == 429
+        else "provider-unavailable" if status >= 500
+        else "redirect-rejected" if 300 <= status <= 399
+        else "unexpected-http-status"
+    )
+    return f"http_status={status} reason={reason}"
+
+
 def worker_occupancy(account_id: str, token: str, *, opener=open_no_redirect) -> str:
     """Read exact-name occupancy without downloading or logging Worker contents."""
     if not isinstance(account_id, str) or not ACCOUNT_RE.fullmatch(account_id):
@@ -56,8 +73,11 @@ def worker_occupancy(account_id: str, token: str, *, opener=open_no_redirect) ->
     except urllib.error.HTTPError as exc:
         # A 404 means the exact-name Worker is not present. Other statuses
         # (including auth, rate-limit or provider outage) fail closed.
-        if exc.geturl() != url or exc.code != 404:
-            raise OccupancyError("Cloudflare Worker occupancy cannot be verified") from None
+        if exc.geturl() != url:
+            raise OccupancyError("Cloudflare Worker occupancy cannot be verified reason=unexpected-origin") from None
+        if exc.code != 404:
+            raise OccupancyError("Cloudflare Worker occupancy cannot be verified " +
+                                 safe_http_reason(exc)) from None
         return "absent"
 
 
@@ -211,7 +231,12 @@ def main(argv=None) -> int:
         assert_worker_absent(account_id, token)
     except (OccupancyError, urllib.error.URLError, TimeoutError, OSError) as exc:
         # Only emit our own safe reason, never a token or provider response body.
-        label = str(exc) if isinstance(exc, OccupancyError) else "Cloudflare lookup unavailable"
+        if isinstance(exc, OccupancyError):
+            label = str(exc)
+        elif isinstance(exc, urllib.error.HTTPError):
+            label = "Cloudflare lookup unavailable " + safe_http_reason(exc)
+        else:
+            label = "Cloudflare lookup unavailable reason=transport"
         print("CHRONICLES_SCHEDULER_OCCUPANCY_BLOCKED " + label, file=sys.stderr)
         return 1
     print("CHRONICLES_SCHEDULER_NAME_AVAILABLE")
