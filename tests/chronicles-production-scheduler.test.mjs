@@ -146,7 +146,9 @@ test('Worker rollout is manual only, defaults to offline verification and has an
   assert.match(workflow, /inputs\.operation == 'deploy_disabled'/);
   assert.match(workflow, /inputs\.confirmation == 'DEPLOY_DISABLED_CHRONICLES_SCHEDULER'/);
   assert.match(workflow, /environment:\n      name: production/);
-  assert.match(workflow, /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CLOUDFLARE_API_TOKEN \}\}/);
+  assert.match(workflow, /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CHRONICLES_SCHEDULER_CLOUDFLARE_TOKEN \}\}/);
+  assert.equal((workflow.match(/CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CHRONICLES_SCHEDULER_CLOUDFLARE_TOKEN \}\}/g) || []).length, 4);
+  assert.doesNotMatch(workflow, /secrets\.CLOUDFLARE_API_TOKEN\b/);
   assert.match(workflow, /CLOUDFLARE_ACCOUNT_ID: \$\{\{ secrets\.CLOUDFLARE_ACCOUNT_ID \}\}/);
   assert.match(workflow, /SCHEDULER_ENABLED.*false/);
   assert.match(workflow, /SCHEDULER_DRY_RUN.*true/);
@@ -165,7 +167,7 @@ test('Worker rollout is manual only, defaults to offline verification and has an
   assert.match(inspected, /github\.repository == 'evilsysadmin\/shadowops-infra'/);
   assert.match(inspected, /inputs\.operation == 'inspect'/);
   assert.match(inspected, /environment:\n      name: production/);
-  assert.match(inspected, /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CLOUDFLARE_API_TOKEN \}\}/);
+  assert.match(inspected, /CLOUDFLARE_API_TOKEN: \$\{\{ secrets\.CHRONICLES_SCHEDULER_CLOUDFLARE_TOKEN \}\}/);
   assert.match(inspected, /python3 scripts\/chronicles_scheduler_occupancy\.py --inspect/);
   assert.match(inspected, /if: inputs\.operation == 'inspect_disabled'\n        run: python3 scripts\/chronicles_scheduler_occupancy\.py --verify-disabled/);
   assert.match(inspected, /if: inputs\.operation == 'inspect_canary'\n        run: python3 scripts\/chronicles_scheduler_occupancy\.py --verify-canary/);
