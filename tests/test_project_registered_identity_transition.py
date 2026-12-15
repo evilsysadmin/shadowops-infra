@@ -297,6 +297,56 @@ class RegisteredTransitionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             policy.check_pair(previous, {**candidate, 'config': '/tmp/untrusted'})
 
+    def test_registered_reconcile_discovers_pair_and_noop_without_extra_activation(self):
+        for active_now in (False, True):
+            with self.subTest(active_now=active_now), tempfile.TemporaryDirectory() as directory:
+                f = self.fixture(directory)
+                if active_now:
+                    f.active = self.policy.consumer.candidate_config(f.active, f.vault)
+                    f.current = f.candidate
+                    f.configs = {f.current["config"]: deepcopy(f.active)}
+                observer = unittest.mock.Mock()
+                observer.observe.return_value = f.current
+                observer.public_sha.return_value = f.current["source_sha"]
+                observer.callbacks_ready.return_value = True
+                private = unittest.mock.Mock()
+                private.load.side_effect = lambda path: deepcopy(f.configs[path])
+                with patch.object(host_operator, "STATE", Path(directory)), \
+                     patch.object(host_operator, "HostObservation", return_value=observer), \
+                     patch.object(host_operator, "PrivateConfig", return_value=private), \
+                     patch.object(host_operator, "verify_image", return_value=True), \
+                     patch.object(host_operator, "update_registered", return_value={"source_sha": f.current["source_sha"]}) as update, \
+                     patch.object(transition.ReleasePolicy, "checkpoint",
+                                  lambda policy, path: transition.RegisteredCheckpoint(path, policy=policy, expected_uid=os.getuid())):
+                    kwargs = dict(root=self.root, prepare=unittest.mock.Mock(), release_helper=unittest.mock.Mock(),
+                                  preflight=unittest.mock.Mock(), backup=unittest.mock.Mock(),
+                                  vault_service=lambda: deepcopy(f.vault), lock=lambda _: nullcontext(),
+                                  check_shared=lambda: None)
+                    if active_now:
+                        result = host_operator.reconcile_registered("example-game", verify_only=True, **kwargs)
+                        self.assertFalse(result["activation_performed"])
+                        update.assert_not_called()
+                        observer.callbacks_ready.assert_called_once_with(self.policy.consumer.callbacks_for(f.active))
+                        observer.callbacks_ready.return_value = False
+                        with self.assertRaises(ActivationBlocked):
+                            host_operator.reconcile_registered("example-game", **kwargs)
+                        update.assert_not_called()
+                    else:
+                        with self.assertRaises(ActivationBlocked):
+                            host_operator.reconcile_registered("example-game", verify_only=True, **kwargs)
+                        update.assert_not_called()
+                        result = host_operator.reconcile_registered("example-game", **kwargs)
+                        self.assertTrue(result["activation_performed"])
+                        self.assertEqual(update.call_args.args, ("example-game", f.previous, f.candidate))
+                    self.assertEqual(result["authenticated_gameplay"], "not-verified")
+                    private.stage.assert_not_called()
+                    pending = transition.RegisteredCheckpoint(Path(directory), policy=self.policy, expected_uid=os.getuid())
+                    pending.begin(f.previous, f.candidate)
+                    update.reset_mock()
+                    with self.assertRaisesRegex(ActivationBlocked, "Pending"):
+                        host_operator.reconcile_registered("example-game", **kwargs)
+                    update.assert_not_called()
+
     def test_registered_host_adapter_runs_locked_transition_and_rollback(self):
         for rollback in (False, True):
             with self.subTest(rollback=rollback), tempfile.TemporaryDirectory() as directory:

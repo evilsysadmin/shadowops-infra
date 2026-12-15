@@ -314,6 +314,70 @@ def update_registered(project, previous, candidate, *, root, prepare, release_he
                    registered_policy=policy)
 
 
+def reconcile_registered(project, *, root, prepare, release_helper, preflight, backup,
+                         vault_service, lock=exclusive, check_shared=verify_shared_a1_containers,
+                         restore=require_atlas_restore_evidence, runner=observe_run,
+                         verify_only=False):
+    """Discover the exact config-only transition using the shared locked operator.
+
+    Trusted root/custody and operator authority remain caller responsibilities.
+    No caller-supplied release path or digest, no new Vault write or CLI.
+    """
+    from project_registered_identity_transition import ReleasePolicy
+    policy = ReleasePolicy(project, root=root)
+    if not callable(vault_service) or type(verify_only) is not bool:
+        raise ActivationBlocked("Independent custody and explicit mode required")
+    with lock(STATE):
+        prepare.trusted_dir(ROOT)
+        prepare.trusted_dir(STATE)
+        release_helper.root_file(STATE / "atlas-active", private=True)
+        release_helper.root_file(ROOT / "atlas-compose.yaml")
+        journal = policy.checkpoint(STATE)
+        if journal.path.exists() or journal.path.is_symlink():
+            raise ActivationBlocked("Pending Atlas transition")
+        check_shared()
+        observation = HostObservation(runner, registered_policy=policy)
+        previous = observation.observe()
+        policy.check_release(previous)
+        custody = PrivateConfig(prepare, candidate_source=policy.candidate_config,
+                                registered_policy=policy)
+        active = custody.load(previous["config"])
+        supplied = deepcopy(vault_service())
+        audience = policy.consumer.audience
+        callbacks = policy.consumer.callbacks_for(active)
+        if audience in callbacks:
+            # A later registered release may already include this audience.
+            # Re-derive it without the selected proof to check exact custody,
+            # without changing its current config path or rotating anything.
+            without = deepcopy(active)
+            del without["consumers"][audience]
+            if policy.consumer.candidate_config(without, supplied) != active:
+                raise ActivationBlocked("Consumer custody differs")
+            if (not verify_image(previous, registered_policy=policy)
+                    or observation.public_sha() != previous["source_sha"]
+                    or observation.callbacks_ready(callbacks) is not True
+                    or observation.observe() != previous
+                    or custody.load(previous["config"]) != active
+                    or vault_service() != supplied):
+                raise ActivationBlocked("Existing registered release not proven")
+            return {"status": "already-configured-callbacks-verified",
+                    "source_sha": previous["source_sha"], "digest": previous["digest"],
+                    "activation_performed": False, "authenticated_gameplay": "not-verified"}
+        if verify_only:
+            raise ActivationBlocked("Consumer not active")
+        candidate = {**previous, "config": policy.candidate_config}
+        policy.check_pair(previous, candidate)
+        policy.consumer.candidate_config(active, supplied)
+    # The existing transition reacquires the lock, verifies the exact observed
+    # predecessor, re-reads custody and repeats restore/image/rollback gates.
+    result = update_registered(project, previous, candidate, root=root, prepare=prepare,
+                               release_helper=release_helper, preflight=preflight, backup=backup,
+                               vault_service=vault_service, lock=lock, check_shared=check_shared,
+                               restore=restore, runner=runner)
+    return {**result, "status": "activated", "activation_performed": True,
+            "authenticated_gameplay": "not-verified"}
+
+
 def update_project(project, previous, candidate, **kwargs):
     """Select an explicitly reviewed adapter; never infer authority from a name."""
     operators = {"cyberradar": update, "tactical-shadowops": update_tactical,
