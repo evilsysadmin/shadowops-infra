@@ -14,6 +14,22 @@ import project_onboarding as onboarding
 from test_radar_identity_vault import Fake, key
 
 
+def public_fixture_descriptor(project):
+    """Public synthetic source: no credential value or secret-name reference.
+
+    These tests exercise Identity custody/activation, not source authentication.
+    Keep the real descriptor schema and registry validation.
+    """
+    return {"schema_version": 1, "project": project, "environment": "staging",
+            "source": {"repository": "evilsysadmin/" + project,
+                       "access": "public", "read_secret": None},
+            "identity": {"audience": project},
+            "frontend": {"provider": "cloudflare-pages", "project": project + "-staging",
+                         "hostname": "staging." + project + ".shadowops.dpdns.org"},
+            "backend": None, "persistence": None,
+            "release": {"profile": "protected-web-v1", "max_zip": 30 * 1024 * 1024}}
+
+
 class RegisteredBundleTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -23,9 +39,9 @@ class RegisteredBundleTests(unittest.TestCase):
         (self.root / 'config/identity').mkdir()
         contract = onboarding.load_json(onboarding.ROOT / 'config/identity/platform-contract.json')
         for project in ('first-game', 'second-game'):
-            proposal = onboarding.scaffold(project)
+            proposal = onboarding.scaffold(project, access='public')
             contract['environments']['staging']['consumers'].append(proposal['identity_proposal']['consumer'])
-            (self.root / proposal['descriptor_path']).write_text(json.dumps(proposal['descriptor']))
+            (self.root / proposal['descriptor_path']).write_text(json.dumps(public_fixture_descriptor(project)))
         (self.root / 'config/identity/platform-contract.json').write_text(json.dumps(contract))
 
     def test_candidate_preserves_all_custody_and_reuses_existing_proof(self):
