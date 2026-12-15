@@ -113,7 +113,14 @@ class ReconcileDispatchTests(unittest.TestCase):
 
     def test_every_post_admission_step_requires_positive_proof(self):
         block = WORKFLOW.read_text().split("      - id: admit\n", 1)[1]
-        downstream = block.split("          PY\n", 1)[1]
+        downstream, audit = block.split("          PY\n", 1)[1].split(
+            "      - name: Verify reconciled protected Tactical release", 1)
         steps = [line.strip() for line in downstream.splitlines() if line.startswith("      - ")]
         self.assertTrue(steps)
         self.assertTrue(all(step == "- if: steps.admit.outputs.admitted == 'true'" for step in steps))
+        self.assertIn("inputs.mode == 'reconcile' && inputs.request_id != ''", audit)
+        self.assertIn("tactical_staging_publish.py smoke-guest", audit)
+        self.assertIn('tactical_staging_publish.py release-verify "$expected"', audit)
+        for mutation in ("tactical_pages_provision.py", "project_pages_publish.py", "tactical_staging_publish.py bind",
+                         "tactical_staging_publish.py domain"):
+            self.assertNotIn(mutation, audit)

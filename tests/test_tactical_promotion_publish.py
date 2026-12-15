@@ -161,7 +161,8 @@ class PromotionPublisherTests(unittest.TestCase):
         self.assertIn('if [[ "$PLAN_REASON" == "source-mismatch" ]]',block)
         self.assertIn("tactical_promotion_publish.py select",block)
         self.assertIn("proof = shared.admit",block)
-        writes = block.split("      - if: steps.admit.outputs.admitted == 'true'",1)[1]
+        writes = block.split("      - if: steps.admit.outputs.admitted == 'true'",1)[1].split(
+            "      - name: Verify reconciled protected Tactical release", 1)[0]
         self.assertNotIn("steps.decide.outputs.publish",writes)
         self.assertNotIn("steps.source.outputs.sha",writes)
         self.assertEqual(writes.count("tactical_promotion_publish.py fence"),2)
