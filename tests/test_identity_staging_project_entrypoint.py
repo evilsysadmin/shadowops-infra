@@ -38,6 +38,20 @@ class ProjectEntrypointTests(unittest.TestCase):
             self.assertEqual(output.getvalue().strip(), "IDENTITY_ATLAS_RADAR_BLOCKED reason=" + code)
         self.assertEqual(host.blocked_reason(BlockingIOError("fixture")), "lock-busy")
 
+    def test_image_upgrade_requires_root_and_distinct_exact_pair(self):
+        args = ["upgrade-image", OLD_SHA, OLD_DIGEST, NEW_SHA, NEW_DIGEST]
+        load, upgrade = Mock(), Mock()
+        for bad, uid in [(args, 1000), (args[:-1], 0),
+                         ([*args[:-1], "latest"], 0),
+                         (["upgrade-image", OLD_SHA, OLD_DIGEST, OLD_SHA, NEW_DIGEST], 0)]:
+            with self.assertRaises(ValueError):
+                host.execute_image_upgrade(bad, uid=lambda: uid, load=load, upgrade=upgrade)
+        load.assert_not_called()
+        upgrade.assert_not_called()
+        host.execute_image_upgrade(args, uid=lambda: 0, load=load, upgrade=upgrade)
+        self.assertEqual(upgrade.call_args.args, (OLD_SHA, OLD_DIGEST, NEW_SHA, NEW_DIGEST))
+        self.assertEqual(set(upgrade.call_args.kwargs), set(host.HELPERS))
+
     def test_explicit_project_selects_exact_release_pair(self):
         project, vault, previous, candidate = host.parse_project(ARGS)
         self.assertEqual(project, "tactical-shadowops")

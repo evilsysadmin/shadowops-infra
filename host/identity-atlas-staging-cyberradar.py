@@ -182,10 +182,35 @@ def execute_reconcile(argv, *, uid=os.geteuid, load=load_helper, reconcile=insta
     return reconcile(project, vault=vault, **helpers)
 
 
+def installed_image_upgrade(*args, **helpers):
+    prepare_imports()
+    from radar_atlas_host_operator import upgrade_active_image
+    return upgrade_active_image(*args, **helpers)
+
+
+def execute_image_upgrade(argv, *, uid=os.geteuid, load=load_helper, upgrade=installed_image_upgrade):
+    if uid() != 0:
+        raise ValueError("Root operator only")
+    if len(argv) != 5 or argv[0] != "upgrade-image":
+        raise ValueError("Distinct immutable image pair required")
+    _, old_sha, old_digest, new_sha, new_digest = argv
+    if (not SHA.fullmatch(old_sha) or not SHA.fullmatch(new_sha)
+            or not DIGEST.fullmatch(old_digest) or not DIGEST.fullmatch(new_digest)
+            or old_sha == new_sha or old_digest == new_digest):
+        raise ValueError("Distinct immutable image pair required")
+    helpers = {name: load(name, SBIN / filename) for name, filename in HELPERS.items()}
+    return upgrade(old_sha, old_digest, new_sha, new_digest, **helpers)
+
+
 # Exact, fixed messages only. Never print raw exception text, traceback,
 # provider output, secrets, file contents or unreviewed exception types.
 BLOCK_REASONS = {
     "Root operator only": "root-required",
+    "Distinct immutable image pair required": "invalid-release-pair",
+    "Distinct image and unchanged active config required": "invalid-release-pair",
+    "Active consumer custody differs": "consumer-custody",
+    "Legacy Atlas custody required": "consumer-custody",
+    "Active config changed": "config-changed",
     "Registered activation requires reader compatibility": "reader-compatibility-unverified",
     "No eligible registered staging application": "invalid-project-or-release-pair",
     "Explicit pending staging registration required": "invalid-project-or-release-pair",
@@ -258,7 +283,10 @@ def main():
             print("IDENTITY_ATLAS_PROJECT_RECONCILE_OK status=" + result["status"]
                   + " source_sha=" + result["source_sha"] + " digest=" + result["digest"])
             return 0
-        if sys.argv[1:2] == ["deploy-project"]:
+        if sys.argv[1:2] == ["upgrade-image"]:
+            result = execute_image_upgrade(sys.argv[1:])
+            marker = "IDENTITY_ATLAS_IMAGE_UPGRADE_OK"
+        elif sys.argv[1:2] == ["deploy-project"]:
             result = execute_project(sys.argv[1:])
             marker = "IDENTITY_ATLAS_PROJECT_DEPLOY_OK"
         else:
