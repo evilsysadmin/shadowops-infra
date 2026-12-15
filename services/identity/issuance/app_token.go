@@ -30,12 +30,12 @@ const (
 // Consumers must validate issuer, signature,
 // audience and freshness on every protected operation, with their own permissions.
 type StagingAppSigner struct {
-	application Application
+	application  Application
 	registration RegisteredStagingApplication
-	issuer      *Issuer
-	identity    *core.Core
-	private     ed25519.PrivateKey
-	kid         string
+	issuer       *Issuer
+	identity     *core.Core
+	private      ed25519.PrivateKey
+	kid          string
 }
 
 // NewStagingAppSigner must receive a real staging Issuer with an actual MongoDB

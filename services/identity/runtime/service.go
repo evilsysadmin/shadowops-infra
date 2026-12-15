@@ -45,7 +45,7 @@ type ServiceConfig struct {
 	TLSCertificate              string                         `json:"tls_certificate_pem"`
 	TLSPrivateKey               string                         `json:"tls_private_key_pem"`
 	Consumers                   websession.ConsumerCredentials `json:"consumers"`
-	RegisteredOrigins websession.RegisteredOrigins `json:"registered_origins,omitempty"`
+	RegisteredOrigins           websession.RegisteredOrigins   `json:"registered_origins,omitempty"`
 	AdminAliasCredential        string                         `json:"chronicles_admin_alias_credential,omitempty"`
 	AdminInventoryMongoURI      string                         `json:"admin_inventory_mongo_uri,omitempty"`
 	AdminInventoryRecentAccess  bool                           `json:"admin_inventory_recent_access,omitempty"`

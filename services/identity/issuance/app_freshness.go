@@ -65,11 +65,11 @@ type ApplicationFreshnessEvidence struct {
 // authority bound to one configured application, not an enabled login path.
 // The caller MUST first verify the JWT's signature, issuer, audience and times.
 type StagingAppFreshness struct {
-	application Application
+	application  Application
 	registration RegisteredStagingApplication
-	client      *mongo.Client
-	accounts    *mongo.Collection
-	sessions    session.Store
+	client       *mongo.Client
+	accounts     *mongo.Collection
+	sessions     session.Store
 }
 
 func NewStagingAppFreshness(issuer *Issuer, application Application) (*StagingAppFreshness, error) {

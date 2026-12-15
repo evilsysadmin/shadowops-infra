@@ -39,14 +39,14 @@ var consumers = map[string]issuance.Application{
 }
 
 type Handler struct {
-	issuer  *issuance.Issuer
-	native  *issuance.NativeAccounts
-	signers map[issuance.Application]*issuance.StagingAppSigner
-	enabled map[issuance.Application]bool
+	issuer            *issuance.Issuer
+	native            *issuance.NativeAccounts
+	signers           map[issuance.Application]*issuance.StagingAppSigner
+	enabled           map[issuance.Application]bool
 	registeredOrigins map[string]issuance.Application
-	public  []byte
-	limits  limiter
-	kdf     chan struct{}
+	public            []byte
+	limits            limiter
+	kdf               chan struct{}
 }
 
 // NewStagingHandler requires a real staging issuer, an independent staging

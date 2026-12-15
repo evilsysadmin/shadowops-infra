@@ -187,7 +187,6 @@ func TestCyberRadarStagingConfigurationRequiresIndependentProof(t *testing.T) {
 	}
 }
 
-
 func TestRegisteredServiceConfigurationRequiresExactIndependentBindings(t *testing.T) {
 	const app issuance.Application = "example-game"
 	const origin = "https://staging.example-game.shadowops.dpdns.org"
@@ -204,6 +203,7 @@ func TestRegisteredServiceConfigurationRequiresExactIndependentBindings(t *testi
 		{app: origin + ".evil.test"},
 		{app: "http://staging.example-game.shadowops.dpdns.org"},
 		{app: origin + "/"},
+		{app: "https://staging.other-game.shadowops.dpdns.org"},
 		{app: "https://staging.chronicles.shadowops.dpdns.org"},
 		{app: origin, "unprovisioned-game": "https://staging.unprovisioned-game.shadowops.dpdns.org"},
 		{app: origin, issuance.Chronicles: "https://staging.other-game.shadowops.dpdns.org"},

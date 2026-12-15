@@ -266,7 +266,6 @@ func TestTacticalRealServiceCredentialAndFreshness(t *testing.T) {
 	evidenceRequest(t, server, tacticalKey, token, nil, 401)
 }
 
-
 func TestRegisteredStagingConsumerTokenAndFreshness(t *testing.T) {
 	f := setup(t)
 	cookie := f.login(t, f.web)
@@ -312,7 +311,9 @@ func TestRegisteredStagingConsumerTokenAndFreshness(t *testing.T) {
 			}
 			continue
 		}
-		var payload struct { Token string `json:"token"` }
+		var payload struct {
+			Token string `json:"token"`
+		}
 		if response.StatusCode != 200 || response.Header.Get("Access-Control-Allow-Origin") != origin || json.Unmarshal(body, &payload) != nil {
 			t.Fatal("registered token exchange failed")
 		}

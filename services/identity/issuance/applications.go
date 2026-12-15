@@ -26,7 +26,6 @@ func (a Application) valid() bool {
 	return false
 }
 
-
 // RegisteredStagingApplication is an explicit staging-only binding from
 // trusted operator configuration. The legacy Application allowlist is unchanged.
 type RegisteredStagingApplication struct {
@@ -35,11 +34,10 @@ type RegisteredStagingApplication struct {
 }
 
 var registeredSlug = regexp.MustCompile("^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
-var registeredOrigin = regexp.MustCompile("^https://staging\\.[a-z]([a-z0-9-]*[a-z0-9])?\\.shadowops\\.dpdns\\.org$")
 
 func NewRegisteredStagingApplication(application Application, origin string) (RegisteredStagingApplication, error) {
 	if application.valid() || len(application) > 45 || !registeredSlug.MatchString(string(application)) ||
-		len(origin) > len("https://staging..shadowops.dpdns.org")+63 || !registeredOrigin.MatchString(origin) {
+		origin != "https://staging."+string(application)+".shadowops.dpdns.org" {
 		return RegisteredStagingApplication{}, ErrDenied
 	}
 	return RegisteredStagingApplication{application: application, origin: origin}, nil
