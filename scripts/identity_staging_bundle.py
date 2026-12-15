@@ -156,35 +156,35 @@ def service_config(bundle: dict, *, registered_root=None) -> dict:
     return result
 
 
-def enable_admin_inventory(bundle: dict) -> dict:
+def enable_admin_inventory(bundle: dict, *, registered_root=None) -> dict:
     """Add independent staging inventory custody once; preserve all existing material."""
-    validate(bundle)
+    validate(bundle, registered_root=registered_root)
     result=dict(bundle)
     if 'admin_inventory' not in result:
         result['admin_inventory']={'mongo_password':secrets.token_hex(32),'access_history':True}
-    validate(result)
+    validate(result, registered_root=registered_root)
     return result
 
 
-def enable_cka(bundle: dict) -> dict:
+def enable_cka(bundle: dict, *, registered_root=None) -> dict:
     """Explicit, idempotent opt-in. Preserve every existing key/account/consumer."""
-    validate(bundle)
+    validate(bundle, registered_root=registered_root)
     result = dict(bundle)
     result['consumers'] = dict(bundle['consumers'])
     if 'cka-simulator' not in result['consumers']:
         result['consumers']['cka-simulator'] = 'soc1_' + random32()
-    validate(result)
+    validate(result, registered_root=registered_root)
     return result
 
 
-def enable_football(bundle: dict) -> dict:
+def enable_football(bundle: dict, *, registered_root=None) -> dict:
     """Explicit Football-only opt-in; preserve every established key and consumer."""
-    validate(bundle)
+    validate(bundle, registered_root=registered_root)
     result = dict(bundle)
     result['consumers'] = dict(bundle['consumers'])
     if 'football' not in result['consumers']:
         result['consumers']['football'] = 'soc1_' + random32()
-    validate(result)
+    validate(result, registered_root=registered_root)
     return result
 
 
@@ -199,35 +199,35 @@ def enable_pawn_action(bundle: dict, *, registered_root=None) -> dict:
     return result
 
 
-def enable_staradvs(bundle: dict) -> dict:
+def enable_staradvs(bundle: dict, *, registered_root=None) -> dict:
     """Opt-in staging consumer only; preserve existing bundle values."""
-    validate(bundle)
+    validate(bundle, registered_root=registered_root)
     result = dict(bundle)
     result['consumers'] = dict(bundle['consumers'])
     if 'staradvs' not in result['consumers']:
         result['consumers']['staradvs'] = 'soc1_' + random32()
-    validate(result)
+    validate(result, registered_root=registered_root)
     return result
 
-def enable_bridgesquad(bundle: dict) -> dict:
+def enable_bridgesquad(bundle: dict, *, registered_root=None) -> dict:
     """Opt-in staging Bridge Squad proof once; preserve all other Vault material."""
-    validate(bundle)
+    validate(bundle, registered_root=registered_root)
     result = dict(bundle)
     result['consumers'] = dict(bundle['consumers'])
     if 'bridgesquad' not in result['consumers']:
         result['consumers']['bridgesquad'] = 'soc1_' + random32()
-    validate(result)
+    validate(result, registered_root=registered_root)
     return result
 
 
-def enable_snooker(bundle: dict) -> dict:
+def enable_snooker(bundle: dict, *, registered_root=None) -> dict:
     """Opt-in staging Snooker proof once, preserving all other Vault material."""
-    validate(bundle)
+    validate(bundle, registered_root=registered_root)
     result = dict(bundle)
     result['consumers'] = dict(bundle['consumers'])
     if 'snooker' not in result['consumers']:
         result['consumers']['snooker'] = 'soc1_' + random32()
-    validate(result)
+    validate(result, registered_root=registered_root)
     return result
 
 
@@ -242,12 +242,12 @@ def enable_cyberradar(bundle: dict, *, registered_root=None) -> dict:
     return result
 
 
-def enable_tactical(bundle: dict) -> dict:
+def enable_tactical(bundle: dict, *, registered_root=None) -> dict:
     """Opt-in staging Tactical proof once; preserve all other custody."""
-    validate(bundle)
+    validate(bundle, registered_root=registered_root)
     result = dict(bundle)
     result["consumers"] = dict(bundle["consumers"])
     if "tactical" not in result["consumers"]:
         result["consumers"]["tactical"] = "soc1_" + random32()
-    validate(result)
+    validate(result, registered_root=registered_root)
     return result
