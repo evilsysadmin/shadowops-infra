@@ -41,6 +41,11 @@ class RegisteredBundleTests(unittest.TestCase):
         expected['consumers'].update({'first-game': 'soc1_' + key(8), 'second-game': 'soc1_' + key(9)})
         self.assertEqual(second, expected)
         bundle.validate(second, registered_root=self.root)
+        service = bundle.service_config(second, registered_root=self.root)
+        self.assertEqual(service['consumers'], second['consumers'])
+        self.assertEqual(service['signing_seed'], before['signing_seed'])
+        with self.assertRaises(bundle.BundleError):
+            bundle.service_config(second)
         with self.assertRaises(bundle.BundleError):
             bundle.validate(second)  # Existing fixed operators remain fail-closed.
 

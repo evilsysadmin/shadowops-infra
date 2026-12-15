@@ -139,8 +139,8 @@ def registered_candidate(bundle: dict, project: str, *, root: Path) -> dict:
     return result
 
 
-def service_config(bundle: dict) -> dict:
-    validate(bundle)
+def service_config(bundle: dict, *, registered_root=None) -> dict:
+    validate(bundle, registered_root=registered_root)
     result = {
         'environment': 'staging',
         'mongo_uri': 'mongodb://identity_runtime:' + bundle['mongo_application_password'] +
