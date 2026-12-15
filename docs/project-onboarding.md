@@ -574,12 +574,13 @@ Status observes local DNS/HTTPS and any existing local onboarding journal
 without creating files or starting workflows. It is a point-in-time observation;
 it does not verify the current source, Identity, deployment or gameplay.
 For other eligible registered `protected-web-v1` projects, apply admits the
-source, reconciles an absent or empty dedicated Pages project, and deploys a
-deny-all holding Worker if the independent project deploy credential exists.
-It reports the remaining adapters as blocked, not as a game deployment.
-Interrupted Pages and holding requests are observed by their saved request IDs
-and are not automatically submitted again. These phases require the existing
-staging workflow enable flag and credentials.
+source, reconciles an absent or empty dedicated Pages project, deploys a
+deny-all holding Worker, and attaches its staging domain when the independent
+project credentials exist. It checks locked HTTPS from the workstation and
+reports the remaining Identity and game-publication adapters as blocked.
+Interrupted Pages, holding and domain requests are observed by their saved
+request IDs and are not automatically submitted again. These phases require
+the existing staging workflow enable flag and credentials.
 For Pawn Action, verify discovers source main, dispatches one correlated
 read-only audit, derives the immutable release from the admitted CI artifact,
 and checks bucket privacy, the canonical protected Worker and workstation HTTPS.

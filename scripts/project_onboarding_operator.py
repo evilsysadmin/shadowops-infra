@@ -18,6 +18,7 @@ import uuid
 import project_onboarding as onboarding
 import project_onboarding_journal as journal
 import project_release_admission as releases
+import project_registered_holding as holding
 import pawn_action_bootstrap_evidence as bootstrap_evidence
 import pawn_action_source_admission as source_admission
 import oci_a1_ssh as access
@@ -275,6 +276,15 @@ def wait_registered_holding(project, request_id, infra_sha, **kwargs):
                         "Admit exact empty project and independent deploy credential",
                         "Deploy only the deny-all holding Worker",
                         "Verify canonical holding release and deny all aliases"), **kwargs)
+
+
+def wait_registered_domain(project, request_id, infra_sha, **kwargs):
+    return wait_workflow(request_id, workflow=COMMON, operation="reconcile",
+        title_prefix="Project Domain " + project, expected_head=infra_sha,
+        job_names=("plan-contract", "registered-domain"), evidence_job="registered-domain",
+        required_steps=("Validate domain request and project-scoped credential",
+                        "Reconcile exact domain behind verified holding shell",
+                        "Verify exact locked HTTPS and DNS"), **kwargs)
 
 
 def wait_tactical(request_id, infra_sha, **kwargs):
@@ -583,11 +593,12 @@ def registered_source(project, *, root, runner):
         raise onboarding.OnboardingError("Registered source CI and artifact evidence unavailable") from None
 
 
-def project_deploy_credential_present(project, *, runner):
+def project_credential_present(project, purpose, *, runner):
     """Read only credential metadata; never retrieve or print secret values."""
     onboarding.require(onboarding.matches(onboarding.SLUG, project) and len(project) <= 45,
                        "Invalid project credential identity")
-    name = "SHADOWOPS_" + project.upper().replace("-", "_") + "_PAGES_DEPLOY_TOKEN"
+    onboarding.require(purpose in ("DEPLOY", "PROVISION"), "Invalid project credential purpose")
+    name = "SHADOWOPS_" + project.upper().replace("-", "_") + "_PAGES_" + purpose + "_TOKEN"
     for path in ("repos/" + REPO_PATH + "/environments/staging/secrets/" + name,
                  "repos/" + REPO_PATH + "/actions/secrets/" + name):
         try:
@@ -602,8 +613,12 @@ def project_deploy_credential_present(project, *, runner):
     return False
 
 
+def project_deploy_credential_present(project, *, runner):
+    return project_credential_present(project, "DEPLOY", runner=runner)
+
+
 def apply_registered(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
-    """Reconcile the Pages and deny-only holding phases for a registered game."""
+    """Reconcile Pages, deny-only holding and staging domain phases for a registered game."""
     item = onboarding.catalog(root).get(project)
     onboarding.require(item is not None and project not in ("pawn-action", "tactical-shadowops")
                        and len(project) <= 45
@@ -657,10 +672,43 @@ def apply_registered(project, env, *, root=onboarding.ROOT, runner=subprocess.ru
             wait_registered_holding(project, entry["request_id"], entry["infra_sha"], runner=runner)
             entry = {**entry, "phase": "holding-ready"}
             state.write(entry)
+        if entry["phase"] == "holding-ready":
+            if not project_credential_present(project, "PROVISION", runner=runner):
+                return {"project": project, "status": "blocked", "pages": "project-policy-reconciled",
+                        "holding": "historical-run-verified-current-not-rechecked",
+                        "reason": "project-provision-credential-not-provisioned", "dns": "not-reconciled",
+                        "identity": "not-reconciled", "deployment": "not-verified",
+                        "authenticated_gameplay": "not-verified"}
+            infra = runner(["gh", "api", "--hostname", "github.com",
+                            "repos/evilsysadmin/shadowops-infra/commits/main", "--jq", ".sha"],
+                           capture_output=True, text=True, timeout=30, check=True).stdout.strip()
+            onboarding.require(re.fullmatch(r"[a-f0-9]{40}", infra) is not None, "Exact Infra main unavailable")
+            entry = {**entry, "version": 3, "phase": "domain-unknown", "holding_sha": entry["infra_sha"],
+                     "holding_request_id": entry["request_id"], "infra_sha": infra, "request_id": uuid.uuid4().hex}
+            state.write(entry)
+            print("ONBOARD_GAME_DOMAIN_REQUEST " + entry["request_id"], file=sys.stderr, flush=True)
+            dispatch(COMMON, {"project": project, "mode": "domain", "infra_sha": infra,
+                              "request_id": entry["request_id"], "holding_sha": entry["holding_sha"],
+                              "holding_request_id": entry["holding_request_id"],
+                              "confirm": "RECONCILE_REGISTERED_STAGING_PAGES"}, runner=runner)
+        if entry["phase"] == "domain-unknown":
+            wait_registered_domain(project, entry["request_id"], entry["infra_sha"], runner=runner)
+            entry = {**entry, "phase": "domain-ready"}
+            state.write(entry)
+        hostname = item["frontend"]["hostname"]
+        try:
+            for path in ("/", "/index.html", "/release.json", "/assets/probe.js"):
+                for method in ("GET", "HEAD"):
+                    holding.probe(hostname, path, method)
+        except holding.HoldingBlocked:
+            return {"project": project, "status": "blocked", "reason": "local-locked-https-unverified",
+                    "domain": "historical-run-verified-current-not-rechecked", "local_https": "not-verified",
+                    "identity": "not-reconciled", "deployment": "not-verified", "authenticated_gameplay": "not-verified"}
         return {"project": project, "status": "blocked", "pages": "project-policy-reconciled",
-                "holding": "historical-run-verified-current-not-rechecked",
+                "holding": "historical-run-verified-current-not-rechecked", "local_https": "locked-shell-observed",
+                "domain": "historical-run-verified-current-not-rechecked",
                 "reason": "remaining-onboarding-adapters-not-available", "source_sha": entry["source_sha"],
-                "dns": "not-reconciled", "identity": "not-reconciled", "deployment": "not-verified",
+                "identity": "not-reconciled", "deployment": "not-verified",
                 "authenticated_gameplay": "not-verified"}
 
 

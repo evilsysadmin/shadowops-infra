@@ -73,7 +73,15 @@ class Session:
                     and self.project == "tactical-shadowops" and data["phase"] == "reconcile-unknown"
                     and isinstance(data["infra_sha"], str)
                     and re.fullmatch(r"[a-f0-9]{40}", data["infra_sha"]))
-        if not (legacy or registered or tactical):
+        domain = (set(data) == {"version", "project", "phase", "source_sha", "request_id", "infra_sha",
+                                "holding_sha", "holding_request_id"}
+                  and type(data["version"]) is int and data["version"] == 3 and self.project != "pawn-action"
+                  and source_ok
+                  and data["phase"] in ("domain-unknown", "domain-ready")
+                  and isinstance(data["infra_sha"], str) and re.fullmatch(r"[a-f0-9]{40}", data["infra_sha"])
+                  and isinstance(data["holding_sha"], str) and re.fullmatch(r"[a-f0-9]{40}", data["holding_sha"])
+                  and isinstance(data["holding_request_id"], str) and re.fullmatch(r"[a-f0-9]{32}", data["holding_request_id"]))
+        if not (legacy or registered or domain or tactical):
             raise JournalError("Invalid onboarding journal")
         return data
 
