@@ -169,6 +169,36 @@ class CutoverTests(unittest.TestCase):
             c.audit(reader, SHA, REV, request=probe)
         probe.assert_not_called()
 
+    def test_audit_retries_inventory_failures_without_mutation(self):
+        reader, pause = Mock(), Mock()
+        result = {"authenticatedGameplay": "not-tested"}
+        with patch.object(c, "audit", side_effect=[c.InventoryError("fixture"), result]) as audit:
+            self.assertEqual(c.audit_with_retry(reader, SHA, REV, sleep=pause), result)
+            self.assertEqual(audit.call_count, 2)
+            pause.assert_called_once_with(10)
+        pause.reset_mock()
+        with patch.object(c, "audit", side_effect=c.InventoryError("fixture")) as audit:
+            with self.assertRaises(c.InventoryError):
+                c.audit_with_retry(reader, SHA, REV, sleep=pause)
+            self.assertEqual(audit.call_count, 6)
+            self.assertEqual(pause.call_count, 5)
+
+    def test_inventory_diagnostics_do_not_expose_unrecognized_provider_text(self):
+        for message in ("Pawn Action Pages project contains foreign custom domains",
+                        "Cloudflare read-only request failed (HTTP 403)"):
+            self.assertEqual(c.failure_reason(c.InventoryError(message)), "InventoryError: " + message)
+        self.assertEqual(c.failure_reason(c.InventoryError("unexpected sensitive provider text")),
+                         "InventoryError")
+
+    def test_post_deploy_audit_uses_inventory_token(self):
+        workflow = (Path(__file__).resolve().parents[1] /
+                    ".github/workflows/pawn-action-private-release.yml").read_text()
+        block = workflow.split("- name: Audit live canonical HTTPS, login shell and immutable aliases", 1)[1]
+        block = block.split("- name: Record verified reconciliation outcome", 1)[0]
+        self.assertIn("secrets.CLOUDFLARE_INVENTORY_READ_TOKEN", block)
+        self.assertNotIn("secrets.CLOUDFLARE_API_TOKEN", block)
+        self.assertIn("pawn_action_first_cutover.py audit", block)
+
     def test_verify_workflow_is_read_only_and_requires_private_bucket(self):
         workflow = (Path(__file__).resolve().parents[1] /
                     ".github/workflows/pawn-action-private-release.yml").read_text()
