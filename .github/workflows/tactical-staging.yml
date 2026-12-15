@@ -11,10 +11,10 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Reconcile current green main, force publish, or verify without writes
+        description: Release to existing staging, explicit activation/reconcile, force publish, or read-only verify
         type: choice
-        options: [publish, verify, reconcile]
-        default: publish
+        options: [publish, verify, reconcile, release]
+        default: release
         required: true
       expected_sha:
         description: Optional deployed SHA for verify only (defaults to current Tactical main)
@@ -103,7 +103,11 @@ jobs:
             echo 'publish=true' >> "$GITHUB_OUTPUT"
           else
             test -z "$EXPECTED_SHA" || { echo "expected_sha is verify-only"; exit 1; }
-            python3 scripts/tactical_staging_publish.py auto-plan "$SOURCE_SHA"
+            if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$MODE" == "reconcile" ]]; then
+              python3 scripts/tactical_staging_publish.py auto-plan "$SOURCE_SHA"
+            else
+              python3 scripts/tactical_staging_publish.py auto-plan "$SOURCE_SHA" --existing-only
+            fi
           fi
       - name: Verify existing protected deployment without writes
         if: github.event_name == 'workflow_dispatch' && inputs.mode == 'verify'
@@ -158,6 +162,12 @@ jobs:
           if [[ "$PLAN_REASON" == "source-mismatch" ]]; then
             python3 scripts/tactical_promotion_publish.py select
             exit 0
+          fi
+          # Automatic release may only select an existing forward candidate or
+          # same-source Worker refresh. Never fall through to activation.
+          if [[ "$GITHUB_EVENT_NAME" != "workflow_dispatch" || "$MODE" == "release" ]]; then
+            echo "TACTICAL_RELEASE_BLOCKED: explicit first activation required" >&2
+            exit 1
           fi
           python3 - <<'PY'
           import os, sys

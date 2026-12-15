@@ -24,7 +24,7 @@ PROOF = re.compile(r"soc1_[A-Za-z0-9_-]{43}\Z")
 
 class ReadinessBlocked(ProvisionError):
     """Fixed diagnostic categories only; no provider messages or secret values."""
-    STAGES = frozenset({"identity-jwks-http-rejected", "identity-jwks-unavailable", "identity-jwks-invalid", "identity-login-not-active", "identity-http-rejected", "identity-response-too-large", "identity-endpoint-unavailable", "identity-audience-not-active", "identity-proof-not-provisioned", "incomplete-staging-ownership", "identity-binding-missing", "pages-project-missing", "pages-alias-invalid", "pages-policy-invalid", "pages-deployment-missing"})
+    STAGES = frozenset({"identity-jwks-http-rejected", "identity-jwks-unavailable", "identity-jwks-invalid", "identity-login-not-active", "identity-http-rejected", "identity-response-too-large", "identity-endpoint-unavailable", "identity-audience-not-active", "identity-proof-not-provisioned", "incomplete-staging-ownership", "identity-binding-missing", "pages-project-missing", "pages-alias-invalid", "pages-policy-invalid", "pages-deployment-missing", "explicit-first-activation-required"})
 
     def __init__(self, stage, http_status=None):
         if stage not in self.STAGES:
@@ -426,17 +426,20 @@ def audit_canonical_release(client, expected_sha):
     return deployed
 
 
-def plan_automatic_release(client, source_sha, *, read_status=probe, check_issuer=issuer_ready):
-    """Read-only green-source reconciliation; never bootstrap a new app.
+def plan_automatic_release(client, source_sha, *, read_status=probe, check_issuer=issuer_ready,
+                           existing_only=False):
+    """Read-only green-source reconciliation; no implicit repairs.
 
-    Automatic operation may create a wholly absent dedicated staging project
-    only with an active Identity audience and protected workflow. Existing
-    partial or foreign resources require explicit recovery.
+    Only explicit activation/reconcile may create a wholly absent staging
+    project with a live Identity audience. Routine release signals and
+    scheduled reconciliation require an existing owned deployment.
     """
     if not isinstance(source_sha, str) or not admission.SHA.fullmatch(source_sha):
         raise ReleaseAlignmentBlocked("canonical-invalid")
     inventory = readiness.inspect(client)
     if all(inventory[k] == "absent" for k in ("project", "domain", "dns")):
+        if existing_only:
+            raise ReadinessBlocked("explicit-first-activation-required")
         # First publication is authorized by the protected staging environment;
         # no adoption or mutation of a foreign existing resource is allowed.
         check_issuer()
@@ -521,11 +524,14 @@ def main():
         elif sys.argv[1:] == ["domain"]:
             attach_domain(Client(os.environ))
             print("TACTICAL_PAGES_DOMAIN_BOUND alias_guest=denied")
-        elif len(sys.argv) == 3 and sys.argv[1] == "auto-plan":
-            # Called only *after* exact current game main and green artifact
-            # admission inside the protected publisher. Writes no cloud state.
+        elif (len(sys.argv) in (3, 4) and sys.argv[1] == "auto-plan"
+              and (len(sys.argv) == 3 or sys.argv[3] == "--existing-only")):
+            # Read-only planning; exact artifact admission follows before writes.
             source_sha = sys.argv[2]
-            decision = plan_automatic_release(Client(os.environ), source_sha)
+            if len(sys.argv) == 4:
+                decision = plan_automatic_release(Client(os.environ), source_sha, existing_only=True)
+            else:
+                decision = plan_automatic_release(Client(os.environ), source_sha)
             output = os.environ.get("GITHUB_OUTPUT")
             if not output:
                 raise ProvisionError("Automatic release plan requires Actions output")
@@ -568,7 +574,7 @@ def main():
             smoke_guest(aliases=actual_alias_hosts(project))
             print("TACTICAL_STAGING_GUEST_DENIAL_VERIFIED")
         else:
-            raise ProvisionError("Usage: identity-ready | identity-probe | existing-ready | bind | domain | smoke-guest | smoke-audit | release-audit | release-verify SHA | auto-plan SHA")
+            raise ProvisionError("Usage: identity-ready | identity-probe | existing-ready | bind | domain | smoke-guest | smoke-audit | release-audit | release-verify SHA | auto-plan SHA [--existing-only]")
         return 0
     except ReleaseAlignmentBlocked as exc:
         marker = ("TACTICAL_STAGING_RELEASE_ALIGNMENT status=blocked"
