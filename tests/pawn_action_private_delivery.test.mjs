@@ -69,6 +69,10 @@ test('every one of nine Godot files requires live authentication and streams onl
   assert.equal(yes.headers.get('Cross-Origin-Embedder-Policy'),'require-corp');
   assert.equal(yes.headers.get('Cross-Origin-Resource-Policy'),'same-origin');
   assert.equal(yes.headers.get('Access-Control-Allow-Origin'),null);
+  const csp=yes.headers.get('Content-Security-Policy');
+  assert.match(csp, /(?:^|; )connect-src 'self' https:\/\/assets\.chess-studio\.shadowops\.dpdns\.org;/);
+  assert.match(csp, /(?:^|; )script-src 'self' blob: 'unsafe-inline' 'wasm-unsafe-eval';/);
+  assert.ok(!csp.includes("'unsafe-eval'"));
   assert.deepEqual(f.hits.at(-1),['get','pawn-action/releases/'+RELEASE+'/'+file]);
  }
  const home=await fetchPrivate(req(HOST+'/',token),env(f),options(f));
