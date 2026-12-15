@@ -45,6 +45,7 @@ type ServiceConfig struct {
 	TLSCertificate              string                         `json:"tls_certificate_pem"`
 	TLSPrivateKey               string                         `json:"tls_private_key_pem"`
 	Consumers                   websession.ConsumerCredentials `json:"consumers"`
+	RegisteredOrigins websession.RegisteredOrigins `json:"registered_origins,omitempty"`
 	AdminAliasCredential        string                         `json:"chronicles_admin_alias_credential,omitempty"`
 	AdminInventoryMongoURI      string                         `json:"admin_inventory_mongo_uri,omitempty"`
 	AdminInventoryRecentAccess  bool                           `json:"admin_inventory_recent_access,omitempty"`
@@ -84,7 +85,7 @@ func (cfg ServiceConfig) validate(now time.Time) ([]byte, tls.Certificate, *tls.
 	bad := func() ([]byte, tls.Certificate, *tls.Config, error) {
 		return nil, tls.Certificate{}, nil, ErrUnsafeConfiguration
 	}
-	if cfg.Environment != "staging" || len(cfg.Consumers) == 0 || len(cfg.Consumers) > 9 {
+	if cfg.Environment != "staging" || len(cfg.Consumers)-len(cfg.RegisteredOrigins) > 9 || websession.ValidateStagingConsumers(cfg.Consumers, cfg.RegisteredOrigins) != nil {
 		return bad()
 	}
 	if cfg.MongoPrivilegeMode != "" && cfg.MongoPrivilegeMode != "database-scoped" {
@@ -105,18 +106,6 @@ func (cfg ServiceConfig) validate(now time.Time) ([]byte, tls.Certificate, *tls.
 	}
 	if cfg.AdminAliasCredential != "" {
 		if _, valid := adminAliasCredentialDigest(cfg.AdminAliasCredential); !valid {
-			return bad()
-		}
-	}
-	for app, key := range cfg.Consumers {
-		if app != issuance.ChessStudio && app != issuance.Chronicles && app != issuance.CKASimulator && app != issuance.Football && app != issuance.PawnAction && app != issuance.Snooker && app != issuance.StarAdventures && app != issuance.BridgeSquad && app != issuance.CyberRadar && app != issuance.Tactical {
-			return bad()
-		}
-		if len(key) != 48 || !strings.HasPrefix(key, "soc1_") {
-			return bad()
-		}
-		raw, err := base64.RawURLEncoding.DecodeString(key[5:])
-		if err != nil || len(raw) != 32 || base64.RawURLEncoding.EncodeToString(raw) != key[5:] {
 			return bad()
 		}
 	}
@@ -226,7 +215,7 @@ func NewStagingService(ctx context.Context, cfg ServiceConfig) (*RunningService,
 	if err != nil {
 		return nil, ErrServiceUnavailable
 	}
-	h, err := websession.NewStagingServiceHandler(ctx, issuer, seed, cfg.Consumers)
+	h, err := websession.NewStagingServiceHandlerWithRegisteredOrigins(ctx, issuer, seed, cfg.Consumers, cfg.RegisteredOrigins)
 	if err != nil {
 		return nil, ErrUnsafeConfiguration
 	}

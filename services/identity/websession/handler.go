@@ -43,6 +43,7 @@ type Handler struct {
 	native  *issuance.NativeAccounts
 	signers map[issuance.Application]*issuance.StagingAppSigner
 	enabled map[issuance.Application]bool
+	registeredOrigins map[string]issuance.Application
 	public  []byte
 	limits  limiter
 	kdf     chan struct{}
@@ -86,6 +87,14 @@ func NewStagingBrowserHandler(ctx context.Context, issuer *issuance.Issuer, seed
 	return h, nil
 }
 
+func (h *Handler) applicationForOrigin(origin string) (issuance.Application, bool) {
+	if app, ok := consumers[origin]; ok {
+		return app, true
+	}
+	app, ok := h.registeredOrigins[origin]
+	return app, ok
+}
+
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -115,7 +124,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// A mandatory exact Origin and JSON-only POSTs protect cookie mutations,
 	// including login CSRF. Fetch Metadata and SameSite are defense in depth.
 	origin := r.Header.Get("Origin")
-	app, product := consumers[origin]
+	app, product := h.applicationForOrigin(origin)
 	if (h.enabled != nil || app == issuance.CyberRadar || app == issuance.Tactical) && !h.enabled[app] {
 		product = false
 	}

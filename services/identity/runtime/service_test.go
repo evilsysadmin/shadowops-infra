@@ -186,3 +186,36 @@ func TestCyberRadarStagingConfigurationRequiresIndependentProof(t *testing.T) {
 		t.Fatal("staging Radar configuration accepted in production")
 	}
 }
+
+
+func TestRegisteredServiceConfigurationRequiresExactIndependentBindings(t *testing.T) {
+	const app issuance.Application = "example-game"
+	const origin = "https://staging.example-game.shadowops.dpdns.org"
+	cfg := syntheticServiceConfig(t)
+	cfg.Consumers[app] = "soc1_" + base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x99}, 32))
+	if _, _, _, err := cfg.validate(time.Now()); err == nil {
+		t.Fatal("unregistered consumer accepted")
+	}
+	cfg.RegisteredOrigins = websession.RegisteredOrigins{app: origin}
+	if _, _, _, err := cfg.validate(time.Now()); err != nil {
+		t.Fatal("explicit registered consumer denied", err)
+	}
+	for _, bad := range []websession.RegisteredOrigins{
+		{app: origin + ".evil.test"},
+		{app: "http://staging.example-game.shadowops.dpdns.org"},
+		{app: origin + "/"},
+		{app: "https://staging.chronicles.shadowops.dpdns.org"},
+		{app: origin, "unprovisioned-game": "https://staging.unprovisioned-game.shadowops.dpdns.org"},
+		{app: origin, issuance.Chronicles: "https://staging.other-game.shadowops.dpdns.org"},
+	} {
+		cfg.RegisteredOrigins = bad
+		if _, _, _, err := cfg.validate(time.Now()); err == nil {
+			t.Fatal("unsafe registered origin accepted")
+		}
+	}
+	cfg.RegisteredOrigins = websession.RegisteredOrigins{app: origin}
+	cfg.Consumers[app] = cfg.Consumers[issuance.Chronicles]
+	if _, _, _, err := cfg.validate(time.Now()); err == nil {
+		t.Fatal("reused consumer proof accepted")
+	}
+}
