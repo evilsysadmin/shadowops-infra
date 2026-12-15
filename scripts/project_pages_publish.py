@@ -72,10 +72,35 @@ _CHILD_ENV = ("PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "TMP", "TEMP",
               "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN")
 
 
+def plan_registered_upload(application, bundle, source_sha, artifact_digest, *, root=onboarding.ROOT):
+    from project_registered_identity import ConsumerPolicy
+    import project_registered_web_package as registered
+    import project_registered_pages_provision as provision
+    ConsumerPolicy(application, root=root)
+    target, _ = provision._target(application, root)
+    directory = Path(bundle)
+    if directory.is_symlink() or not directory.is_dir():
+        raise PublishPlanError("Invalid release bundle directory")
+    manifest = registered.verify(application, directory, source_sha, artifact_digest, root=root)
+    tag = composite.composite(source_sha, artifact_digest, manifest["files"]["_worker.js"]["sha256"])
+    return {"application": application, "environment": "staging", "pages_project": target,
+            "source_sha": source_sha, "artifact_digest": artifact_digest,
+            "argv": ["npx", "--yes", "wrangler@" + WRANGLER_VERSION, "pages", "deploy",
+                     str(directory.absolute()), "--project-name", target, "--branch", "main",
+                     "--commit-hash", source_sha, "--commit-dirty=false", "--commit-message", tag],
+            "publication_authorized": False, "deployment": "not-executed"}
+
+
 def _execute_upload(application, environment, bundle, source_sha, artifact_digest, env):
     if not all(env.get(key) for key in ("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN")):
         raise PublishPlanError("Missing Pages upload credentials")
     plan = plan_upload(application, environment, bundle, source_sha, artifact_digest)
+    return _run_plan(plan, env)
+
+
+def _run_plan(plan, env):
+    if not all(env.get(key) for key in ("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN")):
+        raise PublishPlanError("Missing Pages upload credentials")
     child = {key: env[key] for key in _CHILD_ENV if key in env}
     child["WRANGLER_SEND_METRICS"] = "false"
     subprocess.run(plan["argv"], check=True, env=child)

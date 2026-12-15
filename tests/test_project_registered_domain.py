@@ -154,7 +154,7 @@ class DomainTests(unittest.TestCase):
 
     def test_workflow_fences_domain_and_does_not_receive_deploy_token(self):
         workflow = (onboarding.ROOT / ".github/workflows/project-onboarding.yml").read_text()
-        job = workflow.split("  registered-domain:", 1)[1]
+        job = workflow.split("  registered-domain:", 1)[1].split("\n  registered-package:", 1)[0]
         for value in ("inputs.mode == 'domain'", "github.ref == 'refs/heads/main'", "name: staging",
                       "SHADOWOPS_%s_PAGES_PROVISION_TOKEN", "project_registered_domain.py reconcile",
                       "project_registered_domain.py audit", "CLOUDFLARE_INVENTORY_READ_TOKEN"):

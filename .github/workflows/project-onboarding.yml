@@ -11,6 +11,9 @@ on:
       - 'scripts/pawn_action_source_admission.py'
       - 'scripts/project_onboarding_journal.py'
       - 'scripts/project_registered_web_package.py'
+      - 'scripts/project_registered_first_publish.py'
+      - 'scripts/project_pages_publish.py'
+      - 'tests/test_project_registered_first_publish.py'
       - 'scripts/project_protected_web_package.py'
       - 'scripts/project_release_manifest.py'
       - 'scripts/project_identity_worker.py'
@@ -77,6 +80,9 @@ on:
       - 'scripts/pawn_action_source_admission.py'
       - 'scripts/project_onboarding_journal.py'
       - 'scripts/project_registered_web_package.py'
+      - 'scripts/project_registered_first_publish.py'
+      - 'scripts/project_pages_publish.py'
+      - 'tests/test_project_registered_first_publish.py'
       - 'scripts/project_protected_web_package.py'
       - 'scripts/project_release_manifest.py'
       - 'scripts/project_identity_worker.py'
@@ -141,7 +147,7 @@ on:
       mode:
         description: Read-only inspect/plan or explicitly reviewed project-only apply
         type: choice
-        options: [inspect, plan, apply, reconcile-empty, holding-shell, domain, package]
+        options: [inspect, plan, apply, reconcile-empty, holding-shell, domain, package, publish-first]
         default: plan
         required: true
       review_status:
@@ -184,6 +190,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_project_onboarding.py -v
       - run: python3 -m unittest discover -s tests -p test_pawn_action_source_admission.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_web_package.py -v
+      - run: python3 -m unittest discover -s tests -p test_project_registered_first_publish.py -v
       - run: python3 -m unittest discover -s tests -p test_project_release_reconcile.py -v
       - run: python3 -m unittest discover -s tests -p test_project_source_read_matrix.py -v
       - run: python3 -m unittest discover -s tests -p test_project_source_read_report.py -v
@@ -494,9 +501,15 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' &&
       github.repository == 'evilsysadmin/shadowops-infra' &&
-      github.ref == 'refs/heads/main' && inputs.mode == 'package'
+      github.ref == 'refs/heads/main' &&
+      (inputs.mode == 'package' ||
+       (inputs.mode == 'publish-first' && vars.SHADOWOPS_REGISTERED_PAGES_APPLY == 'enabled' &&
+        inputs.confirm == 'PUBLISH_REGISTERED_STAGING_FIRST'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 20
+    concurrency:
+      group: shadowops-registered-pages-apply
+      cancel-in-progress: false
     environment:
       name: staging
     steps:
@@ -525,8 +538,12 @@ jobs:
           source = onboarding.catalog()[project]["source"]
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               print("secret=" + (source["read_secret"] or ""), file=output)
+              slug = project.upper().replace("-", "_")
+              print("deploy_secret=SHADOWOPS_" + slug + "_PAGES_DEPLOY_TOKEN", file=output)
+              print("provision_secret=SHADOWOPS_" + slug + "_PAGES_PROVISION_TOKEN", file=output)
           PY
       - name: Prepare and verify exact admitted candidate without publication
+        if: inputs.mode == 'package'
         env:
           PROJECT: ${{ inputs.project }}
           SOURCE_SHA: ${{ inputs.source_sha }}
@@ -538,8 +555,44 @@ jobs:
           trap 'rm -rf -- "$directory"' EXIT
           python3 scripts/project_registered_web_package.py prepare-admitted "$PROJECT" "$SOURCE_SHA" "$directory/bundle" >> "$GITHUB_STEP_SUMMARY"
       - name: Recheck Infra revision after local packaging
+        if: inputs.mode == 'package'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+
+      - uses: actions/setup-python@v5
+        if: inputs.mode == 'publish-first'
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        if: inputs.mode == 'publish-first'
+        with:
+          node-version: '22'
+      - name: Install existing pinned OCI SDK
+        if: inputs.mode == 'publish-first'
+        run: python3 -m pip install --disable-pip-version-check 'oci==2.185.2'
+      - name: Publish first registered protected release exactly once
+        if: inputs.mode == 'publish-first'
+        env:
+          PROJECT: ${{ inputs.project }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          REVIEWED_INFRA_SHA: ${{ inputs.infra_sha }}
+          HOLDING_SHA: ${{ inputs.holding_sha }}
+          HOLDING_REQUEST_ID: ${{ inputs.holding_request_id }}
+          REGISTERED_PUBLISH_CONFIRM: ${{ inputs.confirm }}
+          REGISTERED_PAGES_APPLY_ENABLED: ${{ vars.SHADOWOPS_REGISTERED_PAGES_APPLY }}
+          PRIVATE_SOURCE_TOKEN: ${{ secrets[steps.target.outputs.secret] }}
+          PUBLIC_SOURCE_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+          PAGES_DEPLOY_TOKEN: ${{ secrets[steps.target.outputs.deploy_secret] }}
+          PAGES_PROVISION_TOKEN: ${{ secrets[steps.target.outputs.provision_secret] }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
+        run: python3 scripts/project_registered_first_publish.py >> "$GITHUB_STEP_SUMMARY"
