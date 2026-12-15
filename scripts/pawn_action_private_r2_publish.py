@@ -91,6 +91,35 @@ def private(reader) -> None:
         raise AdmissionError("Pawn Action R2 privacy not proven; no object write allowed")
 
 
+def inventory_failure(exc):
+    """Report only fixed diagnostic categories, never provider text or IDs."""
+    response = getattr(exc, "response", None)
+    if not isinstance(response, dict):
+        return "transport-or-client-error"
+    error = response.get("Error")
+    meta = response.get("ResponseMetadata")
+    code = error.get("Code") if isinstance(error, dict) else None
+    status = meta.get("HTTPStatusCode") if isinstance(meta, dict) else None
+    if isinstance(code, str):
+        categories = {
+            "InvalidAccessKeyId": "invalid-access-key",
+            "SignatureDoesNotMatch": "signature-mismatch",
+            "AccessDenied": "access-denied",
+            "Unauthorized": "unauthorized",
+            "NoSuchBucket": "bucket-or-jurisdiction-mismatch",
+            "AuthorizationHeaderMalformed": "signing-region-or-endpoint",
+            "PermanentRedirect": "endpoint-or-jurisdiction-mismatch",
+            "InvalidToken": "invalid-token",
+            "ExpiredToken": "expired-token",
+            "NotEntitled": "account-not-entitled",
+        }
+        if code in categories:
+            return categories[code]
+    if type(status) is int and status in (400, 401, 403, 404, 429, 500, 502, 503, 504):
+        return "http-" + str(status)
+    return "unclassified-provider-error"
+
+
 def inventory(client) -> dict[str, int]:
     keys: dict[str, int] = {}
     cursor = None
@@ -101,8 +130,8 @@ def inventory(client) -> dict[str, int]:
             args["ContinuationToken"] = cursor
         try:
             response = client.list_objects_v2(**args)
-        except Exception:
-            raise AdmissionError("Private R2 inventory unavailable") from None
+        except Exception as exc:
+            raise AdmissionError("Private R2 inventory unavailable: " + inventory_failure(exc)) from None
         if (not isinstance(response, dict)
                 or type(response.get("IsTruncated")) is not bool
                 or not isinstance(response.get("Contents", []), list)):
