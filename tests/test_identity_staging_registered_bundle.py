@@ -142,6 +142,37 @@ class RegisteredBundleTests(unittest.TestCase):
         self.assertEqual(len(fake.writes), 1)
         self.assertEqual(fake.bundle, observed.bundle)
 
+    def test_host_registered_reader_and_backup_validate_without_activating(self):
+        import base64
+        import importlib.util
+        from types import SimpleNamespace
+        import identity_staging_host_catalog as host_catalog
+
+        spec = importlib.util.spec_from_file_location("registered_test_host", onboarding.ROOT / "host/identity-staging-deploy.py")
+        host = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(host)
+        fake = Fake()
+        with patch.object(bundle, "random32", return_value=key(8)):
+            candidate = bundle.registered_candidate(fake.bundle, "first-game", root=self.root)
+        encoded = base64.b64encode(json.dumps(candidate).encode()).decode()
+        with patch.object(host, "run", return_value=encoded), \
+             patch.object(host, "trusted_catalog_root", return_value=self.root), \
+             patch.object(host_catalog, "trusted_catalog_root", return_value=self.root), \
+             patch.object(host, "write_private") as write:
+            with self.assertRaises(host.DeployError):
+                host.read_bundle("fixture")
+            self.assertEqual(host.registered_service_config("fixture"),
+                             bundle.service_config(candidate, registered_root=self.root))
+            host_catalog.validate_reader_bundle(candidate)
+            with self.assertRaises(bundle.BundleError):
+                host.prepare(candidate)
+            write.assert_not_called()
+        foreign = deepcopy(candidate)
+        foreign["consumers"]["foreign-game"] = "soc1_" + key(9)
+        with patch.object(host_catalog, "trusted_catalog_root", return_value=self.root):
+            with self.assertRaises(bundle.BundleError):
+                host_catalog.validate_reader_bundle(foreign)
+
     def test_foreign_consumer_and_reused_proof_are_rejected(self):
         original = Fake().bundle
         for project in ('unknown-game', 'tactical-shadowops', '../first-game'):

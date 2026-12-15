@@ -19,6 +19,7 @@ from datetime import datetime, timezone, timedelta
 
 sys.path.insert(0, '/usr/local/lib/shadowops')
 from identity_staging_bundle import BundleError, DATABASE, service_config, validate
+from identity_staging_host_catalog import trusted_catalog_root
 from identity_staging_backup import BackupError, MAX_BYTES, decrypt_snapshot
 from shared_a1_host_guard import verify_shared_a1_containers
 
@@ -173,17 +174,24 @@ def discover_staging_vault(*, sdk=None, metadata=staging_instance_metadata):
         raise DeployError("Staging Vault discovery blocked") from None
 
 
-def read_bundle(vault, runner=subprocess.run):
+def read_bundle(vault, runner=subprocess.run, *, registered_root=None):
     encoded = run([SDK, '-I', '-c', VAULT_READER], env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'VAULT_ID': vault}, timeout=60, runner=runner)
     try:
         raw = base64.b64decode(encoded.strip(), validate=True)
         if len(raw) > 24000:
             raise ValueError('oversize')
         value = json.loads(raw)
-        validate(value)
+        validate(value, registered_root=registered_root)
         return value
     except (ValueError, TypeError, KeyError):
         raise DeployError('Invalid private Identity Vault bundle') from None
+
+
+def registered_service_config(vault, runner=subprocess.run):
+    """Read registered custody in memory; do not activate or write config."""
+    root = trusted_catalog_root()
+    return service_config(read_bundle(vault, runner=runner, registered_root=root),
+                          registered_root=root)
 
 
 def require_admin_backup(bundle, state=STATE, now=None, expected_uid=0):
