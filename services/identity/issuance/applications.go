@@ -1,5 +1,7 @@
 package issuance
 
+import "regexp"
+
 // Application is fixed trusted server configuration, never a user role.
 type Application string
 
@@ -22,4 +24,25 @@ func (a Application) valid() bool {
 		return true
 	}
 	return false
+}
+
+// RegisteredStagingApplication is an explicit staging-only binding from
+// trusted operator configuration. The legacy Application allowlist is unchanged.
+type RegisteredStagingApplication struct {
+	application Application
+	origin      string
+}
+
+var registeredSlug = regexp.MustCompile("^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
+
+func NewRegisteredStagingApplication(application Application, origin string) (RegisteredStagingApplication, error) {
+	if application.valid() || len(application) > 45 || !registeredSlug.MatchString(string(application)) ||
+		origin != "https://staging."+string(application)+".shadowops.dpdns.org" {
+		return RegisteredStagingApplication{}, ErrDenied
+	}
+	return RegisteredStagingApplication{application: application, origin: origin}, nil
+}
+
+func (r RegisteredStagingApplication) validFor(application Application) bool {
+	return r.application != "" && r.application == application && r.origin != ""
 }

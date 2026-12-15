@@ -30,11 +30,12 @@ const (
 // Consumers must validate issuer, signature,
 // audience and freshness on every protected operation, with their own permissions.
 type StagingAppSigner struct {
-	application Application
-	issuer      *Issuer
-	identity    *core.Core
-	private     ed25519.PrivateKey
-	kid         string
+	application  Application
+	registration RegisteredStagingApplication
+	issuer       *Issuer
+	identity     *core.Core
+	private      ed25519.PrivateKey
+	kid          string
 }
 
 // NewStagingAppSigner must receive a real staging Issuer with an actual MongoDB
@@ -42,8 +43,17 @@ type StagingAppSigner struct {
 // trusted configuration from the closed registry.
 // Neither a browser-supplied subject nor audience can be provided at signing.
 func NewStagingAppSigner(issuer *Issuer, seed []byte, application Application) (*StagingAppSigner, error) {
+	return newStagingAppSigner(issuer, seed, application, RegisteredStagingApplication{})
+}
+
+// NewRegisteredStagingAppSigner is only for an explicitly configured staging binding.
+func NewRegisteredStagingAppSigner(issuer *Issuer, seed []byte, registration RegisteredStagingApplication) (*StagingAppSigner, error) {
+	return newStagingAppSigner(issuer, seed, registration.application, registration)
+}
+
+func newStagingAppSigner(issuer *Issuer, seed []byte, application Application, registration RegisteredStagingApplication) (*StagingAppSigner, error) {
 	if issuer == nil || issuer.client == nil || issuer.accounts == nil ||
-		!application.valid() || issuer.sessions == nil || len(seed) != ed25519.SeedSize {
+		(!application.valid() && !registration.validFor(application)) || issuer.sessions == nil || len(seed) != ed25519.SeedSize {
 		return nil, ErrDenied
 	}
 	id, err := core.New("staging", seed)
@@ -58,14 +68,14 @@ func NewStagingAppSigner(issuer *Issuer, seed []byte, application Application) (
 	if err := json.Unmarshal(jwks, &keys); err != nil || len(keys.Keys) != 1 {
 		return nil, ErrDenied
 	}
-	return &StagingAppSigner{application: application,
+	return &StagingAppSigner{application: application, registration: registration,
 		issuer: issuer, identity: id,
 		private: ed25519.NewKeyFromSeed(seed), kid: keys.Keys[0].Kid,
 	}, nil
 }
 
 func (s *StagingAppSigner) JWKS() ([]byte, error) {
-	if s == nil || s.identity == nil || !s.application.valid() {
+	if s == nil || s.identity == nil || (!s.application.valid() && !s.registration.validFor(s.application)) {
 		return nil, ErrDenied
 	}
 	return s.identity.JWKS()
@@ -89,7 +99,7 @@ type appTokenClaims struct {
 // minutes after later revocation; no application may use the signature alone
 // as authorization. Freshness checks and application access controls are required.
 func (s *StagingAppSigner) IssueToken(ctx context.Context, handle string) (string, error) {
-	if s == nil || s.issuer == nil || s.identity == nil || !s.application.valid() ||
+	if s == nil || s.issuer == nil || s.identity == nil || (!s.application.valid() && !s.registration.validFor(s.application)) ||
 		len(s.private) != ed25519.PrivateKeySize || s.kid == "" ||
 		ctx == nil || ctx.Err() != nil {
 		return "", ErrDenied

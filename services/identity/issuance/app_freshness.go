@@ -65,17 +65,27 @@ type ApplicationFreshnessEvidence struct {
 // authority bound to one configured application, not an enabled login path.
 // The caller MUST first verify the JWT's signature, issuer, audience and times.
 type StagingAppFreshness struct {
-	application Application
-	client      *mongo.Client
-	accounts    *mongo.Collection
-	sessions    session.Store
+	application  Application
+	registration RegisteredStagingApplication
+	client       *mongo.Client
+	accounts     *mongo.Collection
+	sessions     session.Store
 }
 
 func NewStagingAppFreshness(issuer *Issuer, application Application) (*StagingAppFreshness, error) {
-	if issuer == nil || issuer.client == nil || issuer.accounts == nil || issuer.sessions == nil || !application.valid() {
+	return newStagingAppFreshness(issuer, application, RegisteredStagingApplication{})
+}
+
+// NewRegisteredStagingAppFreshness binds a checker to the same explicit staging registration.
+func NewRegisteredStagingAppFreshness(issuer *Issuer, registration RegisteredStagingApplication) (*StagingAppFreshness, error) {
+	return newStagingAppFreshness(issuer, registration.application, registration)
+}
+
+func newStagingAppFreshness(issuer *Issuer, application Application, registration RegisteredStagingApplication) (*StagingAppFreshness, error) {
+	if issuer == nil || issuer.client == nil || issuer.accounts == nil || issuer.sessions == nil || (!application.valid() && !registration.validFor(application)) {
 		return nil, ErrDenied
 	}
-	return &StagingAppFreshness{application: application, client: issuer.client, accounts: issuer.accounts, sessions: issuer.sessions}, nil
+	return &StagingAppFreshness{application: application, registration: registration, client: issuer.client, accounts: issuer.accounts, sessions: issuer.sessions}, nil
 }
 
 // Check validates a committed JTI binding and fences the exact account, session
@@ -86,7 +96,7 @@ func NewStagingAppFreshness(issuer *Issuer, application Application) (*StagingAp
 // about future requests. Consumers must recheck every protected operation.
 func (c *StagingAppFreshness) Check(ctx context.Context, subject string, version int64, jti string) (ApplicationFreshnessEvidence, error) {
 	deny := ApplicationFreshnessEvidence{}
-	if c == nil || c.client == nil || c.accounts == nil || c.sessions == nil || !c.application.valid() || ctx == nil || ctx.Err() != nil ||
+	if c == nil || c.client == nil || c.accounts == nil || c.sessions == nil || (!c.application.valid() && !c.registration.validFor(c.application)) || ctx == nil || ctx.Err() != nil ||
 		!uuidV4.MatchString(subject) || version <= 0 || len(jti) != 22 {
 		return deny, ErrDenied
 	}

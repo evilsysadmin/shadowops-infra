@@ -82,12 +82,21 @@ func (h *Handler) page(w http.ResponseWriter, r *http.Request) bool {
 			origin = candidate
 		}
 	}
+	for candidate, audience := range h.registeredOrigins {
+		if audience == app {
+			origin = candidate
+		}
+	}
 	labels := map[issuance.Application]string{issuance.ChessStudio: "Chess Studio", issuance.Chronicles: "Chronicles", issuance.CKASimulator: "CKA", issuance.Football: "Football of Matthias", issuance.PawnAction: "Pawn Action", issuance.Snooker: "Snooker of Matthias", issuance.StarAdventures: "Star Adventures", issuance.BridgeSquad: "Matthias Bridge Squad", issuance.CyberRadar: "Cyber Radar", issuance.Tactical: "Tactical ShadowOps"}
 	if origin == "" || ((h.enabled != nil || app == issuance.CyberRadar || app == issuance.Tactical) && !h.enabled[app]) {
 		http.Error(w, "application denied", http.StatusBadRequest)
 		return true
 	}
+	label := labels[app]
+	if label == "" {
+		label = strings.ReplaceAll(string(app), "-", " ")
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = loginTemplate.Execute(w, struct{ Application, ReturnURL string }{labels[app], origin + "/?shadowops=central"})
+	_ = loginTemplate.Execute(w, struct{ Application, ReturnURL string }{label, origin + "/?shadowops=central"})
 	return true
 }

@@ -25,7 +25,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
           cache: false
       - name: Read-only dependency and source checks
         working-directory: services/identity
@@ -39,11 +39,11 @@ jobs:
         working-directory: services/identity
         run: |
           set -euo pipefail
-          [[ "$(go env GOVERSION)" == go1.27.4 ]]
+          [[ "$(go env GOVERSION)" == go1.27.5 ]]
           for arch in amd64 arm64; do
             bin="$RUNNER_TEMP/identity-$arch"
             CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -o "$bin" ./cmd/service-staging
-            test "$(go version "$bin")" = "$bin: go1.27.4"
+            test "$(go version "$bin")" = "$bin: go1.27.5"
             go version -m "$bin" | grep -Fqx "$(printf '\tbuild\tGOOS=linux')"
             go version -m "$bin" | grep -Fqx "$(printf '\tbuild\tGOARCH=%s' "$arch")"
           done
