@@ -68,14 +68,8 @@ def posture(client):
 
 def vault_proof(sdk, env):
     """Use the exact existing operator Vault bundle; never create a new key."""
-    from identity_staging_provision import load_existing
-    from chronicles_api_provision import resolve_vault
-    from oci_control_plane import config_from_env, resolve_existing_host
-    config = config_from_env(sdk, env)
-    compartment, _ = resolve_existing_host(sdk, config)
-    vault, _, _ = resolve_vault(sdk, config, compartment)
-    bundle = load_existing(sdk, config, vault, compartment)
-    credential = (bundle or {}).get("consumers", {}).get("staradvs")
+    from identity_staging_provision import read_consumer_proof
+    credential = read_consumer_proof(sdk, env, "staradvs")
     if not isinstance(credential, str) or not PROOF.fullmatch(credential):
         raise BindingError("Dedicated Star Adventures consumer has not been provisioned")
     return credential
