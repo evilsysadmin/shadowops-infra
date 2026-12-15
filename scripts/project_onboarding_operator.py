@@ -657,6 +657,47 @@ def verify_registered(project, env, *, root=onboarding.ROOT, runner=subprocess.r
             "local_https": "locked-shell-observed"}
 
 
+def observe_registered_request(project, entry, state, *, runner):
+    """Advance exactly one journal phase after correlated workflow evidence."""
+    phases = {"pages-unknown": ("pages-ready", wait_registered_pages),
+              "holding-unknown": ("holding-ready", wait_registered_holding),
+              "domain-unknown": ("domain-ready", wait_registered_domain)}
+    onboarding.require(entry["phase"] in phases, "No uncertain registered request to observe")
+    ready, wait = phases[entry["phase"]]
+    evidence = wait(project, entry["request_id"], entry["infra_sha"], runner=runner)
+    entry = {**entry, "phase": ready}
+    state.write(entry)
+    return entry, evidence
+
+
+def resume_registered(project, request_id, env, *, root=onboarding.ROOT, runner=subprocess.run):
+    """Observe the selected journal request; never dispatch or advance another phase."""
+    registered_project(project, root=root)
+    onboarding.require(re.fullmatch(r"[a-f0-9]{32}", request_id) is not None,
+                       "Resume requires the exact printed REQUEST_ID")
+    onboarding.require(not env.get("CI") and not env.get("GITHUB_ACTIONS")
+                       and os.geteuid() != 0 and sys.stdin.isatty(),
+                       "Interactive workstation operator required")
+    with journal.session(project) as state:
+        entry = state.read()
+        onboarding.require(entry is not None and entry["request_id"] == request_id,
+                           "Resume requires the matching local onboarding journal")
+        account = runner(["gh", "api", "--hostname", "github.com", "user", "--jq", ".login"],
+                         capture_output=True, text=True, timeout=30, check=True)
+        onboarding.require(account.stdout.strip() == OWNER, "Select the evilsysadmin GitHub account")
+        evidence = {}
+        if entry["phase"] in ("pages-unknown", "holding-unknown", "domain-unknown"):
+            entry, evidence = observe_registered_request(project, entry, state, runner=runner)
+        else:
+            onboarding.require(entry["phase"] in ("pages-ready", "holding-ready", "domain-ready"),
+                               "Unexpected registered journal")
+        return {**evidence, "project": project, "status": "observed",
+                "phase": entry["phase"], "request_id": request_id,
+                "historical_run": "verified-phase-not-current-state",
+                "provider_ownership": "not-verified", "identity": "not-verified",
+                "deployment": "not-verified", "authenticated_gameplay": "not-verified"}
+
+
 def apply_registered(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
     """Reconcile Pages, deny-only holding and staging domain phases for a registered game."""
     item = registered_project(project, root=root)
@@ -685,9 +726,7 @@ def apply_registered(project, env, *, root=onboarding.ROOT, runner=subprocess.ru
         else:
             print("ONBOARD_GAME_RESUMING " + entry["request_id"], file=sys.stderr, flush=True)
         if entry["phase"] == "pages-unknown":
-            wait_registered_pages(project, entry["request_id"], entry["infra_sha"], runner=runner)
-            entry = {**entry, "phase": "pages-ready"}
-            state.write(entry)
+            entry, _ = observe_registered_request(project, entry, state, runner=runner)
         if entry["phase"] == "pages-ready":
             if not project_deploy_credential_present(project, runner=runner):
                 return {"project": project, "status": "blocked", "pages": "project-policy-reconciled",
@@ -705,9 +744,7 @@ def apply_registered(project, env, *, root=onboarding.ROOT, runner=subprocess.ru
                               "request_id": entry["request_id"],
                               "confirm": "RECONCILE_REGISTERED_STAGING_PAGES"}, runner=runner)
         if entry["phase"] == "holding-unknown":
-            wait_registered_holding(project, entry["request_id"], entry["infra_sha"], runner=runner)
-            entry = {**entry, "phase": "holding-ready"}
-            state.write(entry)
+            entry, _ = observe_registered_request(project, entry, state, runner=runner)
         if entry["phase"] == "holding-ready":
             if not project_credential_present(project, "PROVISION", runner=runner):
                 return {"project": project, "status": "blocked", "pages": "project-policy-reconciled",
@@ -728,9 +765,7 @@ def apply_registered(project, env, *, root=onboarding.ROOT, runner=subprocess.ru
                               "holding_request_id": entry["holding_request_id"],
                               "confirm": "RECONCILE_REGISTERED_STAGING_PAGES"}, runner=runner)
         if entry["phase"] == "domain-unknown":
-            wait_registered_domain(project, entry["request_id"], entry["infra_sha"], runner=runner)
-            entry = {**entry, "phase": "domain-ready"}
-            state.write(entry)
+            entry, _ = observe_registered_request(project, entry, state, runner=runner)
         try:
             observe_registered_holding(item)
         except holding.HoldingBlocked:
@@ -745,7 +780,7 @@ def apply_registered(project, env, *, root=onboarding.ROOT, runner=subprocess.ru
                 "authenticated_gameplay": "not-verified"}
 
 
-def apply_tactical(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
+def apply_tactical(project, env, *, root=onboarding.ROOT, runner=subprocess.run, resume_request=None):
     """Use the existing protected Tactical reconciler and observe its exact run."""
     item = onboarding.catalog(root).get(project)
     onboarding.require(project == "tactical-shadowops" and item is not None
@@ -756,8 +791,14 @@ def apply_tactical(project, env, *, root=onboarding.ROOT, runner=subprocess.run)
     onboarding.require(not env.get("CI") and not env.get("GITHUB_ACTIONS")
                        and os.geteuid() != 0 and sys.stdin.isatty(),
                        "Interactive workstation operator required")
+    if resume_request is not None:
+        onboarding.require(re.fullmatch(r"[a-f0-9]{32}", resume_request) is not None,
+                           "Resume requires the exact printed REQUEST_ID")
     with journal.session(project) as state:
         entry = state.read()
+        if resume_request is not None:
+            onboarding.require(entry is not None and entry["request_id"] == resume_request,
+                               "Resume requires the matching local onboarding journal")
         account = runner(["gh", "api", "--hostname", "github.com", "user", "--jq", ".login"],
                          capture_output=True, text=True, timeout=30, check=True)
         onboarding.require(account.stdout.strip() == OWNER, "Select the evilsysadmin GitHub account")
@@ -846,12 +887,14 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
         elif project == "tactical-shadowops":
             report["operator_commands"].update({
                 "apply": "make onboard-game PROJECT=tactical-shadowops MODE=apply",
-                "verify": "make onboard-game PROJECT=tactical-shadowops MODE=verify"})
+                "verify": "make onboard-game PROJECT=tactical-shadowops MODE=verify",
+                "resume": "make onboard-game PROJECT=tactical-shadowops MODE=resume REQUEST_ID=PRINTED_REQUEST_ID"})
             report["delivery_runbook"] = "docs/tactical-staging.md"
         elif report.get("release", {}).get("profile") == "protected-web-v1" and len(project) <= 45:
             report["operator_commands"].update({
                 "apply": "make onboard-game PROJECT=" + project + " MODE=apply",
-                "verify": "make onboard-game PROJECT=" + project + " MODE=verify"})
+                "verify": "make onboard-game PROJECT=" + project + " MODE=verify",
+                "resume": "make onboard-game PROJECT=" + project + " MODE=resume REQUEST_ID=PRINTED_REQUEST_ID"})
         report["publication_authorized"] = False
         return report
     if mode == "public":
@@ -882,7 +925,11 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
         return verify_registered(project, env, root=root, runner=runner)
     if mode == "resume":
         onboarding.require(not confirm, "Unexpected confirmation")
-        return resume_pilot(project, request_id, root=root, runner=runner)
+        if project == "pawn-action":
+            return resume_pilot(project, request_id, root=root, runner=runner)
+        if project == "tactical-shadowops":
+            return apply_tactical(project, env, root=root, runner=runner, resume_request=request_id)
+        return resume_registered(project, request_id, env, root=root, runner=runner)
     if mode == "identity-reconcile":
         onboarding.require(not confirm, "Unexpected confirmation")
         return reconcile_identity(project, env, root=root, runner=runner)
