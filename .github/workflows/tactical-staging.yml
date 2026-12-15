@@ -188,10 +188,19 @@ jobs:
           print("TACTICAL_STRICT_RELEASE_ADMITTED " + " ".join(f"{key}={proof[key]}" for key in keys))
           PY
       - if: steps.admit.outputs.admitted == 'true'
-        run: python3 -m pip install --disable-pip-version-check 'oci==2.185.2'
-      - if: steps.admit.outputs.admitted == 'true'
         name: Require live isolated Identity before mutation
-        run: python3 scripts/tactical_staging_publish.py identity-ready
+        env:
+          PROMOTION: ${{ steps.admit.outputs.promotion }}
+        run: |
+          set -euo pipefail
+          case "$PROMOTION" in
+            true|refresh) python3 scripts/tactical_staging_publish.py existing-ready ;;
+            false)
+              python3 -m pip install --disable-pip-version-check 'oci==2.185.2'
+              python3 scripts/tactical_staging_publish.py identity-ready
+              ;;
+            *) exit 1 ;;
+          esac
       - if: steps.admit.outputs.admitted == 'true'
         name: Package exact verified artifact with Infra-owned Worker
         env:
@@ -220,14 +229,14 @@ jobs:
         env:
           PROMOTION: ${{ steps.admit.outputs.promotion }}
         run: |
-          if [[ "$PROMOTION" != "refresh" ]]; then
+          if [[ "$PROMOTION" == "false" ]]; then
             python3 scripts/tactical_pages_provision.py project
           fi
       - if: steps.admit.outputs.admitted == 'true'
         env:
           PROMOTION: ${{ steps.admit.outputs.promotion }}
         run: |
-          if [[ "$PROMOTION" != "refresh" ]]; then
+          if [[ "$PROMOTION" == "false" ]]; then
             python3 scripts/tactical_staging_publish.py bind
           fi
       - if: steps.admit.outputs.admitted == 'true'
@@ -254,12 +263,20 @@ jobs:
         env:
           PROMOTION: ${{ steps.admit.outputs.promotion }}
         run: |
-          if [[ "$PROMOTION" != "refresh" ]]; then
+          if [[ "$PROMOTION" == "false" ]]; then
             python3 scripts/tactical_staging_publish.py domain
           fi
       - if: steps.admit.outputs.admitted == 'true'
         name: Recheck public Identity after Pages publication
-        run: python3 scripts/tactical_staging_publish.py identity-probe
+        env:
+          PROMOTION: ${{ steps.admit.outputs.promotion }}
+        run: |
+          set -euo pipefail
+          case "$PROMOTION" in
+            true|refresh) python3 scripts/tactical_staging_publish.py existing-ready ;;
+            false) python3 scripts/tactical_staging_publish.py identity-probe ;;
+            *) exit 1 ;;
+          esac
       - if: steps.admit.outputs.admitted == 'true'
         run: python3 scripts/tactical_staging_publish.py smoke-guest
       - if: steps.admit.outputs.admitted == 'true'

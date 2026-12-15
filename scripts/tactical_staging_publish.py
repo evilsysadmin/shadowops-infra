@@ -104,6 +104,19 @@ def require_private(client):
             raise ReadinessBlocked("pages-policy-invalid")
     return project
 
+def require_existing_binding(project):
+    """Existing-release operations must not silently repair a missing binding."""
+    configs = project.get("deployment_configs") or {}
+    production = (configs.get("production") or {}).get("env_vars") or {}
+    preview = (configs.get("preview") or {}).get("env_vars") or {}
+    if (not isinstance(production, dict) or set(production) != {KEY}
+            or not isinstance(production[KEY], dict)
+            or production[KEY].get("type") != "secret_text"
+            or not isinstance(preview, dict) or preview):
+        raise ReadinessBlocked("identity-binding-missing")
+    return project
+
+
 def issuer_ready(reader=None):
     url = ISSUER + "/login?app=tactical"
     if reader is None:
@@ -430,12 +443,7 @@ def plan_automatic_release(client, source_sha, *, read_status=probe, check_issue
         return {"publish": True, "reason": "first-activation"}
     if inventory["domain"] != "present" or inventory["dns"] != "present":
         raise ReadinessBlocked("incomplete-staging-ownership")
-    project = require_private(client)
-    vars_ = (project.get("deployment_configs") or {}).get("production", {}).get("env_vars") or {}
-    if (not isinstance(vars_, dict) or set(vars_) != {KEY}
-            or not isinstance(vars_[KEY], dict)
-            or vars_[KEY].get("type") != "secret_text"):
-        raise ReadinessBlocked("identity-binding-missing")
+    project = require_existing_binding(require_private(client))
     # Check the existing guest denial and Identity callback *before* any cloud
     # mutation. A broken login or guest policy must not be overwritten blindly.
     check_issuer()
@@ -497,6 +505,15 @@ def main():
             print("TACTICAL_IDENTITY_READY audience=tactical proof_logged=false")
         elif sys.argv[1:] == ["identity-probe"]:
             identity_public_probe()
+        elif sys.argv[1:] == ["existing-ready"]:
+            client = Client(os.environ)
+            inventory = readiness.inspect(client)
+            if inventory["domain"] != "present" or inventory["dns"] != "present":
+                raise ReadinessBlocked("incomplete-staging-ownership")
+            project = require_existing_binding(require_private(client))
+            identity_public_probe()
+            smoke_guest(aliases=actual_alias_hosts(project))
+            print("TACTICAL_EXISTING_RELEASE_READY bindings=verified guest=denied")
         elif sys.argv[1:] == ["bind"]:
             issuer_ready()
             bind(Client(os.environ), current_proof())
@@ -551,7 +568,7 @@ def main():
             smoke_guest(aliases=actual_alias_hosts(project))
             print("TACTICAL_STAGING_GUEST_DENIAL_VERIFIED")
         else:
-            raise ProvisionError("Usage: identity-ready | identity-probe | bind | domain | smoke-guest | smoke-audit | release-audit | release-verify SHA | auto-plan SHA")
+            raise ProvisionError("Usage: identity-ready | identity-probe | existing-ready | bind | domain | smoke-guest | smoke-audit | release-audit | release-verify SHA | auto-plan SHA")
         return 0
     except ReleaseAlignmentBlocked as exc:
         marker = ("TACTICAL_STAGING_RELEASE_ALIGNMENT status=blocked"

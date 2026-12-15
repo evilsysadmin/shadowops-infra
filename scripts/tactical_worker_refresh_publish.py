@@ -26,15 +26,10 @@ def owned_project(client, sha):
     canonical = refresh.snapshot(project, sha)
     if identity != (sha, canonical["deployment_id"]):
         raise admission.AdmissionError("Owned canonical deployment changed")
-    configs = project.get("deployment_configs") or {}
-    production = (configs.get("production") or {}).get("env_vars") or {}
-    preview = (configs.get("preview") or {}).get("env_vars") or {}
-    if (not isinstance(production, dict) or set(production) != {publisher.KEY}
-            or not isinstance(production[publisher.KEY], dict)
-            or production[publisher.KEY].get("type") != "secret_text"
-            or not isinstance(preview, dict) or preview):
-        raise admission.AdmissionError("Existing protected binding metadata invalid")
-    return project
+    try:
+        return publisher.require_existing_binding(project)
+    except publisher.ReadinessBlocked:
+        raise admission.AdmissionError("Existing protected binding metadata invalid") from None
 
 def select(infra, reader, policy, observe, pin, sha, worker):
     proof = admission.admit(reader, sha, policy)
