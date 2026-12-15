@@ -24,7 +24,7 @@ PROOF = re.compile(r"soc1_[A-Za-z0-9_-]{43}\Z")
 
 class ReadinessBlocked(ProvisionError):
     """Fixed diagnostic categories only; no provider messages or secret values."""
-    STAGES = frozenset({"identity-jwks-http-rejected", "identity-jwks-unavailable", "identity-jwks-invalid", "identity-login-not-active", "identity-http-rejected", "identity-response-too-large", "identity-endpoint-unavailable", "identity-audience-not-active", "identity-proof-not-provisioned", "incomplete-staging-ownership", "identity-binding-missing", "pages-project-missing", "pages-alias-invalid", "pages-policy-invalid", "pages-deployment-missing"})
+    STAGES = frozenset({"identity-jwks-http-rejected", "identity-jwks-unavailable", "identity-jwks-invalid", "identity-login-not-active", "identity-http-rejected", "identity-response-too-large", "identity-endpoint-unavailable", "identity-audience-not-active", "identity-proof-not-provisioned", "incomplete-staging-ownership", "identity-binding-missing", "pages-project-missing", "pages-alias-invalid", "pages-policy-invalid", "pages-deployment-missing", "explicit-first-activation-required"})
 
     def __init__(self, stage, http_status=None):
         if stage not in self.STAGES:
