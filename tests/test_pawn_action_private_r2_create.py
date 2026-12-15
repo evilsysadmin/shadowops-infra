@@ -37,15 +37,7 @@ class WorkflowIntegrationTests(unittest.TestCase):
         self.assertIn("create --confirm-bucket pawn-action-staging-private", create_block)
         self.assertIn("inputs.operation == 'reconcile'", privacy_block)
         self.assertNotIn("steps.reconcile.outputs.action", privacy_block)
-        self.assertIn("pawn_action_private_r2_create.py verify-private", privacy_block)
-
-    def test_verify_operation_uses_same_narrow_bucket_reader(self):
-        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/pawn-action-private-release.yml").read_text()
-        start = workflow.index("- name: Verify private R2 bucket without writes")
-        end = workflow.index("- name:", start + len("- name:"))
-        step = workflow[start:end]
-        self.assertIn("PAWN_ACTION_PAGES_PROVISION_TOKEN", step)
-        self.assertIn("pawn_action_private_r2_create.py verify-private", step)
+        self.assertIn("pawn_action_private_r2.py require-private", privacy_block)
 
 
 class ReadOnlyCloudflare:
@@ -89,20 +81,6 @@ class CreateOnlyCloudflare:
             raise create.ProvisionError("R2 create response did not confirm exact bucket")
         self.reader.state = "public" if self.outcome == "exposed" else "private"
         return {"name": BUCKET}
-
-
-class VerifyPrivateTests(unittest.TestCase):
-    def test_exact_bucket_privacy_is_checked_without_creation(self):
-        for state, expected in (("private", 0), ("absent", 1), ("public", 1)):
-            with self.subTest(state=state):
-                reader = ReadOnlyCloudflare(state)
-                with patch.object(create, "BucketInventory", return_value=reader), \
-                     patch.object(create.BucketCreator, "create_bucket") as create_bucket, \
-                     redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-                    self.assertEqual(create.main(["verify-private"], ENV), expected)
-                    create_bucket.assert_not_called()
-                self.assertEqual(reader.calls[0], f"/accounts/{ACCOUNT}/r2/buckets/{BUCKET}")
-                self.assertLessEqual(len(reader.calls), 3)
 
 
 class FakeHTTP:

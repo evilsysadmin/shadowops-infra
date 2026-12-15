@@ -750,12 +750,10 @@ Authenticated gameplay still requires a browser check. Do not retry an
 uncertain SSH or dispatch outcome blindly. Reusable provisioning phases
 remain a separate increment.
 
-Release reconciliation and read-only verification check the exact R2 bucket
-and both public-domain settings through the same bounded GET-only reader used
-by the private uploader. The reader uses the existing Pawn Action provisioning
-token; this avoids requiring R2 permissions on the general inventory token.
-That provider credential has write privileges, but the verification command
-issues no writes and refuses missing, public or unverified buckets.
+R2 verification uses the general read-only inventory credential. A denied
+bucket, managed-domain or custom-domain read reports the failing phase and
+points to the account and read-only R2 permissions; it does not switch to a
+write-capable credential. A denial is not proof that the bucket is absent.
 
 
 ### Correlated completion of MODE=apply

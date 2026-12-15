@@ -110,6 +110,23 @@ class PrivateR2AdmissionTests(unittest.TestCase):
         with self.assertRaises(InventoryError):
             r2.inspect(Broken())
 
+    def test_denied_reads_identify_phase_and_keep_other_errors_unchanged(self):
+        for suffix, phase in ((r2.BUCKET, "bucket"), ("/managed", "managed-domain"),
+                              ("/custom", "custom-domains")):
+            for status in (401, 403):
+                class Denied(FakeCloudflare):
+                    def get(self, path, **kwargs):
+                        if path.endswith(suffix):
+                            raise InventoryError(f"Cloudflare read-only request failed (HTTP {status})")
+                        return super().get(path, **kwargs)
+                with self.subTest(phase=phase, status=status), self.assertRaises(InventoryError) as error:
+                    r2.inspect(Denied())
+                self.assertIn("R2 " + phase + " read denied", str(error.exception))
+                self.assertIn("read-only R2 permissions", str(error.exception))
+        with self.assertRaisesRegex(InventoryError, "HTTP 500"):
+            r2.read_r2(type("ServerError", (), {"get": lambda *a, **k: (_ for _ in ()).throw(
+                InventoryError("Cloudflare read-only request failed (HTTP 500)"))})(), "/", "bucket")
+
     def test_require_private_cli_fails_when_absent_without_cloud_mutation(self):
         with patch.object(r2, "CloudflareReadClient",
                           return_value=FakeCloudflare(exists=False)), \

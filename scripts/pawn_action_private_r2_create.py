@@ -187,7 +187,7 @@ def create_once(reader, creator, confirm: str) -> dict[str, str]:
 
 def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) -> int:
     args = argparse.ArgumentParser()
-    args.add_argument("action", choices=("plan", "create", "diagnose", "verify-private"))
+    args.add_argument("action", choices=("plan", "create", "diagnose"))
     args.add_argument("--confirm-bucket", default="")
     parsed = args.parse_args(argv)
     env = os.environ if env is None else env
@@ -200,12 +200,6 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
     try:
         if parsed.action == "diagnose":
             diagnose(env)
-            return 0
-        if parsed.action == "verify-private":
-            state = inspect(BucketInventory(BucketCreator(env)))
-            if state["private"] is not True:
-                raise ProvisionError("Private R2 bucket not provisioned; publication blocked")
-            print("PAWN_ACTION_R2_PRIVACY_VERIFIED")
             return 0
         if parsed.confirm_bucket != BUCKET:
             raise ProvisionError("Exact --confirm-bucket value required")
