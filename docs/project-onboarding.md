@@ -568,8 +568,11 @@ it does not verify the current source, Identity, deployment or gameplay.
 For other eligible registered `protected-web-v1` projects, apply admits the
 source, reconciles an absent or empty dedicated Pages project, and deploys a
 deny-all holding Worker if the independent project deploy credential exists.
-It reports the remaining adapters as blocked, not as a game deployment.
-Interrupted Pages and holding requests are observed by their saved request IDs
+If the independent project provisioning credential also exists, apply invokes
+the protected domain workflow with the exact holding run evidence and waits for
+locked HTTPS verification. It reports the remaining adapters as blocked, not as
+a game deployment. Results describe the historical run, not current health.
+Interrupted Pages, holding and domain requests are observed by their saved request IDs
 and are not automatically submitted again. These phases require the existing
 staging workflow enable flag and credentials.
 For Pawn Action, verify discovers source main, dispatches one correlated
