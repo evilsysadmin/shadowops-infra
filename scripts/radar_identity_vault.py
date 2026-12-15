@@ -21,7 +21,7 @@ def require(ok, message):
         raise CustodyBlocked(message)
 
 
-def snapshot(client, reader, secret_id, vault, compartment):
+def snapshot(client, reader, secret_id, vault, compartment, *, validator=validate):
     response = client.get_secret(secret_id)
     meta = response.data
     version = meta.current_version_number
@@ -40,7 +40,7 @@ def snapshot(client, reader, secret_id, vault, compartment):
     raw = base64.b64decode(encoded, validate=True)
     require(len(raw) <= 24000, "Invalid bundle size")
     bundle = json.loads(raw)
-    validate(bundle)
+    validator(bundle)
     final = client.get_secret(secret_id)
     require(final.headers.get("etag") == etag and final.data.current_version_number == version
             and final.data.lifecycle_state == "ACTIVE", "Concurrent custody change")

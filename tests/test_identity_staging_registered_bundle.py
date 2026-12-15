@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import identity_staging_bundle as bundle
+import project_registered_custody_observe as custody
 import project_onboarding as onboarding
 from test_radar_identity_vault import Fake, key
 
@@ -61,6 +62,27 @@ class RegisteredBundleTests(unittest.TestCase):
         existing = next(iter(original['consumers'].values()))[5:]
         with patch.object(bundle, 'random32', return_value=existing), self.assertRaises(bundle.BundleError):
             bundle.registered_candidate(original, 'first-game', root=self.root)
+
+    def test_read_only_preflight_handles_absent_and_existing_registered_proofs(self):
+        fake = Fake()
+        with patch.object(bundle, 'random32', return_value=key(8)):
+            fake.bundle = bundle.registered_candidate(fake.bundle, 'first-game', root=self.root)
+        for project, status in (('first-game', 'present'), ('second-game', 'absent')):
+            result = custody.observe(fake.sdk, {}, 'vault', 'compartment', project, root=self.root)
+            self.assertEqual(result, {'project': project, 'status': status, 'version': 7,
+                                      'changed': False, 'activation': 'not-verified'})
+            self.assertNotIn('soc1_', json.dumps(result))
+        self.assertEqual(fake.writes, [])
+
+    def test_read_only_preflight_fails_before_mutation_on_unsafe_custody(self):
+        for mutate in (lambda f: f.rows.clear(), lambda f: f.rows.append(f.rows[0]),
+                       lambda f: setattr(f, 'change_on_read', True),
+                       lambda f: f.bundle.update(environment='production')):
+            fake = Fake()
+            mutate(fake)
+            with self.assertRaises(ValueError):
+                custody.observe(fake.sdk, {}, 'vault', 'compartment', 'first-game', root=self.root)
+            self.assertEqual(fake.writes, [])
 
 
 if __name__ == '__main__':
