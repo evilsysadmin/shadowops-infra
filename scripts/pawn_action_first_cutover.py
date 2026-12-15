@@ -52,12 +52,22 @@ def require_release(candidate, sha, confirmation, env):
     return creator, bucket, revision
 
 
-def activate(candidate, sha, confirmation, env, sdk):
+def activate(candidate, sha, confirmation, env, sdk, *, previous_sha="", previous_revision=""):
     creator, bucket, revision = require_release(candidate, sha, confirmation, env)
     reader = CloudflareReadClient(env)
     proof = protected.vault_proof(sdk, env)
+    if not previous_sha and not previous_revision:
+        return protected.bind(reader, bucket, creator, revision, proof,
+                              domain_inventory=lambda active: holding_gate(active, env))
+    plan = update_plan(reader, sha, revision, previous_sha, previous_revision)
+    path = f"/accounts/{reader.account}/pages/projects/{PROJECT}"
+    def guard(project):
+        previous_deployment(project, previous_sha, previous_revision,
+                            expected_id=plan["previousDeploymentId"])
+    def domain(active):
+        return inspect(active), path, None, None
     return protected.bind(reader, bucket, creator, revision, proof,
-                          domain_inventory=lambda active: holding_gate(active, env))
+                          domain_inventory=domain, previous_check=guard)
 
 
 def probe(host, path, method):
@@ -147,6 +157,7 @@ def audit(reader, sha, revision, *, request=probe):
     for path in ("/release.json", "/_worker.js", "/pawn-action/current.json", "/pawn-slug-godot/current.json"):
         check(HOST, path, "GET", (404,))
     return {"host": HOST, "release": revision, "sourceSha": sha,
+            "deploymentId": canonical["id"],
             "guestChecks": checks, "authenticatedGameplay": "not-tested"}
 
 
@@ -191,6 +202,37 @@ def reconcile_plan(reader, sha, revision, *, holding=holding_inventory, verify=a
     if state.get("dns") != "owned" or state.get("custom_domain") == "absent":
         raise protected.ActivationError("Canonical domain ownership not verified")
     return {"action": "activate", "sourceSha": sha, "release": revision}
+
+
+def previous_deployment(project, sha, revision, *, expected_id=None):
+    if not isinstance(project, dict) or project.get("name") != PROJECT:
+        raise protected.ActivationError("Unexpected update predecessor project")
+    canonical = project.get("canonical_deployment") or {}
+    latest = project.get("latest_deployment") or {}
+    meta = (canonical.get("deployment_trigger") or {}).get("metadata") or {}
+    ident = canonical.get("id")
+    if (not isinstance(ident, str) or not re.fullmatch(r"[a-zA-Z0-9-]{1,128}", ident)
+            or latest.get("id") != ident or canonical.get("environment") != "production"
+            or meta.get("commit_hash") != sha
+            or (expected_id is not None and ident != expected_id)):
+        raise protected.ActivationError("Exact update predecessor changed")
+    protected.verify_bindings(project, revision)
+    return ident
+
+
+def update_plan(reader, sha, revision, previous_sha, previous_revision, *, verify=audit):
+    """Admit an existing protected release, never adopt an unknown deployment."""
+    if (not SHA.fullmatch(sha) or not protected.REVISION.fullmatch(revision)
+            or not SHA.fullmatch(previous_sha) or not protected.REVISION.fullmatch(previous_revision)
+            or sha == previous_sha or revision == previous_revision):
+        raise protected.ActivationError("Exact distinct source and previous release required")
+    evidence = verify(reader, previous_sha, previous_revision)
+    _, project = reader.get(f"/accounts/{reader.account}/pages/projects/{PROJECT}")
+    ident = previous_deployment(project, previous_sha, previous_revision,
+                                expected_id=evidence["deploymentId"])
+    return {"action": "update", "sourceSha": sha, "release": revision,
+            "previousSourceSha": previous_sha, "previousRelease": previous_revision,
+            "previousDeploymentId": ident}
 
 
 def audit_with_retry(reader, sha, revision, *, sleep=time.sleep):
@@ -239,24 +281,36 @@ def failure_reason(exc):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("bind", "audit", "reconcile-plan"))
+    parser.add_argument("action", choices=("bind", "audit", "reconcile-plan", "update-plan"))
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--confirm-release", required=True)
     parser.add_argument("--candidate", type=Path)
+    parser.add_argument("--previous-sha", default="")
+    parser.add_argument("--previous-release", default="")
     args = parser.parse_args()
     try:
+        if bool(args.previous_sha) != bool(args.previous_release):
+            raise protected.ActivationError("Both previous release fields are required")
+        if (args.previous_sha and args.action not in ("bind", "update-plan")
+                or args.action == "update-plan" and not args.previous_sha):
+            raise protected.ActivationError("Unexpected update predecessor fields")
         if args.action == "bind":
             import oci
             if args.candidate is None:
                 raise protected.ActivationError("Exact local candidate required")
-            result = activate(args.candidate, args.source_sha, args.confirm_release, os.environ, oci)
+            result = activate(args.candidate, args.source_sha, args.confirm_release, os.environ, oci,
+                              previous_sha=args.previous_sha, previous_revision=args.previous_release)
         else:
             revision = args.confirm_release.removeprefix("pawn-action/releases/")
             if args.confirm_release != "pawn-action/releases/" + revision:
                 raise protected.ActivationError("Exact confirmation required")
             reader = CloudflareReadClient(os.environ)
-            if args.action == "reconcile-plan":
-                result = reconcile_plan(reader, args.source_sha, revision, env=os.environ)
+            if args.action in ("reconcile-plan", "update-plan"):
+                if args.action == "update-plan":
+                    result = update_plan(reader, args.source_sha, revision,
+                                         args.previous_sha, args.previous_release)
+                else:
+                    result = reconcile_plan(reader, args.source_sha, revision, env=os.environ)
                 print("PAWN_ACTION_CUTOVER_RECONCILE_PLAN " + json.dumps(result, sort_keys=True))
                 return 0
             result = audit_with_retry(reader, args.source_sha, revision)
