@@ -163,6 +163,32 @@ class CutoverTests(unittest.TestCase):
             with self.assertRaises((c.protected.ActivationError, ValueError)):
                 c.deployment_hosts(reader, "d")
 
+    def test_deployment_inventory_paginates_with_small_api_requests(self):
+        reader = Mock(account=ACCOUNT)
+        rows = [{"id": str(i), "url": "https://d" + str(i) + "." + c.ALIAS} for i in range(11)]
+        reader.get.side_effect = [(200, rows[:10]), (200, rows[10:])]
+        self.assertEqual(len(c.deployment_hosts(reader, "10")), 11)
+        root = f"/accounts/{ACCOUNT}/pages/projects/{c.PROJECT}/deployments"
+        self.assertEqual([call.args[0] for call in reader.get.call_args_list],
+                         [root + "?per_page=10&page=1", root + "?per_page=10&page=2"])
+        reader.reset_mock(side_effect=True)
+        reader.get.side_effect = [(200, rows[:10]), (200, rows[:1])]
+        with self.assertRaisesRegex(c.protected.ActivationError, "ambiguous"):
+            c.deployment_hosts(reader, "0")
+
+    def test_inventory_http_errors_identify_phase_without_raw_provider_text(self):
+        reader = Mock(account=ACCOUNT)
+        error = c.InventoryError("Cloudflare read-only request failed (HTTP 400)")
+        reader.get.side_effect = error
+        with self.assertRaisesRegex(c.protected.ActivationError, "Pages deployment listing: InventoryError"):
+            c.deployment_hosts(reader, "d")
+        with patch.object(c, "inspect", side_effect=error):
+            with self.assertRaisesRegex(c.protected.ActivationError, "Pages domain inventory: InventoryError"):
+                c.audit(reader, SHA, REV)
+        with patch.object(c, "inspect", return_value={"dns": "owned", "custom_domain": "active"}):
+            with self.assertRaisesRegex(c.protected.ActivationError, "Pages project readback: InventoryError"):
+                c.audit(reader, SHA, REV)
+
     def test_audit_denies_anonymous_bytes_on_all_known_hosts(self):
         reader = Mock(account=ACCOUNT)
         deployment = {"id": "d", "environment": "production",
