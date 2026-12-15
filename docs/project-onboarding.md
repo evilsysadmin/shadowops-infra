@@ -568,6 +568,8 @@ guest-denial and deployed-SHA checks. It records a pending request before
 dispatch; rerunning the command observes an uncertain request without sending
 it again. Success reports what that run verified, not authenticated gameplay.
 The staging environment approval and existing source/Identity gates still apply.
+`make onboard-game PROJECT=tactical-shadowops MODE=verify` runs the existing
+read-only audit and waits for its correlated result; it never publishes.
 Status observes local DNS/HTTPS and any existing local onboarding journal
 without creating files or starting workflows. It is a point-in-time observation;
 it does not verify the current source, Identity, deployment or gameplay.

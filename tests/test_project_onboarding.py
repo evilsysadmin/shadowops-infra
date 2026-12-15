@@ -94,7 +94,7 @@ class OnboardingTests(unittest.TestCase):
     def test_verify_rejects_wrong_project_or_account_before_dispatch(self):
         with patch.object(operator, "dispatch") as dispatch:
             with self.assertRaises(onboarding.OnboardingError):
-                operator.run({"PROJECT": "tactical-shadowops", "MODE": "verify"})
+                operator.run({"PROJECT": "unknown-game", "MODE": "verify"})
             with self.assertRaises(onboarding.OnboardingError):
                 operator.run({"PROJECT": "pawn-action", "MODE": "verify"},
                              runner=MagicMock(return_value=SimpleNamespace(stdout="other")))
@@ -147,6 +147,19 @@ class OnboardingTests(unittest.TestCase):
         steps[-1]["conclusion"] = "skipped"
         with self.assertRaises(onboarding.OnboardingError):
             operator.wait_tactical("c"*32, "b"*40, runner=runner())
+
+    def test_tactical_verify_dispatches_only_read_only_audit(self):
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
+                                       SimpleNamespace(stdout="b"*40)])
+        with patch.object(operator.uuid, "uuid4", return_value=SimpleNamespace(hex="c"*32)), \
+             patch.object(operator, "dispatch") as dispatch, \
+             patch.object(operator, "wait_tactical_verify", return_value={"run_id": 123}) as wait:
+            result = operator.run({"PROJECT": "tactical-shadowops", "MODE": "verify"}, runner=runner)
+        dispatch.assert_called_once_with(operator.TACTICAL,
+            {"mode": "verify", "request_id": "c"*32}, runner=runner)
+        wait.assert_called_once_with("c"*32, "b"*40, runner=runner)
+        self.assertEqual(result["deployment"], "verified-at-run")
+        self.assertEqual(result["authenticated_gameplay"], "not-verified")
 
     def test_verify_requires_all_read_only_workflow_evidence(self):
         with patch.object(operator, "wait_workflow", return_value={}) as wait:

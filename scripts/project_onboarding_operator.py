@@ -287,6 +287,15 @@ def wait_tactical(request_id, infra_sha, **kwargs):
                         "Verify reconciled protected Tactical release"), **kwargs)
 
 
+def wait_tactical_verify(request_id, infra_sha, **kwargs):
+    return wait_workflow(request_id, workflow=TACTICAL, operation="verify",
+        title_prefix="Tactical", expected_head=infra_sha,
+        job_names=("contracts", "publish"), evidence_job="publish",
+        required_steps=("Validate optional operator correlation ID",
+                        "Resolve current private Tactical main (read-only)",
+                        "Verify existing protected deployment without writes"), **kwargs)
+
+
 def wait_bootstrap(request_id, **kwargs):
     return wait_workflow(request_id, workflow=BOOTSTRAP, operation="bootstrap",
         job_names=(bootstrap_evidence.CONTRACTS, bootstrap_evidence.JOB),
@@ -696,6 +705,31 @@ def apply_tactical(project, env, *, root=onboarding.ROOT, runner=subprocess.run)
                 "deployment": "verified-at-run", "authenticated_gameplay": "not-verified"}
 
 
+def verify_tactical(project, env, *, root=onboarding.ROOT, runner=subprocess.run):
+    """Use the existing read-only protected Tactical audit; never publish."""
+    item = onboarding.catalog(root).get(project)
+    onboarding.require(project == "tactical-shadowops" and item is not None
+                       and item["identity"]["audience"] == "tactical"
+                       and item["frontend"]["project"] == "tactical-staging"
+                       and item["frontend"]["hostname"] == "staging.tactical.shadowops.dpdns.org",
+                       "No reviewed Tactical adapter")
+    onboarding.require(not env.get("CI") and not env.get("GITHUB_ACTIONS"),
+                       "Remote dispatch is operator-only, not CI")
+    account = runner(["gh", "api", "--hostname", "github.com", "user", "--jq", ".login"],
+                     capture_output=True, text=True, timeout=30, check=True)
+    onboarding.require(account.stdout.strip() == OWNER, "Select the evilsysadmin GitHub account")
+    infra = runner(["gh", "api", "--hostname", "github.com",
+                    "repos/evilsysadmin/shadowops-infra/commits/main", "--jq", ".sha"],
+                   capture_output=True, text=True, timeout=30, check=True).stdout.strip()
+    onboarding.require(re.fullmatch(r"[a-f0-9]{40}", infra) is not None, "Exact Infra main required")
+    request_id = uuid.uuid4().hex
+    print("ONBOARD_GAME_TACTICAL_VERIFY_REQUEST " + request_id, file=sys.stderr, flush=True)
+    dispatch(TACTICAL, {"mode": "verify", "request_id": request_id}, runner=runner)
+    evidence = wait_tactical_verify(request_id, infra, runner=runner)
+    return {**evidence, "project": project, "status": "observed",
+            "deployment": "verified-at-run", "authenticated_gameplay": "not-verified"}
+
+
 def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
     project, mode = env.get("PROJECT", ""), env.get("MODE", "plan")
     confirm = env.get("CONFIRM", "")
@@ -733,7 +767,9 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
             })
             report["delivery_runbook"] = "docs/pawn-action-staging.md"
         elif project == "tactical-shadowops":
-            report["operator_commands"]["apply"] = "make onboard-game PROJECT=tactical-shadowops MODE=apply"
+            report["operator_commands"].update({
+                "apply": "make onboard-game PROJECT=tactical-shadowops MODE=apply",
+                "verify": "make onboard-game PROJECT=tactical-shadowops MODE=verify"})
             report["delivery_runbook"] = "docs/tactical-staging.md"
         report["publication_authorized"] = False
         return report
@@ -758,6 +794,8 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
         return apply_registered(project, env, root=root, runner=runner)
     if mode == "verify":
         onboarding.require(not confirm, "Unexpected confirmation")
+        if project == "tactical-shadowops":
+            return verify_tactical(project, env, root=root, runner=runner)
         return verify_pilot(project, env, root=root, runner=runner)
     if mode == "resume":
         onboarding.require(not confirm, "Unexpected confirmation")
