@@ -52,8 +52,14 @@ def run(args, *, timeout):
 
 
 class HostObservation:
-    def __init__(self, runner=run, *, include_tactical=False, include_bridgesquad=False, include_pawn_action=False):
+    def __init__(self, runner=run, *, include_tactical=False, include_bridgesquad=False, include_pawn_action=False,
+                 registered_policy=None):
+        if registered_policy is not None:
+            from project_registered_identity_transition import ReleasePolicy
+            if not isinstance(registered_policy, ReleasePolicy):
+                raise ActivationBlocked("Untrusted registered release policy")
         self.runner = runner
+        self.registered_policy = registered_policy
         self.origins = dict(ORIGINS)
         self.include_bridgesquad = include_bridgesquad
         self.include_pawn_action = include_pawn_action
@@ -68,7 +74,8 @@ class HostObservation:
         if len(ids) != 1 or not CONTAINER.fullmatch(ids[0]):
             raise ActivationBlocked("Ambiguous Identity container")
         raw = self.runner(["docker", "inspect", ids[0]], timeout=20)
-        observer = observe_pawn if self.include_pawn_action else observe_bridge if self.include_bridgesquad else observe_release
+        observer = (self.registered_policy.observe_release if self.registered_policy is not None else
+                    observe_pawn if self.include_pawn_action else observe_bridge if self.include_bridgesquad else observe_release)
         return observer(json.loads(raw))
 
     def _get(self, path):
@@ -90,6 +97,19 @@ class HostObservation:
         return data["source_sha"]
 
     def callbacks_ready(self, callbacks):
+        if self.registered_policy is not None:
+            if not isinstance(callbacks, dict) or not callbacks:
+                raise ActivationBlocked("Unknown consumer")
+            for app, expected in sorted(callbacks.items()):
+                try:
+                    pinned = self.registered_policy.consumer.callback_for(app)
+                except ValueError:
+                    raise ActivationBlocked("Unknown consumer") from None
+                if expected != pinned:
+                    raise ActivationBlocked("Untrusted callback")
+                if not exact_callback(self._get("/login?app=" + app), expected):
+                    return False
+            return True
         if not isinstance(callbacks, dict) or not callbacks or not set(callbacks) <= set(self.origins):
             raise ActivationBlocked("Unknown consumer")
         for app, expected in sorted(callbacks.items()):

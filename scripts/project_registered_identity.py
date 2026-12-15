@@ -80,6 +80,11 @@ class ConsumerPolicy:
             raise RegisteredIdentityBlocked("Unknown staging consumer")
         return {name: self._callbacks[name] for name in sorted(consumers)}
 
+    def callback_for(self, audience):
+        if not isinstance(audience, str) or audience not in self._callbacks:
+            raise RegisteredIdentityBlocked("Unknown staging consumer")
+        return self._callbacks[audience]
+
     def candidate_config(self, active, vault_service):
         """Add exactly one independently provisioned proof; preserve Atlas custody."""
         try:

@@ -39,8 +39,14 @@ UP_COMMAND = ["up", "--detach", "--no-deps", "--wait", "--wait-timeout", "150",
               "--no-build", "--pull", "never", "--force-recreate", "identity"]
 
 
-def compose_run(release, *, operation, executor=subprocess.run, include_bridgesquad=False, include_pawn_action=False, include_canonical=False):
-    if include_canonical:
+def compose_run(release, *, operation, executor=subprocess.run, include_bridgesquad=False, include_pawn_action=False,
+                include_canonical=False, registered_policy=None):
+    if registered_policy is not None:
+        from project_registered_identity_transition import ReleasePolicy
+        if not isinstance(registered_policy, ReleasePolicy) or include_bridgesquad or include_pawn_action or include_canonical:
+            raise ActivationBlocked("Untrusted registered release policy")
+        registered_policy.check_release(release)
+    elif include_canonical:
         # Legacy installed operators do not need the new optional module.
         from identity_staging_atlas_canonical_release import check_release
         check_release(release)
@@ -78,7 +84,7 @@ def update(previous, candidate, *, prepare, release_helper, preflight, backup,
 def _update(previous, candidate, *, prepare, release_helper, preflight, backup,
             vault_service, image_admitted, lock, check_shared, restore, runner,
             compose, checkpoint, pair_policy, activation, observation_factory, custody_factory,
-            include_bridgesquad=False, include_pawn_action=False):
+            include_bridgesquad=False, include_pawn_action=False, registered_policy=None):
     """Run only under explicit caller authority; no caller-provided shell commands.
 
     The default image verifier checks GitHub signed build provenance.
@@ -131,7 +137,8 @@ def _update(previous, candidate, *, prepare, release_helper, preflight, backup,
             return True
 
         def probe(item):
-            options = ({"include_pawn_action": True} if include_pawn_action else
+            options = ({"registered_policy": registered_policy} if registered_policy is not None else
+                       {"include_pawn_action": True} if include_pawn_action else
                        {"include_bridgesquad": True} if include_bridgesquad else {})
             return connectivity(item, preflight=preflight, image_admitted=image_admitted,
                                 runner=lambda args, timeout=120: runner(args, timeout=timeout), **options)
@@ -139,7 +146,8 @@ def _update(previous, candidate, *, prepare, release_helper, preflight, backup,
         def activate(item):
             # Revalidate the exact fixed Compose policy immediately before up,
             # including rollback. No build, pull, tunnel or other service restart.
-            policy = pawn.validate_compose if include_pawn_action else bridge.validate_compose if include_bridgesquad else validate_compose
+            policy = (registered_policy.validate_compose if registered_policy is not None else
+                      pawn.validate_compose if include_pawn_action else bridge.validate_compose if include_bridgesquad else validate_compose)
             policy(compose(item, operation="config"), item)
             check_shared()
             compose(item, operation="activate")
@@ -280,6 +288,28 @@ def update_pawn_action(previous, candidate, *, prepare, release_helper, prefligh
                    observation_factory=lambda runner: HostObservation(runner, include_pawn_action=True),
                    custody_factory=lambda prepare: PrivateConfig(prepare, candidate_source=pawn.PAWN_CONFIG),
                    include_pawn_action=True)
+
+
+def update_registered(project, previous, candidate, *, root, prepare, release_helper, preflight, backup,
+                      vault_service, lock=exclusive, check_shared=verify_shared_a1_containers,
+                      restore=require_atlas_restore_evidence, runner=observe_run):
+    """Use the shared guarded transition for an independently registered project.
+
+    A future root-only caller must supply a trusted reviewed catalog and custody.
+    This function is not itself an operator entrypoint.
+    """
+    from project_registered_identity_transition import ReleasePolicy
+    policy = ReleasePolicy(project, root=root)
+    return _update(previous, candidate, prepare=prepare, release_helper=release_helper,
+                   preflight=preflight, backup=backup, vault_service=vault_service,
+                   image_admitted=lambda item: verify_image(item, registered_policy=policy),
+                   lock=lock, check_shared=check_shared, restore=restore, runner=runner,
+                   compose=lambda item, *, operation: compose_run(item, operation=operation, registered_policy=policy),
+                   checkpoint=policy.checkpoint, pair_policy=policy.check_pair, activation=policy.activate,
+                   observation_factory=lambda active_runner: HostObservation(active_runner, registered_policy=policy),
+                   custody_factory=lambda helper: PrivateConfig(helper, candidate_source=policy.candidate_config,
+                                                                registered_policy=policy),
+                   registered_policy=policy)
 
 
 def update_project(project, previous, candidate, **kwargs):
