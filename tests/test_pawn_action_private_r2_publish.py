@@ -240,6 +240,31 @@ class PrivatePublisherTests(unittest.TestCase):
             self.assertNotIn("credential", str(ctx.exception))
             self.assertEqual(len(store.puts), 1)
 
+    def test_inventory_failure_reports_only_fixed_diagnostics(self):
+        for code, status, expected in (
+                ("AccessDenied", 403, "access-denied"),
+                ("InvalidAccessKeyId", 403, "invalid-access-key"),
+                ("SignatureDoesNotMatch", 403, "signature-mismatch"),
+                ("NoSuchBucket", 404, "bucket-or-jurisdiction-mismatch"),
+                ("unknown-sensitive-value", 403, "http-403"),
+                ("unknown-sensitive-value", 418, "unclassified-provider-error"),
+                (["malformed"], 503, "http-503")):
+            class Failed(FakeS3):
+                def list_objects_v2(self, **opts):
+                    self.lists.append(opts)
+                    exc = RuntimeError("private-provider-details")
+                    exc.response = {"Error": {"Code": code, "Message": "private-provider-details"},
+                                    "ResponseMetadata": {"HTTPStatusCode": status}}
+                    raise exc
+            store = Failed()
+            with self.assertRaises(AdmissionError) as ctx:
+                pub.inventory(store)
+            self.assertEqual(str(ctx.exception), "Private R2 inventory unavailable: " + expected)
+            self.assertEqual(len(store.lists), 1)
+            self.assertEqual(store.puts, [])
+        self.assertEqual(pub.inventory_failure(RuntimeError("private-provider-details")),
+                         "transport-or-client-error")
+
     def test_inventory_pagination_bad_cursor_fails_before_put(self):
         with tempfile.TemporaryDirectory() as d:
             path, _, receipt = candidate(Path(d))
