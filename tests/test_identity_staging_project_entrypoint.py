@@ -83,8 +83,51 @@ class ProjectEntrypointTests(unittest.TestCase):
                 op.update_project_from_vault("unknown",previous,candidate,vault=VAULT,local_reader=local)
             update.assert_not_called()
 
+    def test_catalog_is_fixed_to_trusted_committed_metadata(self):
+        import os
+        import subprocess
+        import tempfile
+        from identity_staging_host_catalog import trusted_catalog_root, CatalogBlocked
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            root.mkdir(mode=0o700)
+            (root / "config/projects").mkdir(parents=True)
+            (root / "config/identity").mkdir()
+            descriptor = root / "config/projects/example-game.json"
+            descriptor.write_text("{}")
+            (root / "config/identity/platform-contract.json").write_text("{}")
+            def git(*args):
+                subprocess.run(["git", "-C", str(root), *args], check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            git("init")
+            git("add", "config")
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "commit", "-m", "fixture")
+            kwargs = {"root": root, "expected_uid": os.getuid()}
+            self.assertEqual(trusted_catalog_root(**kwargs), root)
+            descriptor.write_text("{\"changed\":true}")
+            with self.assertRaises(CatalogBlocked):
+                trusted_catalog_root(**kwargs)
+            descriptor.write_text("{}")
+            extra = root / "config/projects/extra-game.json"
+            extra.write_text("{}")
+            with self.assertRaises(CatalogBlocked):
+                trusted_catalog_root(**kwargs)
+            extra.unlink()
+            descriptor.chmod(0o666)
+            with self.assertRaises(CatalogBlocked):
+                trusted_catalog_root(**kwargs)
+            descriptor.unlink()
+            descriptor.symlink_to(root / "config/identity/platform-contract.json")
+            with self.assertRaises(CatalogBlocked):
+                trusted_catalog_root(**kwargs)
+
     def test_installation_preserves_root_only_scope(self):
         installer = (ROOT / "host/install-identity-staging.sh").read_text()
         sudoers = (ROOT / "host/identity-staging.sudoers").read_text()
         self.assertIn('install -o root -g root -m 0700 "$repo/host/identity-atlas-staging-cyberradar.py" /usr/local/sbin/shadowops-identity-atlas-project',installer)
         self.assertNotIn("shadowops-identity-atlas-project",sudoers)
+        for module in ("identity_staging_host_catalog", "project_registered_identity", "project_registered_identity_transition", "project_onboarding", "project_staging_protection", "project_pages_inventory", "project_pages_provision", "project_release_admission", "github_evidence_retry"):
+            self.assertIn("scripts/" + module + ".py", installer)
+            self.assertIn("/usr/local/lib/shadowops/" + module + ".py", installer)
