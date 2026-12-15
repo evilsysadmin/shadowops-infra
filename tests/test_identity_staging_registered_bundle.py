@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import identity_staging_bundle as bundle
-import project_registered_custody_observe as custody
+import project_registered_custody as custody
 import project_onboarding as onboarding
 from test_radar_identity_vault import Fake, key
 
@@ -83,6 +83,41 @@ class RegisteredBundleTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 custody.observe(fake.sdk, {}, 'vault', 'compartment', 'first-game', root=self.root)
             self.assertEqual(fake.writes, [])
+
+    def test_reconcile_requires_reader_compatibility_and_preserves_custody(self):
+        fake = Fake()
+        before = deepcopy(fake.bundle)
+        with self.assertRaises(custody.CustodyBlocked):
+            custody.reconcile(fake.sdk, {}, 'vault', 'compartment', 'first-game',
+                              readers_compatible=lambda: False, root=self.root, sleep=lambda _: None)
+        self.assertEqual(fake.writes, [])
+        with patch.object(bundle, 'random32', return_value=key(8)):
+            result = custody.reconcile(fake.sdk, {}, 'vault', 'compartment', 'first-game',
+                                       readers_compatible=lambda: True, root=self.root, sleep=lambda _: None)
+            again = custody.reconcile(fake.sdk, {}, 'vault', 'compartment', 'first-game',
+                                      readers_compatible=lambda: False, root=self.root, sleep=lambda _: None)
+        before['consumers']['first-game'] = 'soc1_' + key(8)
+        self.assertEqual(fake.bundle, before)
+        self.assertEqual((result['changed'], result['version']), (True, 8))
+        self.assertEqual((again['changed'], again['version']), (False, 8))
+        self.assertEqual(len(fake.writes), 1)
+        self.assertNotIn('soc1_', json.dumps(result))
+
+    def test_reconcile_never_retries_uncertain_write_or_mismatched_readback(self):
+        for flag, error in (('reject_update', RuntimeError), ('bad_readback', custody.CustodyBlocked)):
+            fake = Fake()
+            if flag == 'bad_readback':
+                original_update = fake.update_secret
+                def corrupt(*args, **kwargs):
+                    original_update(*args, **kwargs)
+                    fake.bundle['consumers'].pop('first-game')
+                fake.update_secret = corrupt
+            else:
+                setattr(fake, flag, True)
+            with self.subTest(flag=flag), self.assertRaises(error):
+                custody.reconcile(fake.sdk, {}, 'vault', 'compartment', 'first-game',
+                                  readers_compatible=lambda: True, root=self.root, sleep=lambda _: None)
+            self.assertEqual(len(fake.writes), 1)
 
 
 if __name__ == '__main__':
