@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import project_onboarding as onboarding
@@ -46,6 +47,55 @@ class RegisteredPackageTests(unittest.TestCase):
 
     def verify(self, digest, project="example-game"):
         return registered.verify(project, self.bundle, SHA, digest, root=self.root)
+
+    def test_admitted_package_uses_only_exact_private_source_and_fences_main(self):
+        digest = self.archive()
+        proof = {"artifact_id": 17, "run_id": 23, "artifact_digest": digest}
+        def fetch(policy, receipt, archive, *, token, directory):
+            self.assertEqual(policy.repository, "evilsysadmin/example-game")
+            self.assertEqual(receipt, proof)
+            self.assertEqual(token, "fixture-source-reader")
+            archive.write_bytes(self.zip.read_bytes())
+        with patch.object(registered.admission, "admit", return_value=proof) as admit, \
+             patch.object(registered.admission, "current_sha", return_value=SHA) as current, \
+             patch.object(registered.admission, "GithubEvidenceReader") as factory:
+            reader = factory.return_value
+            kwargs = dict(root=self.root, private_token="fixture-source-reader",
+                          public_token="unrelated-public-reader", reader_factory=factory, download=fetch)
+            result = registered.prepare_admitted("example-game", SHA, self.bundle, **kwargs)
+            self.assertEqual(result["source_artifact_id"], 17)
+            self.assertFalse(result["publication_authorized"])
+            self.verify(digest)
+            factory.assert_called_once_with(admit.call_args.args[2], "fixture-source-reader", private=True)
+            self.assertEqual(admit.call_args.args[:2], (reader, SHA))
+            current.assert_called_once_with(reader, admit.call_args.args[2])
+            current.return_value = "b"*40
+            rejected = self.root / "superseded"
+            with self.assertRaises(registered.admission.SourceSuperseded):
+                registered.prepare_admitted("example-game", SHA, rejected, **kwargs)
+            self.assertFalse(rejected.exists())
+            kwargs["private_token"] = ""
+            with self.assertRaises(registered.PackageError):
+                registered.prepare_admitted("example-game", SHA, rejected, **kwargs)
+            self.assertFalse(rejected.exists())
+
+    def test_download_is_bounded_and_uses_only_admitted_artifact_id(self):
+        policy = onboarding.release_policy("example-game", self.root)
+        def runner(args, **kwargs):
+            self.assertEqual(args, ["/usr/bin/prlimit", "--fsize=" + str(policy.max_zip),
+                                    "--", "/usr/bin/gh", "api", "--hostname", "github.com",
+                                    "repos/evilsysadmin/example-game/actions/artifacts/17/zip"])
+            self.assertEqual(kwargs["env"]["GH_TOKEN"], "fixture-reader")
+            self.assertEqual(kwargs["timeout"], 120)
+            kwargs["stdout"].write(b"fixture")
+            return SimpleNamespace(returncode=0)
+        dest = self.root / "bounded.zip"
+        registered.download_artifact(policy, {"artifact_id": 17}, dest,
+                                     token="fixture-reader", directory=self.root, runner=runner)
+        self.assertEqual(dest.read_bytes(), b"fixture")
+        with self.assertRaises(registered.PackageError):
+            registered.download_artifact(policy, {"artifact_id": "../foreign"}, self.root / "bad.zip",
+                                         token="fixture-reader", directory=self.root, runner=runner)
 
     def test_scaffold_to_package_and_verify_with_isolated_identity(self):
         digest = self.archive({"art/maps/level.webp": "image", "audio/sfx/step.wav": "sound"})

@@ -5,10 +5,13 @@ receipt is still required by any future publisher. This module never deploys.
 """
 import io
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
+import subprocess
 import sys
+import tempfile
 import zipfile
 
 import project_identity_worker as workers
@@ -104,8 +107,68 @@ def verify(project, bundle, sha, digest, *, root=ROOT):
     return value
 
 
+def download_artifact(policy, proof, archive, *, token, directory, runner=subprocess.run):
+    """Reuse the existing GitHub CLI download route, with a hard file-size cap."""
+    artifact = proof.get("artifact_id")
+    if type(artifact) is not int or artifact <= 0 or not token:
+        raise PackageError("Admitted artifact and source read credential required")
+    route = "repos/" + policy.repository + "/actions/artifacts/" + str(artifact) + "/zip"
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(directory),
+           "GH_CONFIG_DIR": str(directory), "GH_HOST": "github.com",
+           "GH_TOKEN": token, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"}
+    try:
+        with archive.open("xb") as stream:
+            result = runner(["/usr/bin/prlimit", "--fsize=" + str(policy.max_zip),
+                             "--", "/usr/bin/gh", "api", "--hostname", "github.com", route],
+                            stdout=stream, stderr=subprocess.DEVNULL, env=env, timeout=120)
+        if result.returncode:
+            raise PackageError("Source artifact download blocked")
+    except (OSError, subprocess.SubprocessError):
+        raise PackageError("Source artifact download blocked") from None
+
+
+def prepare_admitted(project, sha, dest, *, private_token="", public_token="", root=ROOT,
+                     reader_factory=admission.GithubEvidenceReader, download=download_artifact):
+    """Admit, download and verify exact main; keep source bytes local to the job."""
+    policy, _ = _context(project, root)
+    _, private = onboarding.release_registration(project, root)
+    token = private_token if private else public_token
+    if not token:
+        raise PackageError("Required source read credential unavailable")
+    if dest.exists() or dest.is_symlink() or not dest.parent.is_dir():
+        raise PackageError("New local output directory required")
+    reader = reader_factory(policy, token, private=private)
+    proof = admission.admit(reader, sha, policy)
+    # Temporary directory is private, cleaned on every exit. A failed digest,
+    # package or lineage check cannot leave a publishable output directory.
+    with tempfile.TemporaryDirectory(prefix="registered-candidate-", dir=dest.parent) as tmp:
+        directory = Path(tmp)
+        archive = directory / "source.zip"
+        bundle = directory / "bundle"
+        download(policy, proof, archive, token=token, directory=directory)
+        prepared = prepare(project, archive, proof["artifact_digest"], sha, bundle, root=root)
+        if verify(project, bundle, sha, proof["artifact_digest"], root=root) != prepared:
+            raise PackageError("Prepared package receipt differs")
+        if admission.current_sha(reader, policy) != sha:
+            raise admission.SourceSuperseded("Source main advanced during package preparation")
+        if dest.exists() or dest.is_symlink():
+            raise PackageError("Output directory appeared during preparation")
+        bundle.rename(dest)
+    return {"project": project, "source_sha": sha,
+            "source_artifact_digest": proof["artifact_digest"], "source_run_id": proof["run_id"],
+            "source_artifact_id": proof["artifact_id"], "archive": "verified",
+            "publication_authorized": False, "deployment": "not-executed"}
+
+
 def main(argv):
     try:
+        if len(argv) == 4 and argv[0] == "prepare-admitted":
+            _, project, sha, dest = argv
+            print(json.dumps(prepare_admitted(
+                project, sha, Path(dest),
+                private_token=os.environ.get("PRIVATE_SOURCE_TOKEN", ""),
+                public_token=os.environ.get("PUBLIC_SOURCE_TOKEN", "")), sort_keys=True))
+            return 0
         if len(argv) == 6 and argv[0] == "prepare":
             _, project, archive, digest, sha, dest = argv
             value = prepare(project, Path(archive), digest, sha, Path(dest))
@@ -113,7 +176,7 @@ def main(argv):
             _, project, bundle, sha, digest = argv
             value = verify(project, Path(bundle), sha, digest)
         else:
-            print("Usage: prepare PROJECT ZIP DIGEST SHA DEST | verify PROJECT BUNDLE SHA DIGEST",
+            print("Usage: prepare-admitted PROJECT SHA DEST | prepare PROJECT ZIP DIGEST SHA DEST | verify PROJECT BUNDLE SHA DIGEST",
                   file=sys.stderr)
             return 2
         print(json.dumps({"project": value["application"], "archive": "verified",
