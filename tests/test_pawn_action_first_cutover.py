@@ -264,6 +264,42 @@ class CutoverTests(unittest.TestCase):
         self.assertNotIn("secrets.CLOUDFLARE_API_TOKEN", block)
         self.assertIn("pawn_action_first_cutover.py audit", block)
 
+    def test_worker_refresh_requires_exact_observed_deployment_fence(self):
+        reader = Mock(account=ACCOUNT)
+        deployment = {"id": "live-deployment", "environment": "production",
+                      "deployment_trigger": {"metadata": {"commit_hash": SHA}}}
+        project = {"name": c.PROJECT, "canonical_deployment": deployment,
+                   "latest_deployment": deployment}
+        reader.get.return_value = (200, project)
+        evidence = {"deploymentId": "live-deployment"}
+        with patch.object(c.protected, "verify_bindings"):
+            self.assertEqual(c.guard_refresh_audit(reader, SHA, REV, evidence,
+                                                  expect="live-deployment"), evidence)
+            self.assertEqual(c.guard_refresh_audit(reader, SHA, REV, evidence,
+                                                  replace_id="old-deployment"), evidence)
+            for args in ({"expect": "old-deployment"}, {"replace_id": "live-deployment"},
+                         {"expect": "a", "replace_id": "b"}, {}):
+                with self.assertRaises(c.protected.ActivationError):
+                    c.guard_refresh_audit(reader, SHA, REV, evidence, **args)
+            deployment["id"] = "changed"
+            with self.assertRaises(c.protected.ActivationError):
+                c.guard_refresh_audit(reader, SHA, REV, evidence, expect="live-deployment")
+
+    def test_worker_refresh_workflow_has_no_binding_or_upload_authority(self):
+        workflow = (Path(__file__).resolve().parents[1] /
+                    ".github/workflows/pawn-action-private-release.yml").read_text()
+        block = workflow.split("\n  refresh-worker:\n", 1)[1].split("\n  audit:\n", 1)[0]
+        self.assertIn("inputs.operation == 'refresh-worker'", block)
+        self.assertIn("--expect-deployment-id", block)
+        self.assertIn("--replaced-deployment-id", block)
+        self.assertIn("pawn_action_private_r2.py require-private", block)
+        self.assertIn("PAWN_ACTION_PAGES_DEPLOY_TOKEN", block)
+        self.assertEqual(block.count("pages deploy "), 1)
+        for forbidden in ("PAWN_ACTION_PAGES_PROVISION_TOKEN", "OCI_PRIVATE_KEY",
+                          "PAWN_ACTION_R2_USE_CF_TOKEN", "private_r2_publish.py apply",
+                          "first_cutover.py bind", "secrets.CLOUDFLARE_API_TOKEN"):
+            self.assertNotIn(forbidden, block)
+
     def test_verify_workflow_is_read_only_and_requires_private_bucket(self):
         workflow = (Path(__file__).resolve().parents[1] /
                     ".github/workflows/pawn-action-private-release.yml").read_text()

@@ -21,14 +21,14 @@ const FILES = Object.freeze({
   'index.audio.position.worklet.js': 'text/javascript; charset=utf-8',
 });
 const SECURITY = Object.freeze({
-  'Cache-Control': 'private, no-store, max-age=0',
+  'Cache-Control': 'private, no-store, max-age=0, no-transform',
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'X-Frame-Options': 'DENY',
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Cross-Origin-Embedder-Policy': 'require-corp',
   'Cross-Origin-Resource-Policy': 'same-origin',
-  'Content-Security-Policy': "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; script-src 'self' blob: 'unsafe-inline' 'wasm-unsafe-eval'; connect-src 'self' https://assets.chess-studio.shadowops.dpdns.org; worker-src 'self' blob:; img-src 'self' data:; style-src 'self' 'unsafe-inline'",
+  'Content-Security-Policy': "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; script-src 'self' blob: 'unsafe-inline' 'wasm-unsafe-eval'; connect-src 'self' https://assets.chess-studio.shadowops.dpdns.org; worker-src 'self' blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'",
 });
 function json(body, status, method = 'GET') {
   return new Response(method === 'HEAD' ? null : JSON.stringify(body), {

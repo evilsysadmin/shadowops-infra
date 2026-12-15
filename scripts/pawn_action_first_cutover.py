@@ -246,6 +246,17 @@ def update_plan(reader, sha, revision, previous_sha, previous_revision, *, verif
             "previousDeploymentId": ident}
 
 
+def guard_refresh_audit(reader, sha, revision, evidence, *, expect="", replace_id=""):
+    """Read back canonical state after guest probes; never authorize blind refresh."""
+    if bool(expect) == bool(replace_id) or not re.fullmatch(r"[a-zA-Z0-9-]{1,128}", expect or replace_id):
+        raise protected.ActivationError("Exact refresh deployment fence required")
+    _, project = reader.get(f"/accounts/{reader.account}/pages/projects/{PROJECT}")
+    ident = previous_deployment(project, sha, revision, expected_id=evidence["deploymentId"])
+    if (expect and ident != expect) or (replace_id and ident == replace_id):
+        raise protected.ActivationError("Worker refresh deployment fence not verified")
+    return evidence
+
+
 def audit_with_retry(reader, sha, revision, *, sleep=time.sleep):
     # All attempts are read-only, including provider inventory failures.
     for attempt in range(6):
@@ -298,8 +309,16 @@ def main():
     parser.add_argument("--candidate", type=Path)
     parser.add_argument("--previous-sha", default="")
     parser.add_argument("--previous-release", default="")
+    fence = parser.add_mutually_exclusive_group()
+    fence.add_argument("--expect-deployment-id", default="")
+    fence.add_argument("--replaced-deployment-id", default="")
     args = parser.parse_args()
     try:
+        if (args.expect_deployment_id or args.replaced_deployment_id) and args.action != "audit":
+            raise protected.ActivationError("Deployment fences accepted only for audit")
+        if (args.expect_deployment_id or args.replaced_deployment_id) and not re.fullmatch(
+                r"[a-zA-Z0-9-]{1,128}", args.expect_deployment_id or args.replaced_deployment_id):
+            raise protected.ActivationError("Invalid deployment fence")
         if bool(args.previous_sha) != bool(args.previous_release):
             raise protected.ActivationError("Both previous release fields are required")
         if (args.previous_sha and args.action not in ("bind", "update-plan")
@@ -325,6 +344,10 @@ def main():
                 print("PAWN_ACTION_CUTOVER_RECONCILE_PLAN " + json.dumps(result, sort_keys=True))
                 return 0
             result = audit_with_retry(reader, args.source_sha, revision)
+            if args.expect_deployment_id or args.replaced_deployment_id:
+                result = guard_refresh_audit(reader, args.source_sha, revision, result,
+                                             expect=args.expect_deployment_id,
+                                             replace_id=args.replaced_deployment_id)
         print("PAWN_ACTION_CUTOVER_" + args.action.upper() + " " + json.dumps(result, sort_keys=True))
         return 0
     except Exception as exc:

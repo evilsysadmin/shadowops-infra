@@ -65,14 +65,16 @@ test('every one of nine Godot files requires live authentication and streams onl
   const yes=await fetchPrivate(req(path,token),env(f),options(f));
   assert.equal(yes.status,200,file);
   assert.equal(await yes.text(),'private:'+file);
-  assert.equal(yes.headers.get('Cache-Control'),'private, no-store, max-age=0');
+  assert.equal(yes.headers.get('Cache-Control'),'private, no-store, max-age=0, no-transform');
   assert.equal(yes.headers.get('Cross-Origin-Embedder-Policy'),'require-corp');
   assert.equal(yes.headers.get('Cross-Origin-Resource-Policy'),'same-origin');
   assert.equal(yes.headers.get('Access-Control-Allow-Origin'),null);
   const csp=yes.headers.get('Content-Security-Policy');
   assert.match(csp, /(?:^|; )connect-src 'self' https:\/\/assets\.chess-studio\.shadowops\.dpdns\.org;/);
   assert.match(csp, /(?:^|; )script-src 'self' blob: 'unsafe-inline' 'wasm-unsafe-eval';/);
+  assert.match(csp, /(?:^|; )img-src 'self' data: blob:;/);
   assert.ok(!csp.includes("'unsafe-eval'"));
+  assert.ok(!csp.includes("cloudflareinsights.com"));
   assert.deepEqual(f.hits.at(-1),['get','pawn-action/releases/'+RELEASE+'/'+file]);
  }
  const home=await fetchPrivate(req(HOST+'/',token),env(f),options(f));

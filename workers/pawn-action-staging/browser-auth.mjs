@@ -5,14 +5,14 @@ export const SCRIPT_PATH = '/_shadowops/session.js';
 export const LOGIN_LINK = ISSUER + '/login?app=pawn-action';
 const JS_HEADERS = {
   'Content-Type': 'text/javascript; charset=utf-8',
-  'Cache-Control': 'no-store, max-age=0',
+  'Cache-Control': 'no-store, max-age=0, no-transform',
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'Cross-Origin-Resource-Policy': 'same-origin',
 };
 const HTML_HEADERS = {
   'Content-Type': 'text/html; charset=utf-8',
-  'Cache-Control': 'no-store, max-age=0',
+  'Cache-Control': 'no-store, max-age=0, no-transform',
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'X-Frame-Options': 'DENY',

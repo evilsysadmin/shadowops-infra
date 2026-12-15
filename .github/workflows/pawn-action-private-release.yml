@@ -19,7 +19,7 @@ on:
     inputs:
       operation:
         type: choice
-        options: [prepare, publish, activate, audit, reconcile, verify, update]
+        options: [prepare, publish, activate, audit, reconcile, verify, update, refresh-worker]
         default: prepare
       source_sha:
         description: 'Exact reviewed, current Pawn Action main commit SHA'
@@ -40,6 +40,11 @@ on:
         required: false
       previous_release:
         description: 'Update only: exact deployed predecessor 16-character release'
+        type: string
+        required: false
+
+      previous_deployment_id:
+        description: 'Refresh-worker only: exact currently deployed canonical Pages ID'
         type: string
         required: false
 
@@ -235,6 +240,76 @@ jobs:
           set -euo pipefail
           [[ "$RECONCILE_ACTION" == activate || "$RECONCILE_ACTION" == noop || "$RECONCILE_ACTION" == update ]]
           printf 'PAWN_ACTION_RECONCILE_VERIFIED action=%s source_sha=%s\n' "$RECONCILE_ACTION" "$SOURCE_SHA"
+
+  refresh-worker:
+    needs: contracts
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && inputs.operation == 'refresh-worker'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: staging
+    env:
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      CONFIRM_RELEASE: ${{ inputs.confirm_release }}
+      PREVIOUS_DEPLOYMENT_ID: ${{ inputs.previous_deployment_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Admit exact unchanged source and release
+        env:
+          GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+          PREVIOUS_SOURCE_SHA: ${{ inputs.previous_source_sha }}
+          PREVIOUS_RELEASE: ${{ inputs.previous_release }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ && "$CONFIRM_RELEASE" =~ ^pawn-action/releases/[a-f0-9]{16}$ ]]
+          [[ "$PREVIOUS_DEPLOYMENT_ID" =~ ^[a-zA-Z0-9-]{1,128}$ ]]
+          [[ -z "$PREVIOUS_SOURCE_SHA" && -z "$PREVIOUS_RELEASE" ]]
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          python3 scripts/pawn_action_private_release_prepare.py --source-sha "$SOURCE_SHA" --out "$RUNNER_TEMP/pawn-action-refresh"
+          revision="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["release"])' "$RUNNER_TEMP/pawn-action-refresh/candidate/release.json")"
+          test "$CONFIRM_RELEASE" = "pawn-action/releases/$revision"
+      - name: Prepare reviewed Worker without game assets
+        run: |
+          set -euo pipefail
+          python3 scripts/pawn_action_protected_pages.py identity
+          python3 scripts/pawn_action_protected_pages.py package --out "$RUNNER_TEMP/pawn-action-protected"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify private bucket and exact unchanged live predecessor
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/pawn_action_private_r2.py require-private
+          python3 scripts/pawn_action_first_cutover.py audit --source-sha "$SOURCE_SHA" --confirm-release "$CONFIRM_RELEASE" --expect-deployment-id "$PREVIOUS_DEPLOYMENT_ID"
+      - name: Require current reviewed source main
+        env:
+          GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/evilsysadmin/pawn-action/commits/main --jq .sha)" = "$SOURCE_SHA"
+      - name: Deploy only the reviewed replacement Worker
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_DEPLOY_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          test ! -e "$RUNNER_TEMP/pawn-action-protected/index.wasm"
+          test ! -e "$RUNNER_TEMP/pawn-action-protected/index.pck"
+          npx --yes wrangler@4.127.1 pages deploy "$RUNNER_TEMP/pawn-action-protected" --project-name pawn-action-staging --branch main --commit-hash "$SOURCE_SHA" --commit-dirty=false
+      - name: Audit new canonical deployment and unchanged private release
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/pawn_action_private_r2.py require-private
+          python3 scripts/pawn_action_first_cutover.py audit --source-sha "$SOURCE_SHA" --confirm-release "$CONFIRM_RELEASE" --replaced-deployment-id "$PREVIOUS_DEPLOYMENT_ID"
 
   audit:
     needs: contracts
