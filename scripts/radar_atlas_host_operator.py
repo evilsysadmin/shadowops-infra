@@ -292,6 +292,109 @@ def update_pawn_action(previous, candidate, *, prepare, release_helper, prefligh
                    include_pawn_action=True)
 
 
+def check_image_pair(previous, candidate):
+    """Image-only release over a known legacy Atlas mount, not a consumer activation."""
+    pawn.check_release(previous)
+    pawn.check_release(candidate)
+    if (previous["config"] != candidate["config"]
+            or previous["digest"] == candidate["digest"]
+            or previous["source_sha"] == candidate["source_sha"]):
+        raise ActivationBlocked("Distinct image and unchanged active config required")
+
+
+class ImageCheckpoint(pawn.PawnActionCheckpoint):
+    _check_digests = staticmethod(check_image_pair)
+
+
+def unchanged_image_config(active, supplied):
+    from identity_staging_atlas_consumer_config import _consumers, DATABASE_FIELDS
+    from identity_staging_atlas import _connection
+    known = frozenset(pawn.STAGING_ORIGINS)
+    if (any(not isinstance(item, dict) or item.get("environment") != "staging"
+            or "registered_origins" in item for item in (active, supplied))
+            or active.get("mongo_privilege_mode") != "database-scoped"
+            or active.get("mongo_ca_pem") != ""):
+        raise ActivationBlocked("Legacy Atlas custody required")
+    old, new = _consumers(active, known), _consumers(supplied, known)
+    if not set(old) <= set(new) or any(new[k] != v for k, v in old.items()):
+        raise ActivationBlocked("Active consumer custody differs")
+    excluded = DATABASE_FIELDS | {"consumers"}
+    if ({k: v for k, v in active.items() if k not in excluded}
+            != {k: v for k, v in supplied.items() if k not in excluded}):
+        raise ActivationBlocked("Non-database custody changed")
+    app_host, app_user = _connection(active.get("mongo_uri"))
+    inv_host, inv_user = _connection(active.get("admin_inventory_mongo_uri"))
+    if app_host != inv_host or app_user == inv_user:
+        raise ActivationBlocked("Independent same-cluster Atlas users required")
+    return deepcopy(active)
+
+
+def image_callbacks(config):
+    consumers = config["consumers"]
+    if not consumers or not set(consumers) <= set(pawn.STAGING_ORIGINS):
+        raise ActivationBlocked("Unknown staging consumer")
+    return {app: "https://staging." + pawn.STAGING_ORIGINS[app] +
+            ".shadowops.dpdns.org/?shadowops=central" for app in consumers}
+
+
+def activate_image_only(previous, candidate, **kwargs):
+    from identity_staging_atlas_release_pair import _guarded_pair
+    def guard(old, new, *, journal, activate, verify):
+        check_image_pair(old, new)
+        if not isinstance(journal, ImageCheckpoint):
+            raise ActivationBlocked("Image checkpoint required")
+        return _guarded_pair(old, new, journal=journal, activate=activate, verify=verify)
+
+    # Shared activation performs the usual preflight and rollback. Replace
+    # creation-only staging with an equality check: never write the active file.
+    def retain(path, config):
+        if path != previous["config"] or kwargs["load_config"](path) != config:
+            raise ActivationBlocked("Active config changed")
+    kwargs["stage_config"] = retain
+    return activate_consumer(previous, candidate, check_pair=check_image_pair,
+                             candidate_config=unchanged_image_config, callbacks_for=image_callbacks,
+                             validate_compose=pawn.validate_compose, guarded_release=guard, **kwargs)
+
+
+def upgrade_active_image(old_sha, old_digest, new_sha, new_digest, *, prepare, release_helper,
+                         preflight, backup, local_reader, lock=exclusive,
+                         check_shared=verify_shared_a1_containers, restore=require_atlas_restore_evidence,
+                         runner=observe_run):
+    """Explicit image-only upgrade, retaining the exact observed legacy Atlas config.
+
+    A future registered-path upgrade needs its own reviewed catalog-aware
+    reader policy. This route cannot add audiences or alter the mounted file.
+    """
+    from identity_staging_atlas_release_pair import SHA
+    from identity_staging_atlas_transition import DIGEST
+    if (not all(isinstance(x, str) and SHA.fullmatch(x) for x in (old_sha, new_sha))
+            or not all(isinstance(x, str) and DIGEST.fullmatch(x) for x in (old_digest, new_digest))
+            or old_sha == new_sha or old_digest == new_digest):
+        raise ActivationBlocked("Distinct immutable image pair required")
+    observation = HostObservation(runner, include_pawn_action=True)
+    observed = observation.observe()
+    previous = {**observed, "source_sha": old_sha, "digest": old_digest}
+    candidate = {**previous, "source_sha": new_sha, "digest": new_digest}
+    check_image_pair(previous, candidate)
+    if observed != previous:
+        raise ActivationBlocked("Expected previous release differs")
+    vault = local_reader.discover_staging_vault()
+    if not isinstance(vault, str) or not VAULT.fullmatch(vault):
+        raise ActivationBlocked("Staging Vault discovery blocked")
+    # Use legacy reader while this is a legacy mount. Any unknown custody
+    # blocks safely; the new consumer must be provisioned after this upgrade.
+    def current():
+        return service_config(local_reader.read_bundle(vault))
+    return _update(previous, candidate, prepare=prepare, release_helper=release_helper,
+                   preflight=preflight, backup=backup, vault_service=current,
+                   image_admitted=_pawn_image, lock=lock, check_shared=check_shared,
+                   restore=restore, runner=runner, compose=_pawn_compose,
+                   checkpoint=ImageCheckpoint, pair_policy=check_image_pair, activation=activate_image_only,
+                   observation_factory=lambda active_runner: HostObservation(active_runner, include_pawn_action=True),
+                   custody_factory=lambda helper: PrivateConfig(helper, candidate_source=pawn.PAWN_CONFIG),
+                   include_pawn_action=True)
+
+
 def update_registered(project, previous, candidate, *, root, prepare, release_helper, preflight, backup,
                       vault_service, lock=exclusive, check_shared=verify_shared_a1_containers,
                       restore=require_atlas_restore_evidence, runner=observe_run):
