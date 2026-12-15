@@ -36,6 +36,49 @@ class InfraRevisionTests(unittest.TestCase):
         reader=Reader([B,B],evidence([doc()]))
         self.assertEqual(revision.fence(reader,A),"docs-only")
 
+    def test_pawn_worker_only_refresh_does_not_invalidate_tactical_checkout(self):
+        # Exact changed-file inventory from Infra #1070, which aborted an
+        # otherwise admitted Tactical release before any write.
+        files = [
+            ".github/workflows/pawn-action-private-release.yml",
+            "scripts/pawn_action_first_cutover.py",
+            "tests/pawn_action_browser_auth.test.mjs",
+            "tests/pawn_action_private_delivery.test.mjs",
+            "tests/test_pawn_action_first_cutover.py",
+            "workers/pawn-action-staging/browser-auth.mjs",
+            "workers/pawn-action-staging/private-delivery.mjs",
+        ]
+        rows = [doc(path) for path in files]
+        self.assertEqual(revision.fence(Reader([B,B],evidence(rows)), A),
+                         "project-isolated")
+        self.assertFalse(revision.docs_only(evidence(rows), A, B))
+        self.assertEqual(revision.fence(Reader([B,B],evidence([doc(),*rows])), A),
+                         "project-isolated")
+        with self.assertRaisesRegex(revision.RevisionBlocked,"advanced during"):
+            revision.fence(Reader([B,C],evidence(rows)), A)
+
+    def test_isolated_changes_cannot_hide_shared_or_unknown_changes(self):
+        isolated = doc("workers/pawn-action-staging/private-delivery.mjs")
+        for other in (
+            doc("scripts/project_pages_publish.py"),
+            doc("scripts/project_release_admission.py"),
+            doc("scripts/identity_staging_provision.py"),
+            doc("edge/protected-web-identity-gate.template.mjs"),
+            doc("config/projects/pawn-action.json"),
+            doc("scripts/tactical_infra_revision.py"),
+            doc("scripts/pawn_action_new.py"),
+            doc("workers/pawn-action-staging/new.mjs"),
+            doc("workers/pawn-action-staging/browser-auth.mjs",status="added"),
+            doc("workers/pawn-action-staging/browser-auth.mjs",status="removed"),
+            doc("workers/pawn-action-staging/browser-auth.mjs",status="renamed",
+                previous_filename="edge/tactical-identity-gate.mjs"),
+            doc("docs/tactical-staging.md",status="renamed",
+                previous_filename="workers/pawn-action-staging/browser-auth.mjs"),
+            isolated,
+        ):
+            with self.subTest(other=other), self.assertRaises(revision.RevisionBlocked):
+                revision.fence(Reader([B],evidence([isolated,other])),A)
+
     def test_runtime_changes_and_renames_block(self):
         for row in (doc("scripts/project_onboarding.py"),
                     doc(".github/workflows/tactical-staging.yml"),
