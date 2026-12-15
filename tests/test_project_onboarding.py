@@ -109,6 +109,45 @@ class OnboardingTests(unittest.TestCase):
                 operator.run({"PROJECT": "pawn-action", "MODE": "verify"}, runner=runner)
             dispatch.assert_not_called()
 
+    def test_tactical_apply_resumes_uncertain_dispatch_without_repeating_it(self):
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
+            SimpleNamespace(stdout="a"*40), SimpleNamespace(stdout="b"*40),
+            SimpleNamespace(stdout="evilsysadmin")])
+        env = {"PROJECT": "tactical-shadowops", "MODE": "apply"}
+        with patch.object(operator.os, "geteuid", return_value=1000), \
+             patch.object(operator.sys.stdin, "isatty", return_value=True), \
+             patch.object(operator.uuid, "uuid4", return_value=SimpleNamespace(hex="c"*32)), \
+             patch.object(operator, "dispatch", side_effect=TimeoutError()) as dispatch, \
+             patch.object(operator, "wait_tactical", return_value={"run_id": 123}) as wait:
+            with self.assertRaises(TimeoutError):
+                operator.run(env, runner=runner)
+            with operator.journal.session("tactical-shadowops") as state:
+                self.assertEqual(state.read()["phase"], "reconcile-unknown")
+            result = operator.run(env, runner=runner)
+        dispatch.assert_called_once_with(operator.TACTICAL,
+            {"mode": "reconcile", "request_id": "c"*32}, runner=runner)
+        wait.assert_called_once_with("c"*32, "b"*40, runner=runner)
+        self.assertEqual(result["deployment"], "verified-at-run")
+        self.assertEqual(result["authenticated_gameplay"], "not-verified")
+        with operator.journal.session("tactical-shadowops") as state:
+            self.assertIsNone(state.read())
+
+    def test_tactical_wait_rejects_skipped_protected_release_verification(self):
+        row = self.correlated_row(display_title="Tactical reconcile " + "c"*32,
+                                  path=".github/workflows/" + operator.TACTICAL, head_sha="b"*40)
+        names = ("Validate optional operator correlation ID", "Resolve current private Tactical main (read-only)",
+                 "Reconcile current staging or dedicated first activation", "Verify reconciled protected Tactical release")
+        steps = [{"name": name, "status": "completed", "conclusion": "success"} for name in names]
+        jobs = {"jobs": [{"name": "contracts", "status": "completed", "conclusion": "success"},
+                         {"name": "publish", "status": "completed", "conclusion": "success", "steps": steps}]}
+        def runner():
+            return MagicMock(side_effect=[SimpleNamespace(stdout=json.dumps({"workflow_runs": [row]})),
+                                         SimpleNamespace(stdout=json.dumps(jobs))])
+        self.assertEqual(operator.wait_tactical("c"*32, "b"*40, runner=runner())["run_id"], 123)
+        steps[-1]["conclusion"] = "skipped"
+        with self.assertRaises(onboarding.OnboardingError):
+            operator.wait_tactical("c"*32, "b"*40, runner=runner())
+
     def test_verify_requires_all_read_only_workflow_evidence(self):
         with patch.object(operator, "wait_workflow", return_value={}) as wait:
             operator.wait_verify("a" * 32)
