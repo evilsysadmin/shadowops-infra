@@ -357,7 +357,7 @@ def activate_image_only(previous, candidate, **kwargs):
 
 
 def upgrade_active_image(old_sha, old_digest, new_sha, new_digest, *, prepare, release_helper,
-                         preflight, backup, local_reader, lock=exclusive,
+                         preflight, backup, local_reader, vault=None, lock=exclusive,
                          check_shared=verify_shared_a1_containers, restore=require_atlas_restore_evidence,
                          runner=observe_run):
     """Explicit image-only upgrade, retaining the exact observed legacy Atlas config.
@@ -378,9 +378,14 @@ def upgrade_active_image(old_sha, old_digest, new_sha, new_digest, *, prepare, r
     check_image_pair(previous, candidate)
     if observed != previous:
         raise ActivationBlocked("Expected previous release differs")
-    vault = local_reader.discover_staging_vault()
-    if not isinstance(vault, str) or not VAULT.fullmatch(vault):
+    if vault is None:
+        vault = local_reader.discover_staging_vault()
+    if (not isinstance(vault, str) or not VAULT.fullmatch(vault)
+            or not vault.startswith("ocid1.vault.oc1.eu-frankfurt-1.")):
         raise ActivationBlocked("Staging Vault discovery blocked")
+    # An explicitly reviewed locator does not grant any OCI permission.
+    # The same instance-principal CURRENT read and exact active-custody
+    # comparison remain mandatory before the image-only transition.
     # Use legacy reader while this is a legacy mount. Any unknown custody
     # blocks safely; the new consumer must be provisioned after this upgrade.
     def current():

@@ -191,14 +191,21 @@ def installed_image_upgrade(*args, **helpers):
 def execute_image_upgrade(argv, *, uid=os.geteuid, load=load_helper, upgrade=installed_image_upgrade):
     if uid() != 0:
         raise ValueError("Root operator only")
-    if len(argv) != 5 or argv[0] != "upgrade-image":
+    if len(argv) not in (5, 6) or argv[0] != "upgrade-image":
         raise ValueError("Distinct immutable image pair required")
-    _, old_sha, old_digest, new_sha, new_digest = argv
+    _, old_sha, old_digest, new_sha, new_digest, *reference = argv
+    if reference and (not VAULT.fullmatch(reference[0])
+                      or not reference[0].startswith("ocid1.vault.oc1.eu-frankfurt-1.")):
+        raise ValueError("Invalid explicit staging Vault reference")
     if (not SHA.fullmatch(old_sha) or not SHA.fullmatch(new_sha)
             or not DIGEST.fullmatch(old_digest) or not DIGEST.fullmatch(new_digest)
             or old_sha == new_sha or old_digest == new_digest):
         raise ValueError("Distinct immutable image pair required")
     helpers = {name: load(name, SBIN / filename) for name, filename in HELPERS.items()}
+    if reference:
+        # Same explicit root-only Vault reference as the existing project
+        # operator. Never fall back silently if discovery or custody fails.
+        return upgrade(old_sha, old_digest, new_sha, new_digest, vault=reference[0], **helpers)
     return upgrade(old_sha, old_digest, new_sha, new_digest, **helpers)
 
 
@@ -207,6 +214,7 @@ def execute_image_upgrade(argv, *, uid=os.geteuid, load=load_helper, upgrade=ins
 BLOCK_REASONS = {
     "Root operator only": "root-required",
     "Distinct immutable image pair required": "invalid-release-pair",
+    "Invalid explicit staging Vault reference": "vault-discovery-blocked",
     "Distinct image and unchanged active config required": "invalid-release-pair",
     "Active consumer custody differs": "consumer-custody",
     "Legacy Atlas custody required": "consumer-custody",

@@ -52,6 +52,19 @@ class ProjectEntrypointTests(unittest.TestCase):
         self.assertEqual(upgrade.call_args.args, (OLD_SHA, OLD_DIGEST, NEW_SHA, NEW_DIGEST))
         self.assertEqual(set(upgrade.call_args.kwargs), set(host.HELPERS))
 
+    def test_image_upgrade_explicit_reference_is_opt_in_and_region_scoped(self):
+        args = ["upgrade-image", OLD_SHA, OLD_DIGEST, NEW_SHA, NEW_DIGEST]
+        load, upgrade = Mock(), Mock()
+        for bad in ("not-a-vault", VAULT, "ocid1.vault.oc1.us-ashburn-1.fixturevaultidentifier"):
+            with self.assertRaises(ValueError):
+                host.execute_image_upgrade([*args, bad], uid=lambda: 0, load=load, upgrade=upgrade)
+        load.assert_not_called()
+        upgrade.assert_not_called()
+        locator = "ocid1.vault.oc1.eu-frankfurt-1.fixturevaultidentifier"
+        host.execute_image_upgrade([*args, locator], uid=lambda: 0, load=load, upgrade=upgrade)
+        self.assertEqual(upgrade.call_args.args, (OLD_SHA, OLD_DIGEST, NEW_SHA, NEW_DIGEST))
+        self.assertEqual(upgrade.call_args.kwargs["vault"], locator)
+
     def test_explicit_project_selects_exact_release_pair(self):
         project, vault, previous, candidate = host.parse_project(ARGS)
         self.assertEqual(project, "tactical-shadowops")

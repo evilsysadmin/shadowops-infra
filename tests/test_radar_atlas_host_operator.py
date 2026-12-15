@@ -13,6 +13,35 @@ import radar_atlas_host_operator as op
 
 
 class HostOperatorTests(unittest.TestCase):
+    def test_upgrade_explicit_vault_preserves_current_bundle_gate(self):
+        previous = pair(op.pawn.PAWN_CONFIG)
+        candidate = pair(op.pawn.PAWN_CONFIG, NEW, "d"*40)
+        locator = "ocid1.vault.oc1.eu-frankfurt-1.fixturevaultidentifier"
+        local, observer = Mock(), Mock()
+        observer.observe.return_value = previous
+        local.discover_staging_vault.side_effect = ValueError("discovery unavailable")
+        with patch.object(op, "HostObservation", return_value=observer), \
+             patch.object(op, "_update") as update, \
+             patch.object(op, "service_config", return_value={"environment": "staging"}) as derive:
+            kwargs = dict(prepare=Mock(), release_helper=Mock(), preflight=Mock(), backup=Mock(),
+                          local_reader=local)
+            args = (previous["source_sha"], previous["digest"], candidate["source_sha"], candidate["digest"])
+            with self.assertRaises(ValueError):
+                op.upgrade_active_image(*args, **kwargs)
+            update.assert_not_called()
+            local.discover_staging_vault.reset_mock()
+            op.upgrade_active_image(*args, vault=locator, **kwargs)
+            local.discover_staging_vault.assert_not_called()
+            local.read_bundle.assert_not_called()
+            self.assertEqual(update.call_args.args, (previous, candidate))
+            self.assertEqual(update.call_args.kwargs["vault_service"](), {"environment": "staging"})
+            local.read_bundle.assert_called_once_with(locator)
+            derive.assert_called_once_with(local.read_bundle.return_value)
+            update.reset_mock()
+            with self.assertRaises(op.ActivationBlocked):
+                op.upgrade_active_image(*args, vault="ocid1.vault.oc1.us-ashburn-1.fixturevaultidentifier", **kwargs)
+            update.assert_not_called()
+
     def test_fixed_compose_command_and_environment(self):
         r = pair(RADAR_CONFIG)
         executor = Mock(return_value=NS(returncode=0, stdout='{}'))
