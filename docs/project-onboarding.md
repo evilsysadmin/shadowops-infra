@@ -750,6 +750,13 @@ Authenticated gameplay still requires a browser check. Do not retry an
 uncertain SSH or dispatch outcome blindly. Reusable provisioning phases
 remain a separate increment.
 
+Release reconciliation and read-only verification check the exact R2 bucket
+and both public-domain settings through the same bounded GET-only reader used
+by the private uploader. The reader uses the existing Pawn Action provisioning
+token; this avoids requiring R2 permissions on the general inventory token.
+That provider credential has write privileges, but the verification command
+issues no writes and refuses missing, public or unverified buckets.
+
 
 ### Correlated completion of MODE=apply
 

@@ -135,8 +135,8 @@ jobs:
         if: inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'reconcile'
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
-        run: python3 scripts/pawn_action_private_r2.py require-private
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+        run: python3 scripts/pawn_action_private_r2_create.py verify-private
       - name: Upload only exact private immutable objects and verify SHA256 readback
         if: inputs.operation == 'publish' || inputs.operation == 'activate' || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
         env:
@@ -238,8 +238,8 @@ jobs:
         if: inputs.operation == 'verify'
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
-        run: python3 scripts/pawn_action_private_r2.py require-private
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+        run: python3 scripts/pawn_action_private_r2_create.py verify-private
       - name: Verify canonical protected release without writes
         if: inputs.operation == 'verify'
         env:
