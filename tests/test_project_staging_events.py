@@ -75,6 +75,13 @@ class EventActivationTests(unittest.TestCase):
         self.assertNotIn("make/onboarding.mk", production)
         self.assertNotIn("project_onboarding_operator", production)
 
+    def test_pawn_uses_the_reviewed_pilot_revision(self):
+        # Infra #1079 squash commit, pinned by the replacement Pawn adapter #36.
+        self.assertEqual(events.ROUTES["pawn-action"], (
+            "67178752874ddd180d4f033345a5316afa15407d",
+            ("Pawn Action · Godot / Web CI",),
+        ))
+
     def test_enable_is_idempotent_and_does_not_claim_deploy(self):
         for current, expected in ((None, ["enabled"]), ("enabled", []), ("disabled", ["enabled"])):
             run, _, writes = self.fixture(current=current)
