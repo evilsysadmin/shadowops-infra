@@ -19,7 +19,7 @@ on:
     inputs:
       operation:
         type: choice
-        options: [prepare, publish, activate, audit, reconcile, verify, update, refresh-worker, release]
+        options: [prepare, publish, activate, audit, reconcile, verify, update, refresh-worker, release, capacity]
         default: prepare
       source_sha:
         description: 'Exact reviewed, current Pawn Action main commit SHA'
@@ -74,7 +74,7 @@ jobs:
 
   release:
     needs: contracts
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.operation == 'prepare' || inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || inputs.operation == 'reconcile' || inputs.operation == 'release')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.operation == 'prepare' || inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || inputs.operation == 'reconcile' || inputs.operation == 'release' || inputs.operation == 'capacity')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: staging
@@ -94,6 +94,9 @@ jobs:
         run: |
           set -euo pipefail
           [[ -z "$REQUEST_ID" || "$REQUEST_ID" =~ ^[a-f0-9]{32}$ ]]
+          if [[ "$OPERATION" == capacity ]]; then
+            [[ -z "$CONFIRM_RELEASE" && -z "$PREVIOUS_SOURCE_SHA" && -z "$PREVIOUS_RELEASE" ]]
+          fi
           if [[ "$OPERATION" == update ]]; then
             [[ "$PREVIOUS_SOURCE_SHA" =~ ^[a-f0-9]{40}$ && "$PREVIOUS_RELEASE" =~ ^[a-f0-9]{16}$ ]]
             [[ -z "$CONFIRM_RELEASE" ]]
@@ -158,8 +161,19 @@ jobs:
           python3 scripts/pawn_action_protected_pages.py identity
           python3 scripts/pawn_action_protected_pages.py package --out "$RUNNER_TEMP/pawn-action-protected"
       - name: Install pinned S3 client
-        if: inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
+        if: inputs.operation == 'capacity' || inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
         run: python3 -m pip install --disable-pip-version-check 'boto3==1.40.45'
+      - name: Inspect private R2 capacity without writes
+        if: inputs.operation == 'capacity'
+        env:
+          GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PAWN_ACTION_R2_USE_CF_TOKEN: '1'
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/pawn_action_private_r2_publish.py capacity --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/pawn-action-release/candidate"
       - name: Require current reviewed infra main
         if: inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
         env:
