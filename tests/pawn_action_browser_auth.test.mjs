@@ -71,7 +71,8 @@ test('public script is exact canonical GET/HEAD, without cookie, ID proof or R2 
 async function simulate(tokenResponse,exchangeResponse){
  const calls=[],message={textContent:'Comprobando tu sesión…'},visits=[];
  const context={
-  document:{querySelector(selector){assert.equal(selector,'[role="status"]');return message;}},
+  window:{},
+  document:{querySelector(selector){assert.equal(selector,'[data-pawn-login-status]');return message;}},
   location:{replace(url){visits.push(url);}},
   AbortSignal:{timeout(ms){assert.equal(ms,8000);return {deadline:true};}},
   fetch:async(url,init)=>{
