@@ -6,8 +6,7 @@ on:
   push:
     branches: [main]
     paths: ['.github/workflows/football-pages-staging.yml', 'scripts/football_*', 'tests/test_football*.py', 'docs/football-staging.md']
-  schedule:
-    - cron: '13,43 * * * *'
+  # Source CI completion signals delivery; explicit dispatch is recovery.
   workflow_dispatch:
     inputs:
       force:
@@ -191,7 +190,7 @@ jobs:
     name: Football · public ShadowOps ID gate
     needs: [contracts, candidate, publish]
     # An explicit authenticated smoke may run against an already-published,
-    # admitted SHA without redeploying Pages or R2. Normal cron still creates
+    # admitted SHA without redeploying Pages or R2. Routine event delivery creates
     # no synthetic accounts because real_identity_smoke defaults to false.
     if: >-
       ${{ always() && needs.contracts.result == 'success' && (

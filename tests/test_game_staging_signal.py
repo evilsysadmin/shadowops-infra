@@ -98,6 +98,7 @@ else:
             "staradvs-pages-staging.yml",
             "staradvs-protected-candidate.yml",
             "pawn-action-private-release.yml",
+            "football-pages-staging.yml",
         ):
             with self.subTest(publisher=filename):
                 workflow = (ROOT / ".github/workflows" / filename).read_text()
