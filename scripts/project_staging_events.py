@@ -15,7 +15,7 @@ SHARED_PIN = "448ad13abcd798ac7437c48dea9a629c5f0a9998"
 ROUTES = {
     "football-of-matthias": (SHARED_PIN, ("Football · source, visual and Web delivery", "Football · XI match endurance")),
     "snooker-of-matthias": (SHARED_PIN, ("Snooker 3D POC · test and build",)),
-    "pawn-action": ("a38071f9d28698a8c2f577bacad8e7db1d68e8d8", ("Pawn Action · Godot / Web CI",)),
+    "pawn-action": ("67178752874ddd180d4f033345a5316afa15407d", ("Pawn Action · Godot / Web CI",)),
 }
 
 

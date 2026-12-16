@@ -14,11 +14,11 @@ PROJECT = "football-of-matthias"
 
 
 class EventActivationTests(unittest.TestCase):
-    def fixture(self, current=None, secret=True, pin=events.SHARED_PIN, owner=events.OWNER, moved=False):
+    def fixture(self, current=None, secret=True, pin=events.SHARED_PIN, owner=events.OWNER, moved=False, project=PROJECT):
         calls = []
         writes = []
         head_reads = 0
-        workflows = events.ROUTES[PROJECT][1]
+        workflows = events.ROUTES[project][1]
         adapter = "\n".join((
             "on:", "  workflow_run:",
             "    workflows: [" + ", ".join("'" + w + "'" for w in workflows) + "]",
@@ -46,7 +46,7 @@ class EventActivationTests(unittest.TestCase):
                 value = json.dumps([{"name": events.SECRET}] if secret else [])
             elif args[1:3] == ["variable", "set"]:
                 self.assertEqual(args[3], events.VARIABLE)
-                self.assertEqual(args[-1], events.OWNER + "/" + PROJECT)
+                self.assertEqual(args[-1], events.OWNER + "/" + project)
                 writes.append(args[5])
                 value = ""
             else:
@@ -89,6 +89,20 @@ class EventActivationTests(unittest.TestCase):
             with self.assertRaises(onboarding.OnboardingError):
                 events.operate(PROJECT, "events-enable", {}, runner=run)
             self.assertEqual(writes, [])
+
+    def test_pawn_admits_only_the_merged_opt_in_notifier(self):
+        project = "pawn-action"
+        merged_pin = "67178752874ddd180d4f033345a5316afa15407d"
+        draft_pin = "a38071f9d28698a8c2f577bacad8e7db1d68e8d8"
+        run, _, writes = self.fixture(project=project, pin=merged_pin)
+        result = events.operate(project, "events-status", {}, runner=run)
+        self.assertEqual(result["adapter_pin"], merged_pin)
+        self.assertEqual(result["activation"], "unset")
+        self.assertEqual(writes, [])
+        run, _, writes = self.fixture(project=project, pin=draft_pin)
+        with self.assertRaisesRegex(onboarding.OnboardingError, "no approved staging adapter"):
+            events.operate(project, "events-enable", {}, runner=run)
+        self.assertEqual(writes, [])
 
     def test_status_read_only_and_disable_independent_of_secret_or_adapter(self):
         run, _, writes = self.fixture(secret=False)
