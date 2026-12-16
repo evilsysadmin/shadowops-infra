@@ -145,10 +145,14 @@ class InfraRevisionTests(unittest.TestCase):
         import subprocess
         import tempfile
         import textwrap
+        from datetime import UTC, datetime, timedelta
+        def expiry(minutes):
+            return (datetime.now(UTC) + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/tactical-staging.yml").read_text()
         job = workflow.split("\n  recover-infra-revision:", 1)[1]
         for guard in ("needs.publish.result == 'failure'", "github.run_attempt == 1",
-                      "vars.TACTICAL_INFRA_RECOVERY == 'enabled'", "inputs.recovery_from == ''",
+                      "vars.TACTICAL_INFRA_RECOVERY == 'enabled'", "vars.TACTICAL_INFRA_RECOVERY_UNTIL != ''",
+                      "inputs.recovery_from == ''",
                       "inputs.recovery_infra_sha == ''", "inputs.mode == 'release'"):
             self.assertIn(guard, job)
         self.assertIn('[[ "$GITHUB_SHA" == "$RECOVERY_INFRA_SHA" ]]', workflow)
@@ -167,19 +171,24 @@ else
 fi
 """)
             gh.chmod(0o755)
-            for fresh, current, dispatch, rc, sent in (
-                (B, B, "0", 0, "sent\n"),
-                (B, C, "0", 0, ""),
-                (A, A, "0", 1, ""),
-                ("bad", B, "0", 1, ""),
-                (B, B, "1", 1, "sent\n"),
+            for fresh, current, dispatch, until, rc, sent in (
+                (B, B, "0", expiry(30), 0, "sent\n"),
+                (B, C, "0", expiry(30), 0, ""),
+                (A, A, "0", expiry(30), 1, ""),
+                ("bad", B, "0", expiry(30), 1, ""),
+                (B, B, "1", expiry(30), 1, "sent\n"),
+                (B, B, "0", expiry(-1), 0, ""),
+                (B, B, "0", expiry(125), 0, ""),
+                (B, B, "0", "tomorrow", 0, ""),
+                (B, B, "0", "", 0, ""),
             ):
-                with self.subTest(fresh=fresh, current=current, dispatch=dispatch):
+                with self.subTest(fresh=fresh, current=current, dispatch=dispatch, until=until):
                     calls = root / "calls"
                     calls.write_text("")
                     env = dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"],
                                GITHUB_SHA=A, GITHUB_RUN_ID="123", FRESH_SHA=fresh,
-                               CURRENT=current, CALLS=str(calls), DISPATCH_RESULT=dispatch)
+                               CURRENT=current, CALLS=str(calls), DISPATCH_RESULT=dispatch,
+                               RECOVERY_UNTIL=until)
                     result = subprocess.run(["bash", "-c", shell], env=env, text=True,
                                             capture_output=True, timeout=5)
                     self.assertEqual(result.returncode, rc, result.stderr)
