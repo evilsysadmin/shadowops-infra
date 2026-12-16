@@ -34,6 +34,24 @@ class TestTrustedOCIInventoryWorkflow(unittest.TestCase):
                      "test_oci_inventory_workflow.py"):
             self.assertIn(path, owner)
 
+    def test_shared_sdk_pilot_preserves_the_read_only_boundary(self):
+        workflow = (ROOT / ".github/workflows/oci-inventory.yml").read_text()
+        contracts, live = workflow.split("\n  inventory:\n", 1)
+        action = (ROOT / ".github/actions/setup-oci-sdk/action.yml").read_text()
+        requirements = (ROOT / ".github/actions/setup-oci-sdk/requirements.txt").read_text()
+        self.assertRegex(requirements, r"^oci==[0-9]+\.[0-9]+\.[0-9]+\n$")
+        self.assertEqual(contracts.count("      - '.github/actions/setup-oci-sdk/**'"), 2)
+        self.assertNotIn("uses: ./.github/actions/setup-oci-sdk", contracts)
+        self.assertIn("uses: ./.github/actions/setup-oci-sdk", live)
+        self.assertNotIn("pip install", live)
+        self.assertIn("cache: pip", action)
+        self.assertIn("cache-dependency-path: .github/actions/setup-oci-sdk/requirements.txt", action)
+        self.assertIn('python -m pip install --disable-pip-version-check -r "$requirements"', action)
+        self.assertIn('import oci; print(oci.__version__)', action)
+        self.assertIn('[[ "oci==$installed" == "$pin" ]]', action)
+        self.assertNotIn("secrets.", action)
+        self.assertNotIn("OCI_PRIVATE_KEY", action)
+
     def test_no_host_mutation_or_secret_output(self):
         workflow = (ROOT / ".github/workflows/oci-inventory.yml").read_text()
         for forbidden in ("sudo ", "terraform apply", "gh secret set", "docker compose up",
