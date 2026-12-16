@@ -15,12 +15,15 @@ ROUTES = {
     "snooker-of-matthias": (SHARED_PIN, ("Snooker 3D POC · test and build",)),
     "pawn-action": ("67178752874ddd180d4f033345a5316afa15407d", ("Pawn Action · Godot / Web CI",)),
 }
-# Git blob IDs of the exact reviewed adapters on source main. A changed
-# adapter requires explicit review rather than passing partial YAML checks.
+# Exact reviewed adapter blobs and their corresponding immutable workflow pins.
+# Retain the previous Football adapter during the explicit rollout/rollback.
 ADAPTER_BLOBS = {
-    "football-of-matthias": "44e20a4481f60f0bbc97125027ca49821d6655dd",
-    "snooker-of-matthias": "5f38dbc3c7253fb865d16ca8453d1445457813f1",
-    "pawn-action": "b31e042c7861523923b98f580dbbed95ea609993",
+    "football-of-matthias": {
+        "44e20a4481f60f0bbc97125027ca49821d6655dd": SHARED_PIN,
+        "2b739db87123b1132d654fff607715b65aa838ea": "c9bd327059158798f417a6834eae72408a11ff6b",
+    },
+    "snooker-of-matthias": {"5f38dbc3c7253fb865d16ca8453d1445457813f1": SHARED_PIN},
+    "pawn-action": {"b31e042c7861523923b98f580dbbed95ea609993": ROUTES["pawn-action"][0]},
 }
 
 
@@ -58,13 +61,13 @@ def operate(project, mode, env, *, runner=subprocess.run):
         return {"project": project, "status": "disabled", "changed": current != "disabled",
                 "deployment": "not-verified"}
     onboarding.require(current in (None, "enabled", "disabled"), "Unexpected activation variable value")
-    pin, _ = ROUTES[project]
     head = gh("api", "--hostname", "github.com", "repos/" + repo + "/commits/main", "--jq", ".sha")
     onboarding.require(re.fullmatch(r"[a-f0-9]{40}", head) is not None, "Invalid source main SHA")
     blob = gh("api", "--hostname", "github.com",
               "repos/" + repo + "/contents/.github/workflows/staging-notify.yml?ref=" + head,
               "--jq", ".sha")
-    onboarding.require(blob == ADAPTER_BLOBS[project],
+    pin = ADAPTER_BLOBS[project].get(blob)
+    onboarding.require(pin is not None,
                        "Current main has no approved staging adapter; review exact Git blob")
     names = json.loads(gh("secret", "list", "--repo", qualified_repo, "--json", "name"))
     present = any(s["name"] == SECRET for s in names)
