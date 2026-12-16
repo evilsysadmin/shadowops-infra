@@ -26,7 +26,7 @@ export CKA_OPERATOR_SSH_KEY
   bridgesquad-prod-proof-inspect bridgesquad-prod-proof-bind bridgesquad-prod-release-plan
 help:
 	@printf '%s\n' \
-	  '  make onboard-game PROJECT=pawn-action [MODE=plan|apply|resume|public|inspect|dns|dns-audit|scaffold]' \
+	  '  make onboard-game PROJECT=pawn-action [MODE=plan|apply|resume|public|inspect|dns|dns-audit|scaffold|events-status|events-enable|events-disable]' \
 	  'CKA is local-only; repository/history are retained.' \
 	  '  make cka-retire-host          Remove only CKA runtime/account/factory on the existing A1' \
 	  '  make cka-retire-inspect       Verify CKA is absent from the A1' \

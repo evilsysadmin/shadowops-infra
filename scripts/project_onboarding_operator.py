@@ -16,6 +16,7 @@ import time
 import uuid
 
 import project_onboarding as onboarding
+import project_staging_events as staging_events
 import project_onboarding_journal as journal
 import project_release_admission as releases
 import project_registered_holding as holding
@@ -1027,6 +1028,9 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
     onboarding.require(not source_sha or mode in RELEASE_MODES, "SOURCE_SHA only accepted for release modes")
     onboarding.require(onboarding.matches(onboarding.SLUG, project),
                        "Set PROJECT to a valid project slug")
+    if mode in ("events-status", "events-enable", "events-disable"):
+        onboarding.require(not confirm, "Unexpected confirmation")
+        return staging_events.operate(project, mode, env, runner=runner)
     if mode == "scaffold":
         onboarding.require(not confirm, "Unexpected confirmation")
         return onboarding.scaffold(project, access=env.get("SOURCE_ACCESS", "private"), root=root)
