@@ -14,7 +14,8 @@ SHA = "a" * 40
 
 class GameStagingSignalTests(unittest.TestCase):
     def run_signal(self, *, current=SHA, secret="fixture", repo="evilsysadmin/pawn-action",
-                   ci_path=".github/workflows/godot-web.yml", sha=SHA, dispatch_failure=False):
+                   ci_path=".github/workflows/godot-web.yml", sha=SHA, dispatch_failure=False,
+                   sibling_ready="1", sibling_failure=False):
         with tempfile.TemporaryDirectory() as name:
             path = Path(name)
             gh = path / "gh"
@@ -24,6 +25,19 @@ args = sys.argv[1:]
 if args == ["api", "repos/" + os.environ["SOURCE_REPO"] + "/commits/main", "--jq", ".sha"]:
     assert os.environ["GH_TOKEN"] == "reader"
     print(os.environ["CURRENT"])
+elif args[0] == "api" and "/actions/workflows/" in args[1]:
+    assert os.environ["GH_TOKEN"] == "reader"
+    assert os.environ["SOURCE_REPO"] == "evilsysadmin/football-of-matthias"
+    sibling = {"chess-football-godot-poc.yml": "football-xi-endurance.yml",
+               "football-xi-endurance.yml": "chess-football-godot-poc.yml"}[os.environ["CI_PATH"].split("/")[-1]]
+    sha = os.environ["SOURCE_SHA"]
+    assert args[1] == "repos/" + os.environ["SOURCE_REPO"] + "/actions/workflows/" + sibling + "/runs?head_sha=" + sha + "&branch=main&event=push&per_page=20"
+    assert args[2] == "--jq"
+    for guard in ('.head_sha == "' + sha + '"', '.head_branch == "main"', '.event == "push"', '.status == "completed"', '.conclusion == "success"'):
+        assert guard in args[3]
+    if os.environ["SIBLING_FAILURE"] == "1":
+        raise SystemExit(1)
+    print(os.environ["SIBLING_READY"])
 elif args[:2] == ["workflow", "run"]:
     routes = {
         "evilsysadmin/pawn-action": ("pawn-action-private-release.yml", ["-f", "operation=release", "-f", "source_sha=" + os.environ["SOURCE_SHA"]]),
@@ -47,7 +61,9 @@ else:
                    "SOURCE_REPO": repo, "CI_PATH": ci_path, "SOURCE_SHA": sha,
                    "CURRENT": current, "SOURCE_READ_TOKEN": "reader",
                    "INFRA_ACTIONS_TOKEN": secret, "MARKER": str(marker),
-                   "DISPATCH_FAILURE": "1" if dispatch_failure else "0"}
+                   "DISPATCH_FAILURE": "1" if dispatch_failure else "0",
+                   "SIBLING_READY": sibling_ready,
+                   "SIBLING_FAILURE": "1" if sibling_failure else "0"}
             result = subprocess.run(["bash", "-c", SCRIPT], env=env, text=True,
                                     capture_output=True, timeout=10)
             return result, marker.read_text().splitlines() if marker.exists() else []
@@ -68,6 +84,19 @@ else:
                 result, calls = self.run_signal(repo="evilsysadmin/" + repo, ci_path=".github/workflows/" + ci_path)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(calls, ["sent"])
+
+    def test_football_waits_for_other_green_ci_without_polling(self):
+        for workflow in ("chess-football-godot-poc.yml", "football-xi-endurance.yml"):
+            route = {"repo": "evilsysadmin/football-of-matthias",
+                     "ci_path": ".github/workflows/" + workflow}
+            result, calls = self.run_signal(**route, sibling_ready="0", secret="")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("WAITING_FOR_SIBLING", result.stdout)
+            self.assertEqual(calls, [])
+            for fault in ({"sibling_ready": "invalid"}, {"sibling_failure": True}):
+                result, calls = self.run_signal(**route, **fault)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(calls, [])
 
     def test_superseded_source_is_noop(self):
         result, calls = self.run_signal(current="b" * 40, secret="")
@@ -120,6 +149,8 @@ else:
         self.assertNotIn("vars.SHADOWOPS_STAGING_AUTO_RELEASE !=", WORKFLOW)
         self.assertIn("workflow_call:", WORKFLOW)
         self.assertIn("contents: read", WORKFLOW)
+        self.assertIn("actions: read", WORKFLOW)
+        self.assertNotIn("actions: write", WORKFLOW)
         self.assertNotIn("actions/checkout@", WORKFLOW)
         self.assertNotIn("download-artifact", WORKFLOW)
         self.assertNotIn("secrets: inherit", WORKFLOW)
