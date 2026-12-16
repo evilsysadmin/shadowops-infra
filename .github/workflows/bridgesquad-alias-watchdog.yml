@@ -43,7 +43,8 @@ permissions:
 concurrency:
   # Offline PR contracts must not wait on a protected live audit.
   group: ${{ github.event_name == 'pull_request' && format('bridgesquad-alias-watchdog-pr-{0}', github.event.pull_request.number) || 'bridgesquad-locked-alias-guest-watchdog' }}
-  cancel-in-progress: false
+  # Cancel only obsolete offline PR revisions; keep protected main runs serialized.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   contracts:
     runs-on: ubuntu-24.04

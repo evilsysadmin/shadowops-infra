@@ -21,7 +21,7 @@ class AliasWatchdogWorkflowTests(unittest.TestCase):
             "|| 'bridgesquad-locked-alias-guest-watchdog' }}",
             self.contracts,
         )
-        self.assertIn("cancel-in-progress: false", self.contracts)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", self.contracts)
         self.assertNotIn("environment:", self.contracts)
         self.assertNotIn("concurrency:", self.audit)
 

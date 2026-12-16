@@ -54,7 +54,8 @@ on:
     - cron: '19 7 * * *'
 concurrency:
   group: bridgesquad-sealed-handoff-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'main' }}
-  cancel-in-progress: false
+  # Cancel only obsolete offline PR revisions; keep protected main runs serialized.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
   actions: read
