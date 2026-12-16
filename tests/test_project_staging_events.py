@@ -18,7 +18,7 @@ class EventActivationTests(unittest.TestCase):
         calls = []
         writes = []
         head_reads = 0
-        blob = events.ADAPTER_BLOBS[PROJECT] if blob is None else blob
+        blob = "44e20a4481f60f0bbc97125027ca49821d6655dd" if blob is None else blob
         def run(args, **kwargs):
             nonlocal head_reads, current
             calls.append(args)
@@ -108,15 +108,34 @@ class EventActivationTests(unittest.TestCase):
     def test_exact_reviewed_blob_registry_and_failed_readback(self):
         self.assertEqual(set(events.ROUTES), set(events.ADAPTER_BLOBS))
         self.assertEqual(events.ADAPTER_BLOBS, {
-            "football-of-matthias": "44e20a4481f60f0bbc97125027ca49821d6655dd",
-            "snooker-of-matthias": "5f38dbc3c7253fb865d16ca8453d1445457813f1",
-            "pawn-action": "b31e042c7861523923b98f580dbbed95ea609993",
+            "football-of-matthias": {
+                "44e20a4481f60f0bbc97125027ca49821d6655dd": "448ad13abcd798ac7437c48dea9a629c5f0a9998",
+                "2b739db87123b1132d654fff607715b65aa838ea": "c9bd327059158798f417a6834eae72408a11ff6b",
+            },
+            "snooker-of-matthias": {"5f38dbc3c7253fb865d16ca8453d1445457813f1": "448ad13abcd798ac7437c48dea9a629c5f0a9998"},
+            "pawn-action": {"b31e042c7861523923b98f580dbbed95ea609993": "67178752874ddd180d4f033345a5316afa15407d"},
         })
         for mode, current in (("events-enable", None), ("events-disable", "malformed")):
             run, _, writes = self.fixture(current=current, lost_write=True)
             with self.assertRaisesRegex(onboarding.OnboardingError, "write not verified"):
                 events.operate(PROJECT, mode, {}, runner=run)
             self.assertEqual(len(writes), 1)
+
+    def test_football_rollout_reports_exact_matched_pin(self):
+        for blob, pin in events.ADAPTER_BLOBS[PROJECT].items():
+            for mode in ("events-status", "events-enable"):
+                run, _, writes = self.fixture(blob=blob, current="enabled")
+                report = events.operate(PROJECT, mode, {}, runner=run)
+                self.assertEqual(report["adapter_blob"], blob)
+                self.assertEqual(report["adapter_pin"], pin)
+                self.assertEqual(writes, [])
+        # An adapter reviewed for another project is not valid for Football.
+        for other in ("pawn-action", "snooker-of-matthias"):
+            for blob in events.ADAPTER_BLOBS[other]:
+                run, _, writes = self.fixture(blob=blob)
+                with self.assertRaises(onboarding.OnboardingError):
+                    events.operate(PROJECT, "events-enable", {}, runner=run)
+                self.assertEqual(writes, [])
 
     def test_ci_and_unregistered_project_are_blocked_before_provider_calls(self):
         run, calls, _ = self.fixture()
