@@ -1,4 +1,3 @@
-import base64
 import json
 from pathlib import Path
 import subprocess
@@ -14,20 +13,14 @@ PROJECT = "football-of-matthias"
 
 
 class EventActivationTests(unittest.TestCase):
-    def fixture(self, current=None, secret=True, pin=events.SHARED_PIN, owner=events.OWNER, moved=False):
+    def fixture(self, current=None, secret=True, blob=None, owner=events.OWNER,
+                moved=False, lost_write=False):
         calls = []
         writes = []
         head_reads = 0
-        workflows = events.ROUTES[PROJECT][1]
-        adapter = "\n".join((
-            "on:", "  workflow_run:",
-            "    workflows: [" + ", ".join("'" + w + "'" for w in workflows) + "]",
-            "    types: [completed]", "    branches: [main]", "jobs:", "  signal:",
-            "    uses: " + events.INFRA + "/.github/workflows/game-staging-signal.yml@" + pin,
-            "    secrets:", "      infra_actions_token: ${{ secrets.SHADOWOPS_INFRA_ACTIONS_TOKEN }}", "",
-        ))
+        blob = events.ADAPTER_BLOBS[PROJECT] if blob is None else blob
         def run(args, **kwargs):
-            nonlocal head_reads
+            nonlocal head_reads, current
             calls.append(args)
             if args[1:3] == ["api", "--hostname"]:
                 endpoint = args[4]
@@ -37,17 +30,23 @@ class EventActivationTests(unittest.TestCase):
                     head_reads += 1
                     value = "b" * 40 if moved and head_reads > 1 else SHA
                 elif "/contents/" in endpoint:
-                    value = base64.b64encode(adapter.encode()).decode()
+                    self.assertTrue(endpoint.endswith("?ref=" + SHA))
+                    self.assertEqual(args[-2:], ["--jq", ".sha"])
+                    value = blob
                 else:
                     raise AssertionError(args)
             elif args[1:3] == ["variable", "list"]:
+                self.assertEqual(args[4], "github.com/" + events.OWNER + "/" + PROJECT)
                 value = json.dumps([] if current is None else [{"name": events.VARIABLE, "value": current}])
             elif args[1:3] == ["secret", "list"]:
+                self.assertEqual(args[4], "github.com/" + events.OWNER + "/" + PROJECT)
                 value = json.dumps([{"name": events.SECRET}] if secret else [])
             elif args[1:3] == ["variable", "set"]:
                 self.assertEqual(args[3], events.VARIABLE)
-                self.assertEqual(args[-1], events.OWNER + "/" + PROJECT)
+                self.assertEqual(args[-1], "github.com/" + events.OWNER + "/" + PROJECT)
                 writes.append(args[5])
+                if not lost_write:
+                    current = args[5]
                 value = ""
             else:
                 raise AssertionError(args)
@@ -90,8 +89,8 @@ class EventActivationTests(unittest.TestCase):
             self.assertEqual(report["deployment"], "not-verified")
             self.assertEqual(report["handoff"], "not-verified")
 
-    def test_unreviewed_pin_missing_secret_wrong_owner_and_moved_head_block_mutation(self):
-        for options in ({"pin": "0"*40}, {"secret": False}, {"owner": "other"}, {"moved": True}):
+    def test_unreviewed_blob_missing_secret_wrong_owner_and_moved_head_block_mutation(self):
+        for options in ({"blob": "0"*40}, {"secret": False}, {"owner": "other"}, {"moved": True}):
             run, _, writes = self.fixture(**options)
             with self.assertRaises(onboarding.OnboardingError):
                 events.operate(PROJECT, "events-enable", {}, runner=run)
@@ -101,10 +100,23 @@ class EventActivationTests(unittest.TestCase):
         run, _, writes = self.fixture(secret=False)
         self.assertFalse(events.operate(PROJECT, "events-status", {}, runner=run)["dispatch_secret_present"])
         self.assertEqual(writes, [])
-        run, calls, writes = self.fixture(current="enabled", secret=False, pin="bad")
+        run, calls, writes = self.fixture(current="malformed", secret=False, blob="bad")
         events.operate(PROJECT, "events-disable", {}, runner=run)
         self.assertEqual(writes, ["disabled"])
         self.assertFalse(any("/contents/" in " ".join(call) or call[1:3] == ["secret", "list"] for call in calls))
+
+    def test_exact_reviewed_blob_registry_and_failed_readback(self):
+        self.assertEqual(set(events.ROUTES), set(events.ADAPTER_BLOBS))
+        self.assertEqual(events.ADAPTER_BLOBS, {
+            "football-of-matthias": "44e20a4481f60f0bbc97125027ca49821d6655dd",
+            "snooker-of-matthias": "5f38dbc3c7253fb865d16ca8453d1445457813f1",
+            "pawn-action": "b31e042c7861523923b98f580dbbed95ea609993",
+        })
+        for mode, current in (("events-enable", None), ("events-disable", "malformed")):
+            run, _, writes = self.fixture(current=current, lost_write=True)
+            with self.assertRaisesRegex(onboarding.OnboardingError, "write not verified"):
+                events.operate(PROJECT, mode, {}, runner=run)
+            self.assertEqual(len(writes), 1)
 
     def test_ci_and_unregistered_project_are_blocked_before_provider_calls(self):
         run, calls, _ = self.fixture()
