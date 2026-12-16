@@ -150,6 +150,46 @@ class DeliveryTests(unittest.TestCase):
   with patch.object(pub.readiness,'inspect',return_value={**inventory,'project':'present'}):
    with self.assertRaises(pub.ProvisionError):pub.plan_automatic_release(None,SHA,check_issuer=lambda:None)
 
+ def test_existing_release_recovers_after_guest_probe_failure_without_reupload(self):
+  from contextlib import redirect_stderr, redirect_stdout
+  plan=pub.plan_automatic_release
+  inventory={'project':'present','domain':'present','dns':'present'}
+  alias='staging-test.pages.dev'
+  canonical=SHA  # the previous upload committed before its guest check failed
+  status=503
+  def read(address):
+   if alias in address:return 404
+   return status if address.endswith('/release.json') else 401
+  def audit(client,expected):
+   if canonical!=expected:raise pub.ReleaseAlignmentBlocked('source-mismatch',canonical)
+   return canonical
+  def run(path):
+   stdout,stderr=io.StringIO(),io.StringIO()
+   with patch.dict(pub.os.environ,{'GITHUB_OUTPUT':str(path)}), redirect_stdout(stdout), redirect_stderr(stderr):
+    result=pub.main()
+   return result,stdout.getvalue(),stderr.getvalue()
+  with tempfile.TemporaryDirectory() as tmp, patch.object(sys,'argv',['publish','auto-plan',SHA,'--existing-only']), patch.object(pub,'Client'), patch.object(pub.readiness,'inspect',return_value=inventory), patch.object(pub,'require_private'), patch.object(pub,'require_existing_binding'), patch.object(pub,'actual_alias_hosts',return_value=[alias]), patch.object(pub,'audit_canonical_release',side_effect=audit) as canonical_probe, patch.object(pub,'plan_automatic_release',side_effect=lambda client,sha,**kw:plan(client,sha,read_status=read,check_issuer=lambda:None,**kw)):
+   path=Path(tmp)/'blocked'
+   result,out,err=run(path)
+   self.assertEqual(result,1)
+   self.assertIn('stage=guest-custom-release observed=503',err)
+   self.assertNotIn('SHA_VERIFIED',out)
+   self.assertFalse(path.exists())
+   canonical_probe.assert_not_called()
+   status=401
+   path=Path(tmp)/'current'
+   result,out,err=run(path)
+   self.assertEqual(result,0,err)
+   self.assertEqual(path.read_text(),'publish=false\nreason=current\n')
+   self.assertIn(f'TACTICAL_STAGING_CURRENT_SHA_VERIFIED source={SHA} deployed={SHA} guest=denied authenticated=not-tested',out)
+   self.assertNotIn('PUBLISHED_SHA_VERIFIED',out)
+   canonical='b'*40
+   path=Path(tmp)/'drift'
+   result,out,err=run(path)
+   self.assertEqual(result,0,err)
+   self.assertEqual(path.read_text(),'publish=true\nreason=source-mismatch\n')
+   self.assertNotIn('CURRENT_SHA_VERIFIED',out)
+
  def test_static_art_is_allowed_but_active_content_is_not(self):
   with tempfile.TemporaryDirectory() as tmp:
    root=Path(tmp);z=root/'source.zip'
