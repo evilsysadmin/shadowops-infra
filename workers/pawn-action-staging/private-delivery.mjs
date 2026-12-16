@@ -3,7 +3,7 @@
 // No public assets URL, no env.ASSETS, no public CDN fallback.
 import {authorizeRequest, IdentityDenied} from './identity-gate.mjs';
 import {handleSessionExchange} from './session-exchange.mjs';
-import {SCRIPT_PATH, loginPage, sessionScript} from './browser-auth.mjs';
+import {SCRIPT_PATH, REFRESH_SCRIPT_PATH, loginPage, sessionScript} from './browser-auth.mjs';
 
 const HOST = 'staging.pawnaction.shadowops.dpdns.org';
 const PREFIX = 'pawn-action/releases/';
@@ -80,6 +80,9 @@ async function readPrivateAsset(env, file, method) {
   // pointer lookup. Navigation Timing exposes this Server-Timing metric
   // to the same-origin game; HEAD can compare the current admitted release.
   if (file === 'index.html') {
+    headers['Content-Security-Policy'] = SECURITY['Content-Security-Policy'].replace(
+      "connect-src 'self' https://assets.chess-studio.shadowops.dpdns.org;",
+      "connect-src 'self' https://assets.chess-studio.shadowops.dpdns.org https://id-staging.shadowops.dpdns.org;");
     headers['X-Pawn-Action-Release'] = revision;
     headers['Server-Timing'] = 'pawn-release;desc="' + revision + '"';
   }
@@ -99,7 +102,7 @@ async function handle(request, env, options = {}) {
     return callback ? loginPage(401, request.method) :
       json({error: 'not_found'}, 404, request.method);
   }
-  if (url.pathname === SCRIPT_PATH) {
+  if (url.pathname === SCRIPT_PATH || url.pathname === REFRESH_SCRIPT_PATH) {
     return ['GET', 'HEAD'].includes(request.method) ?
       sessionScript(request.method) :
       json({error: 'method_not_allowed'}, 405, request.method);
