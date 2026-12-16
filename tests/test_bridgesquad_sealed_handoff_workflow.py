@@ -88,10 +88,18 @@ class SealedHandoffWorkflowTests(unittest.TestCase):
         self.assertIn("retention-days: 14", self.job)
         self.assertIn("persist-credentials: false", self.job)
 
+    def test_offline_pr_revisions_do_not_share_the_protected_main_group(self):
+        self.assertIn(
+            "group: bridgesquad-sealed-handoff-${{ github.event_name == 'pull_request' "
+            "&& github.event.pull_request.number || 'main' }}",
+            self.text,
+        )
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", self.text)
+
     def test_daily_reconciliation_is_read_only_and_uploads_only_once_per_sha_pair(self):
         self.assertIn("  schedule:", self.text)
         self.assertIn("cron: '19 7 * * *'", self.text)
-        self.assertIn("cancel-in-progress: false", self.text)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", self.text)
         self.assertIn("github.event_name == 'schedule'", self.job)
         self.assertIn("needs: contracts", self.job)
         self.assertIn("id: duplicate", self.job)
