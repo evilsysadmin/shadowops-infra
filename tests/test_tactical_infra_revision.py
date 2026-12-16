@@ -122,6 +122,69 @@ class InfraRevisionTests(unittest.TestCase):
                 hint = f"TACTICAL_INFRA_FRESH_RUN_REQUIRED reviewed={A} observed_main={B}"
                 self.assertEqual(hint in err.getvalue(), recoverable)
 
+    def test_recovery_output_is_opt_in_for_the_pre_write_fence(self):
+        import tempfile
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output"
+            for flag, heads, changes, expected in (
+                ("", [B, B], evidence([doc("scripts/project_pages_publish.py")]), ""),
+                ("1", [B, C], evidence([doc("scripts/project_pages_publish.py")]), ""),
+                ("1", [B, B], evidence([doc("scripts/project_pages_publish.py")]), f"fresh_infra_sha={B}\n"),
+            ):
+                output.write_text("")
+                env = {"GITHUB_SHA": A, "GITHUB_OUTPUT": str(output), "TACTICAL_RECOVERY_OUTPUT": flag}
+                with patch.dict(revision.os.environ, env), patch.object(revision, "read_api", Reader(heads, changes)), redirect_stderr(StringIO()):
+                    self.assertEqual(revision.main(), 1)
+                self.assertEqual(output.read_text(), expected)
+
+    def test_recovery_dispatch_is_exact_and_never_retried(self):
+        import os
+        import subprocess
+        import tempfile
+        import textwrap
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/tactical-staging.yml").read_text()
+        job = workflow.split("\n  recover-infra-revision:", 1)[1]
+        for guard in ("needs.publish.result == 'failure'", "github.run_attempt == 1",
+                      "vars.TACTICAL_INFRA_RECOVERY == 'enabled'", "inputs.recovery_from == ''",
+                      "inputs.recovery_infra_sha == ''", "inputs.mode == 'release'"):
+            self.assertIn(guard, job)
+        self.assertIn('[[ "$GITHUB_SHA" == "$RECOVERY_INFRA_SHA" ]]', workflow)
+        shell = textwrap.dedent(job.split("        run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            gh = root / "gh"
+            gh.write_text("""#!/bin/bash
+if [[ "$*" == 'api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha' ]]; then
+    printf '%s\\n' "$CURRENT"
+elif [[ "$*" == "workflow run tactical-staging.yml --repo evilsysadmin/shadowops-infra --ref main -f mode=release -f recovery_from=123 -f recovery_infra_sha=$FRESH_SHA" ]]; then
+    echo sent >> "$CALLS"
+    exit "$DISPATCH_RESULT"
+else
+    exit 97
+fi
+""")
+            gh.chmod(0o755)
+            for fresh, current, dispatch, rc, sent in (
+                (B, B, "0", 0, "sent\n"),
+                (B, C, "0", 0, ""),
+                (A, A, "0", 1, ""),
+                ("bad", B, "0", 1, ""),
+                (B, B, "1", 1, "sent\n"),
+            ):
+                with self.subTest(fresh=fresh, current=current, dispatch=dispatch):
+                    calls = root / "calls"
+                    calls.write_text("")
+                    env = dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"],
+                               GITHUB_SHA=A, GITHUB_RUN_ID="123", FRESH_SHA=fresh,
+                               CURRENT=current, CALLS=str(calls), DISPATCH_RESULT=dispatch)
+                    result = subprocess.run(["bash", "-c", shell], env=env, text=True,
+                                            capture_output=True, timeout=5)
+                    self.assertEqual(result.returncode, rc, result.stderr)
+                    self.assertEqual(calls.read_text(), sent)
+
     def test_both_workflow_fences_remain(self):
         workflow=(Path(__file__).resolve().parents[1]/".github/workflows/tactical-staging.yml").read_text()
         self.assertEqual(workflow.count("python3 scripts/tactical_infra_revision.py"),2)
