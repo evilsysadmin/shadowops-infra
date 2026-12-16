@@ -5,10 +5,7 @@ on:
   push:
     branches: [main]
     paths: ['.github/workflows/staradvs-pages-staging.yml', '.github/workflows/staradvs-rollback-inventory.yml', 'config/staradvs-staging-hold.json', 'scripts/staradvs_staging_hold.py', 'tests/test_staradvs_staging_hold.py', 'scripts/staradvs_source_admission.py', 'scripts/staradvs_infra_revision.py', 'scripts/staradvs_pages.py', 'scripts/staradvs_rollback_evidence.py', 'tests/test_staradvs_pages.py', 'tests/test_staradvs_infra_revision.py', 'tests/test_staradvs_source_admission.py', 'config/staradvs-protected-release.json', 'scripts/staradvs_protected_bundle.py', 'tests/test_staradvs_protected_bundle.py', 'edge/staradvs-identity-gate.mjs']
-  schedule:
-    # Reconcile green game main even when optional cross-repo dispatch is missing.
-    # An already-current release is a read-only no-op.
-    - cron: '3,13,23,33,43,53 * * * *'
+  # Protected candidate notifications own event-driven delivery; no polling.
   workflow_dispatch:
 permissions:
   contents: read
@@ -94,7 +91,7 @@ jobs:
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 64
           # Infra main pushes can also race Star Adventures' Chrome CI. For
           # dispatch or push, join its exact green main result for a bounded
-          # period; scheduled checks stay fail-fast. Never relax admission.
+          # period. Never relax admission.
           for attempt in $(seq 1 28); do
             if python3 scripts/staradvs_source_admission.py "$sha"; then
               break
