@@ -76,7 +76,7 @@ jobs:
             fi
             # A green older Pawn candidate stays eligible; never dispatch
             # divergent history. The publisher independently re-admits it.
-            ancestor="$(GH_TOKEN="$SOURCE_READ_TOKEN" gh api "repos/$SOURCE_REPO/compare/$SOURCE_SHA...$current?per_page=1" --jq '.status == "ahead" and .ahead_by > 0 and .behind_by == 0 and .base_commit.sha == "'"$SOURCE_SHA"'" and .merge_base_commit.sha == "'"$SOURCE_SHA"'")"
+            ancestor="$(GH_TOKEN="$SOURCE_READ_TOKEN" gh api "repos/$SOURCE_REPO/compare/$SOURCE_SHA...$current?per_page=1" --jq ".status == \"ahead\" and .ahead_by > 0 and .behind_by == 0 and .base_commit.sha == \"$SOURCE_SHA\" and .merge_base_commit.sha == \"$SOURCE_SHA\"")"
             [[ "$ancestor" == true ]]
           fi
           # Advisory coalescing only: both completion events remain eligible.

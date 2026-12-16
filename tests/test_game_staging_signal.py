@@ -30,6 +30,10 @@ elif args[0] == "api" and "/compare/" in args[1]:
     assert os.environ["SOURCE_REPO"] == "evilsysadmin/pawn-action"
     assert args[1].endswith("/compare/" + os.environ["SOURCE_SHA"] + "..." + os.environ["CURRENT"] + "?per_page=1")
     assert args[2] == "--jq"
+    sha = os.environ["SOURCE_SHA"]
+    for guard in ('.status == "ahead"', '.ahead_by > 0', '.behind_by == 0',
+                  '.base_commit.sha == "' + sha + '"', '.merge_base_commit.sha == "' + sha + '"'):
+        assert guard in args[3]
     print(os.environ["ANCESTOR"])
 elif args[0] == "api" and "/actions/workflows/" in args[1]:
     assert os.environ["GH_TOKEN"] == "reader"
@@ -75,6 +79,11 @@ else:
             result = subprocess.run(["bash", "-c", SCRIPT], env=env, text=True,
                                     capture_output=True, timeout=10)
             return result, marker.read_text().splitlines() if marker.exists() else []
+
+    def test_shared_shell_parses(self):
+        result = subprocess.run(["bash", "-n"], input=SCRIPT, text=True,
+                                capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_registered_current_source_dispatches_once(self):
         result, calls = self.run_signal()
