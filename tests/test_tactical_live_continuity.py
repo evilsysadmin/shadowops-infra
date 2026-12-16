@@ -11,9 +11,12 @@ class TacticalContinuityTests(unittest.TestCase):
         self.assertNotIn("secrets.",contract)
         self.assertIn("github.repository == 'evilsysadmin/shadowops-infra'",observe)
         self.assertIn("github.ref == 'refs/heads/main'",observe)
-        self.assertIn("github.event_name != 'pull_request'",observe)
+        self.assertIn("github.event_name == 'workflow_dispatch'",observe)
         self.assertIn("vars.TACTICAL_CANARY_ENABLED == 'true'",observe)
-        self.assertIn("vars.TACTICAL_CANARY_SCHEDULE_ENABLED == 'true'",observe)
+        self.assertNotRegex(WORKFLOW,r"(?m)^  (schedule|workflow_run|push|repository_dispatch):")
+        self.assertNotIn("TACTICAL_CANARY_SCHEDULE_ENABLED",WORKFLOW)
+        self.assertIn("workflow_dispatch:",contract)
+        self.assertIn("pull_request:",contract)
         self.assertIn("name: tactical-continuity",observe)
 
     def test_no_deploy_authority_or_browser_artifacts(self):

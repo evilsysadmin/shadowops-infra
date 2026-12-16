@@ -4,7 +4,7 @@ Use the existing ShadowOps staging environment and OCI A1 Identity service. Stat
 
 1. Merge the source CI artifact PR and staging Identity consumer PR after green checks. Activate the **tactical** consumer using the existing protected Identity staging operator flow (unique Vault service proof); verify the real login callback for staging.tactical.shadowops.dpdns.org before Pages writes. Do not reuse a sibling credential.
 2. In Infra's protected staging environment, configure **TACTICAL_SOURCE_READ_TOKEN** with read-only Contents and Actions permissions restricted to the private evilsysadmin/tactical-shadowops repository. Do not make the game repo public and never commit or paste the token. Existing OCI/Cloudflare staging credentials are reused.
-3. The Tactical delivery workflow runs on Infra delivery changes, on an immediate `mode=reconcile` dispatch after successful Tactical main CI, and on a scheduled 15-minute fallback (GitHub may delay schedules). Reconcile skips publication if current; manual `mode=publish` retains first-activation and force-publish behavior. For existing staging, reconcile selects the closest eligible green main ancestor strictly forward from the deployed SHA. First activation and explicit force-publish retain exact green main admission. It creates the dedicated project only if ownership is unambiguous, installs the reviewed Worker and unique proof, confirms Pages aliases deny access, binds only the exact domain/DNS, checks guest denial and exact canonical SHA. Source repository code is never executed in the privileged publisher.
+3. The Tactical delivery workflow runs on Infra delivery changes, on an immediate `mode=release` dispatch after successful Tactical main CI, or on explicit manual recovery. There is no scheduled publisher. Reconcile skips publication if current; manual `mode=publish` retains first-activation and force-publish behavior. For existing staging, reconcile selects the closest eligible green main ancestor strictly forward from the deployed SHA. First activation and explicit force-publish retain exact green main admission. It creates the dedicated project only if ownership is unambiguous, installs the reviewed Worker and unique proof, confirms Pages aliases deny access, binds only the exact domain/DNS, checks guest denial and exact canonical SHA. Source repository code is never executed in the privileged publisher.
 4. Sign in with an existing staging account and exercise actual game load, F5, SSO/logout and denial on a second browser. A green deploy is not authenticated user acceptance. The initial local progress remains device-local; Mongo integration is a separate private origin rollout and must not gate the initial playable staging.
 
 No cloud changes occur on PRs. No actual deployment or provisioned credentials are claimed by this document.
@@ -40,7 +40,7 @@ or invoke host code.
   require a successful main push including the distribution preflight and uploaded
   exact-SHA artifact. PR-only success is not a publication receipt.
 - [Tactical staging delivery](https://github.com/evilsysadmin/shadowops-infra/actions/workflows/tactical-staging.yml):
-  after live Identity readiness, dispatch or use the scheduled reconciliation.
+  after live Identity readiness, explicitly dispatch `mode=reconcile` for first activation.
   Inspect the exact release and guest-denial receipts, then perform authenticated
   acceptance at the canonical hostname.
 
@@ -65,7 +65,23 @@ publish mode still requires current green main and never accepts expected_sha.
 
 ## Immediate source CI handoff
 
-The source repository signals only this staging workflow on `main` with `mode=reconcile`. Configure `SHADOWOPS_INFRA_ACTIONS_TOKEN` in the Tactical source repository using the same scoped Actions-write-on-Infra credential pattern as Football and Chronicles. No Cloudflare, OCI, or source-read credentials belong in the source signal. Infra independently admits an immutable forward candidate from successful main push CI and retains all existing Identity, ownership and guest denial gates. Dispatch is not evidence of publication; inspect `TACTICAL_STAGING_PUBLISHED_SHA_VERIFIED`. The scheduled fallback remains active if the token is missing or the signal fails.
+The source repository signals only this staging workflow on `main` with `mode=release`. Configure `SHADOWOPS_INFRA_ACTIONS_TOKEN` in the Tactical source repository using the same scoped Actions-write-on-Infra credential pattern as Football and Chronicles. No Cloudflare, OCI, or source-read credentials belong in the source signal. Infra independently admits an immutable forward candidate from successful main push CI and retains all existing Identity, ownership and guest denial gates. Dispatch is not evidence of publication; inspect `TACTICAL_STAGING_PUBLISHED_SHA_VERIFIED`. If the token is missing or the signal fails, repair the credential and use explicit recovery; no scheduled fallback remains.
+
+## Authenticated continuity acceptance (manual release window)
+
+The protected `tactical-live-continuity.yml` is an acceptance test, not a
+health watchdog. It must observe an actual release change in an already
+signed-in browser and prove continuity for at least 90 seconds, including
+session renewal and token exchange. A healthy session without a release is
+`inconclusive-no-release`, not acceptance.
+
+With `TACTICAL_CANARY_ENABLED=true` and the existing dedicated canary
+credentials in the protected environment, explicitly dispatch the observer on
+Infra main. Wait for its baseline receipt, then arrange the planned release
+through the normal admitted source CI or explicit release workflow. The
+observer never dispatches a publisher, and its 900-second window remains
+unchanged. No scheduled window or new credentials are required. Independent
+read-only health monitoring remains separate.
 
 ## Manual recovery when the source signal is unavailable
 
@@ -170,9 +186,9 @@ The Tactical revision fence runs before Pages provisioning and again immediately
 
 ### Normal releases versus infrastructure activation
 
-The existing registered `protected-web-v1` source, automatic green-main signal, scheduled reconcile and `make onboard-game PROJECT=tactical-shadowops MODE=apply` share the same Tactical reconciler. A forward admitted promotion (`promotion=true`) or Worker refresh (`promotion=refresh`) now uses the existing owned staging deployment: read-only domain, private policy, exact binding metadata, Identity public readiness and guest denial, pinned canonical/artifact fences, one Pages publication and read-only postflight. No Pages project ensure, secret PATCH, DNS attach, or OCI SDK installation on these regular delivery paths. First activation and the explicit legacy force-publish path retain configuration authority (`promotion=false`); this is not permission to repair missing bindings during an ordinary release. Missing or foreign infrastructure fails closed. No new tokens, no R2 migration, and no production changes.
+The existing registered `protected-web-v1` source, automatic green-main signal, explicit reconcile and `make onboard-game PROJECT=tactical-shadowops MODE=apply` share the same Tactical reconciler. A forward admitted promotion (`promotion=true`) or Worker refresh (`promotion=refresh`) now uses the existing owned staging deployment: read-only domain, private policy, exact binding metadata, Identity public readiness and guest denial, pinned canonical/artifact fences, one Pages publication and read-only postflight. No Pages project ensure, secret PATCH, DNS attach, or OCI SDK installation on these regular delivery paths. First activation and the explicit legacy force-publish path retain configuration authority (`promotion=false`); this is not permission to repair missing bindings during an ordinary release. Missing or foreign infrastructure fails closed. No new tokens, no R2 migration, and no production changes.
 
 
 ### Release-only automation
 
-`mode=release` is the default protected Tactical workflow mode for an existing staging deployment. It uses the same registered source and pinned promotion/Worker-refresh adapter as explicit `mode=reconcile`, but refuses absent infrastructure. Infra push and scheduled wakeups also use the existing-only plan. Use `make onboard-game PROJECT=tactical-shadowops MODE=apply` (explicit `mode=reconcile`) for first activation. The existing source CI signal still works with `mode=reconcile`; switching its wakeup to `mode=release` is a separate source-repository change after this workflow is available on Infra main. No new workflow or credential is needed. A missing deployment or unsafe binding is an explicit activation/repair issue, not permission for routine CI to provision resources.
+`mode=release` is the default protected Tactical workflow mode for an existing staging deployment. It uses the same registered source and pinned promotion/Worker-refresh adapter as explicit `mode=reconcile`, but refuses absent infrastructure. Infra push and source CI wakeups also use the existing-only plan. Use `make onboard-game PROJECT=tactical-shadowops MODE=apply` (explicit `mode=reconcile`) for first activation. The source CI signal now requests `mode=release`. No new workflow or credential is needed. A missing deployment or unsafe binding is an explicit activation/repair issue, not permission for routine CI to provision resources.
