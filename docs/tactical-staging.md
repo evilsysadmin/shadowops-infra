@@ -110,10 +110,14 @@ not depend on it.
 
 ### Opt-in automatic recovery for an Infra revision conflict
 
-With `TACTICAL_INFRA_RECOVERY=enabled` in Infra, the failed first-attempt
-existing-staging release may request one fresh `mode=release` workflow on
-Infra main if the pre-write revision fence emitted a confirmed successor
-and that revision is still current. Without the variable it is off.
+To open a pilot, set both `TACTICAL_INFRA_RECOVERY=enabled` and
+`TACTICAL_INFRA_RECOVERY_UNTIL` to a UTC timestamp (format
+`YYYY-MM-DDTHH:MM:SSZ`) at most two hours in the future in Infra.
+Unless both are valid, no recovery can be requested. Once the window
+expires, no new recovery is queued even if the enable variable remains set.
+A failed first-attempt existing-staging release may request one fresh
+`mode=release` workflow on Infra main if the pre-write revision fence
+emitted a confirmed successor and that revision is still current.
 The recovery job uses only the repository's short-lived workflow token
 with Actions write; it has no deployment secrets. The child checks the
 expected Infra revision, performs independent admission, can no-op, and
