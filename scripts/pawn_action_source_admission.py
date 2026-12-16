@@ -70,11 +70,31 @@ def _select_artifact(artifacts, name):
         raise AdmissionError("Source artifact is expired or lacks an authenticated digest: " + name)
     return item
 
-def admit(reader, sha):
+def require_main_history(reader, sha, *, allow_ancestor=False):
+    current = _main(reader)
+    if not SHA.fullmatch(current):
+        raise AdmissionError("Cannot verify current Pawn Action main")
+    if current == sha:
+        return
+    if not allow_ancestor:
+        raise AdmissionError("Candidate is not current Pawn Action main")
+    evidence = reader.get(f"/repos/{REPO}/compare/{sha}...{current}?per_page=1")
+    if not isinstance(evidence, dict):
+        raise AdmissionError("Source ancestry evidence unavailable")
+    base = evidence.get("base_commit")
+    merge = evidence.get("merge_base_commit")
+    if not (evidence.get("status") == "ahead"
+            and type(evidence.get("ahead_by")) is int and evidence["ahead_by"] > 0
+            and type(evidence.get("behind_by")) is int and evidence["behind_by"] == 0
+            and isinstance(base, dict) and base.get("sha") == sha
+            and isinstance(merge, dict) and merge.get("sha") == sha):
+        raise AdmissionError("Queued source is not an ancestor of Pawn Action main")
+
+
+def admit(reader, sha, *, allow_ancestor=False):
     if not isinstance(sha, str) or not SHA.fullmatch(sha):
         raise AdmissionError("Exact lowercase 40-hex source SHA required")
-    if _main(reader) != sha:
-        raise AdmissionError("Candidate is not current Pawn Action main")
+    require_main_history(reader, sha, allow_ancestor=allow_ancestor)
     query = urllib.parse.urlencode({"head_sha": sha, "branch": "main", "event": "push", "per_page": 50})
     result = reader.get(f"/repos/{REPO}/actions/workflows/{WORKFLOW}/runs?" + query)
     runs = result.get("workflow_runs") if isinstance(result, dict) else None
@@ -108,8 +128,7 @@ def admit(reader, sha):
         if not isinstance(artifacts, list):
             raise AdmissionError("Source artifacts unavailable")
         web, visual = (_select_artifact(artifacts, name) for name in ARTIFACTS)
-        if _main(reader) != sha:
-            raise AdmissionError("Pawn Action main advanced during source admission")
+        require_main_history(reader, sha, allow_ancestor=allow_ancestor)
         return {"source_sha": sha, "run_id": rid, "artifact_id": web["id"],
                 "artifact_digest": web["digest"],
                 "visual_artifact_id": visual["id"],

@@ -41,7 +41,8 @@ def require_release(candidate, sha, confirmation, env):
     revision = manifest["release"]
     if confirmation != "pawn-action/releases/" + revision:
         raise protected.ActivationError("Exact immutable release confirmation required")
-    require_receipt(manifest, admit(GithubReader(env.get("GH_TOKEN", "")), sha))
+    require_receipt(manifest, admit(GithubReader(env.get("GH_TOKEN", "")), sha,
+                                   **({"allow_ancestor": True} if env.get("PAWN_ACTION_QUEUED_RELEASE") == "1" else {})))
     creator = BucketCreator(env)
     bucket = BucketInventory(creator)
     private(bucket)

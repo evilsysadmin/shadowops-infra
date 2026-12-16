@@ -77,8 +77,8 @@ def download(token, receipt, output, *, opener=None):
         raise AdmissionError("Exact source artifact download or SHA256 validation failed") from None
 
 
-def prepare(sha, directory, token):
-    receipt = admit(GithubReader(token), sha)
+def prepare(sha, directory, token, *, allow_ancestor=False):
+    receipt = admit(GithubReader(token), sha, **({"allow_ancestor": True} if allow_ancestor else {}))
     if directory.exists() or directory.is_symlink() or not directory.parent.is_dir():
         raise AdmissionError("Release workspace must be new")
     directory.mkdir(mode=0o700)
@@ -97,7 +97,8 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     try:
-        result = prepare(args.source_sha, args.out, os.environ.get("GH_TOKEN", ""))
+        result = prepare(args.source_sha, args.out, os.environ.get("GH_TOKEN", ""),
+                         allow_ancestor=os.environ.get("PAWN_ACTION_QUEUED_RELEASE") == "1")
         print("PAWN_ACTION_PRIVATE_RELEASE_PREPARED " + json.dumps(result, sort_keys=True))
         return 0
     except (AdmissionError, OSError, ValueError):
