@@ -49,6 +49,28 @@ pilot. Remove the variable or set it to `disabled` to suspend notifications.
 Manual dispatch remains available. Do not retry an uncertain dispatch
 automatically; inspect the publisher run and live predecessor.
 
+## Activation and recovery checklist
+
+An authorized repository operator must explicitly activate each admitted
+game. For example, after verifying the existing credential's scope:
+
+```sh
+gh variable set SHADOWOPS_STAGING_AUTO_RELEASE --body enabled --repo evilsysadmin/football-of-matthias
+gh variable set SHADOWOPS_STAGING_AUTO_RELEASE --body enabled --repo evilsysadmin/snooker-of-matthias
+```
+
+Check that the named Actions secret exists in the source repository and is
+restricted to Infra Actions dispatch. Do not copy secret values into logs,
+PRs or documentation. A skipped signal is not a successful handoff: inspect
+the opt-in variable and trusted event guards. A failed signal requires explicit
+recovery; inspect the target workflow before retrying an ambiguous request.
+Verify a real current-main green push, the signal's dispatch receipt, the
+independently admitted publisher run, and the staged source SHA before
+retiring any old trigger. Read-only health monitoring remains separate.
+
+CI guards the already-contracted publishers against reintroducing schedule
+triggers. Extend that guard with each verified migration.
+
 ## Expand and contract
 
 Inspect each game's actual CI, current staging publisher, authentication,
