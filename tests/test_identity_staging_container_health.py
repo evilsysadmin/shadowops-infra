@@ -18,6 +18,31 @@ def lines(*values):
 
 
 class StagingIdentityContainerHealthTests(unittest.TestCase):
+    def test_workflow_sdk_reuse_preserves_fingerprint_and_source_fences(self):
+        workflow = (Path(__file__).resolve().parents[1] /
+                    ".github/workflows/identity-container-health.yml").read_text()
+        contracts, live = workflow.split("\n  probe:\n", 1)
+        for path in (".github/actions/setup-oci-sdk/**",
+                     ".github/workflows/identity-wrapper-fingerprint.yml",
+                     "scripts/identity_staging_wrapper_fingerprint.py",
+                     "tests/test_identity_staging_wrapper_fingerprint.py"):
+            self.assertEqual(contracts.count("      - '" + path + "'"), 2)
+        self.assertNotIn("uses: ./.github/actions/setup-oci-sdk", contracts)
+        self.assertEqual(live.count("uses: ./.github/actions/setup-oci-sdk"), 1)
+        self.assertNotIn("pip install", live)
+        self.assertIn("github.event_name == 'workflow_dispatch' || github.event_name == 'push'", live)
+        self.assertIn("github.ref == 'refs/heads/main'", live)
+        self.assertIn("github.repository == 'evilsysadmin/shadowops-infra'", live)
+        self.assertIn("needs: contracts", live)
+        self.assertIn("group: shadowops-oci-host-operations", live)
+        self.assertIn("cancel-in-progress: false", live)
+        order = ["Refuse superseded protected Infra main", "uses: ./.github/actions/setup-oci-sdk",
+                 "scripts/identity_staging_wrapper_fingerprint.py run",
+                 "scripts/identity_staging_container_health.py run",
+                 "Recheck protected main"]
+        positions = [live.index(item) for item in order]
+        self.assertEqual(positions, sorted(positions))
+
     def test_exact_sanitized_three_service_statuses(self):
         receipt = lines(("identity-mongo", "running", "healthy"),
                         ("identity", "exited", "none"),
