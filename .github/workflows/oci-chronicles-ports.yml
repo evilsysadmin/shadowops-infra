@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/oci-chronicles-ports.yml'
+      - '.github/actions/setup-oci-sdk/**'
       - 'scripts/oci_chronicles_ports_probe.py'
       - 'tests/test_oci_chronicles_ports_probe.py'
       - 'docs/chronicles-oci-host-preflight.md'
@@ -10,6 +11,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/oci-chronicles-ports.yml'
+      - '.github/actions/setup-oci-sdk/**'
       - 'scripts/oci_chronicles_ports_probe.py'
       - 'tests/test_oci_chronicles_ports_probe.py'
       - 'docs/chronicles-oci-host-preflight.md'
@@ -47,9 +49,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - run: python -m pip install --disable-pip-version-check 'oci==2.185.2'
+      - name: Install pinned read-only OCI SDK
+        uses: ./.github/actions/setup-oci-sdk
       - name: Probe only unused 18081 and 18082 listeners
         run: python scripts/oci_chronicles_ports_probe.py run
