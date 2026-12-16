@@ -34,6 +34,8 @@ on:
       - 'scripts/bridgesquad_source_admission.py'
       - 'scripts/project_release_admission.py'
       - 'scripts/project_release_manifest.py'
+      - 'scripts/bridgesquad_source_snapshot.py'
+      - 'tests/test_bridgesquad_source_snapshot.py'
       - 'scripts/bridgesquad_sealed_candidate_dedupe.py'
       - 'tests/test_bridgesquad_source_admission.py'
       - 'tests/test_bridgesquad_sealed_candidate_dedupe.py'
@@ -69,6 +71,7 @@ jobs:
         run: |
           python3 -m unittest discover -s tests -p test_bridgesquad_source_admission.py -v
           python3 -m unittest discover -s tests -p test_bridgesquad_source_snapshot.py -v
+          python3 -m unittest discover -s tests -p test_bridgesquad_sealed_candidate_dedupe.py -v
           python3 -m py_compile scripts/bridgesquad_source_snapshot.py
       - run: python3 -m py_compile scripts/bridgesquad_source_admission.py
       - name: Verify sealed Pages package contains only trusted Infra Worker
