@@ -177,12 +177,26 @@ jobs:
           set -euo pipefail
           python3 scripts/bridgesquad_release_package.py prepare             "$RUNNER_TEMP/bridgesquad-source.zip" "$ARTIFACT_DIGEST"             "$SOURCE_SHA" "$RUNNER_TEMP/bridgesquad-sealed"
           python3 scripts/bridgesquad_release_package.py verify             "$RUNNER_TEMP/bridgesquad-sealed" "$ARTIFACT_DIGEST" "$SOURCE_SHA"
+      # Pin the browser tooling proven by the successful sealed candidate run.
+      - name: Install pinned Playwright and resolve browser cache key
+        if: steps.duplicate.outputs.sealed_exists != 'true'
+        id: playwright
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check 'playwright==1.66.0'
+          python3 -c 'from importlib.metadata import version; print("version=" + version("playwright"))' >> "$GITHUB_OUTPUT"
+      - name: Restore exact Playwright browser downloads
+        if: steps.duplicate.outputs.sealed_exists != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: bridgesquad-sealed-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
       - name: Real Chromium against exactly sealed HTML and real signed-Ed25519 Infra Worker
         if: steps.duplicate.outputs.sealed_exists != 'true'
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m pip install --disable-pip-version-check 'playwright>=1.50,<2'
           python3 -m playwright install --with-deps chromium
           python3 scripts/bridgesquad_sealed_worker_browser.py "$RUNNER_TEMP/bridgesquad-sealed"
           echo 'BRIDGESQUAD_SEALED_CHROMIUM_OK guest-401 signed-login gameplay renewal revocation aliases-404'
