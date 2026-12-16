@@ -14,6 +14,7 @@ ROUTES = {
     "football-of-matthias": (SHARED_PIN, ("Football · source, visual and Web delivery", "Football · XI match endurance")),
     "snooker-of-matthias": (SHARED_PIN, ("Snooker 3D POC · test and build",)),
     "pawn-action": ("67178752874ddd180d4f033345a5316afa15407d", ("Pawn Action · Godot / Web CI",)),
+    "matthias-bridge-squad": ("a961201748dd50c325bd650a893c463ab5cc0c41", ("Bridge Squad · browser tests (public Pages delivery disabled)",)),
 }
 # Exact reviewed adapter blobs and their corresponding immutable workflow pins.
 # Retain the previous Football adapter during the explicit rollout/rollback.
@@ -24,6 +25,7 @@ ADAPTER_BLOBS = {
     },
     "snooker-of-matthias": {"5f38dbc3c7253fb865d16ca8453d1445457813f1": SHARED_PIN},
     "pawn-action": {"b31e042c7861523923b98f580dbbed95ea609993": ROUTES["pawn-action"][0]},
+    "matthias-bridge-squad": {"215f8567bd36d4bf7ec4cdc4b6d78e9e3ecf3df8": ROUTES["matthias-bridge-squad"][0]},
 }
 
 
