@@ -315,7 +315,7 @@ def derived_credentials(token, *, opener=None):
         raise AdmissionError("Cloudflare R2 token verification unavailable") from None
 
 
-def create_client(environ):
+def create_client(environ, *, no_retry=False):
     account = environ.get("CLOUDFLARE_ACCOUNT_ID", "")
     if not isinstance(account, str) or not ACCOUNT.fullmatch(account):
         raise AdmissionError("Exact Cloudflare account required")
@@ -336,7 +336,8 @@ def create_client(environ):
         "s3", endpoint_url=f"https://{account}.r2.cloudflarestorage.com",
         region_name="auto", aws_access_key_id=access_key,
         aws_secret_access_key=secret_key,
-        config=Config(retries={"mode": "standard", "max_attempts": 1}),
+        config=Config(retries={"mode": "standard", **(
+            {"total_max_attempts": 1} if no_retry else {"max_attempts": 1})}),
     )
 
 
