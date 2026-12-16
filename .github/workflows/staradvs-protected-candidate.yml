@@ -36,10 +36,7 @@ on:
       - 'scripts/oci_control_plane.py'
       - 'scripts/pages_access_readiness.py'
   workflow_dispatch:
-  schedule:
-    # Recover an expiring seven-day protected candidate even if cross-repo
-    # notification fails. This workflow has no Cloudflare deployment access.
-    - cron: '17 5 * * *'
+  # Source CI notification or explicit operator dispatch replaces timer recovery.
 
 permissions:
   contents: read
@@ -69,7 +66,7 @@ jobs:
     if: >-
       github.repository == 'evilsysadmin/shadowops-infra' &&
       github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     permissions:
