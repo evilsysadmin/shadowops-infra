@@ -27,6 +27,15 @@ on:
       - 'docs/snooker-staging.md'
   # Source CI completion signals delivery; explicit dispatch is recovery.
   workflow_dispatch:
+    inputs:
+      recovery_from:
+        description: Internal parent run ID for a bounded pre-write revision recovery
+        type: string
+        default: ''
+      recovery_infra_sha:
+        description: Exact fresh Infra revision observed by the parent
+        type: string
+        default: ''
 permissions:
   contents: read
   actions: read
@@ -54,6 +63,8 @@ jobs:
       - run: python3 -m py_compile scripts/snooker_staging_publish.py
   publish:
     needs: contracts
+    outputs:
+      recovery_candidate: ${{ steps.revision_fence.outputs.fresh_infra_sha }}
     if: >-
       (github.event_name == 'workflow_dispatch' ||
        github.event_name == 'push') &&
@@ -84,6 +95,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Validate bounded recovery request before candidate admission
+        env:
+          RECOVERY_FROM: ${{ inputs.recovery_from }}
+          RECOVERY_INFRA_SHA: ${{ inputs.recovery_infra_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$RECOVERY_FROM" && -z "$RECOVERY_INFRA_SHA" ]]; then exit 0; fi
+          [[ "$RECOVERY_FROM" =~ ^[1-9][0-9]*$ && "$RECOVERY_INFRA_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$GITHUB_SHA" == "$RECOVERY_INFRA_SHA" ]]
+          [[ "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" == "$RECOVERY_INFRA_SHA" ]]
       - id: source
         name: Read exact current game main before deciding whether to publish
         shell: bash
@@ -156,14 +178,33 @@ jobs:
           echo "${DIGEST#sha256:}  $RUNNER_TEMP/snooker-src.zip" | sha256sum --check
           python3 scripts/snooker_release_package.py prepare "$RUNNER_TEMP/snooker-src.zip" "$DIGEST" "$SOURCE_SHA" "$RUNNER_TEMP/snooker-pages"
       - name: Recheck both main SHAs before touching Cloudflare
+        id: revision_fence
         if: steps.decide.outputs.publish == 'true'
         shell: bash
         env:
           SOURCE_SHA: ${{ steps.admit.outputs.source_sha }}
         run: |
           set -euo pipefail
-          test "$(gh api repos/evilsysadmin/snooker-of-matthias/commits/main --jq .sha)" = "$SOURCE_SHA"
-          test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ && "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          source="$(gh api repos/evilsysadmin/snooker-of-matthias/commits/main --jq .sha)"
+          if [[ "$source" != "$SOURCE_SHA" ]]; then
+            echo '::error::SNOOKER_SOURCE_REVISION_BLOCKED'
+            exit 1
+          fi
+          current="$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)"
+          [[ "$current" =~ ^[a-f0-9]{40}$ ]]
+          if [[ "$current" == "$GITHUB_SHA" ]]; then exit 0; fi
+          # Never publish with stale Infra. Only a stable, proven fast-forward
+          # before any cloud write can yield a fresh-run recovery candidate.
+          if gh api "repos/evilsysadmin/shadowops-infra/compare/$GITHUB_SHA...$current?per_page=1" |
+             jq -e --arg old "$GITHUB_SHA" '.status == "ahead" and (.ahead_by | type == "number") and .ahead_by > 0 and .behind_by == 0 and .base_commit.sha == $old and .merge_base_commit.sha == $old' >/dev/null &&
+             [[ "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" == "$current" ]] &&
+             [[ "$(gh api repos/evilsysadmin/snooker-of-matthias/commits/main --jq .sha)" == "$SOURCE_SHA" ]]; then
+            echo "fresh_infra_sha=$current" >> "$GITHUB_OUTPUT"
+            echo "SNOOKER_INFRA_FRESH_RUN_REQUIRED reviewed=$GITHUB_SHA observed_main=$current"
+          fi
+          echo '::error::SNOOKER_INFRA_REVISION_BLOCKED'
+          exit 1
       - name: Create or verify private Pages project and fail-closed modes
         if: steps.decide.outputs.publish == 'true'
         run: python3 scripts/snooker_pages_provision.py project
@@ -207,6 +248,42 @@ jobs:
           echo "Snooker staging: $SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
           echo "Exact source CI ZIP: $DIGEST" >> "$GITHUB_STEP_SUMMARY"
           echo "Guest/alias denied. Authenticated browser journey still requires a human signed-in smoke." >> "$GITHUB_STEP_SUMMARY"
+
+  recover-infra-revision:
+    name: Request one fresh Snooker release after pre-write Infra contention
+    needs: publish
+    if: >-
+      failure() && needs.publish.result == 'failure' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+      vars.SNOOKER_INFRA_RECOVERY != 'disabled' &&
+      inputs.recovery_from == '' && inputs.recovery_infra_sha == '' &&
+      needs.publish.outputs.recovery_candidate != '' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Dispatch the fixed publisher from exact current Infra main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FRESH_SHA: ${{ needs.publish.outputs.recovery_candidate }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$FRESH_SHA" =~ ^[a-f0-9]{40}$ && "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$FRESH_SHA" != "$GITHUB_SHA" ]]
+          current="$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)"
+          [[ "$current" =~ ^[a-f0-9]{40}$ ]]
+          if [[ "$current" != "$FRESH_SHA" ]]; then
+            echo 'SNOOKER_REVISION_RECOVERY_SUPERSEDED'
+            exit 0
+          fi
+          gh workflow run snooker-pages-release.yml --repo evilsysadmin/shadowops-infra --ref main \
+            -f "recovery_from=$GITHUB_RUN_ID" -f "recovery_infra_sha=$FRESH_SHA"
+          echo "SNOOKER_REVISION_RECOVERY_REQUESTED parent=$GITHUB_RUN_ID infra=$FRESH_SHA"
 
   post_publish_audit:
     name: Snooker · independent post-publish guest and SHA audit
