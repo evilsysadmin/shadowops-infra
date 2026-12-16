@@ -1,3 +1,5 @@
+import {runInNewContext} from 'node:vm';
+import {SESSION_SCRIPT} from '../workers/pawn-action-staging/browser-auth.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
@@ -78,7 +80,7 @@ test('every one of nine Godot files requires live authentication and streams onl
    "base-uri 'none'",
    "frame-ancestors 'none'",
    "script-src 'self' blob: 'unsafe-inline' 'wasm-unsafe-eval'",
-   "connect-src 'self' https://assets.chess-studio.shadowops.dpdns.org",
+   "connect-src 'self' https://assets.chess-studio.shadowops.dpdns.org"+(file==='index.html'?' https://id-staging.shadowops.dpdns.org':''),
    "worker-src 'self' blob:",
    "img-src 'self' data: blob:",
    "style-src 'self' 'unsafe-inline'",
@@ -190,4 +192,33 @@ test('release identity belongs only to successful authenticated document GET and
  const revoked=await fetchPrivate(req(HOST+'/',token,'HEAD'),env(f),options(f));
  assert.equal(revoked.status,401);
  assert.equal(revoked.headers.get('X-Pawn-Action-Release'),null);
+});
+
+test('browser session exchange can renew a running game without navigating', async()=>{
+ const requests=[], window={};
+ const fetch=async(url,init)=>{
+  requests.push({url,credentials:init.credentials,redirect:init.redirect});
+  return requests.length===1?{ok:true,json:async()=>({token:'synthetic-fixture'})}:{ok:true};
+ };
+ runInNewContext(SESSION_SCRIPT,{window,document:{querySelector:()=>null},location:{replace(){assert.fail('never navigate the game');}},fetch,AbortSignal});
+ assert.equal(requests.length,0);
+ assert.equal(await window.__pawnActionRefreshSession(),'ready');
+ assert.deepEqual(requests,[
+  {url:'https://id-staging.shadowops.dpdns.org/api/identity/token',credentials:'include',redirect:'error'},
+  {url:'/api/pawn-action/session',credentials:'same-origin',redirect:'error'},
+ ]);
+});
+test('central sign-in requirement stops before the host exchange', async()=>{
+ const window={}, requests=[];
+ runInNewContext(SESSION_SCRIPT,{window,document:{querySelector:()=>null},fetch:async(url)=>{requests.push(url);return {ok:false,status:401};},AbortSignal});
+ assert.equal(await window.__pawnActionRefreshSession(),'sign-in');
+ assert.equal(requests.length,1);
+});
+
+test('refresh helper has a separate route; it contains no session or release data',async()=>{
+ const res=await fetchPrivate(new Request(HOST+'/_shadowops/session-refresh.js'),{});
+ assert.equal(res.status,200);
+ assert.match(res.headers.get('Cache-Control'),/no-store/);
+ assert.equal(res.headers.get('X-Pawn-Action-Release'),null);
+ assert.match(await res.text(),/__pawnActionRefreshSession/);
 });
