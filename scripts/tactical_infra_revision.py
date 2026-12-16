@@ -135,6 +135,12 @@ def main():
             print("TACTICAL_INFRA_FRESH_RUN_REQUIRED"
                   + " reviewed=" + exc.reviewed + " observed_main=" + exc.observed,
                   file=sys.stderr)
+            # Job outputs are consumed only from the pre-write named fence.
+            # The failure exit still prevents the old publisher from writing.
+            output = os.environ.get("GITHUB_OUTPUT")
+            if output and os.environ.get("TACTICAL_RECOVERY_OUTPUT") == "1":
+                with open(output, "a", encoding="utf-8") as stream:
+                    stream.write("fresh_infra_sha=" + exc.observed + "\n")
         return 1
 
 if __name__ == "__main__":

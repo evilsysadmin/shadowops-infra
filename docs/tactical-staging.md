@@ -108,6 +108,19 @@ not evidence that the staging publisher itself failed. Restore the scoped
 Actions-write credential separately; manual Infra dispatch does
 not depend on it.
 
+### Opt-in automatic recovery for an Infra revision conflict
+
+With `TACTICAL_INFRA_RECOVERY=enabled` in Infra, the failed first-attempt
+existing-staging release may request one fresh `mode=release` workflow on
+Infra main if the pre-write revision fence emitted a confirmed successor
+and that revision is still current. Without the variable it is off.
+The recovery job uses only the repository's short-lived workflow token
+with Actions write; it has no deployment secrets. The child checks the
+expected Infra revision, performs independent admission, can no-op, and
+cannot request another recovery. Manual publish, verify, onboarding and
+reruns do not enter this path. If the dispatch result is uncertain, inspect
+the run rather than retrying. This is not a rollback or a login check.
+
 ### Reconciliation evidence when several projects share Infra
 
 Before selecting a retry, check both the workflow identity (Tactical protected

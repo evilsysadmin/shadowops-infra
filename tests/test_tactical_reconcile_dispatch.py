@@ -121,6 +121,7 @@ class ReconcileDispatchTests(unittest.TestCase):
         steps = [line.strip() for line in downstream.splitlines() if line.startswith("      - ")]
         self.assertTrue(steps)
         self.assertTrue(all(step == "- if: steps.admit.outputs.admitted == 'true'" for step in steps))
+        audit, _ = audit.split("\n  recover-infra-revision:", 1)
         self.assertIn("inputs.mode == 'reconcile' && inputs.request_id != ''", audit)
         self.assertIn("tactical_staging_publish.py smoke-guest", audit)
         self.assertIn('tactical_staging_publish.py release-verify "$expected"', audit)

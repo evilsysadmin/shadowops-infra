@@ -23,6 +23,14 @@ on:
         description: Optional correlation ID for the local onboarding operator
         type: string
         required: false
+      recovery_from:
+        description: Internal parent run ID for a bounded revision recovery
+        type: string
+        required: false
+      recovery_infra_sha:
+        description: Internal expected Infra main SHA for that one recovery
+        type: string
+        required: false
 permissions:
   contents: read
   actions: read
@@ -47,6 +55,8 @@ jobs:
       - run: node --test tests/tactical-identity-gate.test.mjs tests/project-identity-worker.test.mjs
   publish:
     needs: contracts
+    outputs:
+      recovery_candidate: ${{ steps.infra_fence.outputs.fresh_infra_sha }}
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -75,9 +85,19 @@ jobs:
       - name: Validate optional operator correlation ID
         env:
           REQUEST_ID: ${{ inputs.request_id }}
+          RECOVERY_FROM: ${{ inputs.recovery_from }}
+          RECOVERY_INFRA_SHA: ${{ inputs.recovery_infra_sha }}
+          MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
           [[ -z "$REQUEST_ID" || "$REQUEST_ID" =~ ^[a-f0-9]{32}$ ]]
+          if [[ -n "$RECOVERY_FROM" || -n "$RECOVERY_INFRA_SHA" ]]; then
+            [[ "$MODE" == release && "$RECOVERY_FROM" =~ ^[1-9][0-9]*$ && "$RECOVERY_INFRA_SHA" =~ ^[a-f0-9]{40}$ ]]
+            [[ "$GITHUB_SHA" == "$RECOVERY_INFRA_SHA" ]] || {
+              echo 'TACTICAL_REVISION_RECOVERY_SUPERSEDED: Infra moved before the recovery run started' >&2
+              exit 1
+            }
+          fi
       - id: source
         name: Resolve current private Tactical main (read-only)
         env:
@@ -230,9 +250,11 @@ jobs:
             *) exit 1 ;;
           esac
       - if: steps.admit.outputs.admitted == 'true'
+        id: infra_fence
         name: Recheck trusted Infra revision
         env:
           GH_TOKEN: ${{ github.token }}
+          TACTICAL_RECOVERY_OUTPUT: '1'
         run: python3 scripts/tactical_infra_revision.py
       - if: steps.admit.outputs.admitted == 'true'
         env:
@@ -345,3 +367,39 @@ jobs:
           python3 scripts/tactical_staging_publish.py smoke-guest
           python3 scripts/tactical_staging_publish.py release-verify "$expected"
           printf 'TACTICAL_ONBOARD_VERIFIED source_sha=%s\n' "$expected"
+
+  recover-infra-revision:
+    name: Request one fresh Tactical release after Infra contention
+    needs: publish
+    if: >-
+      failure() && needs.publish.result == 'failure' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+      vars.TACTICAL_INFRA_RECOVERY == 'enabled' &&
+      inputs.recovery_from == '' && inputs.recovery_infra_sha == '' &&
+      needs.publish.outputs.recovery_candidate != '' &&
+      (github.event_name == 'push' ||
+       (github.event_name == 'workflow_dispatch' && inputs.mode == 'release'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Dispatch the fixed existing-staging publisher from current Infra main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FRESH_SHA: ${{ needs.publish.outputs.recovery_candidate }}
+        run: |
+          set -euo pipefail
+          [[ "$FRESH_SHA" =~ ^[a-f0-9]{40}$ && "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$FRESH_SHA" != "$GITHUB_SHA" ]]
+          current="$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)"
+          [[ "$current" =~ ^[a-f0-9]{40}$ ]]
+          if [[ "$current" != "$FRESH_SHA" ]]; then
+            echo 'TACTICAL_REVISION_RECOVERY_SUPERSEDED: Infra moved after the fence'
+            exit 0
+          fi
+          gh workflow run tactical-staging.yml --repo evilsysadmin/shadowops-infra --ref main \
+            -f mode=release -f "recovery_from=$GITHUB_RUN_ID" -f "recovery_infra_sha=$FRESH_SHA"
+          echo "TACTICAL_REVISION_RECOVERY_REQUESTED parent=$GITHUB_RUN_ID infra=$FRESH_SHA"
