@@ -32,9 +32,22 @@ jobs:
         run: |
           set -euo pipefail
           # Expand this registry only through reviewed Infra changes.
+          dispatch_args=()
           case "$SOURCE_REPO:$CI_PATH" in
             evilsysadmin/pawn-action:.github/workflows/godot-web.yml)
               publisher=pawn-action-private-release.yml
+              dispatch_args=(-f operation=release -f "source_sha=$SOURCE_SHA")
+              ;;
+            evilsysadmin/football-of-matthias:.github/workflows/chess-football-godot-poc.yml|evilsysadmin/football-of-matthias:.github/workflows/football-xi-endurance.yml)
+              # Either required CI can finish last; Infra independently admits both.
+              publisher=football-pages-staging.yml
+              ;;
+            evilsysadmin/snooker-of-matthias:.github/workflows/ci.yml)
+              publisher=snooker-pages-release.yml
+              ;;
+            evilsysadmin/tactical-shadowops:.github/workflows/ci.yml)
+              publisher=tactical-staging.yml
+              dispatch_args=(-f mode=release)
               ;;
             *)
               echo "::error::Unregistered game or source CI workflow"
@@ -56,5 +69,5 @@ jobs:
           # source and predecessor and serializes protected release operations.
           GH_TOKEN="$INFRA_ACTIONS_TOKEN" gh workflow run "$publisher" \
             --repo evilsysadmin/shadowops-infra --ref main \
-            -f operation=release -f "source_sha=$SOURCE_SHA"
+            "${dispatch_args[@]}"
           echo "SHADOWOPS_STAGING_SIGNAL_REQUESTED source=$SOURCE_SHA (not a deployment receipt)"
