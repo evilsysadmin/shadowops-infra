@@ -29,8 +29,7 @@ class StagingConvergenceContracts(unittest.TestCase):
         events = self.workflow["on"]
         self.assertIn("workflow_dispatch", events)
         self.assertIn("push", events)
-        self.assertIn("schedule", events)
-        self.assertIn("17 * * * *", [row["cron"] for row in events["schedule"]])
+        self.assertNotIn("schedule", events)
         self.assertIn("provision", events["workflow_dispatch"]["inputs"]["action"]["options"])
         self.assertIn("deploy", events["workflow_dispatch"]["inputs"]["action"]["options"])
 
@@ -50,7 +49,7 @@ class StagingConvergenceContracts(unittest.TestCase):
         self.assertIn("deploy_needed=false", selection)
 
     def test_deploy_runs_after_skipped_provision_only_with_successful_admission(self):
-        # Normal push/schedule/deploy skips the optional provision job.
+        # Normal push/deploy skips the optional provision job.
         # GitHub's implicit success() otherwise skips the downstream deploy
         # even when admit uses always() and has deploy_needed=true.
         admit = self.workflow["jobs"]["admit"]
@@ -106,7 +105,7 @@ class StagingConvergenceContracts(unittest.TestCase):
         self.assertIn("inputs.action == 'grant-admin' && inputs.environment == 'staging'", admit["if"])
         self.assertIn("needs.provision.result == 'success'", admit["if"])
         self.assertIn("inputs.action == 'deploy'", admit["if"])
-        self.assertIn("github.event_name == 'schedule'", admit["if"])
+        self.assertNotIn("github.event_name == 'schedule'", admit["if"])
         self.assertIn("github.event_name == 'push'", admit["if"])
         self.assertIn("refs/heads/main", admit["if"])
         self.assertIn("evilsysadmin/shadowops-infra", admit["if"])
@@ -183,7 +182,6 @@ class StagingConvergenceContracts(unittest.TestCase):
         cases = (
             # kind, only_if_new, grant_admin, receipt_exit, exit_code, output, calls
             ("push", "false", "false", 0, 0, "fresh=false", 1),
-            ("schedule", "false", "false", 0, 0, "fresh=false", 1),
             ("push", "false", "false", 1, 0, "fresh=true", 1),
             ("push", "false", "false", 2, 2, "", 1),
             ("workflow_dispatch", "true", "false", 0, 0, "fresh=false", 1),
@@ -345,7 +343,7 @@ exit "${FAKE_PROBE_EXIT:-0}"
         self.assertIn("refs/heads/main", admit["if"])
         self.assertIn("evilsysadmin/shadowops-infra", admit["if"])
         self.assertIn("inputs.action == 'deploy'", admit["if"])
-        self.assertIn("schedule", admit["if"])
+        self.assertNotIn("schedule", admit["if"])
         self.assertIn("push", admit["if"])
         self.assertIn("actions", admit["permissions"])
         self.assertIn("needs.admit.outputs.deploy_needed", self.workflow["jobs"]["deploy"]["if"])
