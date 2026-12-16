@@ -530,7 +530,10 @@ A private upload requires **all** of these conditions:
   bucket name on **every** list/get/put request.
 - The bucket inventory is bounded, fully paginated and restricted to
   the `pawn-action/releases/` namespace. The projected private
-  bucket budget must not exceed **512 MiB**.
+  bucket budget must not exceed **512 MiB**. When the budget blocks an
+  upload, the publisher emits `PAWN_ACTION_PRIVATE_R2_CAPACITY`: existing,
+  projected and missing bytes, grouped release sizes, and any unclassified
+  bytes. This is diagnostic only; the upload still fails before any PUT.
 - All existing release-key content is verified with full SHA-256
   readback before a new upload. New writes require atomic
   `If-None-Match: *`, then SHA-256 readback. A concurrent 412 is
@@ -678,3 +681,7 @@ If the exact local Pawn Action release request completed with a binding-step fai
 ### Update an existing protected staging release
 
 After the existing release passes a read-only perimeter audit, dispatch `pawn-action-private-release.yml` with `operation=update`, `source_sha` equal to the exact newly admitted current game main, `previous_source_sha` equal to the exact canonical deployed predecessor, and `previous_release` equal to its 16-character immutable R2 release. Leave `confirm_release` empty; the workflow derives the new immutable receipt from its admitted artifact. It audits the old guest perimeter, checks exact old deployment and binding state again before mutation, verifies immutable new bytes, then publishes only the new Worker. No Identity custody, DNS, production or public asset changes. If an update fails after binding or deployment, inspect the live state before retrying; no blind rollback or duplicate write is authorized. The old workstation journal remains historical until a separate reviewed verification/closure operation.
+
+## Private R2 capacity diagnosis (read-only)
+
+Dispatch `pawn-action-private-release.yml` with `operation=capacity`, exact current green Pawn Action `source_sha`, and all confirmation/predecessor inputs empty. It uses the existing serialized protected staging workflow and source admission, proves the dedicated bucket private, lists its entire inventory, and prints `PAWN_ACTION_PRIVATE_R2_CAPACITY` even when over budget. It does not create buckets, upload/delete objects, bind or deploy Pages, or emit a deployment receipt. The report lists up to 64 validated release IDs with byte counts (the complete inventory is always counted); unclassified bytes are never ignored. `hasRequiredFiles` describes names only, not verified content integrity. The report does not determine references, ordering or rollback eligibility and explicitly sets `deletionAuthorized=false`. Do not infer a deletion list from it: first verify the live canonical release, historical deployment/alias references and explicit rollback set; retirement/deletion requires a separate reviewed protected operation. The 512 MiB limit is unchanged.

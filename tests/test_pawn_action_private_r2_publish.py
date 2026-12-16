@@ -207,6 +207,59 @@ class PrivatePublisherTests(unittest.TestCase):
                 pub.budget({ROOT + "0" * 16 + "/old.bin": pub.MAX_BYTES}, entries)
             self.assertEqual(pub.BUCKET, "pawn-action-staging-private")
 
+    def test_capacity_report_groups_exact_releases_without_authorizing_deletion(self):
+        with tempfile.TemporaryDirectory() as d:
+            path, manifest, _ = candidate(Path(d))
+            _, entries = pub.entries_for(path, SHA)
+            revision = "0" * 16
+            existing = {ROOT + revision + "/index.pck": pub.MAX_BYTES,
+                        ROOT + "1" * 16 + "/unknown.bin": 7}
+            report = pub.capacity_report(existing, entries)
+            self.assertEqual(report["existingBytes"], pub.MAX_BYTES + 7)
+            self.assertEqual(report["shortfallBytes"], report["newBytes"] + 7)
+            self.assertEqual(report["releases"], [
+                {"release": revision, "bytes": pub.MAX_BYTES, "objects": 1,
+                 "hasRequiredFiles": False}])
+            self.assertEqual(report["unclassifiedBytes"], 7)
+            self.assertFalse(report["deletionAuthorized"])
+            self.assertEqual(report["writes"], 0)
+            # Known candidate objects are counted once, not as new bytes.
+            complete = {key: data["bytes"] for key, (_, data) in entries.items()}
+            same = pub.capacity_report(complete, entries)
+            self.assertEqual(same["newBytes"], 0)
+            self.assertEqual(same["releases"][0]["release"], manifest["release"])
+            self.assertTrue(same["releases"][0]["hasRequiredFiles"])
+
+    def test_capacity_action_is_read_only_even_over_budget(self):
+        with tempfile.TemporaryDirectory() as d:
+            path, _, receipt = candidate(Path(d))
+            env = {"GH_TOKEN": "fixture",
+                   "CLOUDFLARE_ACCOUNT_ID": "a" * 32,
+                   pub.WRITE_TOKEN: "provision-fixture"}
+            store = FakeS3()
+            with patch.object(pub, "GithubReader"), \
+                 patch.object(pub, "admit", return_value=receipt), \
+                 patch.object(pub, "private") as privacy, \
+                 patch.object(pub, "create_client", return_value=store), \
+                 patch.object(pub, "inventory", return_value={
+                     ROOT + "0" * 16 + "/index.pck": pub.MAX_BYTES}), \
+                 patch.object(pub, "publish") as publish, \
+                 patch("builtins.print") as output:
+                self.assertEqual(pub.main(["capacity", "--candidate", str(path),
+                    "--source-sha", SHA], env), 0)
+                publish.assert_not_called()
+                self.assertEqual(privacy.call_count, 2)
+                self.assertEqual(store.puts, [])
+                self.assertEqual(store.reads, [])
+                report = json.loads(output.call_args.args[0].split(" ", 1)[1])
+                self.assertGreater(report["shortfallBytes"], 0)
+                self.assertFalse(report["deletionAuthorized"])
+            with patch.object(pub, "admit", side_effect=AdmissionError("not main")), \
+                 patch.object(pub, "create_client") as client:
+                self.assertEqual(pub.main(["capacity", "--candidate", str(path),
+                    "--source-sha", SHA], env), 1)
+                client.assert_not_called()
+
     def test_conditional_collision_same_bytes_is_allowed_only_after_SHA_readback(self):
         with tempfile.TemporaryDirectory() as d:
             path, _, receipt = candidate(Path(d))

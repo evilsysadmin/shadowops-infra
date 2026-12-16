@@ -155,7 +155,7 @@ def inventory(client) -> dict[str, int]:
     raise AdmissionError("Private R2 inventory exceeded pagination limit")
 
 
-def budget(existing: dict[str, int], entries: dict) -> dict:
+def _projection(existing: dict[str, int], entries: dict) -> dict:
     new_bytes = 0
     for key, (_, data) in entries.items():
         if key in existing:
@@ -164,9 +164,54 @@ def budget(existing: dict[str, int], entries: dict) -> dict:
         else:
             new_bytes += data["bytes"]
     total = sum(existing.values()) + new_bytes
-    if total > MAX_BYTES or total <= 0:
-        raise AdmissionError("Private Pawn Action 512 MiB storage budget exceeded")
     return {"newBytes": new_bytes, "projectedBytes": total, "objects": len(entries)}
+
+
+def capacity_report(existing: dict[str, int], entries: dict) -> dict:
+    """Size accounting only: no release is declared safe to delete.
+
+    Historical Pages deployments, bindings and rollback references need an
+    independent inventory before any future retention operation.
+    """
+    projection = _projection(existing, entries)
+    grouped = {}
+    unknown_bytes = 0
+    unknown_objects = 0
+    for key, size in existing.items():
+        relative = key.removeprefix(PREFIX)
+        revision, sep, name = relative.partition("/")
+        if (not key.startswith(PREFIX) or not sep
+                or not re.fullmatch(r"[a-f0-9]{16}", revision)
+                or name not in SUPPORTED):
+            unknown_bytes += size
+            unknown_objects += 1
+            continue
+        row = grouped.setdefault(revision, {"bytes": 0, "files": set()})
+        row["bytes"] += size
+        row["files"].add(name)
+    releases = [
+        {"release": revision, "bytes": row["bytes"], "objects": len(row["files"]),
+         "hasRequiredFiles": REQUIRED.issubset(row["files"])}
+        for revision, row in sorted(grouped.items())
+    ]
+    # Bound diagnostic output, not the underlying inventory or budget.
+    omitted = releases[64:]
+    return {"bucket": BUCKET, "limitBytes": MAX_BYTES,
+            "existingBytes": sum(existing.values()), **projection,
+            "shortfallBytes": max(0, projection["projectedBytes"] - MAX_BYTES),
+            "releases": releases[:64], "releaseCount": len(releases),
+            "omittedReleaseBytes": sum(row["bytes"] for row in omitted),
+            "unclassifiedBytes": unknown_bytes, "unclassifiedObjects": unknown_objects,
+            "writes": 0, "deletionAuthorized": False}
+
+
+def budget(existing: dict[str, int], entries: dict) -> dict:
+    projection = _projection(existing, entries)
+    if projection["projectedBytes"] > MAX_BYTES or projection["projectedBytes"] <= 0:
+        print("PAWN_ACTION_PRIVATE_R2_CAPACITY " +
+              json.dumps(capacity_report(existing, entries), sort_keys=True))
+        raise AdmissionError("Private Pawn Action 512 MiB storage budget exceeded")
+    return projection
 
 
 def verify_remote(client, key: str, metadata: dict) -> None:
@@ -297,7 +342,7 @@ def create_client(environ):
 
 def main(argv: list[str] | None = None, environ=None) -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("plan", "apply"))
+    parser.add_argument("action", choices=("plan", "capacity", "apply"))
     parser.add_argument("--candidate", required=True, type=Path)
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--confirm-immutable-upload", default="")
@@ -313,8 +358,10 @@ def main(argv: list[str] | None = None, environ=None) -> int:
             }, sort_keys=True))
             return 0
         confirmation = PREFIX + manifest["release"]
-        if args.confirm_immutable_upload != confirmation:
+        if args.action == "apply" and args.confirm_immutable_upload != confirmation:
             raise AdmissionError("Manual private upload requires exact confirmation " + confirmation)
+        if args.action == "capacity" and args.confirm_immutable_upload:
+            raise AdmissionError("Capacity inspection does not accept upload confirmation")
         # Re-admit the exact CURRENT Pawn Action main before even creating
         # Cloudflare clients; Draft source PRs are not eligible.
         receipt = admit(GithubReader(environ.get("GH_TOKEN", "")), args.source_sha)
@@ -322,6 +369,12 @@ def main(argv: list[str] | None = None, environ=None) -> int:
         reader = BucketInventory(BucketCreator(environ))
         private(reader)
         client = create_client(environ)
+        if args.action == "capacity":
+            result = capacity_report(inventory(client), entries)
+            private(reader)
+            result.update({"candidateRelease": manifest["release"], "sourceSha": args.source_sha})
+            print("PAWN_ACTION_PRIVATE_R2_CAPACITY " + json.dumps(result, sort_keys=True))
+            return 0
         result = publish(client, reader, args.candidate, args.source_sha, receipt)
         print("PAWN_ACTION_PRIVATE_R2_IMMUTABLE_VERIFIED " +
               json.dumps(result, sort_keys=True))
