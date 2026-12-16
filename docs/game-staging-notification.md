@@ -2,8 +2,10 @@
 
 Infra owns the reusable workflow `.github/workflows/game-staging-signal.yml`.
 Games retain a minimal `workflow_run` adapter pinned to a reviewed Infra commit.
-Pilot: Pawn Action. Other games keep existing release contracts until individually
-admitted.
+Pilot: Pawn Action. Fixed routes also support Football (both required source CI
+workflows), Snooker and Tactical. Route registration is not activation: each
+adapter must pin a reviewed Infra commit and prove delivery before old triggers
+are retired.
 
 A successful push CI on the registered current main wakes the adapter. The
 shared workflow checks the original GitHub event, same source repository,
@@ -53,5 +55,10 @@ Inspect each game's actual CI, current staging publisher, authentication,
 admission and idempotence before adding its fixed route. Test new routes offline.
 Pin the adapter to the reviewed Infra revision, verify a real green push reaches
 the publisher and exact staged SHA, then retire only the redundant old trigger.
-Do not alter production release trains. Evolve the common workflow in Infra and
+Staging delivery is event-driven: retire scheduled deployment reconciliation
+once the real event path is proven. Retain manual dispatch for recovery; make
+handoff failures visible instead of relying on a cron to conceal them. For
+Football listen to both source CI workflows: Infra admits only when both are
+complete and green for the exact current SHA. Do not alter production release
+trains or read-only health monitoring. Evolve the common workflow in Infra and
 explicitly promote reviewed pins across adopters.

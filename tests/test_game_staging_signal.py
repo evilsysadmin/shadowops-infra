@@ -21,10 +21,18 @@ class GameStagingSignalTests(unittest.TestCase):
             gh.write_text("""#!/usr/bin/env python3
 import os, pathlib, sys
 args = sys.argv[1:]
-if args == ["api", "repos/evilsysadmin/pawn-action/commits/main", "--jq", ".sha"]:
+if args == ["api", "repos/" + os.environ["SOURCE_REPO"] + "/commits/main", "--jq", ".sha"]:
     assert os.environ["GH_TOKEN"] == "reader"
     print(os.environ["CURRENT"])
-elif args == ["workflow", "run", "pawn-action-private-release.yml", "--repo", "evilsysadmin/shadowops-infra", "--ref", "main", "-f", "operation=release", "-f", "source_sha=" + os.environ["SOURCE_SHA"]]:
+elif args[:2] == ["workflow", "run"]:
+    routes = {
+        "evilsysadmin/pawn-action": ("pawn-action-private-release.yml", ["-f", "operation=release", "-f", "source_sha=" + os.environ["SOURCE_SHA"]]),
+        "evilsysadmin/football-of-matthias": ("football-pages-staging.yml", []),
+        "evilsysadmin/snooker-of-matthias": ("snooker-pages-release.yml", []),
+        "evilsysadmin/tactical-shadowops": ("tactical-staging.yml", ["-f", "mode=release"]),
+    }
+    publisher, inputs = routes[os.environ["SOURCE_REPO"]]
+    assert args == ["workflow", "run", publisher, "--repo", "evilsysadmin/shadowops-infra", "--ref", "main"] + inputs
     assert os.environ["GH_TOKEN"] == "fixture"
     with pathlib.Path(os.environ["MARKER"]).open("a") as out:
         out.write("sent\\n")
@@ -49,6 +57,18 @@ else:
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(calls, ["sent"])
 
+    def test_additional_fixed_routes_dispatch_once(self):
+        for repo, ci_path in (
+            ("football-of-matthias", "chess-football-godot-poc.yml"),
+            ("football-of-matthias", "football-xi-endurance.yml"),
+            ("snooker-of-matthias", "ci.yml"),
+            ("tactical-shadowops", "ci.yml"),
+        ):
+            with self.subTest(repo=repo, ci_path=ci_path):
+                result, calls = self.run_signal(repo="evilsysadmin/" + repo, ci_path=".github/workflows/" + ci_path)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(calls, ["sent"])
+
     def test_superseded_source_is_noop(self):
         result, calls = self.run_signal(current="b" * 40, secret="")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -56,6 +76,7 @@ else:
 
     def test_unknown_route_missing_secret_and_malformed_sha_fail_closed(self):
         for fault in ({"repo": "other/pawn-action"}, {"ci_path": ".github/workflows/other.yml"},
+                      {"repo": "evilsysadmin/football-of-matthias", "ci_path": ".github/workflows/godot-web.yml"},
                       {"secret": ""}, {"sha": "abc"}, {"current": "not-a-sha"}):
             with self.subTest(fault=fault):
                 result, calls = self.run_signal(**fault)
