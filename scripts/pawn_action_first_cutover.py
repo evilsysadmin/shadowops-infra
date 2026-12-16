@@ -246,6 +246,30 @@ def update_plan(reader, sha, revision, previous_sha, previous_revision, *, verif
             "previousDeploymentId": ident}
 
 
+def release_plan(reader, sha, revision, *, verify=audit):
+    """Only advance an already-audited protected Pawn release; never bootstrap."""
+    if not SHA.fullmatch(sha) or not protected.REVISION.fullmatch(revision):
+        raise protected.ActivationError("Exact source and release required")
+    _, project = reader.get(f"/accounts/{reader.account}/pages/projects/{PROJECT}")
+    if not isinstance(project, dict):
+        raise protected.ActivationError("Protected predecessor unavailable")
+    try:
+        canonical = project["canonical_deployment"]
+        previous_sha = canonical["deployment_trigger"]["metadata"]["commit_hash"]
+        previous_revision = project["deployment_configs"]["production"]["env_vars"][protected.REVISION_KEY]["value"]
+    except (KeyError, TypeError):
+        raise protected.ActivationError("Protected predecessor unavailable") from None
+    if not isinstance(previous_sha, str) or not SHA.fullmatch(previous_sha) or not isinstance(previous_revision, str) or not protected.REVISION.fullmatch(previous_revision):
+        raise protected.ActivationError("Protected predecessor malformed")
+    if previous_sha == sha:
+        if previous_revision != revision:
+            raise protected.ActivationError("Current release identity differs")
+        evidence = verify(reader, sha, revision)
+        previous_deployment(project, sha, revision, expected_id=evidence["deploymentId"])
+        return {"action": "noop", "sourceSha": sha, "release": revision}
+    return update_plan(reader, sha, revision, previous_sha, previous_revision, verify=verify)
+
+
 def guard_refresh_audit(reader, sha, revision, evidence, *, expect="", replace_id=""):
     """Read back canonical state after guest probes; never authorize blind refresh."""
     if bool(expect) == bool(replace_id) or not re.fullmatch(r"[a-zA-Z0-9-]{1,128}", expect or replace_id):
@@ -303,7 +327,7 @@ def failure_reason(exc):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("bind", "audit", "reconcile-plan", "update-plan"))
+    parser.add_argument("action", choices=("bind", "audit", "reconcile-plan", "update-plan", "release-plan"))
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--confirm-release", required=True)
     parser.add_argument("--candidate", type=Path)
@@ -335,10 +359,12 @@ def main():
             if args.confirm_release != "pawn-action/releases/" + revision:
                 raise protected.ActivationError("Exact confirmation required")
             reader = CloudflareReadClient(os.environ)
-            if args.action in ("reconcile-plan", "update-plan"):
+            if args.action in ("reconcile-plan", "update-plan", "release-plan"):
                 if args.action == "update-plan":
                     result = update_plan(reader, args.source_sha, revision,
                                          args.previous_sha, args.previous_release)
+                elif args.action == "release-plan":
+                    result = release_plan(reader, args.source_sha, revision)
                 else:
                     result = reconcile_plan(reader, args.source_sha, revision, env=os.environ)
                 print("PAWN_ACTION_CUTOVER_RECONCILE_PLAN " + json.dumps(result, sort_keys=True))
