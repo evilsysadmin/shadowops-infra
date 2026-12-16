@@ -17,6 +17,7 @@ SHA = "a" * 40
 class Reader:
     def __init__(self):
         self.head = SHA
+        self.compare_status = "ahead"
         self.run = {"id": 42, "head_sha": SHA, "head_branch": "main",
                     "event": "push", "status": "completed", "conclusion": "success"}
         self.job = {"name": gate.JOB, "status": "completed", "conclusion": "success",
@@ -33,6 +34,9 @@ class Reader:
         self.calls.append(path)
         if path.endswith("/commits/main"):
             return {"sha": self.head}
+        if "/compare/" in path:
+            return {"status": self.compare_status, "ahead_by": 1, "behind_by": 0,
+                    "base_commit": {"sha": SHA}, "merge_base_commit": {"sha": SHA}}
         if "/actions/workflows/" in path and "/runs?" in path:
             return {"workflow_runs": [self.run]}
         if path.endswith("/jobs?per_page=100"):
@@ -72,6 +76,26 @@ class PawnAdmissionTests(unittest.TestCase):
         reader.head = "b" * 40
         with self.assertRaises(gate.AdmissionError):
             gate.admit(reader, SHA)
+
+    def test_queued_green_ancestor_survives_main_advance(self):
+        reader = Reader()
+        reader.head = "b" * 40
+        self.assertEqual(gate.admit(reader, SHA, allow_ancestor=True)["source_sha"], SHA)
+        self.assertEqual(sum("/compare/" in p for p in reader.calls), 2)
+        reader.compare_status = "diverged"
+        with self.assertRaises(gate.AdmissionError):
+            gate.admit(reader, SHA, allow_ancestor=True)
+
+    def test_queued_source_does_not_skip_green_ci_or_artifact_gates(self):
+        reader = Reader()
+        reader.head = "b" * 40
+        reader.run["conclusion"] = "failure"
+        with self.assertRaises(gate.AdmissionError):
+            gate.admit(reader, SHA, allow_ancestor=True)
+        reader.run["conclusion"] = "success"
+        reader.artifacts[0]["expired"] = True
+        with self.assertRaises(gate.AdmissionError):
+            gate.admit(reader, SHA, allow_ancestor=True)
 
     def test_wrong_event_or_incomplete_run_never_admitted(self):
         for fault in ("pr", "dispatch", "pending", "red", "branch", "head"):

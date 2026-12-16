@@ -15,7 +15,7 @@ SHA = "a" * 40
 class GameStagingSignalTests(unittest.TestCase):
     def run_signal(self, *, current=SHA, secret="fixture", repo="evilsysadmin/pawn-action",
                    ci_path=".github/workflows/godot-web.yml", sha=SHA, dispatch_failure=False,
-                   sibling_ready="1", sibling_failure=False):
+                   sibling_ready="1", sibling_failure=False, ancestor="true"):
         with tempfile.TemporaryDirectory() as name:
             path = Path(name)
             gh = path / "gh"
@@ -25,6 +25,12 @@ args = sys.argv[1:]
 if args == ["api", "repos/" + os.environ["SOURCE_REPO"] + "/commits/main", "--jq", ".sha"]:
     assert os.environ["GH_TOKEN"] == "reader"
     print(os.environ["CURRENT"])
+elif args[0] == "api" and "/compare/" in args[1]:
+    assert os.environ["GH_TOKEN"] == "reader"
+    assert os.environ["SOURCE_REPO"] == "evilsysadmin/pawn-action"
+    assert args[1].endswith("/compare/" + os.environ["SOURCE_SHA"] + "..." + os.environ["CURRENT"] + "?per_page=1")
+    assert args[2] == "--jq"
+    print(os.environ["ANCESTOR"])
 elif args[0] == "api" and "/actions/workflows/" in args[1]:
     assert os.environ["GH_TOKEN"] == "reader"
     assert os.environ["SOURCE_REPO"] == "evilsysadmin/football-of-matthias"
@@ -63,6 +69,7 @@ else:
                    "CURRENT": current, "SOURCE_READ_TOKEN": "reader",
                    "INFRA_ACTIONS_TOKEN": secret, "MARKER": str(marker),
                    "DISPATCH_FAILURE": "1" if dispatch_failure else "0",
+                   "ANCESTOR": ancestor,
                    "SIBLING_READY": sibling_ready,
                    "SIBLING_FAILURE": "1" if sibling_failure else "0"}
             result = subprocess.run(["bash", "-c", SCRIPT], env=env, text=True,
@@ -109,8 +116,17 @@ else:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(calls, [])
 
-    def test_superseded_source_is_noop(self):
-        result, calls = self.run_signal(current="b" * 40, secret="")
+    def test_queued_pawn_ancestor_dispatches_and_divergence_fails(self):
+        result, calls = self.run_signal(current="b" * 40)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, ["sent"])
+        result, calls = self.run_signal(current="b" * 40, ancestor="false")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(calls, [])
+
+    def test_unmigrated_publishers_still_require_current_main(self):
+        result, calls = self.run_signal(repo="evilsysadmin/snooker-of-matthias",
+            ci_path=".github/workflows/ci.yml", current="b" * 40, secret="")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(calls, [])
 
