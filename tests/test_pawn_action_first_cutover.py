@@ -14,6 +14,29 @@ ACCOUNT = "c" * 32
 
 
 class CutoverTests(unittest.TestCase):
+    def test_release_plan_requires_existing_audited_release_and_noops_exact_match(self):
+        reader = Mock(account=ACCOUNT)
+        previous_sha, previous_rev = 'f' * 40, 'c' * 16
+        deployment = {'id': 'existing', 'environment': 'production',
+                      'deployment_trigger': {'metadata': {'commit_hash': previous_sha}}}
+        project = {'name': c.PROJECT, 'canonical_deployment': deployment,
+                   'latest_deployment': deployment, 'deployment_configs': {'production': {
+                       'env_vars': {c.protected.REVISION_KEY: {'value': previous_rev}}}}}
+        reader.get.return_value = (200, project)
+        verify = Mock(return_value={'deploymentId': 'existing'})
+        with patch.object(c.protected, 'verify_bindings'):
+            result = c.release_plan(reader, SHA, REV, verify=verify)
+            self.assertEqual((result['action'], result['previousSourceSha'], result['previousRelease']),
+                             ('update', previous_sha, previous_rev))
+            deployment['deployment_trigger']['metadata']['commit_hash'] = SHA
+            project['deployment_configs']['production']['env_vars'][c.protected.REVISION_KEY]['value'] = REV
+            self.assertEqual(c.release_plan(reader, SHA, REV, verify=verify)['action'], 'noop')
+            project['latest_deployment'] = {'id': 'different'}
+            with self.assertRaises(c.protected.ActivationError):
+                c.release_plan(reader, SHA, REV, verify=verify)
+            reader.get.return_value = (200, {})
+            with self.assertRaises(c.protected.ActivationError):
+                c.release_plan(reader, SHA, REV, verify=verify)
     def test_reconcile_only_known_holding_or_exact_audited_release(self):
         reader = Mock(account=ACCOUNT)
         deployment = {"id": "d", "environment": "production",
