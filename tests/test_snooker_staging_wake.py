@@ -87,7 +87,7 @@ class WatchdogTests(unittest.TestCase):
             "GITHUB_ACTIONS": "true",
             "GITHUB_REPOSITORY": wake.REPO,
             "GITHUB_REF": "refs/heads/main",
-            "GITHUB_EVENT_NAME": "schedule",
+            "GITHUB_EVENT_NAME": "workflow_dispatch",
             "GITHUB_WORKFLOW_REF": wake.REPO + "/.github/workflows/" + wake.WORKFLOW + "@refs/heads/main",
             "GITHUB_SHA": SHA,
             "GITHUB_OUTPUT": "/tmp/actions-output",
@@ -113,7 +113,7 @@ class WatchdogTests(unittest.TestCase):
                 "GITHUB_ACTIONS": "true",
                 "GITHUB_REPOSITORY": wake.REPO,
                 "GITHUB_REF": "refs/heads/main",
-                "GITHUB_EVENT_NAME": "schedule",
+                "GITHUB_EVENT_NAME": "workflow_dispatch",
                 "GITHUB_WORKFLOW_REF": wake.REPO + "/.github/workflows/" + wake.WORKFLOW + "@refs/heads/main",
                 "GITHUB_SHA": SHA,
                 "GITHUB_OUTPUT": output,
@@ -133,7 +133,8 @@ class WatchdogTests(unittest.TestCase):
 
     def test_workflow_never_uploads_and_only_dispatches_protected_main(self):
         yml = (ROOT / ".github/workflows/snooker-staging-watchdog.yml").read_text()
-        self.assertIn("cron: '07,37 * * * *'", yml)
+        self.assertNotIn("  schedule:\n", yml)
+        self.assertIn("github.event_name == 'workflow_dispatch'", yml)
         self.assertIn("environment:\n      name: staging", yml)
         self.assertIn("actions: write", yml)
         self.assertIn("steps.decide.outputs.dispatch == 'true'", yml)

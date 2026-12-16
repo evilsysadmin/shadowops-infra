@@ -555,11 +555,11 @@ class PublishTests(unittest.TestCase):
         self.assertIn("CI proof required only to publish", flow)
         self.assertNotIn("wrangler pages deploy", flow)
 
-    def test_auto_delivery_workflow_requires_protected_schedule_and_no_pr_deploy(self):
+    def test_auto_delivery_workflow_requires_protected_events_and_no_pr_deploy(self):
         workflow = (Path(__file__).resolve().parents[1]
                     / ".github/workflows/snooker-pages-release.yml").read_text()
-        self.assertIn("cron: '11,26,41,56 * * * *'", workflow)
-        self.assertIn("github.event_name == 'schedule'", workflow)
+        self.assertNotIn("  schedule:\n", workflow)
+        self.assertNotIn("github.event_name == 'schedule'", workflow)
         self.assertIn("github.event_name == 'workflow_dispatch'", workflow)
         self.assertIn("github.event_name == 'push'", workflow)
         self.assertIn("github.ref == 'refs/heads/main'", workflow)
@@ -575,6 +575,85 @@ class PublishTests(unittest.TestCase):
         self.assertIn("|| 'shadowops-snooker-private-pages-delivery' }}", workflow)
         self.assertIn("format('shadowops-snooker-pages-pr-{0}', github.event.pull_request.number)", workflow)
         self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", workflow)
+
+    def test_prewrite_revision_fence_and_bounded_recovery(self):
+        import json
+        import os
+        import subprocess
+        import tempfile
+        import textwrap
+        workflow = (Path(__file__).resolve().parents[1]
+                    / ".github/workflows/snooker-pages-release.yml").read_text()
+        fence = textwrap.dedent(workflow.split("        id: revision_fence\n", 1)[1]
+                                .split("        run: |\n", 1)[1]
+                                .split("      - name:", 1)[0])
+        recovery = workflow.split("\n  recover-infra-revision:\n", 1)[1].split("\n  post_publish_audit:", 1)[0]
+        self.assertIn("needs.publish.result == 'failure'", recovery)
+        self.assertIn("github.run_attempt == 1", recovery)
+        self.assertIn("inputs.recovery_from == ''", recovery)
+        self.assertIn("inputs.recovery_infra_sha == ''", recovery)
+        self.assertIn("vars.SNOOKER_INFRA_RECOVERY != 'disabled'", recovery)
+        self.assertIn("actions: write", recovery)
+        self.assertNotIn("secrets.", recovery)
+        self.assertNotIn("checkout@", recovery)
+        self.assertIn('[[ "$GITHUB_SHA" == "$RECOVERY_INFRA_SHA" ]]', workflow)
+        self.assertEqual(workflow.count("fresh_infra_sha=$current"), 1)
+        self.assertLess(workflow.index("id: revision_fence"),
+                        workflow.index("snooker_pages_provision.py project"))
+        self.assertIn('test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"',
+                      workflow.split("name: Verify immutable release candidate and source again", 1)[1])
+        dispatch = textwrap.dedent(recovery.split("        run: |\n", 1)[1])
+        old, fresh, other, source = "a"*40, "b"*40, "c"*40, "d"*40
+        compare = {"status": "ahead", "ahead_by": 1, "behind_by": 0,
+                   "base_commit": {"sha": old}, "merge_base_commit": {"sha": old}}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            gh = root / "gh"
+            gh.write_text("""#!/bin/bash
+case "$*" in
+  'api repos/evilsysadmin/snooker-of-matthias/commits/main --jq .sha')
+    echo "$GAME_MAIN";;
+  'api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha')
+    if [[ -f "$SEEN" ]]; then echo "$INFRA_AFTER"; else touch "$SEEN"; echo "$INFRA_MAIN"; fi;;
+  "api repos/evilsysadmin/shadowops-infra/compare/$GITHUB_SHA...$INFRA_MAIN?per_page=1")
+    echo "$COMPARE";;
+  "workflow run snooker-pages-release.yml --repo evilsysadmin/shadowops-infra --ref main -f recovery_from=123 -f recovery_infra_sha=$FRESH_SHA")
+    echo sent >> "$CALLS"; exit "$DISPATCH_RC";;
+  *) exit 97;;
+esac
+""")
+            gh.chmod(0o755)
+            output, seen, calls = root / "output", root / "seen", root / "calls"
+            env = dict(os.environ, PATH=directory+os.pathsep+os.environ["PATH"],
+                       GITHUB_SHA=old, SOURCE_SHA=source, GITHUB_OUTPUT=str(output),
+                       SEEN=str(seen), CALLS=str(calls), GITHUB_RUN_ID="123", FRESH_SHA=fresh)
+            for main, after, game, evidence, rc, expected in (
+                (old, old, source, compare, 0, ""),
+                (fresh, fresh, source, compare, 1, f"fresh_infra_sha={fresh}\n"),
+                (fresh, other, source, compare, 1, ""),
+                (fresh, fresh, other, compare, 1, ""),
+                (fresh, fresh, source, {**compare, "status": "diverged"}, 1, ""),
+                (fresh, fresh, source, {}, 1, ""),
+            ):
+                with self.subTest(main=main, after=after, game=game, evidence=evidence):
+                    output.write_text("")
+                    seen.unlink(missing_ok=True)
+                    result = subprocess.run(["bash", "-c", fence],
+                        env=dict(env, INFRA_MAIN=main, INFRA_AFTER=after, GAME_MAIN=game,
+                                 COMPARE=json.dumps(evidence)), capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, rc, result.stderr)
+                    self.assertEqual(output.read_text(), expected)
+            for main, dispatch_rc, rc, expected in (
+                (fresh, "0", 0, "sent\n"), (other, "0", 0, ""), (fresh, "1", 1, "sent\n"),
+            ):
+                with self.subTest(main=main, dispatch_rc=dispatch_rc):
+                    seen.unlink(missing_ok=True)
+                    calls.write_text("")
+                    result = subprocess.run(["bash", "-c", dispatch],
+                        env=dict(env, INFRA_MAIN=main, INFRA_AFTER=main, DISPATCH_RC=dispatch_rc),
+                        capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, rc, result.stderr)
+                    self.assertEqual(calls.read_text(), expected)
 
     def test_foreign_or_missing_deployment_alias_blocks_domain_writes(self):
         for candidate in ("https://foreign.pages.dev", "http://release.snooker-staging.pages.dev",

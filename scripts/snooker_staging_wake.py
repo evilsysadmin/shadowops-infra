@@ -17,7 +17,7 @@ from snooker_pages_provision import Client
 
 REPO = "evilsysadmin/shadowops-infra"
 WORKFLOW = "snooker-staging-watchdog.yml"
-ALLOWED_EVENTS = frozenset({"schedule", "workflow_dispatch", "push"})
+ALLOWED_EVENTS = frozenset({"workflow_dispatch"})
 SHA = re.compile(r"[a-f0-9]{40}\Z")
 
 
