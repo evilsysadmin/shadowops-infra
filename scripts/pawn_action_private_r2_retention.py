@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Explicit, inventory-bound retirement in the serialized private staging workflow.
 
-Only the dedicated Pawn Action bucket. The canonical deployment, candidate and
-two explicitly selected rollback releases are protected. Never infer age/order
-from a digest. A separate exact plan confirmation authorizes named retirement.
+Only the dedicated Pawn Action bucket. The canonical deployment and two
+explicitly selected rollback releases are protected, plus a candidate when
+planning a publication. Cleanup-only instead pins the deployed source SHA.
+Never infer age/order from a digest. Exact plan confirmation authorizes retirement.
 No automatic lifecycle, Pages deletion, public assets or changes to Identity.
 """
 from __future__ import annotations
@@ -45,8 +46,14 @@ def digest(value):
 
 def build_plan(existing, entries, *, anchor, candidate, source_sha, retain, retire):
     active = anchor["release"]
-    keep = {active, candidate, *retain}
-    if (not REVISION.fullmatch(active) or not REVISION.fullmatch(candidate)
+    cleanup_only = candidate is None
+    keep = {active, *retain}
+    if not cleanup_only:
+        keep.add(candidate)
+    if cleanup_only and (entries or source_sha != anchor["sourceSha"]):
+        raise AdmissionError("Cleanup requires the exact deployed source SHA and no candidate")
+    if (not REVISION.fullmatch(active)
+            or (not cleanup_only and not REVISION.fullmatch(candidate))
             or not cutover.SHA.fullmatch(source_sha)
             or len(retain) != 2 or len(set(retain)) != 2
             or active in retain or candidate in retain
@@ -96,6 +103,10 @@ def build_plan(existing, entries, *, anchor, candidate, source_sha, retain, reti
         "shortfallBytes": capacity["shortfallBytes"],
         "limitBytes": pub.MAX_BYTES, "writes": 0,
     }
+    if cleanup_only:
+        report.update({"mode": "cleanup-only",
+                       "availableBytesAfter": max(0, pub.MAX_BYTES - report["remainingBytes"]),
+                       "publicationCapacityVerified": False})
     return {**report, "confirmation": digest(report)}
 
 
@@ -133,7 +144,7 @@ def apply_plan(client, entries, *, anchor, candidate, source_sha, retain, retire
     if not CONFIRMATION.fullmatch(confirmation) or confirmation != plan["confirmation"]:
         raise AdmissionError("Retention inventory or approval changed; regenerate plan")
     if plan["shortfallBytes"] or not plan["retireObjects"]:
-        raise AdmissionError("Approved retirement would not unblock the candidate")
+        raise AdmissionError("Approved retirement would not restore required capacity")
     guard()
     if pub.inventory(client) != before:
         raise AdmissionError("Private inventory changed before retirement")
@@ -165,7 +176,8 @@ def apply_plan(client, entries, *, anchor, candidate, source_sha, retain, retire
 def main(argv=None, environ=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("plan", "apply"))
-    parser.add_argument("--candidate", type=Path, required=True)
+    parser.add_argument("--candidate", type=Path)
+    parser.add_argument("--cleanup-only", action="store_true")
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--retain-releases", required=True)
     parser.add_argument("--retire-releases", required=True)
@@ -178,20 +190,29 @@ def main(argv=None, environ=None):
         if ((args.action == "plan" and args.confirm_plan) or
                 (args.action == "apply" and not CONFIRMATION.fullmatch(args.confirm_plan))):
             raise AdmissionError("Apply requires exact prior plan confirmation")
-        manifest, entries = pub.entries_for(args.candidate, args.source_sha)
-        receipt = admit(GithubReader(env.get("GH_TOKEN", "")), args.source_sha)
-        pub.require_receipt(manifest, receipt)
-        for path, data in entries.values():
-            if pub._sha_file(path) != data["sha256"]:
-                raise AdmissionError("Candidate changed after source admission")
+        if args.cleanup_only != (args.candidate is None):
+            raise AdmissionError("Choose cleanup-only without candidate or candidate-bound retention")
+        if not cutover.SHA.fullmatch(args.source_sha):
+            raise AdmissionError("Exact source SHA required")
+        if args.cleanup_only:
+            manifest, entries = None, {}
+        else:
+            manifest, entries = pub.entries_for(args.candidate, args.source_sha)
+            receipt = admit(GithubReader(env.get("GH_TOKEN", "")), args.source_sha)
+            pub.require_receipt(manifest, receipt)
+            for path, data in entries.values():
+                if pub._sha_file(path) != data["sha256"]:
+                    raise AdmissionError("Candidate changed after source admission")
         privacy = BucketInventory(BucketCreator(env))
         pub.private(privacy)
         # Pages inventory uses its independently configured read token.
         reader = CloudflareReadClient({**env, "CLOUDFLARE_API_TOKEN":
                                       env.get("CLOUDFLARE_INVENTORY_READ_TOKEN", "")})
         anchor = live_anchor(reader)
+        if args.cleanup_only and args.source_sha != anchor["sourceSha"]:
+            raise AdmissionError("Cleanup requires the exact currently deployed source SHA")
         client = pub.create_client(env, no_retry=True)
-        options = dict(anchor=anchor, candidate=manifest["release"],
+        options = dict(anchor=anchor, candidate=None if manifest is None else manifest["release"],
                        source_sha=args.source_sha, retain=retain, retire=retire)
         if args.action == "plan":
             result = build_plan(pub.inventory(client), entries, **options)
@@ -204,9 +225,11 @@ def main(argv=None, environ=None):
             pub.private(privacy)
             assert_anchor(reader, anchor)
 
-        # Re-admit source before any destructive action; a stale plan cannot
-        # authorize a different candidate, deployment or changed inventory.
-        pub.require_receipt(manifest, admit(GithubReader(env.get("GH_TOKEN", "")), args.source_sha))
+        # A publication-bound plan still requires current green source.
+        # Cleanup-only has no candidate, upload or publication; its authority
+        # is the exact live anchor, explicit IDs and inventory-bound approval.
+        if not args.cleanup_only:
+            pub.require_receipt(manifest, admit(GithubReader(env.get("GH_TOKEN", "")), args.source_sha))
         result = apply_plan(client, entries, confirmation=args.confirm_plan, guard=guard, **options)
         if live_anchor(reader) != anchor:
             raise AdmissionError("Canonical release changed during retirement")
