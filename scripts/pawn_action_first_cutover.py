@@ -11,6 +11,8 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
+import ssl
 import sys
 import time
 import urllib.error
@@ -70,18 +72,42 @@ def activate(candidate, sha, confirmation, env, sdk, *, previous_sha="", previou
                           domain_inventory=domain, previous_check=guard)
 
 
-def probe(host, path, method):
+def probe_failure(exc):
+    """Fixed transport categories only; never echo provider exception text."""
+    reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+    if isinstance(reason, ssl.SSLError):
+        return "tls", False
+    if isinstance(reason, TimeoutError):
+        return "timeout", True
+    if isinstance(reason, ConnectionError):
+        return "connection", True
+    if isinstance(reason, socket.gaierror):
+        return ("dns-temporary", True) if reason.errno == socket.EAI_AGAIN else ("dns", False)
+    return "transport", False
+
+
+def probe(host, path, method, *, sleep=time.sleep):
     req = urllib.request.Request("https://" + host + path, method=method,
         headers={"User-Agent": "ShadowOps-Healthcheck/1.0", "Accept": "*/*"})
-    try:
+    # The full predecessor audit covers every historical alias. Retry only
+    # a failed read-only transport once, not the whole audit or a response
+    # that violates the guest policy. Never retry a TLS verification failure.
+    for attempt in range(2):
         try:
-            res = urllib.request.build_opener(NoRedirect()).open(req, timeout=10)
-        except urllib.error.HTTPError as error:
-            res = error
-        with res:
-            return res.status, {k.lower(): v for k, v in res.headers.items()}, res.read(65537)
-    except OSError:
-        raise protected.ActivationError("Public HTTPS probe unavailable") from None
+            try:
+                res = urllib.request.build_opener(NoRedirect()).open(req, timeout=10)
+            except urllib.error.HTTPError as error:
+                res = error
+            with res:
+                return res.status, {k.lower(): v for k, v in res.headers.items()}, res.read(65537)
+        except OSError as exc:
+            category, retryable = probe_failure(exc)
+            if attempt == 0 and retryable and method in ("GET", "HEAD"):
+                sleep(1)
+                continue
+            surface = "canonical" if host == HOST else "pages-alias"
+            raise protected.ActivationError(
+                "Public HTTPS probe unavailable (" + surface + ", " + category + ")") from None
 
 
 def deployment_host(url):

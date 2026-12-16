@@ -1,5 +1,9 @@
 """Offline tests for the first protected cutover, never real provider writes."""
 from pathlib import Path
+import io
+import socket
+import ssl
+import urllib.error
 import sys
 import unittest
 from unittest.mock import Mock, patch
@@ -14,6 +18,55 @@ ACCOUNT = "c" * 32
 
 
 class CutoverTests(unittest.TestCase):
+    def test_probe_retries_transient_read_only_transport_once(self):
+        for error in (TimeoutError("private detail"),
+                      urllib.error.URLError(ConnectionResetError("private detail")),
+                      urllib.error.URLError(socket.gaierror(socket.EAI_AGAIN, "private detail"))):
+            with self.subTest(error=type(error).__name__):
+                response = urllib.error.HTTPError("https://" + c.HOST, 401, "Denied",
+                    {"Cache-Control": "no-store"}, io.BytesIO(b"denied"))
+                opener, pause = Mock(), Mock()
+                opener.open.side_effect = [error, response]
+                with patch.object(c.urllib.request, "build_opener", return_value=opener):
+                    self.assertEqual(c.probe(c.HOST, "/", "GET", sleep=pause),
+                                     (401, {"cache-control": "no-store"}, b"denied"))
+                self.assertEqual(opener.open.call_count, 2)
+                pause.assert_called_once_with(1)
+                for call in opener.open.call_args_list:
+                    self.assertEqual(call.args[0].get_method(), "GET")
+                    self.assertEqual(call.kwargs["timeout"], 10)
+
+    def test_probe_never_retries_tls_or_policy_response(self):
+        for error in (urllib.error.URLError(ssl.SSLCertVerificationError("private detail")),
+                      urllib.error.URLError(socket.gaierror(socket.EAI_NONAME, "private detail"))):
+            opener, pause = Mock(), Mock()
+            opener.open.side_effect = error
+            with patch.object(c.urllib.request, "build_opener", return_value=opener):
+                with self.assertRaises(c.protected.ActivationError) as ctx:
+                    c.probe(c.ALIAS, "/", "HEAD", sleep=pause)
+            self.assertIn("pages-alias", str(ctx.exception))
+            self.assertNotIn("private detail", str(ctx.exception))
+            opener.open.assert_called_once()
+            pause.assert_not_called()
+        response = urllib.error.HTTPError("https://" + c.HOST, 503, "Unavailable",
+                                         {}, io.BytesIO(b"unavailable"))
+        opener, pause = Mock(), Mock()
+        opener.open.side_effect = response
+        with patch.object(c.urllib.request, "build_opener", return_value=opener):
+            self.assertEqual(c.probe(c.HOST, "/", "GET", sleep=pause)[0], 503)
+        opener.open.assert_called_once()
+        pause.assert_not_called()
+
+    def test_probe_exhaustion_fails_closed_with_fixed_diagnostic(self):
+        opener, pause = Mock(), Mock()
+        opener.open.side_effect = TimeoutError("private detail")
+        with patch.object(c.urllib.request, "build_opener", return_value=opener):
+            with self.assertRaisesRegex(c.protected.ActivationError,
+                                        r"Public HTTPS probe unavailable \(canonical, timeout\)"):
+                c.probe(c.HOST, "/", "HEAD", sleep=pause)
+        self.assertEqual(opener.open.call_count, 2)
+        pause.assert_called_once_with(1)
+
     def test_release_plan_requires_existing_audited_release_and_noops_exact_match(self):
         reader = Mock(account=ACCOUNT)
         previous_sha, previous_rev = 'f' * 40, 'c' * 16
