@@ -20,7 +20,7 @@ class ApiCompletionHandoff(unittest.TestCase):
         self.assertEqual(triggers["workflow_run"]["types"], ["completed"])
         self.assertEqual(triggers["workflow_run"]["workflows"], [
             "ShadowOps OCI · Chronicles API (STAGING / PRODUCTION)"])
-        self.assertEqual(triggers["schedule"], [{"cron": "47 * * * *"}])
+        self.assertNotIn("schedule", triggers)
         guard = workflow["jobs"]["contracts"]["if"]
         # Cheap event-level filtering must reject stale/foreign completions
         # before allocating contracts/candidate runners. This is only an
@@ -35,7 +35,6 @@ class ApiCompletionHandoff(unittest.TestCase):
             "workflow_run.repository.full_name == 'evilsysadmin/shadowops-infra'",
             "workflow_run.head_repository.full_name == 'evilsysadmin/shadowops-infra'",
             "workflow_run.event == 'push'",
-            "workflow_run.event == 'schedule'",
             "workflow_run.event == 'workflow_dispatch'",
         ):
             with self.subTest(condition=condition):
@@ -85,7 +84,7 @@ class ApiCompletionHandoff(unittest.TestCase):
 
     def test_automatic_pending_does_not_block_or_publish(self):
         for event, only_if_new in (("workflow_run", "false"), ("push", "false"),
-                                   ("schedule", "false"), ("workflow_dispatch", "true")):
+                                   ("workflow_dispatch", "true")):
             with self.subTest(event=event):
                 process, argv, output = self.run_gate(event=event, only_if_new=only_if_new)
                 self.assertEqual(process.returncode, 0, process.stderr)

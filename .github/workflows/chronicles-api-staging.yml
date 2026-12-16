@@ -42,12 +42,9 @@ on:
   # Reconcile on EVERY protected Infra main merge. A concurrent unrelated
   # merge can supersede an in-flight Pages owner run after source CI and API
   # admission. Source-CI gates and live exact-SHA receipts avoid redundant
-  # deployments; push path filters would strand staging until hourly polling.
+  # deployments; push path filters could strand an interrupted event-driven release.
   push:
     branches: [main]
-  schedule:
-    # The source repository owns builds. Infra discovers new signed images hourly.
-    - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
       action:
@@ -194,12 +191,12 @@ jobs:
   admit:
     name: Admit the signed Chronicles API image (no OCI secrets)
     needs: [contracts, provision]
-    # The provision job is intentionally skipped for ordinary deploy/push/schedule.
+    # The provision job is intentionally skipped for ordinary deploy/push.
     # always() keeps those existing paths live; grant-admin instead requires a
     # successful protected staging provision before ANY image admission/deploy.
     if: >-
       always() && needs.contracts.result == 'success' &&
-      (github.event_name == 'schedule' || github.event_name == 'push' ||
+      (github.event_name == 'push' ||
        (github.event_name == 'workflow_dispatch' &&
         (inputs.action == 'deploy' ||
          (inputs.action == 'grant-admin' && inputs.environment == 'staging' &&

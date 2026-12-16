@@ -44,12 +44,9 @@ on:
   # Reconcile on EVERY protected Infra main merge. A concurrent unrelated
   # merge can supersede an in-flight Pages owner run after source CI and API
   # admission. Source-CI gates and live exact-SHA receipts avoid redundant
-  # deployments; push path filters would strand staging until hourly polling.
+  # deployments; push path filters could strand an interrupted event-driven release.
   push:
     branches: [main]
-  schedule:
-    # Hourly fallback still reconciles missed/malformed completion notifications.
-    - cron: '47 * * * *'
   workflow_run:
     # The API workflow itself owns the exact-SHA receipt. Never trust only
     # the triggering run metadata as proof of a deployed/healthy API.
@@ -94,7 +91,6 @@ jobs:
        github.event.workflow_run.repository.full_name == 'evilsysadmin/shadowops-infra' &&
        github.event.workflow_run.head_repository.full_name == 'evilsysadmin/shadowops-infra' &&
        (github.event.workflow_run.event == 'push' ||
-        github.event.workflow_run.event == 'schedule' ||
         github.event.workflow_run.event == 'workflow_dispatch'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -132,7 +128,7 @@ jobs:
     name: Skip a previously verified Chronicles Pages SHA
     needs: contracts
     if: >-
-      (github.event_name == 'schedule' || github.event_name == 'push' ||
+      (github.event_name == 'push' ||
        github.event_name == 'workflow_run' ||
        (github.event_name == 'workflow_dispatch' && inputs.environment != 'production')) &&
       github.ref == 'refs/heads/main' &&
@@ -215,7 +211,7 @@ jobs:
           # just-in-time mutation guards remain mandatory for current SHAs.
           [[ "$GITHUB_REPOSITORY" == 'evilsysadmin/shadowops-infra' &&
              "$GITHUB_REF" == 'refs/heads/main' &&
-             "$GITHUB_EVENT_NAME" =~ ^(push|schedule|workflow_dispatch|workflow_run)$ ]] || {
+             "$GITHUB_EVENT_NAME" =~ ^(push|workflow_dispatch|workflow_run)$ ]] || {
             echo 'CHRONICLES_PAGES_INVALID_ENTRY_CONTEXT' >&2
             exit 64
           }
