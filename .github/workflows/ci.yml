@@ -137,7 +137,9 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_radar_atlas_entrypoint.py' -v
 
       - name: Shared event-driven game staging signal (offline)
-        run: python3 -m unittest discover -s tests -p test_game_staging_signal.py -v
+        run: |
+          python3 -m unittest discover -s tests -p test_game_staging_signal.py -v
+          python3 -m unittest discover -s tests -p test_project_staging_events.py -v
 
       - name: Shared game release admission parity (offline)
         run: |
