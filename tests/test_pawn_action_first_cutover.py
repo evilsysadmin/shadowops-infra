@@ -14,6 +14,55 @@ ACCOUNT = "c" * 32
 
 
 class CutoverTests(unittest.TestCase):
+    def test_scheduled_candidate_noops_before_expiring_artifact_admission(self):
+        reader, source = Mock(account=ACCOUNT), Mock()
+        source.get.return_value = {"sha": SHA}
+        deployment = {"id": "existing", "environment": "production",
+                      "deployment_trigger": {"metadata": {"commit_hash": SHA}}}
+        project = {"name": c.PROJECT, "canonical_deployment": deployment,
+                   "latest_deployment": deployment, "deployment_configs": {"production": {
+                       "env_vars": {c.protected.REVISION_KEY: {"value": REV}}}}}
+        reader.get.return_value = (200, project)
+        gate = Mock()
+        with patch.object(c.protected, "verify_bindings"):
+            self.assertEqual(c.scheduled_candidate(reader, source, admit_source=gate),
+                             {"action": "noop", "sourceSha": SHA})
+            gate.assert_not_called()
+            source.get.return_value = {"sha": "d" * 40}
+            self.assertEqual(c.scheduled_candidate(reader, source, admit_source=gate)["action"], "release")
+            gate.assert_called_once_with(source, "d" * 40)
+            gate.side_effect = c.NoGreenMain("pending")
+            self.assertEqual(c.scheduled_candidate(reader, source, admit_source=gate)["action"], "wait")
+            gate.side_effect = ValueError("unavailable evidence")
+            with self.assertRaises(ValueError):
+                c.scheduled_candidate(reader, source, admit_source=gate)
+            project["latest_deployment"] = {"id": "other"}
+            with self.assertRaises(c.protected.ActivationError):
+                c.scheduled_candidate(reader, source, admit_source=gate)
+            reader.get.return_value = (200, {})
+            with self.assertRaises(c.protected.ActivationError):
+                c.scheduled_candidate(reader, source, admit_source=gate)
+
+    def test_scheduled_workflow_reuses_only_protected_release_job(self):
+        workflow = (Path(__file__).resolve().parents[1] /
+                    ".github/workflows/pawn-action-private-release.yml").read_text()
+        candidate = workflow.split("\n  scheduled-candidate:\n", 1)[1].split("\n  release:\n", 1)[0]
+        release = workflow.split("\n  release:\n", 1)[1].split("\n  refresh-worker:\n", 1)[0]
+        self.assertIn("github.event_name == 'schedule'", candidate)
+        self.assertIn("PAWN_ACTION_AUTO_RELEASE != 'disabled'", candidate)
+        self.assertIn("secrets.CLOUDFLARE_INVENTORY_READ_TOKEN", candidate)
+        self.assertIn("scheduled_candidate", candidate)
+        for forbidden in ("secrets.CLOUDFLARE_API_TOKEN", "OCI_PRIVATE_KEY",
+                          "PAWN_ACTION_PAGES_DEPLOY_TOKEN", "PAWN_ACTION_PAGES_PROVISION_TOKEN",
+                          "pages deploy", "private_r2_publish.py apply", "first_cutover.py bind"):
+            self.assertNotIn(forbidden, candidate)
+        self.assertIn("needs.scheduled-candidate.outputs.action == 'release'", release)
+        self.assertIn("github.event_name == 'schedule' && 'release' || inputs.operation", release)
+        self.assertIn("test \"$(gh api \"repos/evilsysadmin/pawn-action/compare/$previous_sha...$SOURCE_SHA\" --jq .status)\" = ahead", release)
+        self.assertIn("environment: staging", release)
+        self.assertIn("env.OPERATION == 'release'", release)
+        self.assertNotIn("if: inputs.operation", release)
+
     def test_release_plan_requires_existing_audited_release_and_noops_exact_match(self):
         reader = Mock(account=ACCOUNT)
         previous_sha, previous_rev = 'f' * 40, 'c' * 16

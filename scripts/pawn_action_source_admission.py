@@ -28,6 +28,10 @@ MAX_EXPANDED = 256 * 1024**2
 class AdmissionError(ValueError):
     pass
 
+
+class NoGreenMain(AdmissionError):
+    """Current source has no successful exact-main push yet."""
+
 class GithubReader:
     def __init__(self, token):
         if not token:
@@ -114,7 +118,7 @@ def admit(reader, sha):
                 "artifact_digest": web["digest"],
                 "visual_artifact_id": visual["id"],
                 "visual_artifact_digest": visual["digest"]}
-    raise AdmissionError("No successful exact-main push with real Chromium Web gate")
+    raise NoGreenMain("No successful exact-main push with real Chromium Web gate")
 
 def verify_archive(path: Path, digest: str):
     """Check the exact GitHub ZIP digest and every entry without extracting it."""

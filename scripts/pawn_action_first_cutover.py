@@ -22,7 +22,7 @@ from pawn_action_private_r2_create import BucketCreator, BucketInventory
 from pawn_action_private_r2_publish import (
     create_client, entries_for, require_receipt, private, verify_remote,
 )
-from pawn_action_source_admission import GithubReader, admit
+from pawn_action_source_admission import GithubReader, NoGreenMain, admit
 from pawn_action_pages import HOST, PROJECT, inspect
 from pawn_action_domain_reconcile import FIRST_ALIAS, FIRST_SHA, inventory as holding_inventory
 import pawn_action_bootstrap_evidence as bootstrap
@@ -244,6 +244,35 @@ def update_plan(reader, sha, revision, previous_sha, previous_revision, *, verif
     return {"action": "update", "sourceSha": sha, "release": revision,
             "previousSourceSha": previous_sha, "previousRelease": previous_revision,
             "previousDeploymentId": ident}
+
+
+def scheduled_candidate(reader, source, *, admit_source=admit):
+    """Read-only discovery, not deployment authority. No first activation.
+
+    Skip unchanged canonical metadata before checking expiring source artifacts.
+    A new source must pass the same exact-main admission as manual release.
+    """
+    main = source.get("/repos/evilsysadmin/pawn-action/commits/main")
+    sha = main.get("sha") if isinstance(main, dict) else None
+    if not isinstance(sha, str) or not SHA.fullmatch(sha):
+        raise protected.ActivationError("Current source main unavailable")
+    _, project = reader.get(f"/accounts/{reader.account}/pages/projects/{PROJECT}")
+    try:
+        previous_sha = project["canonical_deployment"]["deployment_trigger"]["metadata"]["commit_hash"]
+        previous_revision = project["deployment_configs"]["production"]["env_vars"][protected.REVISION_KEY]["value"]
+    except (KeyError, TypeError):
+        raise protected.ActivationError("Scheduled release requires existing protected predecessor") from None
+    if (not isinstance(previous_sha, str) or not SHA.fullmatch(previous_sha)
+            or not isinstance(previous_revision, str) or not protected.REVISION.fullmatch(previous_revision)):
+        raise protected.ActivationError("Protected predecessor malformed")
+    previous_deployment(project, previous_sha, previous_revision)
+    if sha == previous_sha:
+        return {"action": "noop", "sourceSha": sha}
+    try:
+        admit_source(source, sha)
+    except NoGreenMain:
+        return {"action": "wait", "sourceSha": sha}
+    return {"action": "release", "sourceSha": sha}
 
 
 def release_plan(reader, sha, revision, *, verify=audit):

@@ -678,3 +678,28 @@ If the exact local Pawn Action release request completed with a binding-step fai
 ### Update an existing protected staging release
 
 After the existing release passes a read-only perimeter audit, dispatch `pawn-action-private-release.yml` with `operation=update`, `source_sha` equal to the exact newly admitted current game main, `previous_source_sha` equal to the exact canonical deployed predecessor, and `previous_release` equal to its 16-character immutable R2 release. Leave `confirm_release` empty; the workflow derives the new immutable receipt from its admitted artifact. It audits the old guest perimeter, checks exact old deployment and binding state again before mutation, verifies immutable new bytes, then publishes only the new Worker. No Identity custody, DNS, production or public asset changes. If an update fails after binding or deployment, inspect the live state before retrying; no blind rollback or duplicate write is authorized. The old workstation journal remains historical until a separate reviewed verification/closure operation.
+
+
+### Scheduled staging updates (Pawn Action)
+
+The existing private-release workflow also reconciles staging at minutes 23 and
+53 of each hour from trusted Infra main. No new credentials, dispatch token,
+source workflow, environment or publisher are required. The scheduled job only
+reads current Pawn Action main and the existing canonical protected Pages
+metadata/bindings; it does not bootstrap an absent/holding project. Equal source
+SHA is a metadata no-op (not a health attestation), even when its old artifacts
+have expired. A new SHA without successful exact-main push CI waits for the next
+observation; malformed evidence or ambiguous predecessor fails closed.
+
+Only an admitted distinct SHA enters the existing protected `operation=release`
+job, which repeats source admission, derives the content-addressed release,
+audits the predecessor, requires forward ancestry, rechecks Infra main, verifies
+private R2 bytes and deploys/audits the protected Worker. Manual dispatch remains
+available and shares the same serialized publication concurrency group. Existing
+staging environment protections still apply. Set repository variable
+`PAWN_ACTION_AUTO_RELEASE=disabled` to suspend scheduled discovery without
+removing the manual workflow. This is staging only; no production promotion,
+automatic first activation, new Identity custody or R2 garbage collection.
+Investigate failed cloud mutations before manual recovery; the existing live
+predecessor and immutable-release fences remain mandatory. The private R2
+capacity limit is unchanged.
