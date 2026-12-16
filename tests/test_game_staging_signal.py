@@ -88,6 +88,22 @@ else:
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(calls, ["sent"])
 
+    def test_contracted_publishers_never_reintroduce_scheduled_delivery(self):
+        # Only publishers whose polling retirement is already merged. Expand
+        # this list with Football/Snooker after the verified contract phase.
+        for filename in (
+            "tactical-staging.yml",
+            "chronicles-api-staging.yml",
+            "chronicles-pages-release.yml",
+            "staradvs-pages-staging.yml",
+            "staradvs-protected-candidate.yml",
+            "pawn-action-private-release.yml",
+        ):
+            with self.subTest(publisher=filename):
+                workflow = (ROOT / ".github/workflows" / filename).read_text()
+                self.assertNotRegex(workflow, r"(?m)^\s+schedule\s*:")
+                self.assertRegex(workflow, r"(?m)^  workflow_dispatch\s*:")
+
     def test_original_event_and_permission_fences(self):
         for guard in ("github.event_name == 'workflow_run'",
                       "github.ref == 'refs/heads/main'",
