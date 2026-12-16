@@ -3,12 +3,20 @@ on:
   pull_request:
     paths:
       - '.github/workflows/identity-container-health.yml'
+      - '.github/actions/setup-oci-sdk/**'
+      - '.github/workflows/identity-wrapper-fingerprint.yml'
+      - 'scripts/identity_staging_wrapper_fingerprint.py'
+      - 'tests/test_identity_staging_wrapper_fingerprint.py'
       - 'scripts/identity_staging_container_health.py'
       - 'tests/test_identity_staging_container_health.py'
   push:
     branches: [main]
     paths:
       - '.github/workflows/identity-container-health.yml'
+      - '.github/actions/setup-oci-sdk/**'
+      - '.github/workflows/identity-wrapper-fingerprint.yml'
+      - 'scripts/identity_staging_wrapper_fingerprint.py'
+      - 'tests/test_identity_staging_wrapper_fingerprint.py'
       - 'scripts/identity_staging_container_health.py'
       - 'tests/test_identity_staging_container_health.py'
   workflow_dispatch:
@@ -53,16 +61,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
       - name: Refuse superseded protected Infra main
         shell: bash
         run: |
           set -euo pipefail
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]
-      - name: Install pinned OCI SDK
-        run: python -m pip install --disable-pip-version-check 'oci==2.185.2'
+      - name: Install pinned read-only OCI SDK
+        uses: ./.github/actions/setup-oci-sdk
       - name: Verify reviewed root wrapper is installed (read-only)
         shell: bash
         run: |
