@@ -40,9 +40,12 @@ jobs:
       infra_actions_token: ${{ secrets.SHADOWOPS_INFRA_ACTIONS_TOKEN }}
 ```
 
-Set `SHADOWOPS_STAGING_AUTO_RELEASE=disabled` in the game repository to suspend
-notification. Manual dispatch remains available. Do not retry an uncertain
-dispatch automatically; inspect the publisher run and live predecessor.
+Notification is off by default. After verifying the approved credential scope
+and pinning the reviewed Infra revision, explicitly set
+`SHADOWOPS_STAGING_AUTO_RELEASE=enabled` in the game repository to start the
+pilot. Remove the variable or set it to `disabled` to suspend notifications.
+Manual dispatch remains available. Do not retry an uncertain dispatch
+automatically; inspect the publisher run and live predecessor.
 
 ## Expand and contract
 
