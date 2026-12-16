@@ -21,6 +21,26 @@ def result(text, state="SUCCEEDED", exit_code=0):
 
 
 class FingerprintTests(unittest.TestCase):
+    def test_workflow_sdk_reuse_preserves_protected_read_only_probe(self):
+        workflow = (Path(__file__).resolve().parents[1] /
+                    ".github/workflows/identity-wrapper-fingerprint.yml").read_text()
+        contracts, live = workflow.split("\n  probe:\n", 1)
+        self.assertEqual(contracts.count("      - '.github/actions/setup-oci-sdk/**'"), 2)
+        self.assertNotIn("uses: ./.github/actions/setup-oci-sdk", contracts)
+        self.assertEqual(live.count("uses: ./.github/actions/setup-oci-sdk"), 1)
+        self.assertNotIn("pip install", live)
+        self.assertIn("github.event_name == 'workflow_dispatch' || github.event_name == 'push'", live)
+        self.assertIn("github.ref == 'refs/heads/main'", live)
+        self.assertIn("github.repository == 'evilsysadmin/shadowops-infra'", live)
+        self.assertIn("needs: contracts", live)
+        self.assertIn("group: shadowops-oci-host-operations", live)
+        self.assertIn("cancel-in-progress: false", live)
+        order = ["Refuse superseded source", "uses: ./.github/actions/setup-oci-sdk",
+                 "scripts/identity_staging_wrapper_fingerprint.py run",
+                 "Recheck protected main"]
+        positions = [live.index(item) for item in order]
+        self.assertEqual(positions, sorted(positions))
+
     def test_only_expected_installed_code_counts_as_current(self):
         prefix = "IDENTITY_WRAPPER_FINGERPRINT_SHA256 "
         self.assertEqual(probe.verdict(prefix + A + " " + B, (A, B)),
