@@ -75,8 +75,9 @@ else:
                       "github.event.workflow_run.event == 'push'",
                       "github.event.workflow_run.head_branch == 'main'",
                       "github.event.workflow_run.conclusion == 'success'",
-                      "vars.SHADOWOPS_STAGING_AUTO_RELEASE != 'disabled'"):
+                      "vars.SHADOWOPS_STAGING_AUTO_RELEASE == 'enabled'"):
             self.assertIn(guard, WORKFLOW)
+        self.assertNotIn("vars.SHADOWOPS_STAGING_AUTO_RELEASE !=", WORKFLOW)
         self.assertIn("workflow_call:", WORKFLOW)
         self.assertIn("contents: read", WORKFLOW)
         self.assertNotIn("actions/checkout@", WORKFLOW)
