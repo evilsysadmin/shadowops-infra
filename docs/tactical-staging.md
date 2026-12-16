@@ -124,6 +124,14 @@ remain in force. A successful strict metadata admission is logged as
 (forward promotion). Neither proves deployment. Require matching source and
 deployed SHA in `TACTICAL_STAGING_PUBLISHED_SHA_VERIFIED`. A no-op is not a new release.
 
+If Pages accepted an upload but the run failed on a later check, do not infer
+that staging is unchanged or force another upload. A normal existing-only
+reconciliation of the same source can confirm it without an upload: look for
+`TACTICAL_STAGING_CURRENT_SHA_VERIFIED` with matching full SHAs. This marks
+the read-only plan's observation (Identity, guest denial and canonical SHA),
+not a new release, a Worker refresh, or authenticated gameplay. A blocked
+guest probe, missing deployment, or mismatched SHA cannot emit this marker.
+
 ## First verified forward promotion
 
 Run [48661280558](https://github.com/evilsysadmin/shadowops-infra/actions/runs/48661280558)

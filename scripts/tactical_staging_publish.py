@@ -541,6 +541,11 @@ def main():
             print("TACTICAL_STAGING_AUTO_PLAN status=" + decision["reason"]
                   + " publish=" + str(decision["publish"]).lower()
                   + " source=" + source_sha[:12])
+            if decision == {"publish": False, "reason": "current"}:
+                # The read-only plan checked Identity, guest denial and exact
+                # canonical SHA. This does not attest a new upload or a login.
+                print("TACTICAL_STAGING_CURRENT_SHA_VERIFIED source=" + source_sha
+                      + " deployed=" + source_sha + " guest=denied authenticated=not-tested")
         elif len(sys.argv) == 3 and sys.argv[1] == "release-verify":
             # Last release gate after Wrangler and guest-denial checks. Never
             # trust a successful upload without exact canonical SHA parity.
