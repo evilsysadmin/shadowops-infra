@@ -52,6 +52,20 @@ class TestTrustedOCIInventoryWorkflow(unittest.TestCase):
         self.assertNotIn("secrets.", action)
         self.assertNotIn("OCI_PRIVATE_KEY", action)
 
+    def test_read_only_host_probes_share_sdk_without_expanding_live_triggers(self):
+        for name, job in (("oci-host-probe.yml", "probe"),
+                          ("oci-chronicles-ports.yml", "ports")):
+            with self.subTest(workflow=name):
+                text = (ROOT / ".github/workflows" / name).read_text()
+                contracts, live = text.split("\n  " + job + ":\n", 1)
+                self.assertEqual(contracts.count("      - '.github/actions/setup-oci-sdk/**'"), 2)
+                self.assertNotIn("uses: ./.github/actions/setup-oci-sdk", contracts)
+                self.assertEqual(live.count("uses: ./.github/actions/setup-oci-sdk"), 1)
+                self.assertNotIn("pip install", live)
+                self.assertIn("if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'", live)
+                self.assertIn("group: shadowops-oci-host-operations", live)
+                self.assertIn("cancel-in-progress: false", live)
+
     def test_no_host_mutation_or_secret_output(self):
         workflow = (ROOT / ".github/workflows/oci-inventory.yml").read_text()
         for forbidden in ("sudo ", "terraform apply", "gh secret set", "docker compose up",
