@@ -41,6 +41,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   contracts:
+    needs: candidate
+    # PR/main changes and explicit operator requests always test contracts.
+    # Idle scheduled reconciliation is read-only and has no mutation to gate.
+    if: >-
+      ${{ !cancelled() && (github.event_name != 'schedule' ||
+          (needs.candidate.result == 'success' && needs.candidate.outputs.publish == 'true')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -53,7 +59,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_football_keeper_public.py -v
       - run: node --check scripts/football_staging_smoke.mjs
   candidate:
-    needs: contracts
+    # Read-only admission can finish before allocating a contract runner.
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -86,7 +92,7 @@ jobs:
           FOOTBALL_FORCE_REDEPLOY: ${{ inputs.force || false }}
         run: python3 scripts/football_delivery.py candidate
   publish:
-    needs: candidate
+    needs: [candidate, contracts]
     if: needs.candidate.outputs.publish == 'true' && inputs.verify_only != true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
