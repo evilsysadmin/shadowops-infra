@@ -54,6 +54,27 @@ class EventActivationTests(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, stdout=value, stderr="")
         return run, calls, writes
 
+    def test_make_facade_keeps_onboarding_in_its_own_domain(self):
+        root = Path(__file__).resolve().parents[1]
+        dry = subprocess.run(
+            ["make", "--no-print-directory", "--dry-run", "onboard-game",
+             "PROJECT=football-of-matthias", "MODE=events-status"],
+            cwd=root, capture_output=True, text=True, timeout=15, check=True,
+        ).stdout
+        self.assertIn("-f make/onboarding.mk onboard-game", dry)
+        self.assertIn("scripts/project_onboarding_operator.py", dry)
+        help_text = subprocess.run(
+            ["make", "--no-print-directory", "onboard-game-help"],
+            cwd=root, capture_output=True, text=True, timeout=15, check=True,
+        ).stdout
+        self.assertIn("events-status|events-enable|events-disable", help_text)
+        production = subprocess.run(
+            ["make", "--no-print-directory", "--dry-run", "identity-prod-mongo-start-plan"],
+            cwd=root, capture_output=True, text=True, timeout=15, check=True,
+        ).stdout
+        self.assertNotIn("make/onboarding.mk", production)
+        self.assertNotIn("project_onboarding_operator", production)
+
     def test_enable_is_idempotent_and_does_not_claim_deploy(self):
         for current, expected in ((None, ["enabled"]), ("enabled", []), ("disabled", ["enabled"])):
             run, _, writes = self.fixture(current=current)
