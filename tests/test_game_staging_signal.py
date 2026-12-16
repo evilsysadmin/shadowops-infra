@@ -43,6 +43,7 @@ elif args[:2] == ["workflow", "run"]:
         "evilsysadmin/pawn-action": ("pawn-action-private-release.yml", ["-f", "operation=release", "-f", "source_sha=" + os.environ["SOURCE_SHA"]]),
         "evilsysadmin/football-of-matthias": ("football-pages-staging.yml", []),
         "evilsysadmin/snooker-of-matthias": ("snooker-pages-release.yml", []),
+        "evilsysadmin/matthias-bridge-squad": ("bridgesquad-source-admission.yml", []),
         "evilsysadmin/tactical-shadowops": ("tactical-staging.yml", ["-f", "mode=release"]),
     }
     publisher, inputs = routes[os.environ["SOURCE_REPO"]]
@@ -78,12 +79,22 @@ else:
             ("football-of-matthias", "chess-football-godot-poc.yml"),
             ("football-of-matthias", "football-xi-endurance.yml"),
             ("snooker-of-matthias", "ci.yml"),
+            ("matthias-bridge-squad", "pages.yml"),
             ("tactical-shadowops", "ci.yml"),
         ):
             with self.subTest(repo=repo, ci_path=ci_path):
                 result, calls = self.run_signal(repo="evilsysadmin/" + repo, ci_path=".github/workflows/" + ci_path)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(calls, ["sent"])
+
+    def test_bridge_signal_cannot_select_activation_or_production(self):
+        for workflow in ("bridgesquad-staging.yml", "bridgesquad-production-release.yml", "ci.yml"):
+            result, calls = self.run_signal(
+                repo="evilsysadmin/matthias-bridge-squad", ci_path=".github/workflows/" + workflow)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(calls, [])
+        self.assertNotIn("publisher=bridgesquad-staging.yml", WORKFLOW)
+        self.assertNotIn("publisher=bridgesquad-production-release.yml", WORKFLOW)
 
     def test_football_waits_for_other_green_ci_without_polling(self):
         for workflow in ("chess-football-godot-poc.yml", "football-xi-endurance.yml"):
