@@ -77,7 +77,7 @@ class InfraRevisionTests(unittest.TestCase):
             isolated,
         ):
             with self.subTest(other=other), self.assertRaises(revision.RevisionBlocked):
-                revision.fence(Reader([B],evidence([isolated,other])),A)
+                revision.fence(Reader([B,B],evidence([isolated,other])),A)
 
     def test_runtime_changes_and_renames_block(self):
         for row in (doc("scripts/project_onboarding.py"),
@@ -87,7 +87,7 @@ class InfraRevisionTests(unittest.TestCase):
                     doc("docs/tool.py"),
                     doc(status="renamed",previous_filename="scripts/old.py")):
             with self.subTest(row=row), self.assertRaises(revision.RevisionBlocked):
-                revision.fence(Reader([B],evidence([doc(),row])),A)
+                revision.fence(Reader([B,B],evidence([doc(),row])),A)
 
     def test_incomplete_or_divergent_comparison_blocks(self):
         for comparison in (None,evidence([]),evidence([doc()]*300),
@@ -95,11 +95,32 @@ class InfraRevisionTests(unittest.TestCase):
                 evidence([doc()],merge_base_commit={"sha":C}),
                 evidence([doc()],ahead_by=True)):
             with self.subTest(comparison=str(comparison)[:100]), self.assertRaises(revision.RevisionBlocked):
-                revision.fence(Reader([B],comparison),A)
+                revision.fence(Reader([B,B],comparison),A)
 
     def test_head_advances_during_comparison_blocks(self):
         with self.assertRaisesRegex(revision.RevisionBlocked,"advanced during"):
             revision.fence(Reader([B,C],evidence([doc()])),A)
+
+    def test_only_confirmed_stable_advancement_identifies_fresh_run(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from unittest.mock import patch
+        change = doc("scripts/project_pages_publish.py")
+        for heads, comparison, recoverable in (
+            ([B, B], evidence([change]), True),
+            ([B, C], evidence([change]), False),
+            ([B], evidence([change], status="diverged", behind_by=1), False),
+            ([B], None, False),
+        ):
+            with self.subTest(heads=heads, recoverable=recoverable):
+                err = StringIO()
+                with patch.dict(revision.os.environ, {"GITHUB_SHA": A}), \
+                        patch.object(revision, "read_api", Reader(heads, comparison)), \
+                        redirect_stderr(err):
+                    self.assertEqual(revision.main(), 1)
+                self.assertIn("TACTICAL_INFRA_REVISION_BLOCKED", err.getvalue())
+                hint = f"TACTICAL_INFRA_FRESH_RUN_REQUIRED reviewed={A} observed_main={B}"
+                self.assertEqual(hint in err.getvalue(), recoverable)
 
     def test_both_workflow_fences_remain(self):
         workflow=(Path(__file__).resolve().parents[1]/".github/workflows/tactical-staging.yml").read_text()
