@@ -1,0 +1,60 @@
+name: ShadowOps · shared game staging notification
+on:
+  workflow_call:
+    secrets:
+      infra_actions_token:
+        description: Existing credential restricted to Actions write on shadowops-infra
+        required: false
+permissions:
+  contents: read
+jobs:
+  signal:
+    # Inherits caller event. Never check out source or consume artifacts here.
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.repository.full_name == github.repository &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      vars.SHADOWOPS_STAGING_AUTO_RELEASE == 'enabled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Route the trusted current-main signal to the registered staging publisher
+        env:
+          SOURCE_REPO: ${{ github.repository }}
+          CI_PATH: ${{ github.event.workflow_run.path }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          SOURCE_READ_TOKEN: ${{ github.token }}
+          INFRA_ACTIONS_TOKEN: ${{ secrets.infra_actions_token }}
+        run: |
+          set -euo pipefail
+          # Expand this registry only through reviewed Infra changes.
+          case "$SOURCE_REPO:$CI_PATH" in
+            evilsysadmin/pawn-action:.github/workflows/godot-web.yml)
+              publisher=pawn-action-private-release.yml
+              ;;
+            *)
+              echo "::error::Unregistered game or source CI workflow"
+              exit 1
+              ;;
+          esac
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          current="$(GH_TOKEN="$SOURCE_READ_TOKEN" gh api "repos/$SOURCE_REPO/commits/main" --jq .sha)"
+          [[ "$current" =~ ^[a-f0-9]{40}$ ]]
+          if [[ "$current" != "$SOURCE_SHA" ]]; then
+            echo "SHADOWOPS_STAGING_SIGNAL_SUPERSEDED source=$SOURCE_SHA"
+            exit 0
+          fi
+          if [[ -z "$INFRA_ACTIONS_TOKEN" ]]; then
+            echo "::error::Missing approved Infra Actions dispatch credential"
+            exit 1
+          fi
+          # No automatic retry after ambiguous dispatch. Publisher re-admits
+          # source and predecessor and serializes protected release operations.
+          GH_TOKEN="$INFRA_ACTIONS_TOKEN" gh workflow run "$publisher" \
+            --repo evilsysadmin/shadowops-infra --ref main \
+            -f operation=release -f "source_sha=$SOURCE_SHA"
+          echo "SHADOWOPS_STAGING_SIGNAL_REQUESTED source=$SOURCE_SHA (not a deployment receipt)"

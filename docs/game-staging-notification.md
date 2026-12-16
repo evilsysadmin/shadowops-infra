@@ -1,0 +1,57 @@
+# Standard game staging notification (event-driven)
+
+Infra owns the reusable workflow `.github/workflows/game-staging-signal.yml`.
+Games retain a minimal `workflow_run` adapter pinned to a reviewed Infra commit.
+Pilot: Pawn Action. Other games keep existing release contracts until individually
+admitted.
+
+A successful push CI on the registered current main wakes the adapter. The
+shared workflow checks the original GitHub event, same source repository,
+branch, exact workflow path and current SHA. A stale event is a no-op.
+The route allowlist in Infra maps repository + CI path to a fixed publisher.
+Callers cannot provide arbitrary target workflows, refs, operations or SHAs.
+The existing publisher independently repeats source admission, artifact,
+ancestry, concurrency, protected delivery and live verification. Notification
+success is not deployment success.
+
+The caller supplies only the named `infra_actions_token` secret using the
+existing `SHADOWOPS_INFRA_ACTIONS_TOKEN` contract. Verify its actual presence
+and scope during rollout: Actions write restricted to Infra. Ordinary per-repo
+GITHUB_TOKEN cannot dispatch across repositories. Never use secrets: inherit,
+Cloudflare, R2, OCI or Identity credentials in a game. A reusable workflow is
+not a secret broker: a caller token with Actions write may dispatch other Infra
+workflows, so every publisher's independent authorization gates remain mandatory.
+
+Example adapter (replace REVIEWED_INFRA_SHA with the reviewed 40-hex commit):
+
+```yaml
+name: Signal staging after green main CI
+on:
+  workflow_run:
+    workflows: ['Pawn Action · Godot / Web CI']
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  signal:
+    uses: evilsysadmin/shadowops-infra/.github/workflows/game-staging-signal.yml@REVIEWED_INFRA_SHA
+    secrets:
+      infra_actions_token: ${{ secrets.SHADOWOPS_INFRA_ACTIONS_TOKEN }}
+```
+
+Notification is off by default. After verifying the approved credential scope
+and pinning the reviewed Infra revision, explicitly set
+`SHADOWOPS_STAGING_AUTO_RELEASE=enabled` in the game repository to start the
+pilot. Remove the variable or set it to `disabled` to suspend notifications.
+Manual dispatch remains available. Do not retry an uncertain dispatch
+automatically; inspect the publisher run and live predecessor.
+
+## Expand and contract
+
+Inspect each game's actual CI, current staging publisher, authentication,
+admission and idempotence before adding its fixed route. Test new routes offline.
+Pin the adapter to the reviewed Infra revision, verify a real green push reaches
+the publisher and exact staged SHA, then retire only the redundant old trigger.
+Do not alter production release trains. Evolve the common workflow in Infra and
+explicitly promote reviewed pins across adopters.
