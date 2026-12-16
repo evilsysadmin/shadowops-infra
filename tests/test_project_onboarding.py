@@ -28,6 +28,33 @@ class OnboardingTests(unittest.TestCase):
         self.identity = onboarding.load_json(onboarding.ROOT / "config/identity/platform-contract.json")
         self.item = onboarding.load_json(onboarding.ROOT / "config/projects/tactical-shadowops.json")
 
+    def test_football_verify_is_read_only_and_correlated(self):
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
+                                       SimpleNamespace(stdout="b" * 40)])
+        with patch.object(operator.uuid, "uuid4", return_value=SimpleNamespace(hex="c" * 32)), \
+             patch.object(operator, "dispatch") as dispatch, \
+             patch.object(operator, "wait_football", return_value={"run_id": 123}) as wait:
+            result = operator.run({"PROJECT": "football-of-matthias", "MODE": "verify"}, runner=runner)
+        dispatch.assert_called_once_with(operator.FOOTBALL,
+            {"verify_only": "true", "request_id": "c" * 32}, runner=runner)
+        wait.assert_called_once_with("c" * 32, "b" * 40, verify_only=True, runner=runner)
+        self.assertEqual(result["authenticated_gameplay"], "not-verified")
+        self.assertFalse(operator.journal.state_directory().exists())
+
+    def test_football_interrupted_apply_does_not_dispatch_twice(self):
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
+            SimpleNamespace(stdout="b" * 40), SimpleNamespace(stdout="evilsysadmin")])
+        with patch.object(operator.os, "geteuid", return_value=1000), \
+             patch.object(operator.sys.stdin, "isatty", return_value=True), \
+             patch.object(operator.uuid, "uuid4", return_value=SimpleNamespace(hex="c" * 32)), \
+             patch.object(operator, "dispatch", side_effect=TimeoutError()) as dispatch, \
+             patch.object(operator, "wait_football", return_value={"run_id": 123}) as wait:
+            with self.assertRaises(TimeoutError):
+                operator.run({"PROJECT": "football-of-matthias", "MODE": "apply"}, runner=runner)
+            operator.run({"PROJECT": "football-of-matthias", "MODE": "apply"}, runner=runner)
+        dispatch.assert_called_once()
+        wait.assert_called_once_with("c" * 32, "b" * 40, runner=runner)
+
     def test_operator_default_plan_is_read_only_and_exposes_existing_dns_adapter(self):
         runner = MagicMock()
         report = operator.run({"PROJECT": "pawn-action"}, runner=runner)

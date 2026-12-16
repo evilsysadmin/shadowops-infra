@@ -1,5 +1,13 @@
 # Football · staging independiente
 
+El operador común ofrece `make onboard-game PROJECT=football-of-matthias MODE=apply`
+para invocar el reconciliador protegido existente. Conserva su admisión de las
+dos CI, sus límites de R2 y los permisos de staging; no fuerza una publicación
+ni activa Identity. El identificador impreso permite reanudar una ejecución
+incierta con `MODE=resume REQUEST_ID=<id>` sin enviarla otra vez.
+`MODE=verify` no publica: comprueba la fuente admitida y la puerta pública de
+la versión actual. La prueba autenticada de juego sigue siendo independiente.
+
 Código y CI: `evilsysadmin/football-of-matthias`. Web: https://staging.football.shadowops.dpdns.org/. Pages: `football-staging`, directo desde un artefacto cuyo SHA, hashes de ficheros y ZIP digest fueron acreditados por la CI del repositorio de origen. La puerta obligatoria incluye Godot, revisión visual, carrera y arranque WASM real.
 
 Infra conserva las credenciales; el repo Football no recibe tokens Cloudflare. El frontend y el modo mánager viven en Pages. Los objetos grandes del motor Godot usan el bucket compartido existente `chess-studio-assets`, únicamente bajo `football-of-matthias/staging/releases/<content-id>/`; no se crea VM, bucket, túnel ni capacidad de pago. La URL del bucket es infraestructura compartida, no dependencia del código o CI de Chess. El prefijo se protege frente al GC legado y el publicador rechaza superar 7 GB en el bucket o 512 MiB propios, antes del primer PUT. No tiene bypass de pago ni borra assets ajenos.
