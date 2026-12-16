@@ -93,15 +93,20 @@ eligible execution on the **current Infra main SHA** if the event and mode
 are suitable for reconciliation. Never re-run a force-publish or verify-only
 job as a substitute. An eligible green forward candidate is sufficient;
 confirm the canonical SHA receipt afterward. If Infra has advanced or
-no eligible run exists, use a fresh reconcile dispatch or the next scheduled
-execution; a reviewed change to this runbook also triggers the existing
-protected delivery workflow on merge. Do not add a temporary privileged
+no eligible run exists, use a fresh dispatch on Infra `main` with
+`mode=release` for existing staging; a reviewed change to this runbook also
+triggers the existing protected delivery workflow on merge. Never re-run
+the old Infra revision. `TACTICAL_INFRA_FRESH_RUN_REQUIRED` identifies an
+ancestrally verified replacement seen by a fresh second read. It does not
+authorize the old job to proceed, pin the next game's source, or dispatch
+anything. Any event-driven consumer must be bounded to one fresh run in
+`release` mode and re-admit the current candidate independently. Do not add a temporary privileged
 workflow, bypass artifact admission, or change DNS to recover a release.
 
 A missing source-side `SHADOWOPS_INFRA_ACTIONS_TOKEN` is a handoff failure,
 not evidence that the staging publisher itself failed. Restore the scoped
-Actions-write credential separately; manual and scheduled reconciliation
-do not depend on it.
+Actions-write credential separately; manual Infra dispatch does
+not depend on it.
 
 ### Reconciliation evidence when several projects share Infra
 

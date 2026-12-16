@@ -31,6 +31,12 @@ ISOLATED_PAWN_FILES = frozenset({
 class RevisionBlocked(ValueError):
     pass
 
+class FreshRunRequired(RevisionBlocked):
+    def __init__(self, reviewed, observed):
+        super().__init__("Infra runtime or unclassified revision changed")
+        self.reviewed = reviewed
+        self.observed = observed
+
 def sha(value):
     if not isinstance(value, str) or not SHA.fullmatch(value):
         raise RevisionBlocked("invalid revision")
@@ -39,18 +45,23 @@ def sha(value):
 def markdown(path):
     return isinstance(path, str) and DOC.fullmatch(path) is not None
 
-def classify_advancement(evidence, old, new):
+def confirmed_fast_forward(evidence, old):
     if not isinstance(evidence, dict):
         return False
     base = evidence.get("base_commit")
     merge = evidence.get("merge_base_commit")
-    files = evidence.get("files")
     ahead = evidence.get("ahead_by")
-    if (evidence.get("status") != "ahead" or type(ahead) is not int or ahead < 1
-            or type(evidence.get("behind_by")) is not int or evidence["behind_by"] != 0
-            or not isinstance(base, dict) or base.get("sha") != old
-            or not isinstance(merge, dict) or merge.get("sha") != old
-            or not isinstance(files, list) or not 1 <= len(files) < 300):
+    return (evidence.get("status") == "ahead" and type(ahead) is int and ahead > 0
+            and type(evidence.get("behind_by")) is int and evidence["behind_by"] == 0
+            and isinstance(base, dict) and base.get("sha") == old
+            and isinstance(merge, dict) and merge.get("sha") == old)
+
+
+def classify_advancement(evidence, old, new):
+    if not confirmed_fast_forward(evidence, old):
+        return False
+    files = evidence.get("files")
+    if not isinstance(files, list) or not 1 <= len(files) < 300:
         return False
     # GitHub compare exposes at most 300 changed files, on the first page.
     # Refuse the boundary instead of trusting a potentially incomplete list.
@@ -106,6 +117,8 @@ def fence(reader, reviewed):
     evidence = reader(f"repos/{REPO}/compare/{reviewed}...{latest}?per_page=1")
     mode = classify_advancement(evidence, reviewed, latest)
     if not mode:
+        if confirmed_fast_forward(evidence, reviewed) and head(reader) == latest:
+            raise FreshRunRequired(reviewed, latest)
         raise RevisionBlocked("Infra runtime or unclassified revision changed")
     if head(reader) != latest:
         raise RevisionBlocked("Infra advanced during revision check")
@@ -118,6 +131,10 @@ def main():
         return 0
     except RevisionBlocked as exc:
         print("TACTICAL_INFRA_REVISION_BLOCKED " + str(exc), file=sys.stderr)
+        if isinstance(exc, FreshRunRequired):
+            print("TACTICAL_INFRA_FRESH_RUN_REQUIRED"
+                  + " reviewed=" + exc.reviewed + " observed_main=" + exc.observed,
+                  file=sys.stderr)
         return 1
 
 if __name__ == "__main__":
