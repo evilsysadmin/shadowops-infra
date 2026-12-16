@@ -363,9 +363,10 @@ def main(argv: list[str] | None = None, environ=None) -> int:
             raise AdmissionError("Manual private upload requires exact confirmation " + confirmation)
         if args.action == "capacity" and args.confirm_immutable_upload:
             raise AdmissionError("Capacity inspection does not accept upload confirmation")
-        # Re-admit the exact CURRENT Pawn Action main before even creating
-        # Cloudflare clients; Draft source PRs are not eligible.
-        receipt = admit(GithubReader(environ.get("GH_TOKEN", "")), args.source_sha)
+        # Re-admit exact green main history before creating Cloudflare clients.
+        # Only the normal serialized release operation opts into ancestry.
+        receipt = admit(GithubReader(environ.get("GH_TOKEN", "")), args.source_sha,
+                        **({"allow_ancestor": True} if environ.get("PAWN_ACTION_QUEUED_RELEASE") == "1" else {}))
         require_receipt(manifest, receipt)
         reader = BucketInventory(BucketCreator(environ))
         private(reader)

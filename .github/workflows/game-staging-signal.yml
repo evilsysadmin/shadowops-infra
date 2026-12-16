@@ -68,8 +68,16 @@ jobs:
           current="$(GH_TOKEN="$SOURCE_READ_TOKEN" gh api "repos/$SOURCE_REPO/commits/main" --jq .sha)"
           [[ "$current" =~ ^[a-f0-9]{40}$ ]]
           if [[ "$current" != "$SOURCE_SHA" ]]; then
-            echo "SHADOWOPS_STAGING_SIGNAL_SUPERSEDED source=$SOURCE_SHA"
-            exit 0
+            if [[ "$publisher" != pawn-action-private-release.yml ]]; then
+              # Legacy publishers are still current-main only until their own
+              # exact SHA input and ancestry-safe admission are migrated.
+              echo "SHADOWOPS_STAGING_SIGNAL_SUPERSEDED source=$SOURCE_SHA"
+              exit 0
+            fi
+            # A green older Pawn candidate stays eligible; never dispatch
+            # divergent history. The publisher independently re-admits it.
+            ancestor="$(GH_TOKEN="$SOURCE_READ_TOKEN" gh api "repos/$SOURCE_REPO/compare/$SOURCE_SHA...$current?per_page=1" --jq ".status == \"ahead\" and .ahead_by > 0 and .behind_by == 0 and .base_commit.sha == \"$SOURCE_SHA\" and .merge_base_commit.sha == \"$SOURCE_SHA\"")"
+            [[ "$ancestor" == true ]]
           fi
           # Advisory coalescing only: both completion events remain eligible.
           # No polling, durable lock or exactly-once claim. Infra still verifies
