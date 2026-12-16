@@ -48,6 +48,10 @@ jobs:
               publisher=football-pages-staging.yml
               sibling_ci=chess-football-godot-poc.yml
               ;;
+            evilsysadmin/matthias-bridge-squad:.github/workflows/pages.yml)
+              # Private sealed candidate only. Never dispatch activation or production.
+              publisher=bridgesquad-source-admission.yml
+              ;;
             evilsysadmin/snooker-of-matthias:.github/workflows/ci.yml)
               publisher=snooker-pages-release.yml
               ;;

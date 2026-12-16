@@ -3,7 +3,7 @@
 Infra owns the reusable workflow `.github/workflows/game-staging-signal.yml`.
 Games retain a minimal `workflow_run` adapter pinned to a reviewed Infra commit.
 Pilot: Pawn Action. Fixed routes also support Football (both required source CI
-workflows), Snooker and Tactical. Route registration is not activation: each
+workflows), Snooker, Tactical and Bridge Squad (private candidate only). Route registration is not activation: each
 adapter must pin a reviewed Infra commit and prove delivery before old triggers
 are retired.
 
@@ -49,6 +49,18 @@ and pinning the reviewed Infra revision, explicitly set
 pilot. Remove the variable or set it to `disabled` to suspend notifications.
 Manual dispatch remains available. Do not retry an uncertain dispatch
 automatically; inspect the publisher run and live predecessor.
+
+## Bridge Squad: private candidate handoff only
+
+The fixed Bridge Squad route accepts successful current-main push completion
+of `pages.yml` and requests `bridgesquad-source-admission.yml` without
+inputs. That workflow independently admits the exact green source, seals and
+tests the private candidate, and may archive it. It does not activate staging,
+bind credentials, change DNS or publish production. The separate protected
+activation workflow remains manual. Keep the existing daily candidate fallback
+until an opted-in source adapter proves an actual event-driven sealed candidate
+(or a verified existing exact source/Infra pair); then retire that fallback.
+Do not interpret notification success as activation or deployment.
 
 ## Activation and recovery checklist
 
