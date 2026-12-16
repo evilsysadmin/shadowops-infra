@@ -13,10 +13,7 @@ on:
       - 'scripts/snooker_staging_wake.py'
       - 'tests/test_snooker_staging_wake.py'
       - 'docs/snooker-staging.md'
-  # Independent half-hour cadence: GitHub schedule is best-effort, never a
-  # guaranteed timer. The normal protected release retains its own 15m poll.
-  schedule:
-    - cron: '07,37 * * * *'
+  # Recovery is explicitly operator initiated, never a timer.
   workflow_dispatch:
 
 permissions:
@@ -29,7 +26,6 @@ concurrency:
 jobs:
   contracts:
     name: Verify read-only watchdog and dispatch boundaries
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -43,12 +39,10 @@ jobs:
     needs: contracts
     if: >-
       !cancelled() &&
-      (needs.contracts.result == 'success' ||
-       (github.event_name == 'schedule' && needs.contracts.result == 'skipped')) &&
+      needs.contracts.result == 'success' &&
       github.repository == 'evilsysadmin/shadowops-infra' &&
       github.ref == 'refs/heads/main' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
-       github.event_name == 'push')
+      github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     # The Actions write capability is narrowly confined to this guarded job.

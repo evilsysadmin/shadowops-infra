@@ -89,8 +89,8 @@ else:
         self.assertEqual(calls, ["sent"])
 
     def test_contracted_publishers_never_reintroduce_scheduled_delivery(self):
-        # Only publishers whose polling retirement is already merged. Expand
-        # this list with Football/Snooker after the verified contract phase.
+        # Only publishers whose polling retirement is already merged. Extend
+        # this list as each additional project completes the contract phase.
         for filename in (
             "tactical-staging.yml",
             "chronicles-api-staging.yml",
@@ -99,6 +99,8 @@ else:
             "staradvs-protected-candidate.yml",
             "pawn-action-private-release.yml",
             "football-pages-staging.yml",
+            "snooker-pages-release.yml",
+            "snooker-staging-watchdog.yml",
         ):
             with self.subTest(publisher=filename):
                 workflow = (ROOT / ".github/workflows" / filename).read_text()
