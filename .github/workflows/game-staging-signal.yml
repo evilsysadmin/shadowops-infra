@@ -7,6 +7,7 @@ on:
         required: false
 permissions:
   contents: read
+  actions: read
 jobs:
   signal:
     # Inherits caller event. Never check out source or consume artifacts here.
@@ -33,14 +34,19 @@ jobs:
           set -euo pipefail
           # Expand this registry only through reviewed Infra changes.
           dispatch_args=()
+          sibling_ci=''
           case "$SOURCE_REPO:$CI_PATH" in
             evilsysadmin/pawn-action:.github/workflows/godot-web.yml)
               publisher=pawn-action-private-release.yml
               dispatch_args=(-f operation=release -f "source_sha=$SOURCE_SHA")
               ;;
-            evilsysadmin/football-of-matthias:.github/workflows/chess-football-godot-poc.yml|evilsysadmin/football-of-matthias:.github/workflows/football-xi-endurance.yml)
-              # Either required CI can finish last; Infra independently admits both.
+            evilsysadmin/football-of-matthias:.github/workflows/chess-football-godot-poc.yml)
               publisher=football-pages-staging.yml
+              sibling_ci=football-xi-endurance.yml
+              ;;
+            evilsysadmin/football-of-matthias:.github/workflows/football-xi-endurance.yml)
+              publisher=football-pages-staging.yml
+              sibling_ci=chess-football-godot-poc.yml
               ;;
             evilsysadmin/snooker-of-matthias:.github/workflows/ci.yml)
               publisher=snooker-pages-release.yml
@@ -60,6 +66,19 @@ jobs:
           if [[ "$current" != "$SOURCE_SHA" ]]; then
             echo "SHADOWOPS_STAGING_SIGNAL_SUPERSEDED source=$SOURCE_SHA"
             exit 0
+          fi
+          # Advisory coalescing only: both completion events remain eligible.
+          # No polling, durable lock or exactly-once claim. Infra still verifies
+          # both required job sets and the artifact independently.
+          if [[ -n "$sibling_ci" ]]; then
+            ready="$(GH_TOKEN="$SOURCE_READ_TOKEN" gh api \
+              "repos/$SOURCE_REPO/actions/workflows/$sibling_ci/runs?head_sha=$SOURCE_SHA&branch=main&event=push&per_page=20" \
+              --jq '[.workflow_runs[] | select(.head_sha == "'"$SOURCE_SHA"'" and .head_branch == "main" and .event == "push" and .status == "completed" and .conclusion == "success")] | length')"
+            [[ "$ready" =~ ^[0-9]+$ ]]
+            if (( ready == 0 )); then
+              echo "SHADOWOPS_STAGING_SIGNAL_WAITING_FOR_SIBLING source=$SOURCE_SHA"
+              exit 0
+            fi
           fi
           if [[ -z "$INFRA_ACTIONS_TOKEN" ]]; then
             echo "::error::Missing approved Infra Actions dispatch credential"

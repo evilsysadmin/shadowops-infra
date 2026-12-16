@@ -35,6 +35,7 @@ on:
     branches: [main]
 permissions:
   contents: read
+  actions: read
 jobs:
   signal:
     uses: evilsysadmin/shadowops-infra/.github/workflows/game-staging-signal.yml@REVIEWED_INFRA_SHA
@@ -80,7 +81,14 @@ the publisher and exact staged SHA, then retire only the redundant old trigger.
 Staging delivery is event-driven: retire scheduled deployment reconciliation
 once the real event path is proven. Retain manual dispatch for recovery; make
 handoff failures visible instead of relying on a cron to conceal them. For
-Football listen to both source CI workflows: Infra admits only when both are
-complete and green for the exact current SHA. Do not alter production release
+Football listen to both source CI workflows. The shared revision now checks the
+other workflow once using source-only Actions read, before requesting delivery.
+An incomplete sibling is a successful deferred signal; either completion can
+arrive last. Concurrent completions can still dispatch twice, so this is not
+an exactly-once guarantee. Infra admits only when both required job sets and
+immutable artifact are independently proven green for the exact current SHA.
+Existing adapters pinned to older revisions are unaffected. Any adapter adopting
+this new shared revision must grant `actions: read` alongside `contents: read`
+and have its exact reviewed blob recorded in the onboarding registry. Do not alter production release
 trains or read-only health monitoring. Evolve the common workflow in Infra and
 explicitly promote reviewed pins across adopters.
