@@ -1,5 +1,6 @@
 """Offline contracts for exact, explicit private Pawn Action retirement."""
 from pathlib import Path
+import json
 import sys
 import unittest
 from unittest.mock import Mock, patch
@@ -111,6 +112,52 @@ class RetentionTests(unittest.TestCase):
         with self.assertRaisesRegex(AdmissionError, "outcome uncertain"):
             r.apply_plan(store, entries, confirmation=plan["confirmation"], guard=Mock(), **opts)
         self.assertEqual(len(store.deletes), 1)
+
+    def test_cleanup_plan_is_bound_to_deployed_sha_not_pending_source(self):
+        existing, entries, opts = fixture()
+        cleanup = {**opts, "candidate": None, "source_sha": ANCHOR["sourceSha"]}
+        plan = r.build_plan(existing, {}, **cleanup)
+        self.assertEqual(plan["mode"], "cleanup-only")
+        self.assertIsNone(plan["candidateRelease"])
+        self.assertFalse(plan["publicationCapacityVerified"])
+        self.assertEqual(plan["availableBytesAfter"], pub.MAX_BYTES - 1600)
+        self.assertEqual(plan["protectedReleases"], [ACTIVE, ROLL1, ROLL2])
+        store = Store(existing)
+        for wrong in ({**cleanup, "source_sha": SHA},
+                      {**cleanup, "retire": [ACTIVE]},
+                      {**cleanup, "retire": [ROLL1]}):
+            with self.assertRaises(AdmissionError):
+                r.apply_plan(store, {}, confirmation=plan["confirmation"], guard=Mock(), **wrong)
+        with self.assertRaises(AdmissionError):
+            r.build_plan(existing, entries, **cleanup)
+        with self.assertRaises(AdmissionError):
+            r.apply_plan(store, entries, confirmation=plan["confirmation"], guard=Mock(), **opts)
+        self.assertEqual(store.deletes, [])
+        result = r.apply_plan(store, {}, confirmation=plan["confirmation"], guard=Mock(), **cleanup)
+        self.assertEqual(result["deletedObjects"], 4)
+        self.assertEqual(result["verifiedRemainingBytes"], 1600)
+
+    def test_cleanup_cli_does_not_admit_or_download_pending_main(self):
+        existing, _, _ = fixture()
+        store = Store(existing)
+        args = ["--cleanup-only", "--source-sha", ANCHOR["sourceSha"],
+                "--retain-releases", ROLL1 + "," + ROLL2, "--retire-releases", OLD]
+        with patch.object(r, "BucketCreator"), patch.object(r, "BucketInventory"), \
+             patch.object(r, "CloudflareReadClient"), patch.object(r, "live_anchor", return_value=ANCHOR), \
+             patch.object(r, "assert_anchor"), patch.object(pub, "private"), \
+             patch.object(pub, "create_client", return_value=store), \
+             patch.object(r, "admit") as admit, patch.object(pub, "entries_for") as entries, \
+             patch("builtins.print") as output:
+            self.assertEqual(r.main(["plan", *args], {}), 0)
+            plan = json.loads(output.call_args.args[0].split(" ", 1)[1])
+            self.assertEqual(store.deletes, [])
+            self.assertEqual(r.main(["apply", *args, "--confirm-plan", plan["confirmation"]], {}), 0)
+            self.assertEqual(len(store.deletes), 4)
+            admit.assert_not_called()
+            entries.assert_not_called()
+        with patch.object(pub, "create_client") as client:
+            self.assertEqual(r.main(["plan", *args, "--candidate", "/unused"], {}), 1)
+            client.assert_not_called()
 
     def test_explicit_id_parser(self):
         self.assertEqual(r.revisions(ROLL2 + "," + ROLL1, count=2), [ROLL1, ROLL2])
