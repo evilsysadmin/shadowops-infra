@@ -11,6 +11,22 @@ class SealedHandoffWorkflowTests(unittest.TestCase):
         self.text = WORKFLOW.read_text(encoding="utf-8")
         self.job = self.text.split("\n  sealed-candidate:\n", 1)[1]
 
+    def test_pr_and_main_push_cover_the_same_contract_paths(self):
+        pr = self.text.split("\n  pull_request:\n", 1)[1].split("\n  push:\n", 1)[0]
+        push = self.text.split("\n  push:\n", 1)[1].split("\n  workflow_dispatch:", 1)[0]
+        paths = lambda block: re.findall(r"^      - '([^']+)'$", block, re.M)
+        self.assertTrue(paths(pr))
+        self.assertCountEqual(paths(pr), paths(push))
+        self.assertIn("scripts/bridgesquad_source_snapshot.py", paths(push))
+        self.assertIn("tests/test_bridgesquad_source_snapshot.py", paths(push))
+
+    def test_dedupe_contract_runs_before_sealing(self):
+        contracts = self.text.split("\n  contracts:\n", 1)[1].split("\n  candidate:\n", 1)[0]
+        self.assertIn(
+            "python3 -m unittest discover -s tests -p test_bridgesquad_sealed_candidate_dedupe.py -v",
+            contracts,
+        )
+
     def test_handoff_is_bound_to_trusted_main_and_green_contracts(self):
         self.assertIn("needs: contracts", self.job)
         self.assertIn("github.repository == 'evilsysadmin/shadowops-infra'", self.job)
