@@ -13,6 +13,10 @@ on:
       - '.github/workflows/identity-rbac.yml'
 permissions:
   contents: read
+# Disposable PR databases may be cancelled; preserve every main validation.
+concurrency:
+  group: identity-rbac-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   authenticated-rbac:
     name: Ephemeral MongoDB 7 replica role and audit denial gate
@@ -20,5 +24,10 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /services/identity/rbac/
+          sparse-checkout-cone-mode: false
       - name: Check authenticated MongoDB role boundaries and atomic allowed transaction
         run: bash services/identity/rbac/ci.sh
