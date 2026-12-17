@@ -50,3 +50,28 @@ enemy banks, remaining live references, and reviewed crouch-walk/audio.
 Never delete a shared source as part of this copy.
 
 Tracking: #1118.
+
+## Reversible crouch-walk staging preview
+
+The four reviewed candidate strips (not the executable release bucket) are
+content-addressed under `matthias/crouch-walk-v6/<weapon>/<sha256>.png`.
+They are manually uploaded by the owner; never overwrite existing keys.
+Exact candidate paths and byte counts:
+
+- `matthias/crouch-walk-v6/pistol/7c85504172956e1b6e5f4b1686c8b06f0acbdc089a0296166b2f121a3a9a2fcb.png` (103104 bytes)
+- `matthias/crouch-walk-v6/machinegun/c719b2f8e179e80d2b527850e57d61ab086d7f7740787dd552cae23231ccfa9d.png` (101641 bytes)
+- `matthias/crouch-walk-v6/shotgun/4363838bcca59b8c5a3ff7fd6019992be0847eaffb4051e3c6168829a9b9bed6.png` (104900 bytes)
+- `matthias/crouch-walk-v6/panzerfaust/7932115d8420f2032a55559ce4996c472ed6e5d39101609a1bbb448da07da8c8.png` (108689 bytes)
+
+The protected Worker serves only those four exact paths under `/art/` on
+the canonical staging hostname, with the same live Identity checks as
+executables, private no-store headers, no CORS, and no range or write
+access. The production Pages deployment config may additionally bind
+`PAWN_ACTION_ART_R2` to `pawn-action` only after a fresh private-bucket
+inventory. Preview remains unbound. If the optional bucket cannot be
+verified, the executable release proceeds without an art binding.
+Old one-bucket predecessors remain valid; new binding readback must match
+the exact chosen configuration. Godot checks the full content SHA before
+decoding, and retains its original animation on any unavailable asset.
+No public domain or credential scope changes. Actual authenticated
+delivery and in-game visual acceptance remain required.
