@@ -708,3 +708,8 @@ Actual protected cutovers (not prepare, cleanup, no-op release, standalone audit
 ### Receipt selection preview (offline prerequisite)
 
 The pure `pawn_action_retention_selection.preview` helper validates receipt shape, exact anchor, contiguous predecessor lineage and inventory keys/sizes. Protects active, two immediate rollbacks and candidate. Suggests only oldest evidenced complete releases needed for capacity; excludes unknown or mismatched releases and rejects insufficient evidence. No approval token, provider calls, deletion authority or release integration. Producer authenticity and fresh live audit must be established separately. Existing manual retention remains unchanged.
+
+
+### Authenticated receipt reader (read-only prerequisite)
+
+The `pawn_action_receipt_provenance.read_receipt` helper binds an exact Infra Actions run, current attempt, pinned workflow identity, reviewed producer ancestry, successful release job and cutover/receipt steps to one unexpired artifact. It verifies ZIP size/digest, bounds and validates the sole JSON member, checks payload producer identity and rechecks the run against reruns. Authenticated requests stay on api.github.com; signed artifact downloads receive no token. No release integration or deletion authority yet; source lineage, current live audit and inventory/rollback verification remain independent gates. Older releases without receipts stay manual-review only.
