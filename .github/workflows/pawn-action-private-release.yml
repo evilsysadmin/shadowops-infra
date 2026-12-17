@@ -1,5 +1,5 @@
 name: Pawn Action · private immutable release
-run-name: Pawn Action ${{ inputs.operation || github.event_name }} ${{ inputs.request_id || github.run_id }}
+run-name: Pawn Action ${{ inputs.operation || github.event_name }} ${{ inputs.request_id || (inputs.operation == 'release' && inputs.source_sha) || github.run_id }}
 
 on:
   pull_request:

@@ -1,0 +1,166 @@
+name: Pawn Action · independent staging signal discovery
+on:
+  workflow_call:
+    secrets:
+      infra_actions_token:
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  discover:
+    # Only the trusted source CI completion, never artifacts or PR code.
+    if: >-
+      github.repository == 'evilsysadmin/pawn-action' &&
+      github.event_name == 'workflow_run' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.repository.full_name == github.repository &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/godot-web.yml' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      vars.SHADOWOPS_STAGING_AUTO_RELEASE == 'enabled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    outputs:
+      request: ${{ steps.discover.outputs.request }}
+    steps:
+      - name: Discover exact source notification or publisher request
+        id: discover
+        env:
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+          SOURCE_COMPLETED: ${{ github.event.workflow_run.updated_at }}
+          SOURCE_READ_TOKEN: ${{ github.token }}
+          INFRA_ACTIONS_TOKEN: ${{ secrets.infra_actions_token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PAWN_DISCOVERY_PY'
+          import datetime as dt
+          import json
+          import os
+          import re
+          import sys
+          import time
+          import urllib.parse
+          import urllib.request
+          
+          SOURCE = "evilsysadmin/pawn-action"
+          INFRA = "evilsysadmin/shadowops-infra"
+          NOTIFIER = "staging-notify.yml"
+          PUBLISHER = "pawn-action-private-release.yml"
+          SHA = re.compile(r"[a-f0-9]{40}")
+          ACTIVE = {"queued", "in_progress", "waiting", "requested", "pending"}
+          MAX_BYTES = 2_000_000
+          GRACE_SECONDS = 45
+          
+          
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          
+          
+          def read_runs(repo, workflow, event, since, token):
+              if (repo, workflow, event) not in ((SOURCE, NOTIFIER, "workflow_run"),
+                                                 (INFRA, PUBLISHER, "workflow_dispatch")) or not token:
+                  raise ValueError("Invalid discovery route")
+              query = urllib.parse.urlencode({"branch": "main", "event": event,
+                                              "created": ">=" + since, "per_page": 100})
+              url = f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/runs?{query}"
+              request = urllib.request.Request(url, headers={
+                  "Authorization": "Bearer " + token,
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+              })
+              with urllib.request.build_opener(NoRedirect()).open(request, timeout=20) as response:
+                  if response.status != 200:
+                      raise ValueError("Unexpected workflow inventory response")
+                  raw = response.read(MAX_BYTES + 1)
+              if len(raw) > MAX_BYTES:
+                  raise ValueError("Oversized workflow inventory")
+              return json.loads(raw)
+          
+          
+          def rows(result, repo, workflow, event):
+              data = result.get("workflow_runs") if isinstance(result, dict) else None
+              if (not isinstance(data, list) or type(result.get("total_count")) is not int
+                      or len(data) != result["total_count"] or len(data) > 100):
+                  raise ValueError("Incomplete discovery inventory")
+              seen = set()
+              for row in data:
+                  if (not isinstance(row, dict) or type(row.get("id")) is not int
+                          or row["id"] <= 0 or row["id"] in seen
+                          or row.get("head_branch") != "main" or row.get("event") != event
+                          or row.get("path") != ".github/workflows/" + workflow
+                          or row.get("repository", {}).get("full_name") != repo
+                          or not isinstance(row.get("display_title"), str)
+                          or row.get("status") not in ACTIVE | {"completed"}):
+                      raise ValueError("Malformed discovery workflow evidence")
+                  seen.add(row["id"])
+              return data
+          
+          
+          def since_time(value):
+              stamp = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+              if stamp.tzinfo is None:
+                  raise ValueError("Missing source completion timezone")
+              return (stamp.astimezone(dt.timezone.utc) - dt.timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+          
+          
+          def decide(read, *, sha, run_id, completed, source_token, infra_token, sleep):
+              if not SHA.fullmatch(sha) or not re.fullmatch(r"[1-9][0-9]{0,19}", run_id):
+                  raise ValueError("Exact source CI identity required")
+              if not source_token or not infra_token:
+                  raise ValueError("Discovery credentials unavailable")
+              since = since_time(completed)
+              signal_title = f"Pawn Action signal {sha} {run_id}"
+              release_title = f"Pawn Action release {sha}"
+              for attempt in range(2):
+                  signals = rows(read(SOURCE, NOTIFIER, "workflow_run", since, source_token),
+                                 SOURCE, NOTIFIER, "workflow_run")
+                  # A known signal (including a failed one) has its own recovery policy.
+                  # Never blindly retry an ambiguous result from the normal notifier.
+                  if any(row["display_title"] == signal_title for row in signals):
+                      return "signal-observed"
+                  # An older naming format is not evidence that the signal was lost.
+                  if any(not re.fullmatch(r"Pawn Action signal [a-f0-9]{40} [1-9][0-9]{0,19}",
+                                          row["display_title"]) for row in signals):
+                      return "uncorrelated-signal"
+                  releases = rows(read(INFRA, PUBLISHER, "workflow_dispatch", since, infra_token),
+                                  INFRA, PUBLISHER, "workflow_dispatch")
+                  if any(row["display_title"] == release_title for row in releases):
+                      return "release-observed"
+                  if any(row["status"] in ACTIVE for row in releases):
+                      return "publisher-busy"
+                  # Existing manual correlation IDs and old-format runs cannot be
+                  # associated with a source SHA. Defer rather than infer absence.
+                  if any(re.fullmatch(r"Pawn Action release (?:[a-f0-9]{32}|[0-9]+)",
+                                      row["display_title"]) for row in releases):
+                      return "uncorrelated-release"
+                  if attempt == 0:
+                      sleep(GRACE_SECONDS)
+              return "missing-signal"
+          
+          
+          if __name__ == "__main__":
+              try:
+                  decision = decide(read_runs, sha=os.environ["SOURCE_SHA"],
+                                    run_id=os.environ["SOURCE_RUN_ID"],
+                                    completed=os.environ["SOURCE_COMPLETED"],
+                                    source_token=os.environ["SOURCE_READ_TOKEN"],
+                                    infra_token=os.environ["INFRA_ACTIONS_TOKEN"], sleep=time.sleep)
+                  print("PAWN_ACTION_DISCOVERY decision=" + decision, flush=True)
+                  with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                      output.write("request=" + ("true" if decision == "missing-signal" else "false") + "\n")
+              except Exception:
+                  print("PAWN_ACTION_DISCOVERY_BLOCKED: incomplete or unavailable evidence", file=sys.stderr)
+                  sys.exit(1)
+          PAWN_DISCOVERY_PY
+  signal:
+    needs: discover
+    if: needs.discover.outputs.request == 'true'
+    # Reuse the already reviewed normal signal and publisher admission.
+    uses: ./.github/workflows/game-staging-signal.yml
+    secrets:
+      infra_actions_token: ${{ secrets.infra_actions_token }}

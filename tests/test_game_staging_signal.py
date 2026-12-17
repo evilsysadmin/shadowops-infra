@@ -279,5 +279,91 @@ class PawnDispatchRateLimitTests(unittest.TestCase):
         sleep.assert_called_once_with(3)
 
 
+class PawnSignalDiscoveryTests(unittest.TestCase):
+    def setUp(self):
+        workflow = (ROOT / ".github/workflows/pawn-action-staging-discovery.yml").read_text()
+        # Isolate the actual reviewed embedded Python, without network.
+        body = workflow.split("          python3 - <<'PAWN_DISCOVERY_PY'\n", 1)[1].split("\n          PAWN_DISCOVERY_PY", 1)[0]
+        self.namespace = {"__name__": "offline_discovery"}
+        exec(compile(textwrap.dedent(body), "pawn-discovery", "exec"), self.namespace)
+        self.sha = "a" * 40
+        self.run_id = "123"
+        self.sleep = Mock()
+
+    def row(self, title, *, repo, workflow, event, status="completed", ident=1):
+        return {"id": ident, "head_branch": "main", "event": event,
+                "path": ".github/workflows/" + workflow, "repository": {"full_name": repo},
+                "display_title": title, "status": status}
+
+    def inventory(self, *rows):
+        return {"total_count": len(rows), "workflow_runs": list(rows)}
+
+    def decide(self, effects):
+        reader = Mock(side_effect=effects)
+        result = self.namespace["decide"](reader, sha=self.sha, run_id=self.run_id,
+            completed="2026-12-17T14:00:00Z", source_token="source", infra_token="infra", sleep=self.sleep)
+        return result, reader
+
+    def test_existing_signal_does_not_read_infra_or_sleep(self):
+        for status in ("queued", "in_progress", "completed"):
+            signal = self.row(f"Pawn Action signal {self.sha} {self.run_id}",
+                repo=self.namespace["SOURCE"], workflow=self.namespace["NOTIFIER"], event="workflow_run", status=status)
+            result, reader = self.decide([self.inventory(signal)])
+            self.assertEqual(result, "signal-observed")
+            reader.assert_called_once()
+            self.sleep.assert_not_called()
+
+    def test_exact_publisher_observed_even_when_notification_missing(self):
+        release = self.row(f"Pawn Action release {self.sha}", repo=self.namespace["INFRA"],
+            workflow=self.namespace["PUBLISHER"], event="workflow_dispatch")
+        result, reader = self.decide([self.inventory(), self.inventory(release)])
+        self.assertEqual(result, "release-observed")
+        self.assertEqual(reader.call_count, 2)
+        self.sleep.assert_not_called()
+
+    def test_missing_requires_two_complete_inventories(self):
+        result, reader = self.decide([self.inventory()] * 4)
+        self.assertEqual(result, "missing-signal")
+        self.assertEqual(reader.call_count, 4)
+        self.sleep.assert_called_once_with(45)
+        for args in reader.call_args_list:
+            self.assertEqual(args.args[3], "2026-12-17T13:55:00Z")
+
+    def test_signal_appearing_during_grace_prevents_recovery(self):
+        signal = self.row(f"Pawn Action signal {self.sha} {self.run_id}",
+            repo=self.namespace["SOURCE"], workflow=self.namespace["NOTIFIER"], event="workflow_run")
+        result, reader = self.decide([self.inventory(), self.inventory(), self.inventory(signal)])
+        self.assertEqual(result, "signal-observed")
+        self.assertEqual(reader.call_count, 3)
+
+    def test_busy_or_uncorrelated_publisher_defers(self):
+        for title, status, expected in (
+            ("Pawn Action release " + "b"*40, "queued", "publisher-busy"),
+            ("Pawn Action release " + "c"*32, "completed", "uncorrelated-release"),
+            ("Pawn Action release 123456", "completed", "uncorrelated-release"),
+        ):
+            release = self.row(title, repo=self.namespace["INFRA"], workflow=self.namespace["PUBLISHER"],
+                event="workflow_dispatch", status=status)
+            self.assertEqual(self.decide([self.inventory(), self.inventory(release)])[0], expected)
+        self.sleep.assert_not_called()
+
+    def test_old_signal_and_incomplete_inventory_fail_safe(self):
+        old = self.row("Signal staging after green main CI", repo=self.namespace["SOURCE"],
+                       workflow=self.namespace["NOTIFIER"], event="workflow_run")
+        self.assertEqual(self.decide([self.inventory(old)])[0], "uncorrelated-signal")
+        with self.assertRaises(ValueError):
+            self.decide([{"total_count": 101, "workflow_runs": []}])
+        self.sleep.assert_not_called()
+
+    def test_publisher_name_preserves_manual_correlation_and_exposes_sha(self):
+        workflow = (ROOT / ".github/workflows/pawn-action-private-release.yml").read_text()
+        self.assertIn("inputs.request_id || (inputs.operation == 'release' && inputs.source_sha) || github.run_id", workflow)
+        recovery = (ROOT / ".github/workflows/pawn-action-staging-discovery.yml").read_text()
+        self.assertIn("vars.SHADOWOPS_STAGING_AUTO_RELEASE == 'enabled'", recovery)
+        self.assertIn("uses: ./.github/workflows/game-staging-signal.yml", recovery)
+        self.assertNotIn("actions/checkout@", recovery)
+        self.assertNotRegex(recovery, r"(?m)^\s+schedule\s*:")
+
+
 if __name__ == "__main__":
     unittest.main()
