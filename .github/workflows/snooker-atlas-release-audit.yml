@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/snooker-atlas-release-audit.yml'
+      - '.github/actions/setup-oci-sdk/**'
       - 'scripts/snooker_atlas_release_audit.py'
       - 'tests/test_snooker_atlas_release_audit.py'
   push:
@@ -52,9 +53,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - run: python3 -m pip install --disable-pip-version-check 'oci==2.185.2'
+      - name: Install and verify pinned OCI SDK
+        uses: ./.github/actions/setup-oci-sdk
       - name: Inspect only latest OCI command execution (no host writes)
         run: python3 scripts/snooker_atlas_release_audit.py
