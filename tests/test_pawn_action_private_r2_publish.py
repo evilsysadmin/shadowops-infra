@@ -230,6 +230,31 @@ class PrivatePublisherTests(unittest.TestCase):
             self.assertEqual(same["releases"][0]["release"], manifest["release"])
             self.assertTrue(same["releases"][0]["hasRequiredFiles"])
 
+    def test_staging_budget_allows_current_release_and_warns_before_full(self):
+        # Reproduce the observed December 17 failure without allocating large blobs.
+        self.assertEqual(pub.MAX_BYTES, 1024**3)
+        entries = {ROOT + "a" * 16 + "/index.pck": (None, {"bytes": 42337936})}
+        existing = {ROOT + "b" * 16 + "/index.pck": 507107521}
+        report = pub.capacity_report(existing, entries)
+        self.assertEqual(report["projectedBytes"], 549445457)
+        self.assertEqual(report["shortfallBytes"], 0)
+        self.assertEqual(report["additionalFullReleaseSlotsEstimate"], 12)
+        self.assertFalse(report["headroomWarning"])
+        self.assertEqual(pub.budget(existing, entries)["projectedBytes"], 549445457)
+        near_limit = {ROOT + "b" * 16 + "/index.pck": pub.MAX_BYTES - 2 * 42337936}
+        with patch("builtins.print") as output:
+            pub.budget(near_limit, entries)
+            output.assert_called_once()
+            line = output.call_args.args[0]
+            self.assertTrue(line.startswith("PAWN_ACTION_PRIVATE_R2_HEADROOM "))
+            warning = json.loads(line.split(" ", 1)[1])
+            self.assertEqual(warning["additionalFullReleaseSlotsEstimate"], 1)
+            self.assertTrue(warning["headroomWarning"])
+            self.assertFalse(warning["deletionAuthorized"])
+            self.assertEqual(warning["writes"], 0)
+        with self.assertRaises(AdmissionError):
+            pub.budget({ROOT + "b" * 16 + "/index.pck": pub.MAX_BYTES}, entries)
+
     def test_capacity_action_is_read_only_even_over_budget(self):
         with tempfile.TemporaryDirectory() as d:
             path, _, receipt = candidate(Path(d))
