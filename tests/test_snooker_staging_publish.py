@@ -415,6 +415,24 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn("github.event_name == 'push' ||", audit)
         self.assertNotIn("wrangler pages deploy", audit)
 
+    def test_daily_readiness_shared_sdk_and_dependency_paths(self):
+        flow = (Path(__file__).resolve().parents[1]
+                / ".github/workflows/snooker-staging-readiness-audit.yml").read_text()
+        pr = flow.split("  pull_request:\n", 1)[1].split("  push:\n", 1)[0]
+        push = flow.split("  push:\n", 1)[1].split("  workflow_dispatch:", 1)[0]
+        pr_paths = {line.strip() for line in pr.splitlines() if line.strip().startswith("- '")}
+        push_paths = {line.strip() for line in push.splitlines() if line.strip().startswith("- '")}
+        self.assertEqual(pr_paths, push_paths)
+        for path in (".github/actions/setup-oci-sdk/**", "scripts/snooker_source_admission.py", "scripts/snooker_pages_provision.py", "scripts/snooker_pages_readiness.py", "scripts/snooker_staging_operator.py", "tests/test_snooker_pages_provision.py", "tests/test_snooker_source_admission.py"):
+            self.assertIn(f"- '{path}'", pr_paths)
+        contracts, audit = flow.split("\n  audit:\n", 1)
+        self.assertNotIn("uses: ./.github/actions/setup-oci-sdk", contracts)
+        self.assertNotIn("secrets.", contracts)
+        self.assertEqual(audit.count("uses: ./.github/actions/setup-oci-sdk"), 1)
+        self.assertNotIn("pip install", audit)
+        self.assertIn("cron: '17 7 * * *'", flow)
+        self.assertIn("cancel-in-progress: false", flow)
+
     def test_daily_readiness_workflow_never_publishes_and_reports_fail_closed_gates(self):
         # The scheduled audit must remain a read-only staging check, not a
         # hidden automatic deploy or a green job with missing Vault proof.

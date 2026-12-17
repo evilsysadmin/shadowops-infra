@@ -4,6 +4,10 @@ on:
     paths:
       - '.github/workflows/snooker-staging-watchdog.yml'
       - 'scripts/snooker_staging_wake.py'
+      - 'scripts/snooker_source_admission.py'
+      - 'scripts/snooker_staging_publish.py'
+      - 'scripts/snooker_pages_provision.py'
+      - 'scripts/snooker_pages_readiness.py'
       - 'tests/test_snooker_staging_wake.py'
       - 'docs/snooker-staging.md'
   push:
@@ -11,6 +15,10 @@ on:
     paths:
       - '.github/workflows/snooker-staging-watchdog.yml'
       - 'scripts/snooker_staging_wake.py'
+      - 'scripts/snooker_source_admission.py'
+      - 'scripts/snooker_staging_publish.py'
+      - 'scripts/snooker_pages_provision.py'
+      - 'scripts/snooker_pages_readiness.py'
       - 'tests/test_snooker_staging_wake.py'
       - 'docs/snooker-staging.md'
   # Recovery is explicitly operator initiated, never a timer.
@@ -20,8 +28,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: shadowops-snooker-staging-watchdog
-  cancel-in-progress: false
+  # PR checks must not compete with the operator recovery lock.
+  group: ${{ github.event_name == 'pull_request' && format('snooker-watchdog-pr-{0}', github.event.pull_request.number) || 'shadowops-snooker-staging-watchdog' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   contracts:

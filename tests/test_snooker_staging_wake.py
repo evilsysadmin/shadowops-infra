@@ -131,6 +131,23 @@ class WatchdogTests(unittest.TestCase):
                 self.assertEqual(wake.main(env), 0)
             self.assertEqual(Path(output).read_text(), "dispatch=true\nsource_sha=" + SHA + "\n")
 
+    def test_workflow_paths_and_pr_concurrency_cover_watchdog_dependencies(self):
+        yml = (ROOT / ".github/workflows/snooker-staging-watchdog.yml").read_text()
+        pr = yml.split("  pull_request:\n", 1)[1].split("  push:\n", 1)[0]
+        push = yml.split("  push:\n", 1)[1].split("  workflow_dispatch:", 1)[0]
+        pr_paths = {line.strip() for line in pr.splitlines() if line.strip().startswith("- '")}
+        push_paths = {line.strip() for line in push.splitlines() if line.strip().startswith("- '")}
+        self.assertEqual(pr_paths, push_paths)
+        for name in ("snooker_staging_wake", "snooker_source_admission",
+                     "snooker_staging_publish", "snooker_pages_provision",
+                     "snooker_pages_readiness"):
+            self.assertIn(f"- 'scripts/{name}.py'", pr_paths)
+        self.assertIn("group: ${{ github.event_name == 'pull_request' && format('snooker-watchdog-pr-{0}', github.event.pull_request.number) || 'shadowops-snooker-staging-watchdog' }}", yml)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", yml)
+        contracts = yml.split("\n  contracts:\n", 1)[1].split("\n  watch:\n", 1)[0]
+        self.assertNotIn("secrets.", contracts)
+        self.assertNotIn("actions: write", contracts)
+
     def test_workflow_never_uploads_and_only_dispatches_protected_main(self):
         yml = (ROOT / ".github/workflows/snooker-staging-watchdog.yml").read_text()
         self.assertNotIn("  schedule:\n", yml)
