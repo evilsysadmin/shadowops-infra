@@ -81,6 +81,27 @@ class AtlasReleaseHandoffTests(unittest.TestCase):
             self.assertEqual(observed[0].target.instance_id, "host")
             self.assertEqual(observed[0].display_name, "identity-staging-atlas-release")
 
+    def test_read_only_jobs_reuse_sdk_and_keep_protected_admission(self):
+        workflow = (ROOT / ".github/workflows/identity-staging-operations.yml").read_text()
+        self.assertEqual(workflow.count("      - '.github/actions/setup-oci-sdk/**'"), 2)
+        for name, next_job, prerequisite in (
+            ("atlas-preflight", "atlas-canary", "admit"),
+            ("inspect", "backup", "contracts"),
+        ):
+            with self.subTest(job=name):
+                section = workflow.split("\n  " + name + ":\n", 1)[1].split("\n  " + next_job + ":\n", 1)[0]
+                self.assertIn("needs: " + prerequisite, section)
+                self.assertIn("github.event_name == 'workflow_dispatch' && inputs.action == '" + name + "'", section)
+                self.assertIn("github.ref == 'refs/heads/main'", section)
+                self.assertIn("github.repository == 'evilsysadmin/shadowops-infra'", section)
+                self.assertIn("uses: ./.github/actions/setup-oci-sdk", section)
+                self.assertNotIn("pip install", section)
+        preflight = workflow.split("\n  atlas-preflight:\n", 1)[1].split("\n  atlas-canary:\n", 1)[0]
+        self.assertIn("environment: staging", preflight)
+        self.assertIn("group: shadowops-oci-host-operations", preflight)
+        self.assertIn("ADMITTED_DIGEST:", preflight)
+        self.assertIn("ADMITTED_SHA:", preflight)
+
     def test_protected_workflow_requires_pinned_digest_and_never_push_deploy(self):
         workflow = (ROOT / ".github/workflows/identity-staging-operations.yml").read_text()
         self.assertIn("inputs.action == 'atlas-release'", workflow)
