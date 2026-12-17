@@ -28,6 +28,12 @@ HASHES = {
     "shotgun": "58e32c39e21a1aab121eb7cfe59ddb146de1f61416db63a4191ac7adedcbcf65",
     "panzerfaust": "26823f87f27ea4fa60fe4173137e9135215c37dc3bf955ab0cd0ffbb192f7c90",
 }
+CROUCH = {
+    "pistol": ("7c85504172956e1b6e5f4b1686c8b06f0acbdc089a0296166b2f121a3a9a2fcb", 103104),
+    "machinegun": ("c719b2f8e179e80d2b527850e57d61ab086d7f7740787dd552cae23231ccfa9d", 101641),
+    "shotgun": ("4363838bcca59b8c5a3ff7fd6019992be0847eaffb4051e3c6168829a9b9bed6", 104900),
+    "panzerfaust": ("7932115d8420f2032a55559ce4996c472ed6e5d39101609a1bbb448da07da8c8", 108689),
+}
 MAX_BYTES = 16 * 1024 * 1024
 MIME = "image/png"
 OUTPUT = Path("pawn-action-art-candidate.json")
@@ -156,6 +162,44 @@ def publish(reader, client, pack, confirmation):
     }
 
 
+def crouch_key(weapon):
+    return f"matthias/crouch-walk-v6/{weapon}/{CROUCH[weapon][0]}.png"
+
+
+def verify_crouch(reader, client):
+    """Read exactly the four immutable candidate objects; never write."""
+    require_private(reader)
+    assets = {}
+    for weapon, (sha, size) in CROUCH.items():
+        key = crouch_key(weapon)
+        try:
+            result = client.get_object(Bucket=BUCKET, Key=key)
+        except Exception as exc:
+            response = getattr(exc, "response", {})
+            code = str(response.get("Error", {}).get("Code", "")) if isinstance(response, dict) else ""
+            if code in ("NoSuchKey", "404", "NotFound"):
+                raise AdmissionError("Crouch candidate missing: " + weapon) from None
+            raise AdmissionError("Crouch candidate readback unavailable: " + weapon) from None
+        body = result.get("Body")
+        if body is None or not hasattr(body, "read"):
+            raise AdmissionError("Crouch candidate body missing: " + weapon)
+        try:
+            if result.get("ContentLength") != size or result.get("ContentType") != MIME:
+                raise AdmissionError("Crouch candidate metadata mismatch: " + weapon)
+            data = body.read(size + 1)
+            if (not isinstance(data, bytes) or len(data) != size or len(data) < 33
+                    or data[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+                    or struct.unpack(">II", data[16:24]) != (2048, 256)
+                    or hashlib.sha256(data).hexdigest() != sha):
+                raise AdmissionError("Crouch candidate bytes mismatch: " + weapon)
+        finally:
+            body.close()
+        assets[weapon] = {"key": key, "sha256": sha, "bytes": size}
+    require_private(reader)
+    return {"bucket": BUCKET, "generation": "crouch-walk-v6",
+            "status": "verified-not-activated", "assets": assets, "writes": 0}
+
+
 def cf_result(opener, request, label):
     # No redirects or raw provider response/error text in logs.
     try:
@@ -176,7 +220,7 @@ def cf_result(opener, request, label):
         raise AdmissionError("Cloudflare " + label + " unavailable") from None
 
 
-def temporary_credentials(token, account, *, opener=None):
+def temporary_credentials(token, account, *, opener=None, crouch_read_only=False):
     """Ask R2 for short-lived credentials scoped to the four exact object keys.
 
     https://developers.cloudflare.com/r2/api/s3/temporary-credentials/
@@ -196,8 +240,9 @@ def temporary_credentials(token, account, *, opener=None):
         raise AdmissionError("Cloudflare R2 token verification unavailable")
     body = json.dumps({
         "bucket": BUCKET, "parentAccessKeyId": parent,
-        "ttlSeconds": 900, "permission": "object-read-write",
-        "objects": [object_key(weapon) for weapon in HASHES],
+        "ttlSeconds": 900, "permission": "object-read-only" if crouch_read_only else "object-read-write",
+        "objects": ([crouch_key(weapon) for weapon in CROUCH] if crouch_read_only
+                    else [object_key(weapon) for weapon in HASHES]),
     }).encode("utf-8")
     result = cf_result(client, urllib.request.Request(
         root + f"/accounts/{account}/r2/temp-access-credentials",
@@ -211,9 +256,11 @@ def temporary_credentials(token, account, *, opener=None):
     return values
 
 
-def s3_credentials(environ, account):
+def s3_credentials(environ, account, *, crouch_read_only=False):
     mode = environ.get("PAWN_ACTION_ASSETS_R2_AUTH_MODE", "dedicated-s3")
     if mode == "cloudflare-token":
+        if crouch_read_only:
+            return temporary_credentials(environ.get("CLOUDFLARE_API_TOKEN", ""), account, crouch_read_only=True)
         return temporary_credentials(environ.get("CLOUDFLARE_API_TOKEN", ""), account)
     if mode != "dedicated-s3":
         raise AdmissionError("Unknown art R2 credential mode")
@@ -224,12 +271,12 @@ def s3_credentials(environ, account):
     return key, secret, None
 
 
-def s3_client(environ, reader):
+def s3_client(environ, reader, *, crouch_read_only=False):
     import boto3
     from botocore.config import Config
     if not ACCOUNT.fullmatch(getattr(reader, "account", "")):
         raise AdmissionError("Exact Cloudflare account required")
-    key, secret, session = s3_credentials(environ, reader.account)
+    key, secret, session = s3_credentials(environ, reader.account, crouch_read_only=crouch_read_only)
     return boto3.client("s3", endpoint_url=f"https://{reader.account}.r2.cloudflarestorage.com",
                         region_name="auto", aws_access_key_id=key, aws_secret_access_key=secret,
                         aws_session_token=session,
@@ -238,7 +285,7 @@ def s3_client(environ, reader):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("plan", "inventory", "publish"))
+    parser.add_argument("action", choices=("plan", "inventory", "publish", "verify-crouch"))
     parser.add_argument("--confirm-bucket", default="")
     args = parser.parse_args()
     try:
@@ -254,8 +301,11 @@ def main():
             else:
                 if args.confirm_bucket != BUCKET:
                     raise AdmissionError("Exact --confirm-bucket pawn-action required")
-                pack = prepare()
-                result = publish(reader, s3_client(os.environ, reader), pack, args.confirm_bucket)
+                if args.action == "verify-crouch":
+                    result = verify_crouch(reader, s3_client(os.environ, reader, crouch_read_only=True))
+                else:
+                    pack = prepare()
+                    result = publish(reader, s3_client(os.environ, reader), pack, args.confirm_bucket)
                 OUTPUT.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
         print("PAWN_ACTION_ART_R2 " + json.dumps(result, sort_keys=True))
     except (AdmissionError, InventoryError) as exc:

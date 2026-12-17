@@ -187,3 +187,41 @@ class ArtTests(unittest.TestCase):
         with self.assertRaisesRegex(art.AdmissionError, "R2 object permissions"):
             art.publish(self.reader, broken, self.pack, "pawn-action")
         self.assertEqual(broken.puts, [])
+
+    def test_crouch_readback_exact_bytes_and_no_writes(self):
+        pack = {w: b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" +
+                   struct.pack(">II", 2048, 256) + b"\x08\x06\x00\x00\x00" +
+                   w.encode() + b"0000" for w in art.CROUCH}
+        pins = {w: (hashlib.sha256(data).hexdigest(), len(data)) for w, data in pack.items()}
+        with patch.object(art, "CROUCH", pins):
+            self.store.objects.update({art.crouch_key(w): data for w, data in pack.items()})
+            report = art.verify_crouch(self.reader, self.store)
+            self.assertEqual(len(report["assets"]), 4)
+            self.assertEqual(report["writes"], 0)
+            key = art.crouch_key("pistol")
+            self.store.objects[key] = b"x" + pack["pistol"][1:]
+            with self.assertRaisesRegex(art.AdmissionError, "bytes mismatch"):
+                art.verify_crouch(self.reader, self.store)
+            del self.store.objects[key]
+            with self.assertRaisesRegex(art.AdmissionError, "missing: pistol"):
+                art.verify_crouch(self.reader, self.store)
+            self.assertEqual(self.store.puts, [])
+
+    def test_crouch_mint_is_read_only_exact_keys(self):
+        class Response(io.BytesIO):
+            status = 200
+        class Opener:
+            def __init__(self):
+                self.requests = []
+            def open(self, request, *, timeout):
+                self.requests.append(request)
+                result = ({"status": "active", "id": "b" * 32}
+                          if len(self.requests) == 1 else
+                          {"accessKeyId": "id", "secretAccessKey": "key", "sessionToken": "session"})
+                return Response(json.dumps({"success": True, "result": result}).encode())
+        opener = Opener()
+        art.temporary_credentials("fixture", self.reader.account, opener=opener, crouch_read_only=True)
+        body = json.loads(opener.requests[-1].data)
+        self.assertEqual(body["permission"], "object-read-only")
+        self.assertEqual(body["objects"], [art.crouch_key(w) for w in art.CROUCH])
+        self.assertEqual(body["bucket"], "pawn-action")
