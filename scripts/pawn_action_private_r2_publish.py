@@ -26,7 +26,10 @@ from pawn_action_locked_pages_deploy import NoRedirect
 import pawn_action_web_package as pkg
 
 PREFIX = "pawn-action/releases/"
-MAX_BYTES = 512 * 1024**2
+# Dedicated staging bucket only; shared/public budgets are unchanged.
+MAX_BYTES = 1024**3
+HEADROOM_WARNING_PERCENT = 75
+HEADROOM_WARNING_RELEASES = 4
 MAX_PAGES = 100
 S3_KEYS = ("PAWN_ACTION_PRIVATE_R2_ACCESS_KEY_ID",
            "PAWN_ACTION_PRIVATE_R2_SECRET_ACCESS_KEY")
@@ -196,7 +199,14 @@ def capacity_report(existing: dict[str, int], entries: dict) -> dict:
     ]
     # Bound diagnostic output, not the underlying inventory or budget.
     omitted = releases[64:]
+    candidate_bytes = sum(data["bytes"] for _, data in entries.values())
+    available = max(0, MAX_BYTES - projection["projectedBytes"])
+    slots = available // candidate_bytes if candidate_bytes > 0 else None
+    warning = (projection["projectedBytes"] * 100 >= MAX_BYTES * HEADROOM_WARNING_PERCENT
+               or (slots is not None and slots < HEADROOM_WARNING_RELEASES))
     return {"bucket": BUCKET, "limitBytes": MAX_BYTES,
+            "candidateBytes": candidate_bytes, "availableBytesAfter": available,
+            "additionalFullReleaseSlotsEstimate": slots, "headroomWarning": warning,
             "existingBytes": sum(existing.values()), **projection,
             "shortfallBytes": max(0, projection["projectedBytes"] - MAX_BYTES),
             "releases": releases[:64], "releaseCount": len(releases),
@@ -210,7 +220,10 @@ def budget(existing: dict[str, int], entries: dict) -> dict:
     if projection["projectedBytes"] > MAX_BYTES or projection["projectedBytes"] <= 0:
         print("PAWN_ACTION_PRIVATE_R2_CAPACITY " +
               json.dumps(capacity_report(existing, entries), sort_keys=True))
-        raise AdmissionError("Private Pawn Action 512 MiB storage budget exceeded")
+        raise AdmissionError("Private Pawn Action staging storage budget exceeded")
+    report = capacity_report(existing, entries)
+    if report["headroomWarning"]:
+        print("PAWN_ACTION_PRIVATE_R2_HEADROOM " + json.dumps(report, sort_keys=True))
     return projection
 
 

@@ -16,6 +16,8 @@ from pawn_action_private_r2_create import BucketCreator, BucketInventory
 from pawn_action_source_admission import AdmissionError, GithubReader, REPO, SHA, admit
 
 MAX_RUNS = 24
+# Do not increase the maximum diagnostic download when increasing storage.
+MAX_READBACK_BYTES = 512 * 1024**2
 
 
 def discover(reader):
@@ -77,7 +79,7 @@ def verify_selected_bytes(client, chain, revisions):
             raise AdmissionError("Readback release not in authenticated chain")
         rows.extend(selection.canonical(by_revision[revision])["files"])
     total = sum(row["bytes"] for row in rows)
-    if not 0 < total <= pub.MAX_BYTES:
+    if not 0 < total <= min(pub.MAX_BYTES, MAX_READBACK_BYTES):
         raise AdmissionError("Readback exceeds private release budget")
     for row in rows:
         pub.verify_remote(client, row["key"], row)
