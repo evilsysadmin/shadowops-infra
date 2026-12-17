@@ -14,6 +14,28 @@ SHA = "a" * 40
 
 
 class PublicReadinessTests(unittest.TestCase):
+    def test_workflow_tracks_transitive_imports_and_preserves_live_guard(self):
+        flow = (Path(__file__).resolve().parents[1]
+                / ".github/workflows/snooker-identity-public-probe.yml").read_text()
+        pr, push = flow.split("\n  push:\n", 1)
+        push = push.split("\n  workflow_dispatch:", 1)[0]
+        for path in (
+            "scripts/snooker_staging_operator.py",
+            "scripts/snooker_staging_publish.py",
+            "scripts/snooker_pages_readiness.py",
+            "scripts/snooker_source_admission.py",
+            "scripts/snooker_pages_provision.py",
+        ):
+            self.assertIn("      - '" + path + "'", pr)
+            self.assertIn("      - '" + path + "'", push)
+        self.assertIn("group: snooker-identity-public-probe-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}", flow)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", flow)
+        live = flow.split("\n  probe:\n", 1)[1]
+        self.assertIn("github.event_name != 'pull_request'", live)
+        self.assertIn("github.repository == 'evilsysadmin/shadowops-infra'", live)
+        self.assertIn("github.ref == 'refs/heads/main'", live)
+        self.assertNotIn("secrets.", flow)
+
     def test_ready_login_and_public_release_are_reported_without_secrets(self):
         self.assertEqual(
             probe.inspect(login_probe=lambda: None, release_probe=lambda: SHA),
