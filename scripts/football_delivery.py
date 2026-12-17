@@ -31,7 +31,12 @@ PUBLIC_HEADERS={'User-Agent':'ShadowOps-Football-Delivery/1.0 (+https://github.c
 class DeliveryError(ValueError):pass
 
 def github(path):
- if not path.startswith('/repos/'+REPO+'/') or '..' in path:raise DeliveryError('Source path outside Football')
+ prefix='/repos/'+REPO+'/compare/'
+ exact_compare=re.fullmatch(re.escape(prefix)+r'[a-f0-9]{40}\.\.\.[a-f0-9]{40}\?per_page=1',path)
+ if (not path.startswith('/repos/'+REPO+'/') or '//' in path
+     or ('..' in path and exact_compare is None)
+     or (path.startswith(prefix) and exact_compare is None)):
+  raise DeliveryError('Source path outside Football')
  request=urllib.request.Request('https://api.github.com'+path,headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json'})
  try:
   with urllib.request.urlopen(request,timeout=25) as response:return json.load(response)
@@ -57,9 +62,34 @@ def verified_push_runs(reader,sha,workflow,needed):
           and j.get('conclusion')=='success' and j.get('completed_at')}
   if needed<=passed:yield run
 
-def admit(reader=github):
- current=reader(f'/repos/{REPO}/commits/main');sha=current.get('sha','')
- if not HEX.fullmatch(sha):raise DeliveryError('Full source SHA required')
+def source_head(reader):
+ current=reader(f'/repos/{REPO}/commits/main')
+ sha=current.get('sha','') if isinstance(current,dict) else ''
+ if not isinstance(sha,str) or not HEX.fullmatch(sha):
+  raise DeliveryError('Full source SHA required')
+ return sha
+
+def require_ancestor(reader,ancestor,descendant):
+ """Prove exact immutable source lineage; never infer ancestry from dates."""
+ if any(not isinstance(sha,str) or not HEX.fullmatch(sha) for sha in (ancestor,descendant)):
+  raise DeliveryError('Full source SHAs required')
+ if ancestor==descendant:return
+ proof=reader(f'/repos/{REPO}/compare/{ancestor}...{descendant}?per_page=1')
+ if not isinstance(proof,dict):raise DeliveryError('Football ancestry evidence missing')
+ base,merge=proof.get('base_commit'),proof.get('merge_base_commit')
+ if not (proof.get('status')=='ahead' and type(proof.get('ahead_by')) is int
+         and proof['ahead_by']>0 and type(proof.get('behind_by')) is int
+         and proof['behind_by']==0 and isinstance(base,dict) and base.get('sha')==ancestor
+         and isinstance(merge,dict) and merge.get('sha')==ancestor):
+  raise DeliveryError('Football source is not an ancestor of the required revision')
+
+def admit(reader=github,*,source_sha=None):
+ # Exact-SHA mode is an offline-tested prerequisite for queued publication.
+ # Existing publisher callers still select current main until the live
+ # predecessor and R2 cleanup fences have been migrated.
+ current=source_head(reader)
+ sha=current if source_sha is None else source_sha
+ require_ancestor(reader,sha,current)
  # XI lives in a separate workflow: checking only the visual/Web release run
  # could publish a broken or pending 22-player match. Never admit without both.
  if not next(verified_push_runs(reader,sha,XI_WORKFLOW,{XI_CHECK}),None):
@@ -72,6 +102,8 @@ def admit(reader=github):
   if len(matches)!=1:raise DeliveryError('Unique source artifact required')
   artifact=matches[0]
   if not re.fullmatch(r'sha256:[a-f0-9]{64}',artifact.get('digest','')):raise DeliveryError('Artifact digest required')
+  if source_sha is not None:
+   require_ancestor(reader,sha,source_head(reader))
   return {'source_sha':sha,'run_id':rid,'artifact_id':artifact['id'],'artifact_digest':artifact['digest']}
  return None
 
