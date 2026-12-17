@@ -1,0 +1,78 @@
+name: Pawn Action · dedicated art R2 custody
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/pawn-action-art-r2.yml'
+      - 'scripts/pawn_action_art_r2.py'
+      - 'tests/test_pawn_action_art_r2.py'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/pawn-action-art-r2.yml'
+      - 'scripts/pawn_action_art_r2.py'
+      - 'tests/test_pawn_action_art_r2.py'
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [inventory, plan, publish]
+        default: inventory
+        required: true
+      confirm_bucket:
+        description: 'Publish only: exact pawn-action'
+        type: string
+        required: false
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -S -m unittest discover -s tests -p test_pawn_action_art_r2.py -v
+      - run: python3 -S scripts/pawn_action_art_r2.py plan
+  custody:
+    needs: contracts
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.ref == 'refs/heads/main' &&
+      (inputs.action == 'inventory' || (inputs.action == 'publish' && inputs.confirm_bucket == 'pawn-action'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: staging
+    concurrency:
+      group: pawn-action-art-r2-custody
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install S3 client for the explicit copy only
+        if: inputs.action == 'publish'
+        run: python3 -m pip install --disable-pip-version-check 'boto3==1.40.45'
+      - name: Verify bucket privacy and copy only pinned atlases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PAWN_ACTION_ASSETS_R2_ACCESS_KEY_ID: ${{ inputs.action == 'publish' && secrets.PAWN_ACTION_ASSETS_R2_ACCESS_KEY_ID || '' }}
+          PAWN_ACTION_ASSETS_R2_SECRET_ACCESS_KEY: ${{ inputs.action == 'publish' && secrets.PAWN_ACTION_ASSETS_R2_SECRET_ACCESS_KEY || '' }}
+          ACTION: ${{ inputs.action }}
+          CONFIRM_BUCKET: ${{ inputs.confirm_bucket }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          python3 scripts/pawn_action_art_r2.py "$ACTION" --confirm-bucket "$CONFIRM_BUCKET"
+      - name: Retain verified candidate manifest, not runtime activation
+        if: inputs.action == 'publish'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pawn-action-art-r2-candidate
+          path: pawn-action-art-candidate.json
+          if-no-files-found: error
+          retention-days: 14
