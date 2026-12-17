@@ -1,5 +1,10 @@
 """Offline behavioral tests of the actual shared workflow shell."""
 import os
+import io
+import json
+import sys
+import urllib.error
+from unittest.mock import Mock
 from pathlib import Path
 import subprocess
 import tempfile
@@ -10,6 +15,10 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = (ROOT / ".github/workflows/game-staging-signal.yml").read_text()
 SCRIPT = textwrap.dedent(WORKFLOW.split("        run: |\n", 1)[1])
 SHA = "a" * 40
+# Execute the actual embedded reviewed helper without performing network I/O.
+HELPER = SCRIPT.split("python3 - <<'PAWN_DISPATCH_PY'\n", 1)[1].split("\nPAWN_DISPATCH_PY", 1)[0]
+NAMESPACE = {"__name__": "offline_dispatch_test"}
+exec(compile(HELPER, "pawn-dispatch", "exec"), NAMESPACE)
 
 
 class GameStagingSignalTests(unittest.TestCase):
@@ -67,6 +76,20 @@ else:
     raise SystemExit(2)
 """)
             gh.chmod(0o755)
+            # The shell test verifies routing, while the actual embedded helper
+            # is separately exercised below with controlled HTTP responses.
+            python = path / "python3"
+            python.write_text("#!" + sys.executable + "\n" + """import os, pathlib, sys
+if sys.argv[1:] == ["-"]:
+    assert os.environ["SOURCE_REPO"] == "evilsysadmin/pawn-action"
+    assert os.environ["INFRA_ACTIONS_TOKEN"] == "fixture"
+    assert "def dispatch(" in sys.stdin.read()
+    with pathlib.Path(os.environ["MARKER"]).open("a") as out:
+        out.write("sent\\n")
+    raise SystemExit(int(os.environ["DISPATCH_FAILURE"]))
+os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
+""")
+            python.chmod(0o755)
             marker = path / "sent"
             env = {**os.environ, "PATH": name + os.pathsep + os.environ["PATH"],
                    "SOURCE_REPO": repo, "CI_PATH": ci_path, "SOURCE_SHA": sha,
@@ -191,6 +214,69 @@ else:
         self.assertNotIn("download-artifact", WORKFLOW)
         self.assertNotIn("secrets: inherit", WORKFLOW)
         self.assertNotIn("inputs:", WORKFLOW)
+
+
+
+class PawnDispatchRateLimitTests(unittest.TestCase):
+    def rejected(self, code, headers):
+        return urllib.error.HTTPError(NAMESPACE["URL"], code, "fixture", headers, io.BytesIO(b""))
+
+    def invoke(self, effects):
+        opener = Mock()
+        opener.open.side_effect = effects
+        sleep = Mock()
+        return opener, sleep
+
+    def accepted(self):
+        response = Mock()
+        response.__enter__ = Mock(return_value=Mock(status=204))
+        response.__exit__ = Mock(return_value=False)
+        return response
+
+    def test_exact_direct_post_and_no_metadata_lookup(self):
+        opener, sleep = self.invoke([self.accepted()])
+        NAMESPACE["dispatch"](SHA, "fixture", opener=opener, now=lambda: 100, sleep=sleep)
+        opener.open.assert_called_once()
+        request = opener.open.call_args.args[0]
+        self.assertEqual(request.full_url, NAMESPACE["URL"])
+        self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(json.loads(request.data), {"ref": "main", "inputs": {"operation": "release", "source_sha": SHA}})
+        sleep.assert_not_called()
+
+    def test_primary_rate_limit_reset_and_retry_after(self):
+        for code, headers, delay in (
+            (403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "160"}, 62),
+            (429, {"Retry-After": "30"}, 32),
+        ):
+            with self.subTest(code=code):
+                opener, sleep = self.invoke([self.rejected(code, headers), self.accepted()])
+                NAMESPACE["dispatch"](SHA, "fixture", opener=opener, now=lambda: 100, sleep=sleep)
+                self.assertEqual(opener.open.call_count, 2)
+                self.assertEqual(opener.open.call_args_list[0].args[0].data, opener.open.call_args_list[1].args[0].data)
+                sleep.assert_called_once_with(delay)
+
+    def test_no_retry_for_ambiguous_or_unbounded_failure(self):
+        for error in (
+            self.rejected(403, {}),
+            self.rejected(500, {"Retry-After": "30"}),
+            self.rejected(302, {"Retry-After": "30"}),
+            self.rejected(429, {"Retry-After": "99999"}),
+            TimeoutError("uncertain"),
+        ):
+            with self.subTest(error=error):
+                opener, sleep = self.invoke([error])
+                with self.assertRaises(RuntimeError):
+                    NAMESPACE["dispatch"](SHA, "fixture", opener=opener, now=lambda: 100, sleep=sleep)
+                self.assertEqual(opener.open.call_count, 1)
+                sleep.assert_not_called()
+
+    def test_second_rate_limit_stops(self):
+        headers = {"Retry-After": "1"}
+        opener, sleep = self.invoke([self.rejected(429, headers), self.rejected(429, headers)])
+        with self.assertRaises(RuntimeError):
+            NAMESPACE["dispatch"](SHA, "fixture", opener=opener, now=lambda: 100, sleep=sleep)
+        self.assertEqual(opener.open.call_count, 2)
+        sleep.assert_called_once_with(3)
 
 
 if __name__ == "__main__":
