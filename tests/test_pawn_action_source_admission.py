@@ -7,6 +7,8 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch, MagicMock
+import json
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -76,6 +78,45 @@ class PawnAdmissionTests(unittest.TestCase):
         reader.head = "b" * 40
         with self.assertRaises(gate.AdmissionError):
             gate.admit(reader, SHA)
+
+    def test_real_reader_allows_only_exact_queued_compare_path(self):
+        reader = gate.GithubReader("fixture")
+        prefix = "/repos/" + gate.REPO + "/compare/"
+        path = prefix + SHA + "..." + "b" * 40 + "?per_page=1"
+        response = MagicMock()
+        response.status = 200
+        response.read.return_value = b'{"status":"ahead"}'
+        with patch.object(gate.urllib.request, "urlopen") as request:
+            request.return_value.__enter__.return_value = response
+            self.assertEqual(reader.get(path), {"status": "ahead"})
+            self.assertEqual(request.call_args.args[0].full_url, "https://api.github.com" + path)
+            request.reset_mock()
+            for bad in (prefix + "main..." + SHA + "?per_page=1",
+                        prefix + SHA + "..." + "b" * 40 + "?per_page=2",
+                        prefix + SHA + "..." + "b" * 40 + "/../x?per_page=1",
+                        "/repos/other/pawn-action/compare/" + SHA + "..." + "b" * 40 + "?per_page=1",
+                        "/repos/" + gate.REPO + "/commits/../main"):
+                with self.subTest(path=bad), self.assertRaises(gate.AdmissionError):
+                    reader.get(bad)
+            request.assert_not_called()
+
+    def test_queued_admission_through_real_reader_with_mocked_http(self):
+        fixture = Reader()
+        fixture.head = "b" * 40
+        requested = []
+        def http(req, timeout):
+            path = req.full_url.removeprefix("https://api.github.com")
+            requested.append(path)
+            response = MagicMock()
+            response.status = 200
+            response.read.return_value = json.dumps(fixture.get(path)).encode()
+            context = MagicMock()
+            context.__enter__.return_value = response
+            return context
+        with patch.object(gate.urllib.request, "urlopen", side_effect=http):
+            receipt = gate.admit(gate.GithubReader("fixture"), SHA, allow_ancestor=True)
+        self.assertEqual(receipt["source_sha"], SHA)
+        self.assertEqual(sum("/compare/" in p for p in requested), 2)
 
     def test_queued_green_ancestor_survives_main_advance(self):
         reader = Reader()

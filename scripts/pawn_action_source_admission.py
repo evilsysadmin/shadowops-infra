@@ -35,7 +35,17 @@ class GithubReader:
         self.token = token
 
     def get(self, path):
-        if not path.startswith("/repos/" + REPO + "/") or ".." in path or "//" in path:
+        # The queued-release comparison endpoint has a literal triple-dot
+        # separator. Allow only the exact, fixed-repository two-SHA form;
+        # retain the existing traversal rejection everywhere else.
+        compare_prefix = "/repos/" + REPO + "/compare/"
+        exact_compare = re.fullmatch(
+            re.escape(compare_prefix) + r"[a-f0-9]{40}\.\.\.[a-f0-9]{40}\?per_page=1",
+            path,
+        )
+        if (not path.startswith("/repos/" + REPO + "/") or "//" in path
+                or (".." in path and exact_compare is None)
+                or (path.startswith(compare_prefix) and exact_compare is None)):
             raise AdmissionError("GitHub API path outside Pawn Action allowlist")
         request = urllib.request.Request(
             "https://api.github.com" + path,
