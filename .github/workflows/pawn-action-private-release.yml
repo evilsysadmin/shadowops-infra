@@ -85,6 +85,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_private_r2_publish.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_private_r2_retention.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_release_receipt.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_retention_selection.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_private_release_prepare.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_protected_pages.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_first_cutover.py' -v
