@@ -713,3 +713,8 @@ The pure `pawn_action_retention_selection.preview` helper validates receipt shap
 ### Authenticated receipt reader (read-only prerequisite)
 
 The `pawn_action_receipt_provenance.read_receipt` helper binds an exact Infra Actions run, current attempt, pinned workflow identity, reviewed producer ancestry, successful release job and cutover/receipt steps to one unexpired artifact. It verifies ZIP size/digest, bounds and validates the sole JSON member, checks payload producer identity and rechecks the run against reruns. Authenticated requests stay on api.github.com; signed artifact downloads receive no token. No release integration or deletion authority yet; source lineage, current live audit and inventory/rollback verification remain independent gates. Older releases without receipts stay manual-review only.
+
+
+### Authenticated retention diagnostic
+
+Dispatch `operation=receipt-preview` with exact current green `source_sha`, no confirmations or retain/retire inputs. It uses the serialized staging workflow, source admission, private inventory and audited live anchor. Under capacity pressure it checks a bounded window of 24 successful main dispatches, authenticates available current-attempt receipt artifacts and verifies strict source ancestry before selection. The report never authorizes or performs deletion, never returns a confirmation, and does not claim fresh object hash readback. Missing active/two rollback receipts returns manual-review-required; older expired/untracked objects remain untouched. Rechecks privacy, live identity, inventory and candidate admission before returning. Normal release and explicit retention/cleanup workflows remain unchanged. The bounded window is not exhaustive history.

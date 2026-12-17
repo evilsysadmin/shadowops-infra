@@ -19,7 +19,7 @@ on:
     inputs:
       operation:
         type: choice
-        options: [prepare, publish, activate, audit, reconcile, verify, update, refresh-worker, release, capacity, retention-plan, retention-apply, cleanup-plan, cleanup-apply]
+        options: [prepare, publish, activate, audit, reconcile, verify, update, refresh-worker, release, capacity, receipt-preview, retention-plan, retention-apply, cleanup-plan, cleanup-apply]
         default: prepare
       source_sha:
         description: 'Exact green game SHA on main history for release; other operations retain their existing admission contract'
@@ -87,6 +87,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_release_receipt.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_retention_selection.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_receipt_provenance.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_retention_preview.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_private_release_prepare.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_protected_pages.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_first_cutover.py' -v
@@ -94,7 +95,7 @@ jobs:
 
   release:
     needs: contracts
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.operation == 'prepare' || inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || inputs.operation == 'reconcile' || inputs.operation == 'release' || inputs.operation == 'capacity' || inputs.operation == 'retention-plan' || inputs.operation == 'retention-apply' || inputs.operation == 'cleanup-plan' || inputs.operation == 'cleanup-apply')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.operation == 'prepare' || inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || inputs.operation == 'reconcile' || inputs.operation == 'release' || inputs.operation == 'capacity' || inputs.operation == 'receipt-preview' || inputs.operation == 'retention-plan' || inputs.operation == 'retention-apply' || inputs.operation == 'cleanup-plan' || inputs.operation == 'cleanup-apply')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: staging
@@ -118,7 +119,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ -z "$REQUEST_ID" || "$REQUEST_ID" =~ ^[a-f0-9]{32}$ ]]
-          if [[ "$OPERATION" == capacity || "$OPERATION" == retention-plan || "$OPERATION" == retention-apply || "$OPERATION" == cleanup-plan || "$OPERATION" == cleanup-apply ]]; then
+          if [[ "$OPERATION" == capacity || "$OPERATION" == receipt-preview || "$OPERATION" == retention-plan || "$OPERATION" == retention-apply || "$OPERATION" == cleanup-plan || "$OPERATION" == cleanup-apply ]]; then
             [[ -z "$CONFIRM_RELEASE" && -z "$PREVIOUS_SOURCE_SHA" && -z "$PREVIOUS_RELEASE" ]]
           fi
           if [[ "$OPERATION" == retention-plan || "$OPERATION" == retention-apply || "$OPERATION" == cleanup-plan || "$OPERATION" == cleanup-apply ]]; then
@@ -197,7 +198,7 @@ jobs:
           python3 scripts/pawn_action_protected_pages.py identity
           python3 scripts/pawn_action_protected_pages.py package --out "$RUNNER_TEMP/pawn-action-protected"
       - name: Install pinned S3 client
-        if: inputs.operation == 'cleanup-plan' || inputs.operation == 'cleanup-apply' || inputs.operation == 'retention-plan' || inputs.operation == 'retention-apply' || inputs.operation == 'capacity' || inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
+        if: inputs.operation == 'cleanup-plan' || inputs.operation == 'cleanup-apply' || inputs.operation == 'retention-plan' || inputs.operation == 'retention-apply' || inputs.operation == 'capacity' || inputs.operation == 'receipt-preview' || inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
         run: python3 -m pip install --disable-pip-version-check 'boto3==1.40.45'
       - name: Inspect private R2 capacity without writes
         if: inputs.operation == 'capacity'
@@ -210,6 +211,20 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/pawn_action_private_r2_publish.py capacity --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/pawn-action-release/candidate"
+      - name: Preview authenticated receipt retention without writes
+        if: inputs.operation == 'receipt-preview'
+        env:
+          GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+          INFRA_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+          PAWN_ACTION_R2_USE_CF_TOKEN: '1'
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(GH_TOKEN="$INFRA_ACTIONS_READ_TOKEN" gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          python3 scripts/pawn_action_retention_preview.py --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/pawn-action-release/candidate"
       - name: Plan or apply exact private R2 retirement
         if: inputs.operation == 'retention-plan' || inputs.operation == 'retention-apply' || inputs.operation == 'cleanup-plan' || inputs.operation == 'cleanup-apply'
         env:
