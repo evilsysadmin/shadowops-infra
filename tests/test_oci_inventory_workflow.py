@@ -66,6 +66,29 @@ class TestTrustedOCIInventoryWorkflow(unittest.TestCase):
                 self.assertIn("group: shadowops-oci-host-operations", live)
                 self.assertIn("cancel-in-progress: false", live)
 
+    def test_read_only_audit_and_vault_locator_share_sdk_without_wider_admission(self):
+        workflows = ROOT / ".github/workflows"
+        audit = (workflows / "snooker-atlas-release-audit.yml").read_text()
+        contracts, live = audit.split("\n  oci:\n", 1)
+        self.assertIn("'.github/actions/setup-oci-sdk/**'", contracts.split("  push:", 1)[0])
+        self.assertNotIn("uses: ./.github/actions/setup-oci-sdk", contracts)
+        self.assertIn("github.event_name != 'pull_request'", live)
+        self.assertIn("github.ref == 'refs/heads/main'", live)
+        self.assertIn("needs: contracts", live)
+        self.assertIn("environment:\n      name: staging", live)
+        self.assertIn("permissions:\n      contents: read", live)
+        vault = (workflows / "staging-vault-locator.yml").read_text()
+        self.assertIn("on:\n  workflow_dispatch:", vault)
+        self.assertNotIn("pull_request:", vault)
+        self.assertNotIn("push:", vault)
+        self.assertIn("github.ref == 'refs/heads/main'", vault)
+        self.assertIn("environment: staging", vault)
+        self.assertIn("retention-days: 1", vault)
+        for text in (live, vault):
+            self.assertIn("github.repository == 'evilsysadmin/shadowops-infra'", text)
+            self.assertEqual(text.count("uses: ./.github/actions/setup-oci-sdk"), 1)
+            self.assertNotIn("pip install", text)
+
     def test_no_host_mutation_or_secret_output(self):
         workflow = (ROOT / ".github/workflows/oci-inventory.yml").read_text()
         for forbidden in ("sudo ", "terraform apply", "gh secret set", "docker compose up",
