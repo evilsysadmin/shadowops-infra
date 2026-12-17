@@ -163,7 +163,9 @@ def publish(reader, client, pack, confirmation):
 
 
 def crouch_key(weapon):
-    return f"matthias/crouch-walk-v6/{weapon}/{CROUCH[weapon][0]}.png"
+    if weapon not in CROUCH:
+        raise AdmissionError("Unknown crouch candidate")
+    return f"matthias/crouch-walk-v6/{weapon}.png"
 
 
 def verify_crouch(reader, client):

@@ -225,7 +225,7 @@ test('refresh helper has a separate route; it contains no session or release dat
 
 test('only exact crouch art keys are served from the separate binding after live auth', async()=>{
  const f=await fixture(),token=await f.sign();
- const key='matthias/crouch-walk-v6/pistol/7c85504172956e1b6e5f4b1686c8b06f0acbdc089a0296166b2f121a3a9a2fcb.png';
+ const key='matthias/crouch-walk-v6/pistol.png';
  const path=HOST+'/art/'+key;
  const hits=[], bytes=new Uint8Array(103104);
  const bucket={
@@ -237,8 +237,9 @@ test('only exact crouch art keys are served from the separate binding after live
  assert.equal((await fetchPrivate(req(path,token,'PUT'),e,options(f))).status,405);
  assert.equal((await fetchPrivate(req(path,token,'GET',{Range:'bytes=0-10'}),e,options(f))).status,416);
  assert.equal((await fetchPrivate(req(path+'?x=1',token),e,options(f))).status,404);
- assert.equal((await fetchPrivate(req(HOST+'/art/'+key.replace('pistol/','shotgun/'),token),e,options(f))).status,404);
+ assert.equal((await fetchPrivate(req(HOST+'/art/'+key.replace('pistol.png','unknown.png'),token),e,options(f))).status,404);
  assert.equal((await fetchPrivate(req(path.replace(HOST,'https://pawn-action-staging.pages.dev'),token),e,options(f))).status,404);
+ assert.equal((await fetchPrivate(req(HOST+'/art/matthias/crouch-walk-v6/pistol/7c85504172956e1b6e5f4b1686c8b06f0acbdc089a0296166b2f121a3a9a2fcb.png',token),e,options(f))).status,404);
  assert.equal(hits.length,0);
  const yes=await fetchPrivate(req(path,token),e,options(f));
  assert.equal(yes.status,200);assert.equal(yes.headers.get('Content-Type'),'image/png');

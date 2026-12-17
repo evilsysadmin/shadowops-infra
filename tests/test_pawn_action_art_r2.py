@@ -223,5 +223,7 @@ class ArtTests(unittest.TestCase):
         art.temporary_credentials("fixture", self.reader.account, opener=opener, crouch_read_only=True)
         body = json.loads(opener.requests[-1].data)
         self.assertEqual(body["permission"], "object-read-only")
-        self.assertEqual(body["objects"], [art.crouch_key(w) for w in art.CROUCH])
+        self.assertEqual(body["objects"], [f"matthias/crouch-walk-v6/{w}.png" for w in art.CROUCH])
+        with self.assertRaises(art.AdmissionError):
+            art.crouch_key("../pistol")
         self.assertEqual(body["bucket"], "pawn-action")
