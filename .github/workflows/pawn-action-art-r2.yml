@@ -15,7 +15,7 @@ on:
     inputs:
       action:
         type: choice
-        options: [inventory, plan, publish]
+        options: [inventory, plan, verify-upload, publish]
         default: inventory
         required: true
       confirm_bucket:
@@ -40,7 +40,7 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       github.repository == 'evilsysadmin/shadowops-infra' &&
       github.ref == 'refs/heads/main' &&
-      (inputs.action == 'inventory' || (inputs.action == 'publish' && inputs.confirm_bucket == 'pawn-action'))
+      (inputs.action == 'inventory' || inputs.action == 'verify-upload' || (inputs.action == 'publish' && inputs.confirm_bucket == 'pawn-action'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: staging
@@ -51,16 +51,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install S3 client for the explicit copy only
-        if: inputs.action == 'publish'
+      - name: Install S3 client for verified object reads or explicit copy
+        if: inputs.action == 'publish' || inputs.action == 'verify-upload'
         run: python3 -m pip install --disable-pip-version-check 'boto3==1.40.45'
       - name: Verify bucket privacy and copy only pinned atlases
         env:
           GH_TOKEN: ${{ github.token }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          PAWN_ACTION_ASSETS_R2_ACCESS_KEY_ID: ${{ inputs.action == 'publish' && secrets.PAWN_ACTION_ASSETS_R2_ACCESS_KEY_ID || '' }}
-          PAWN_ACTION_ASSETS_R2_SECRET_ACCESS_KEY: ${{ inputs.action == 'publish' && secrets.PAWN_ACTION_ASSETS_R2_SECRET_ACCESS_KEY || '' }}
+          PAWN_ACTION_ASSETS_R2_ACCESS_KEY_ID: ${{ (inputs.action == 'publish' || inputs.action == 'verify-upload') && secrets.PAWN_ACTION_ASSETS_R2_ACCESS_KEY_ID || '' }}
+          PAWN_ACTION_ASSETS_R2_SECRET_ACCESS_KEY: ${{ (inputs.action == 'publish' || inputs.action == 'verify-upload') && secrets.PAWN_ACTION_ASSETS_R2_SECRET_ACCESS_KEY || '' }}
           ACTION: ${{ inputs.action }}
           CONFIRM_BUCKET: ${{ inputs.confirm_bucket }}
         shell: bash
@@ -69,7 +69,7 @@ jobs:
           test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
           python3 scripts/pawn_action_art_r2.py "$ACTION" --confirm-bucket "$CONFIRM_BUCKET"
       - name: Retain verified candidate manifest, not runtime activation
-        if: inputs.action == 'publish'
+        if: inputs.action == 'publish' || inputs.action == 'verify-upload'
         uses: actions/upload-artifact@v4
         with:
           name: pawn-action-art-r2-candidate
