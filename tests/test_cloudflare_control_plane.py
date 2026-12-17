@@ -60,6 +60,34 @@ class FakeCF:
 
 
 class CloudflareInventoryTests(unittest.TestCase):
+    def test_inventory_workflow_uses_minimal_inputs_and_manual_live_guard(self):
+        flow = (pathlib.Path(__file__).resolve().parents[1]
+                / ".github/workflows/cloudflare-inventory.yml").read_text()
+        contracts, live = flow.split("\n  inventory:\n", 1)
+
+        def sparse_paths(block):
+            return block.split("          sparse-checkout: |\n", 1)[1].split(
+                "          sparse-checkout-cone-mode: false", 1)[0].split()
+
+        self.assertEqual(sparse_paths(contracts), [
+            "/scripts/cloudflare_control_plane.py",
+            "/scripts/shadowops_tls_policy.py",
+            "/tests/test_cloudflare_control_plane.py",
+            "/.github/workflows/cloudflare-inventory.yml",
+        ])
+        self.assertEqual(sparse_paths(live), [
+            "/scripts/cloudflare_control_plane.py",
+            "/scripts/shadowops_tls_policy.py",
+        ])
+        self.assertIn("persist-credentials: false", contracts)
+        self.assertIn("persist-credentials: false", live)
+        self.assertNotIn("secrets.", contracts)
+        self.assertIn("github.event_name == 'workflow_dispatch'", live)
+        self.assertIn("github.ref == 'refs/heads/main'", live)
+        self.assertIn("github.repository == 'evilsysadmin/shadowops-infra'", live)
+        self.assertIn("group: cloudflare-inventory-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}", flow)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", flow)
+
     def test_existing_chess_resources_and_pending_chronicles(self):
         f = FakeCF()
         result = c.inspect(f)
