@@ -15,6 +15,17 @@ class IdentityPlatformContractTests(unittest.TestCase):
         cls.stage = cls.data["environments"]["staging"]
         cls.prod = cls.data["environments"]["production"]
 
+    def test_rbac_ci_keeps_real_mongo_gate_and_isolated_checkout(self):
+        flow = (ROOT / ".github/workflows/identity-rbac.yml").read_text()
+        self.assertIn("group: identity-rbac-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}", flow)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", flow)
+        self.assertIn("persist-credentials: false", flow)
+        self.assertIn("sparse-checkout: |\n            /services/identity/rbac/\n          sparse-checkout-cone-mode: false", flow)
+        self.assertIn("run: bash services/identity/rbac/ci.sh", flow)
+        self.assertEqual(flow.count("'services/identity/revocation/**'"), 2)
+        self.assertEqual(flow.count("'services/identity/rbac/**'"), 2)
+        self.assertNotIn("secrets.", flow)
+
     def test_explicitly_target_not_current_operational_state(self):
         self.assertEqual(self.data["status"], "design-only-not-deployed")
         self.assertEqual(set(self.data["environments"]), {"staging", "production"})
