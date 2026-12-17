@@ -82,3 +82,26 @@ class SelectionTests(unittest.TestCase):
         del existing[chain[-2]["files"][0]["key"]]
         with self.assertRaises(AdmissionError):
             sel.preview(existing, entries, **opts)
+
+
+class TwoReleasePolicyTests(unittest.TestCase):
+    def test_proactive_selection_with_capacity_to_spare(self):
+        chain, existing, _, opts = fixture()
+        result = sel.cleanup_preview(existing, anchor=opts["anchor"], receipts=opts["receipts"], readback_limit=10000)
+        self.assertEqual(result["protectedReleases"], [r["release"] for r in chain[-1:-3:-1]])
+        self.assertEqual(result["suggestedRetireReleases"], [r["release"] for r in chain[:3]])
+        self.assertEqual(result["remainingBytes"], 1200)  # two protected plus untracked
+        self.assertFalse(result["deletionAuthorized"])
+        self.assertNotIn("confirmation", result)
+
+    def test_bounded_batch_and_unknown_or_changed_objects(self):
+        chain, existing, _, opts = fixture()
+        existing[chain[0]["files"][0]["key"]] += 1
+        result = sel.cleanup_preview(existing, anchor=opts["anchor"], receipts=opts["receipts"], readback_limit=1200)
+        self.assertEqual(result["suggestedRetireReleases"], [chain[1]["release"]])
+        self.assertEqual(result["reclaimBytes"], 400)
+        with self.assertRaises(AdmissionError):
+            sel.cleanup_preview(existing, anchor=opts["anchor"], receipts=[chain[-1]], readback_limit=10000)
+        del existing[chain[-2]["files"][0]["key"]]
+        with self.assertRaises(AdmissionError):
+            sel.cleanup_preview(existing, anchor=opts["anchor"], receipts=opts["receipts"], readback_limit=10000)

@@ -159,6 +159,22 @@ class RetentionTests(unittest.TestCase):
             self.assertEqual(r.main(["plan", *args, "--candidate", "/unused"], {}), 1)
             client.assert_not_called()
 
+    def test_single_rollback_cleanup_preserves_active_and_predecessor(self):
+        existing, _, opts = fixture()
+        opts = {**opts, "candidate": None, "source_sha": ANCHOR["sourceSha"],
+                "retain": [ROLL1], "retire": [ROLL2, OLD]}
+        store = Store(existing)
+        plan = r.build_plan(existing, {}, **opts)
+        self.assertEqual(plan["protectedReleases"], [ACTIVE, ROLL1])
+        self.assertEqual(plan["reclaimBytes"], 800)
+        for bad in ([], [ROLL1, ROLL2, OTHER], [ROLL1, ROLL1]):
+            with self.assertRaises(AdmissionError):
+                r.build_plan(existing, {}, **{**opts, "retain": bad})
+        with self.assertRaises(AdmissionError):
+            r.build_plan(existing, {}, **{**opts, "retire": [ROLL1]})
+        r.apply_plan(store, {}, confirmation=plan["confirmation"], guard=Mock(), **opts)
+        self.assertEqual(store.objects, {**group(ACTIVE), **group(ROLL1), **group(OTHER)})
+
     def test_explicit_id_parser(self):
         self.assertEqual(r.revisions(ROLL2 + "," + ROLL1, count=2), [ROLL1, ROLL2])
         for bad in ("", "*", OLD + "," + OLD, OLD + "/index.pck", OLD.upper() + " "):

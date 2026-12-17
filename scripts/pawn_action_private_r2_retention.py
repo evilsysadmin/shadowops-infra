@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Explicit, inventory-bound retirement in the serialized private staging workflow.
 
-Only the dedicated Pawn Action bucket. The canonical deployment and two
+Only the dedicated Pawn Action bucket. The canonical deployment and one or two
 explicitly selected rollback releases are protected, plus a candidate when
 planning a publication. Cleanup-only instead pins the deployed source SHA.
 Never infer age/order from a digest. Exact plan confirmation authorizes retirement.
@@ -55,7 +55,7 @@ def build_plan(existing, entries, *, anchor, candidate, source_sha, retain, reti
     if (not REVISION.fullmatch(active)
             or (not cleanup_only and not REVISION.fullmatch(candidate))
             or not cutover.SHA.fullmatch(source_sha)
-            or len(retain) != 2 or len(set(retain)) != 2
+            or len(retain) not in (1, 2) or len(set(retain)) != len(retain)
             or active in retain or candidate in retain
             or not retire or len(retire) > MAX_RETIRE or len(set(retire)) != len(retire)
             or any(not REVISION.fullmatch(x) for x in [*retain, *retire])
@@ -185,7 +185,7 @@ def main(argv=None, environ=None):
     args = parser.parse_args(argv)
     env = os.environ if environ is None else environ
     try:
-        retain = revisions(args.retain_releases, count=2)
+        retain = revisions(args.retain_releases, maximum=2)
         retire = revisions(args.retire_releases)
         if ((args.action == "plan" and args.confirm_plan) or
                 (args.action == "apply" and not CONFIRMATION.fullmatch(args.confirm_plan))):

@@ -34,7 +34,7 @@ def canonical(value):
         raise AdmissionError("Malformed release receipt") from None
 
 
-def preview(existing, entries, *, anchor, candidate, source_sha, receipts):
+def receipt_chain(anchor, receipts):
     if not isinstance(receipts, list) or len(receipts) > MAX_RECEIPTS:
         raise AdmissionError("Invalid receipt collection")
     by_revision, source_ids, deployment_ids, producers = {}, set(), set(), set()
@@ -64,6 +64,17 @@ def preview(existing, entries, *, anchor, candidate, source_sha, receipts):
         row = by_revision.get(prev["release"]) if prev else None
         if row is not None and row["sourceSha"] != prev["sourceSha"]:
             raise AdmissionError("Receipt predecessor source mismatch")
+    return chain, by_revision, source_ids
+
+
+def matches(existing, row):
+    prefix = pub.PREFIX + row["release"] + "/"
+    actual = {k: v for k, v in existing.items() if k.startswith(prefix)}
+    return actual == {f["key"]: f["bytes"] for f in row["files"]}
+
+
+def preview(existing, entries, *, anchor, candidate, source_sha, receipts):
+    chain, by_revision, source_ids = receipt_chain(anchor, receipts)
     if len(chain) < 3:
         raise AdmissionError("Two contiguous rollback receipts required")
     if (candidate in by_revision or source_sha in source_ids
@@ -73,16 +84,11 @@ def preview(existing, entries, *, anchor, candidate, source_sha, receipts):
     if not entries or any(not k.startswith(pub.PREFIX + candidate + "/") for k in entries):
         raise AdmissionError("Candidate inventory mismatch")
 
-    def matches(row):
-        prefix = pub.PREFIX + row["release"] + "/"
-        actual = {k: v for k, v in existing.items() if k.startswith(prefix)}
-        return actual == {f["key"]: f["bytes"] for f in row["files"]}
-
     for row in chain[:3]:
-        if not matches(row):
+        if not matches(existing, row):
             raise AdmissionError("Protected release inventory differs from receipt")
     keep = [r["release"] for r in chain[:3]]
-    eligible = [r for r in reversed(chain[3:]) if matches(r)]
+    eligible = [r for r in reversed(chain[3:]) if matches(existing, r)]
     report = pub.capacity_report(existing, entries)
     retire = []
     remaining = report["shortfallBytes"]
@@ -108,3 +114,40 @@ def preview(existing, entries, *, anchor, candidate, source_sha, receipts):
         "receiptProvenance": "not-verified-by-preview",
         "writes": 0, "deletionAuthorized": False,
     }
+
+
+# Preventive policy: retain the active release and its immediate predecessor.
+# Unknown, changed and disconnected releases are never inferred disposable.
+def cleanup_preview(existing, *, anchor, receipts, readback_limit):
+    chain, _, _ = receipt_chain(anchor, receipts)
+    if len(chain) < 2:
+        raise AdmissionError("One contiguous rollback receipt required")
+    protected = chain[:2]
+    for row in protected:
+        if not matches(existing, row):
+            raise AdmissionError("Protected release inventory differs from receipt")
+    keep = [r["release"] for r in protected]
+    eligible = [r for r in reversed(chain[2:]) if matches(existing, r)]
+    used = sum(f["bytes"] for r in protected for f in r["files"])
+    if used > readback_limit:
+        raise AdmissionError("Protected release readback exceeds budget")
+    retire = []
+    for row in eligible:
+        size = sum(f["bytes"] for f in row["files"])
+        if len(retire) >= retention.MAX_RETIRE or used + size > readback_limit:
+            break
+        retire.append(row["release"])
+        used += size
+    plan = None
+    if retire:
+        plan = retention.build_plan(existing, {}, anchor=anchor, candidate=None,
+                                    source_sha=anchor["sourceSha"], retain=keep[1:], retire=retire)
+    # No approval token: even a fully evidenced preview is not delete authority.
+    return {"mode": "two-release-cleanup-preview", "protectedReleases": keep,
+            "eligibleOldestFirst": [r["release"] for r in eligible],
+            "suggestedRetireReleases": retire,
+            "reclaimBytes": plan["reclaimBytes"] if plan else 0,
+            "remainingBytes": plan["remainingBytes"] if plan else sum(existing.values()),
+            "status": "manual-plan-possible" if plan else
+                      ("readback-budget-insufficient" if eligible else "no-evidenced-retirement"),
+            "writes": 0, "deletionAuthorized": False}

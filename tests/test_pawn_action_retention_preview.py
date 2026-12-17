@@ -109,3 +109,24 @@ class PreviewTests(unittest.TestCase):
         with patch.object(provenance, "run_identity"), patch.object(provenance, "read_receipt", return_value={"verified": True}) as read:
             self.assertEqual(p.discover(reader), [{"verified": True}])
         read.assert_called_once_with(reader, 3, 1, 30)
+
+
+    def test_proactive_cleanup_authenticates_active_rollback_and_old_releases(self):
+        chain, existing, _, opts = self.options()
+        options = {k: opts[k] for k in ("anchor", "reader", "source_reader", "client")}
+        with patch.object(p, "discover", return_value=chain):
+            result = p.diagnose_cleanup(existing, **options)
+        self.assertEqual(result["suggestedRetireReleases"], [r["release"] for r in chain[:3]])
+        self.assertEqual(result["objectContentReadback"]["objects"], 20)
+        self.assertFalse(result["deletionAuthorized"])
+        self.assertEqual(opts["client"].puts, [])
+
+    def test_proactive_cleanup_missing_rollback_receipt_or_corrupt_bytes(self):
+        chain, existing, _, opts = self.options()
+        options = {k: opts[k] for k in ("anchor", "reader", "source_reader", "client")}
+        with patch.object(p, "discover", return_value=[chain[-1]]):
+            self.assertEqual(p.diagnose_cleanup(existing, **options)["status"], "manual-review-required")
+        key = chain[-2]["files"][0]["key"]
+        opts["client"].objects[key] = b"z" * existing[key]
+        with patch.object(p, "discover", return_value=chain), self.assertRaises(AdmissionError):
+            p.diagnose_cleanup(existing, **options)
