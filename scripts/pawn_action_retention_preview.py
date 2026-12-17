@@ -66,7 +66,26 @@ def require_ahead(reader, previous, current):
         raise AdmissionError("Receipt source lineage is not a strict main ancestor")
 
 
-def diagnose(existing, entries, *, anchor, candidate, source_sha, reader, source_reader):
+def verify_selected_bytes(client, chain, revisions):
+    """Stream exact protected and proposed-retirement bytes, bounded by the bucket budget."""
+    if len(revisions) != len(set(revisions)):
+        raise AdmissionError("Duplicate readback release")
+    by_revision = {row["release"]: row for row in chain}
+    rows = []
+    for revision in revisions:
+        if revision not in by_revision:
+            raise AdmissionError("Readback release not in authenticated chain")
+        rows.extend(selection.canonical(by_revision[revision])["files"])
+    total = sum(row["bytes"] for row in rows)
+    if not 0 < total <= pub.MAX_BYTES:
+        raise AdmissionError("Readback exceeds private release budget")
+    for row in rows:
+        pub.verify_remote(client, row["key"], row)
+    return {"releases": list(revisions), "objects": len(rows), "bytes": total,
+            "algorithm": "sha256", "status": "verified"}
+
+
+def diagnose(existing, entries, *, anchor, candidate, source_sha, reader, source_reader, client):
     capacity = pub.capacity_report(existing, entries)
     base = {"mode": "authenticated-retention-preview", "anchor": anchor,
             "candidateRelease": candidate, "sourceSha": source_sha,
@@ -107,11 +126,19 @@ def diagnose(existing, entries, *, anchor, candidate, source_sha, reader, source
                 "authenticatedReceipts": len(receipts)}
     result = selection.preview(existing, entries, anchor=anchor, candidate=candidate,
                                source_sha=source_sha, receipts=chain)
+    # A proposal is not evidence that the reserved rollback bytes are intact.
+    # Read the active release, both rollbacks and each proposed obsolete release.
+    # No readback is needed for a report that cannot suggest retirement.
+    readback = None
+    if result["suggestedRetireReleases"]:
+        readback = verify_selected_bytes(
+            client, chain, [r["release"] for r in chain[:3]] + result["suggestedRetireReleases"])
     return {**base, "status": result["status"], "authenticatedReceipts": len(receipts),
             "verifiedChainLength": len(chain), "selection": result,
             "suggestedRetireReleases": result["suggestedRetireReleases"],
             "receiptProvenance": "verified-exact-run-attempt-artifact",
-            "sourceLineage": "verified-strict-ancestors", "objectContentReadback": "not-performed"}
+            "sourceLineage": "verified-strict-ancestors",
+            "objectContentReadback": readback if readback is not None else "not-required"}
 
 
 def main(argv=None, environ=None):
@@ -141,7 +168,7 @@ def main(argv=None, environ=None):
         existing = pub.inventory(client)
         result = diagnose(existing, entries, anchor=anchor, candidate=manifest["release"],
                           source_sha=args.source_sha, reader=provenance.Reader(env.get("INFRA_ACTIONS_READ_TOKEN", "")),
-                          source_reader=source_reader)
+                          source_reader=source_reader, client=client)
         pub.private(privacy)
         retention.assert_anchor(cloud, anchor)
         if pub.inventory(client) != existing:

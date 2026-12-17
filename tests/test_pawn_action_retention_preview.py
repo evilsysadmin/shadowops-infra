@@ -1,3 +1,4 @@
+import hashlib
 from pathlib import Path
 import sys
 import unittest
@@ -9,6 +10,7 @@ import pawn_action_receipt_provenance as provenance
 import pawn_action_private_r2_publish as pub
 from pawn_action_source_admission import AdmissionError
 from test_pawn_action_retention_selection import fixture
+from test_pawn_action_private_r2_publish import FakeS3
 
 
 class Source:
@@ -23,7 +25,15 @@ class PreviewTests(unittest.TestCase):
     def options(self):
         chain, existing, entries, opts = fixture()
         opts.pop("receipts")
-        return chain, existing, entries, {**opts, "reader": Mock(), "source_reader": Source()}
+        objects = {}
+        for row in chain:
+            for file in row["files"]:
+                payload = file["key"].encode().ljust(file["bytes"], b"x")
+                self.assertEqual(len(payload), file["bytes"])
+                file["sha256"] = hashlib.sha256(payload).hexdigest()
+                objects[file["key"]] = payload
+        client = FakeS3(objects)
+        return chain, existing, entries, {**opts, "reader": Mock(), "source_reader": Source(), "client": client}
 
     def test_capacity_ok_needs_no_history(self):
         chain, existing, entries, opts = self.options()
@@ -46,8 +56,38 @@ class PreviewTests(unittest.TestCase):
             result = p.diagnose(existing, entries, **opts)
         self.assertEqual(result["suggestedRetireReleases"], [chain[0]["release"]])
         self.assertEqual(result["verifiedChainLength"], 5)
+        checked = [chain[4], chain[3], chain[2], chain[0]]
+        self.assertEqual(set(opts["client"].reads), {f["key"] for row in checked for f in row["files"]})
+        self.assertEqual(result["objectContentReadback"]["releases"], [row["release"] for row in checked])
+        self.assertEqual(result["objectContentReadback"]["objects"], 16)
+        self.assertEqual(result["objectContentReadback"]["bytes"], 1600)
+        self.assertEqual(opts["client"].puts, [])
         self.assertFalse(result["deletionAuthorized"])
         self.assertEqual(result["writes"], 0)
+
+    def test_same_size_corruption_of_rollback_or_retire_blocks_proposal(self):
+        for index in (4, 3, 2, 0):
+            chain, existing, entries, opts = self.options()
+            key = chain[index]["files"][0]["key"]
+            opts["client"].objects[key] = b"z" * existing[key]
+            with self.subTest(index=index), patch.object(pub, "MAX_BYTES", 2500), patch.object(p, "discover", return_value=chain):
+                with self.assertRaises(AdmissionError):
+                    p.diagnose(existing, entries, **opts)
+            self.assertEqual(opts["client"].puts, [])
+
+    def test_missing_object_during_readback_blocks_proposal(self):
+        chain, existing, entries, opts = self.options()
+        del opts["client"].objects[chain[3]["files"][0]["key"]]
+        with patch.object(pub, "MAX_BYTES", 2500), patch.object(p, "discover", return_value=chain):
+            with self.assertRaises(AdmissionError):
+                p.diagnose(existing, entries, **opts)
+
+    def test_readback_budget_is_checked_before_get(self):
+        chain, _, _, opts = self.options()
+        with patch.object(pub, "MAX_BYTES", 399):
+            with self.assertRaises(AdmissionError):
+                p.verify_selected_bytes(opts["client"], chain, [chain[0]["release"]])
+        self.assertEqual(opts["client"].reads, [])
 
     def test_divergence_and_live_anchor_mismatch_block(self):
         chain, existing, entries, opts = self.options()
