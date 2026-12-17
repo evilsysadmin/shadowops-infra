@@ -3,12 +3,18 @@ on:
   pull_request:
     paths:
       - '.github/workflows/oci-chronicles-boot-capabilities.yml'
+      - '.github/actions/setup-oci-sdk/**'
+      - 'scripts/oci_control_plane.py'
+      - 'tests/test_oci_host_probe.py'
       - 'scripts/oci_chronicles_boot_capability.py'
       - 'tests/test_oci_chronicles_boot_capability.py'
   push:
     branches: [main]
     paths:
       - '.github/workflows/oci-chronicles-boot-capabilities.yml'
+      - '.github/actions/setup-oci-sdk/**'
+      - 'scripts/oci_control_plane.py'
+      - 'tests/test_oci_host_probe.py'
       - 'scripts/oci_chronicles_boot_capability.py'
       - 'tests/test_oci_chronicles_boot_capability.py'
   workflow_dispatch:
@@ -44,9 +50,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - run: python -m pip install --disable-pip-version-check 'oci==2.185.2'
+      - name: Install pinned read-only OCI SDK
+        uses: ./.github/actions/setup-oci-sdk
       - name: Check whether isolated Chronicles first boot can use existing host authority
         run: python scripts/oci_chronicles_boot_capability.py run
