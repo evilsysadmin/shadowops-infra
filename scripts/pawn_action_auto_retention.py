@@ -120,6 +120,11 @@ def main(argv=None, environ=None):
         if result["status"] == "manual-review-required":
             print("::warning::Pawn Action retention deferred: rollback evidence unavailable")
         return 0
+    except revision.RevisionError:
+        # Distinguish the revision fence without exposing provider details.
+        # It may have tripped after a partial deletion: no blind retry.
+        print("PAWN_ACTION_AUTO_RETENTION_BLOCKED: Infra revision fence; inspect inventory before retry", file=sys.stderr)
+        return 1
     except Exception:
         # A failed delete may be partial; never retry or assert zero writes.
         print("PAWN_ACTION_AUTO_RETENTION_BLOCKED: incomplete or changed evidence, or uncertain retirement; inspect inventory before retry", file=sys.stderr)
