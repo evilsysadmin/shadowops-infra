@@ -63,12 +63,12 @@ class ProvisionTests(unittest.TestCase):
             self.assertIn("global_fetch_strictly_public",
                           cloud.project["deployment_configs"][key]["compatibility_flags"])
 
-    def test_idempotent_project_does_not_get_created_again(self):
+    def test_converged_project_performs_no_writes(self):
         cloud = Fake()
         provision.ensure(cloud)
         cloud.writes.clear()
         provision.ensure(cloud)
-        self.assertEqual([w[0] for w in cloud.writes], ["PATCH"])
+        self.assertEqual(cloud.writes, [])
 
     def test_foreign_project_and_orphan_dns_rejected_before_any_write(self):
         for cloud in (Fake(foreign=True), Fake(orphan=True), Fake(bad_flags=True)):
@@ -82,6 +82,41 @@ class ProvisionTests(unittest.TestCase):
         with self.assertRaises(provision.ProvisionError):
             provision.ensure(cloud)
         self.assertEqual([w[0] for w in cloud.writes], ["POST", "PATCH"])
+
+
+    def test_repairs_drift_preserving_existing_flags(self):
+        cloud = Fake()
+        provision.ensure(cloud)
+        cloud.writes.clear()
+        cloud.project["deployment_configs"]["preview"]["fail_open"] = True
+        cloud.project["deployment_configs"]["preview"]["compatibility_flags"].append("existing_flag")
+        provision.ensure(cloud)
+        self.assertEqual([w[0] for w in cloud.writes], ["PATCH"])
+        self.assertIn("existing_flag", cloud.project["deployment_configs"]["preview"]["compatibility_flags"])
+
+    def test_client_rejects_foreign_paths_and_unsafe_policy_before_transport(self):
+        from unittest.mock import patch
+        cloud = provision.Client.__new__(provision.Client)
+        cloud.account = ACCOUNT
+        cloud._token = "synthetic-token"
+        with patch.object(provision.shared, "write_authorized") as transport:
+            for method, path, payload in (
+                ("POST", "/zones/z-one/dns_records", {}),
+                ("PATCH", PROJECT + "/domains/other", {}),
+                ("POST", PROJECT.rsplit("/", 1)[0], {"name": "other", "production_branch": "main"}),
+                ("PATCH", PROJECT, {"deployment_configs": {"production": {}, "preview": {}}}),
+            ):
+                with self.subTest(method=method, path=path), self.assertRaises(provision.ProvisionError):
+                    cloud.write(method, path, payload)
+            transport.assert_not_called()
+
+    def test_adapter_delegates_to_shared_engine(self):
+        from unittest.mock import patch
+        cloud = Fake()
+        with patch.object(provision.shared, "ensure", return_value={"proof": True}) as engine:
+            self.assertEqual(provision.ensure(cloud), {"proof": True})
+            engine.assert_called_once_with(cloud, project_name=readiness.PROJECT,
+                                           inspect=readiness.inspect, error=provision.ProvisionError)
 
 if __name__ == "__main__":
     unittest.main()
