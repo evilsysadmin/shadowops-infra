@@ -95,6 +95,27 @@ class ArtTests(unittest.TestCase):
                 art.publish(self.reader, self.store, pack, confirmation)
         self.assertEqual(self.store.puts, [])
 
+    def test_owner_upload_reads_exact_keys_without_writes(self):
+        for weapon, data in self.pack.items():
+            name = f"matthias_{weapon}_godot_strict_8x11_256_v6.png"
+            self.store.objects["matthias/strict-v6/" + name] = data
+        result = art.verify_upload(self.reader, self.store)
+        self.assertEqual(result["writes"], 0)
+        self.assertEqual(len(result["assets"]), 4)
+        self.assertEqual(self.store.puts, [])
+        self.store.objects[art.object_key("pistol")] = self.pack["pistol"]
+        result = art.verify_upload(self.reader, self.store)
+        self.assertEqual(result["assets"]["matthias.pistol.full"]["key"], art.object_key("pistol"))
+        self.store.objects["matthias_pistol_godot_strict_8x11_256_v6.png"] = b"wrong"
+        with self.assertRaises(art.AdmissionError):
+            art.verify_upload(self.reader, self.store)
+        self.assertEqual(self.store.puts, [])
+
+    def test_owner_upload_missing_fails_closed(self):
+        with self.assertRaises(art.AdmissionError):
+            art.verify_upload(self.reader, self.store)
+        self.assertEqual(self.store.puts, [])
+
     def test_unknown_destination_error_is_not_absence(self):
         class Broken(Store):
             def get_object(self, **kwargs):

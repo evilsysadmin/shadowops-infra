@@ -31,3 +31,16 @@ enemy banks, remaining live references, and reviewed crouch-walk/audio.
 Never delete a shared source as part of this copy.
 
 Tracking: #1118.
+
+## Owner-uploaded original filenames
+
+Owner confirmed the four originals were uploaded to bucket `pawn-action`.
+Use `verify-upload` (no writes) to check exact bytes, PNG dimensions, bounded
+size and privacy from R2 itself. It accepts only the pinned content-addressed
+key, `matthias/strict-v6/<original-filename>`, or the original filename at
+bucket root, in that preference order. Any existing conflicting copy fails
+closed. The receipt records the verified key and digest, not a public URL.
+This mode needs the same dedicated bucket S3 credentials (object read is
+sufficient); it does not depend on fetching the old CDN during the live step.
+Do not delete the original shared or uploaded objects. Serving and runtime
+promotion remain separate reviewed changes.

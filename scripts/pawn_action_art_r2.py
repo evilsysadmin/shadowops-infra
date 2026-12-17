@@ -149,6 +149,46 @@ def publish(reader, client, pack, confirmation):
     }
 
 
+def verify_upload(reader, client):
+    """Read owner-uploaded banks; never copy, mutate or select unknown keys."""
+    require_private(reader)
+    assets = {}
+    for weapon in HASHES:
+        filename = f"matthias_{weapon}_godot_strict_8x11_256_v6.png"
+        candidates = (object_key(weapon), "matthias/strict-v6/" + filename, filename)
+        verified = []
+        for key in candidates:
+            try:
+                result = client.get_object(Bucket=BUCKET, Key=key)
+            except Exception as exc:
+                response = getattr(exc, "response", {})
+                code = str(response.get("Error", {}).get("Code", "")) if isinstance(response, dict) else ""
+                if code in ("NoSuchKey", "404", "NotFound"):
+                    continue
+                raise AdmissionError("Uploaded atlas read denied: " + weapon) from None
+            body = result.get("Body")
+            if body is None or not hasattr(body, "read"):
+                raise AdmissionError("Uploaded atlas body missing: " + weapon)
+            try:
+                size = result.get("ContentLength")
+                if not isinstance(size, int) or not 33 <= size <= MAX_BYTES:
+                    raise AdmissionError("Uploaded atlas size invalid: " + weapon)
+                data = body.read(size + 1)
+                if len(data) != size:
+                    raise AdmissionError("Uploaded atlas length mismatch: " + weapon)
+                verify_png(data, weapon)
+            finally:
+                body.close()
+            verified.append({"key": key, "sha256": HASHES[weapon], "bytes": size,
+                             "mime": MIME, "cell": [256, 256], "grid": [8, 11]})
+        if not verified:
+            raise AdmissionError("No exact uploaded atlas found: " + weapon)
+        assets[f"matthias.{weapon}.full"] = verified[0]
+    require_private(reader)
+    return {"schema": 1, "bucket": BUCKET, "generation": "strict-v6-polished",
+            "status": "verified-owner-upload-not-activated", "writes": 0, "assets": assets}
+
+
 def s3_client(environ, reader):
     import boto3
     key = environ.get("PAWN_ACTION_ASSETS_R2_ACCESS_KEY_ID", "")
@@ -161,7 +201,7 @@ def s3_client(environ, reader):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("plan", "inventory", "publish"))
+    parser.add_argument("action", choices=("plan", "inventory", "verify-upload", "publish"))
     parser.add_argument("--confirm-bucket", default="")
     args = parser.parse_args()
     try:
@@ -174,6 +214,9 @@ def main():
             require_private(reader)
             if args.action == "inventory":
                 result = {"bucket": BUCKET, "private": True, "writes": 0}
+            elif args.action == "verify-upload":
+                result = verify_upload(reader, s3_client(os.environ, reader))
+                OUTPUT.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
             else:
                 if args.confirm_bucket != BUCKET:
                     raise AdmissionError("Exact --confirm-bucket pawn-action required")
