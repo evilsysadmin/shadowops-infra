@@ -54,14 +54,16 @@ Tracking: #1118.
 ## Reversible crouch-walk staging preview
 
 The four reviewed candidate strips (not the executable release bucket) are
-content-addressed under `matthias/crouch-walk-v6/<weapon>/<sha256>.png`.
-They are manually uploaded by the owner; never overwrite existing keys.
+stored under the single immutable version folder `matthias/crouch-walk-v6/<weapon>.png`.
+The full SHA-256 pins remain in the verifier and Godot runtime. They are
+manually uploaded by the owner; never overwrite existing keys. Different
+bytes require a new version folder and new reviewed pins.
 Exact candidate paths and byte counts:
 
-- `matthias/crouch-walk-v6/pistol/7c85504172956e1b6e5f4b1686c8b06f0acbdc089a0296166b2f121a3a9a2fcb.png` (103104 bytes)
-- `matthias/crouch-walk-v6/machinegun/c719b2f8e179e80d2b527850e57d61ab086d7f7740787dd552cae23231ccfa9d.png` (101641 bytes)
-- `matthias/crouch-walk-v6/shotgun/4363838bcca59b8c5a3ff7fd6019992be0847eaffb4051e3c6168829a9b9bed6.png` (104900 bytes)
-- `matthias/crouch-walk-v6/panzerfaust/7932115d8420f2032a55559ce4996c472ed6e5d39101609a1bbb448da07da8c8.png` (108689 bytes)
+- `matthias/crouch-walk-v6/pistol.png` (103104 bytes)
+- `matthias/crouch-walk-v6/machinegun.png` (101641 bytes)
+- `matthias/crouch-walk-v6/shotgun.png` (104900 bytes)
+- `matthias/crouch-walk-v6/panzerfaust.png` (108689 bytes)
 
 The protected Worker serves only those four exact paths under `/art/` on
 the canonical staging hostname, with the same live Identity checks as
