@@ -102,6 +102,28 @@ class AtlasReleaseHandoffTests(unittest.TestCase):
         self.assertIn("ADMITTED_DIGEST:", preflight)
         self.assertIn("ADMITTED_SHA:", preflight)
 
+    def test_backup_jobs_reuse_sdk_and_keep_protected_serialization(self):
+        workflow = (ROOT / ".github/workflows/identity-staging-operations.yml").read_text()
+        for name, next_job in (
+            ("atlas-backup", "atlas-restore-rehearsal"),
+            ("atlas-restore-rehearsal", "atlas-roles"),
+            ("backup", None),
+        ):
+            with self.subTest(job=name):
+                section = workflow.split("\n  " + name + ":\n", 1)[1]
+                if next_job:
+                    section = section.split("\n  " + next_job + ":\n", 1)[0]
+                self.assertIn("needs: contracts", section)
+                self.assertIn("github.event_name == 'workflow_dispatch' && inputs.action == '" + name + "'", section)
+                self.assertIn("github.ref == 'refs/heads/main'", section)
+                self.assertIn("github.repository == 'evilsysadmin/shadowops-infra'", section)
+                self.assertIn("environment: staging", section)
+                self.assertIn("group: shadowops-oci-host-operations", section)
+                self.assertIn("cancel-in-progress: false", section)
+                self.assertEqual(section.count("uses: ./.github/actions/setup-oci-sdk"), 1)
+                self.assertNotIn("pip install", section)
+                self.assertIn("run: python scripts/identity_staging_release.py " + name + "\n", section)
+
     def test_protected_workflow_requires_pinned_digest_and_never_push_deploy(self):
         workflow = (ROOT / ".github/workflows/identity-staging-operations.yml").read_text()
         self.assertIn("inputs.action == 'atlas-release'", workflow)
