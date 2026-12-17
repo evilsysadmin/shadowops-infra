@@ -188,6 +188,28 @@ class PawnAdmissionTests(unittest.TestCase):
             with self.subTest(fault=fault), self.assertRaises(gate.AdmissionError):
                 gate.admit(reader, SHA)
 
+    def test_visual_metadata_has_separate_bounded_size_budget(self):
+        reader = Reader()
+        # Exact visual size that rejected the green 1cba4da release.
+        reader.artifacts[1]["size_in_bytes"] = 144370994
+        receipt = gate.admit(reader, SHA)
+        self.assertEqual(receipt["visual_artifact_id"], 2)
+        self.assertEqual(receipt["visual_artifact_digest"], reader.artifacts[1]["digest"])
+        self.assertEqual(gate.MAX_ZIP, 128 * 1024**2)
+        reader.artifacts[0]["size_in_bytes"] = gate.MAX_ZIP + 1
+        with self.assertRaises(gate.AdmissionError):
+            gate.admit(reader, SHA)
+        reader.artifacts[0]["size_in_bytes"] = 12500
+        reader.artifacts[1]["size_in_bytes"] = gate.MAX_VISUAL_EVIDENCE
+        gate.admit(reader, SHA)
+        reader.artifacts[1]["size_in_bytes"] += 1
+        with self.assertRaises(gate.AdmissionError):
+            gate.admit(reader, SHA)
+        reader.artifacts[1]["size_in_bytes"] = 144370994
+        reader.artifacts[1]["digest"] = "invalid"
+        with self.assertRaises(gate.AdmissionError):
+            gate.admit(reader, SHA)
+
     def test_zip_exact_digest_and_godot_entries(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "web.zip"

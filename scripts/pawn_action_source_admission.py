@@ -23,6 +23,9 @@ REQUIRED = {"index.html", "index.js", "index.wasm", "index.pck"}
 SHA = re.compile(r"[a-f0-9]{40}\Z")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
 MAX_ZIP = 128 * 1024**2
+# Visual evidence is admitted by metadata only, never downloaded/extracted by
+# the release preparer. Bound it separately from executable Web payloads.
+MAX_VISUAL_EVIDENCE = 256 * 1024**2
 MAX_EXPANDED = 256 * 1024**2
 
 class AdmissionError(ValueError):
@@ -67,6 +70,9 @@ def _main(reader):
     return value["sha"]
 
 def _select_artifact(artifacts, name):
+    if name not in ARTIFACTS:
+        raise AdmissionError("Unexpected source artifact name")
+    size_limit = MAX_VISUAL_EVIDENCE if name == ARTIFACTS[1] else MAX_ZIP
     matching = [x for x in artifacts if isinstance(x, dict) and x.get("name") == name]
     if len(matching) != 1:
         raise AdmissionError("Exactly one source artifact required: " + name)
@@ -74,7 +80,7 @@ def _select_artifact(artifacts, name):
     if (item.get("expired") is not False
             or type(item.get("id")) is not int or item["id"] <= 0
             or type(item.get("size_in_bytes")) is not int
-            or not 0 < item["size_in_bytes"] <= MAX_ZIP
+            or not 0 < item["size_in_bytes"] <= size_limit
             or not isinstance(item.get("digest"), str)
             or not DIGEST.fullmatch(item["digest"])):
         raise AdmissionError("Source artifact is expired or lacks an authenticated digest: " + name)
