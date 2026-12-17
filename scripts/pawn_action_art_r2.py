@@ -18,6 +18,8 @@ import urllib.request
 from cloudflare_control_plane import CloudflareReadClient, InventoryError
 from pawn_action_private_r2 import ACCOUNT, read_r2
 from pawn_action_locked_pages_deploy import NoRedirect
+from pawn_action_private_r2_publish import derived_credentials
+from pawn_action_source_admission import AdmissionError as ReleaseAdmissionError
 
 BUCKET = "pawn-action"
 SOURCE = "https://assets.chess-studio.shadowops.dpdns.org/pawn-slug-godot/releases/f9134382bb1adb60/pawn_slug_godot_atlases_v2/"
@@ -100,6 +102,8 @@ def existing_matches(client, weapon, expected, *, allow_missing=False):
         code = str(response.get("Error", {}).get("Code", "")) if isinstance(response, dict) else ""
         if allow_missing and code in ("NoSuchKey", "404", "NotFound"):
             return False
+        if code in ("AccessDenied", "403", "InvalidAccessKeyId", "SignatureDoesNotMatch"):
+            raise AdmissionError("S3 access to pawn-action denied; check existing token's R2 object permissions") from None
         raise AdmissionError("Destination readback unavailable: " + weapon) from None
     body = result.get("Body")
     if body is None or not hasattr(body, "read"):
@@ -130,7 +134,11 @@ def publish(reader, client, pack, confirmation):
             client.put_object(Bucket=BUCKET, Key=object_key(weapon), Body=pack[weapon],
                               ContentType=MIME, CacheControl="public, max-age=31536000, immutable",
                               IfNoneMatch="*")
-        except Exception:
+        except Exception as exc:
+            response = getattr(exc, "response", {})
+            code = str(response.get("Error", {}).get("Code", "")) if isinstance(response, dict) else ""
+            if code in ("AccessDenied", "403"):
+                raise AdmissionError("S3 object write denied for pawn-action; check token's R2 write permissions") from None
             raise AdmissionError("Conditional create outcome uncertain; re-inventory before retry") from None
         existing_matches(client, weapon, pack[weapon])
     require_private(reader)
@@ -149,14 +157,32 @@ def publish(reader, client, pack, confirmation):
     }
 
 
-def s3_client(environ, reader):
-    import boto3
+def s3_credentials(environ):
+    mode = environ.get("PAWN_ACTION_ASSETS_R2_AUTH_MODE", "dedicated-s3")
+    if mode == "cloudflare-token":
+        try:
+            # Same verified, in-memory derivation as the private release publisher.
+            return derived_credentials(environ.get("CLOUDFLARE_API_TOKEN", ""))
+        except ReleaseAdmissionError:
+            raise AdmissionError("Cloudflare R2 token verification unavailable") from None
+    if mode != "dedicated-s3":
+        raise AdmissionError("Unknown art R2 credential mode")
     key = environ.get("PAWN_ACTION_ASSETS_R2_ACCESS_KEY_ID", "")
     secret = environ.get("PAWN_ACTION_ASSETS_R2_SECRET_ACCESS_KEY", "")
     if not key or not secret:
         raise AdmissionError("Dedicated pawn-action art bucket S3 credentials required")
+    return key, secret
+
+
+def s3_client(environ, reader):
+    import boto3
+    from botocore.config import Config
+    if not ACCOUNT.fullmatch(getattr(reader, "account", "")):
+        raise AdmissionError("Exact Cloudflare account required")
+    key, secret = s3_credentials(environ)
     return boto3.client("s3", endpoint_url=f"https://{reader.account}.r2.cloudflarestorage.com",
-                        region_name="auto", aws_access_key_id=key, aws_secret_access_key=secret)
+                        region_name="auto", aws_access_key_id=key, aws_secret_access_key=secret,
+                        config=Config(retries={"mode": "standard", "total_max_attempts": 1}))
 
 
 def main():

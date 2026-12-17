@@ -103,3 +103,42 @@ class ArtTests(unittest.TestCase):
         with self.assertRaises(art.AdmissionError):
             art.publish(self.reader, broken, self.pack, "pawn-action")
         self.assertEqual(broken.puts, [])
+
+    def test_explicit_cloudflare_mode_reuses_verified_derivation(self):
+        env = {"PAWN_ACTION_ASSETS_R2_AUTH_MODE": "cloudflare-token",
+               "CLOUDFLARE_API_TOKEN": "fixture-token"}
+        with patch.object(art, "derived_credentials", return_value=("fixture-id", "fixture-key")) as derive:
+            self.assertEqual(art.s3_credentials(env), ("fixture-id", "fixture-key"))
+            derive.assert_called_once_with("fixture-token")
+
+    def test_failed_token_verification_never_falls_back_to_other_credentials(self):
+        env = {"PAWN_ACTION_ASSETS_R2_AUTH_MODE": "cloudflare-token",
+               "CLOUDFLARE_API_TOKEN": "fixture-token",
+               "PAWN_ACTION_ASSETS_R2_ACCESS_KEY_ID": "other-id",
+               "PAWN_ACTION_ASSETS_R2_SECRET_ACCESS_KEY": "other-key"}
+        with patch.object(art, "derived_credentials",
+                          side_effect=art.ReleaseAdmissionError("private diagnostic")):
+            with self.assertRaisesRegex(art.AdmissionError, "^Cloudflare R2 token verification unavailable$"):
+                art.s3_credentials(env)
+
+    def test_dedicated_mode_requires_both_keys_and_rejects_unknown_mode(self):
+        env = {"PAWN_ACTION_ASSETS_R2_ACCESS_KEY_ID": "id",
+               "PAWN_ACTION_ASSETS_R2_SECRET_ACCESS_KEY": "key"}
+        with patch.object(art, "derived_credentials") as derive:
+            self.assertEqual(art.s3_credentials(env), ("id", "key"))
+            with self.assertRaises(art.AdmissionError):
+                art.s3_credentials({"PAWN_ACTION_ASSETS_R2_ACCESS_KEY_ID": "id"})
+            with self.assertRaises(art.AdmissionError):
+                art.s3_credentials(dict(env, PAWN_ACTION_ASSETS_R2_AUTH_MODE="unknown"))
+            derive.assert_not_called()
+
+    def test_access_denied_is_not_missing_and_never_writes(self):
+        class Denied(Exception):
+            response = {"Error": {"Code": "AccessDenied"}}
+        class Broken(Store):
+            def get_object(self, **kwargs):
+                raise Denied()
+        broken = Broken()
+        with self.assertRaisesRegex(art.AdmissionError, "R2 object permissions"):
+            art.publish(self.reader, broken, self.pack, "pawn-action")
+        self.assertEqual(broken.puts, [])
