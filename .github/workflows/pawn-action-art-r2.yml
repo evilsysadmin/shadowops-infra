@@ -18,6 +18,12 @@ on:
         options: [inventory, plan, publish]
         default: inventory
         required: true
+      credential_mode:
+        description: 'Publish authentication (existing Cloudflare token by default)'
+        type: choice
+        options: [cloudflare-token, dedicated-s3]
+        default: cloudflare-token
+        required: true
       confirm_bucket:
         description: 'Publish only: exact pawn-action'
         type: string
@@ -59,8 +65,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          PAWN_ACTION_ASSETS_R2_ACCESS_KEY_ID: ${{ inputs.action == 'publish' && secrets.PAWN_ACTION_ASSETS_R2_ACCESS_KEY_ID || '' }}
-          PAWN_ACTION_ASSETS_R2_SECRET_ACCESS_KEY: ${{ inputs.action == 'publish' && secrets.PAWN_ACTION_ASSETS_R2_SECRET_ACCESS_KEY || '' }}
+          PAWN_ACTION_ASSETS_R2_AUTH_MODE: ${{ inputs.credential_mode }}
+          PAWN_ACTION_ASSETS_R2_ACCESS_KEY_ID: ${{ inputs.action == 'publish' && inputs.credential_mode == 'dedicated-s3' && secrets.PAWN_ACTION_ASSETS_R2_ACCESS_KEY_ID || '' }}
+          PAWN_ACTION_ASSETS_R2_SECRET_ACCESS_KEY: ${{ inputs.action == 'publish' && inputs.credential_mode == 'dedicated-s3' && secrets.PAWN_ACTION_ASSETS_R2_SECRET_ACCESS_KEY || '' }}
           ACTION: ${{ inputs.action }}
           CONFIRM_BUCKET: ${{ inputs.confirm_bucket }}
         shell: bash
