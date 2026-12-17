@@ -250,7 +250,17 @@ jobs:
           PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
         run: |
           set -euo pipefail
-          test "$(GH_TOKEN="$INFRA_ACTIONS_READ_TOKEN" gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          # Read-only plans use the immutable reviewed dispatch checkout.
+          # Apply still requires current Infra main and exact live inventory.
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ "$OPERATION" == cleanup-apply || "$OPERATION" == retention-apply ]]; then
+            if ! test "$(GH_TOKEN="$INFRA_ACTIONS_READ_TOKEN" gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"; then
+              echo "::error::Retirement apply blocked: reviewed Infra main advanced or unavailable; regenerate plan on current main."
+              exit 1
+            fi
+          else
+            echo "PAWN_ACTION_RETENTION_READ_ONLY_PIN $GITHUB_SHA"
+          fi
           if [[ "$OPERATION" == cleanup-plan || "$OPERATION" == cleanup-apply ]]; then
             python3 scripts/pawn_action_private_r2_retention.py "${OPERATION#cleanup-}" --cleanup-only --source-sha "$SOURCE_SHA" --retain-releases "$RETAIN_RELEASES" --retire-releases "$RETIRE_RELEASES" --confirm-plan "$RETENTION_CONFIRMATION"
           else
