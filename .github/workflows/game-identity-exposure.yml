@@ -20,6 +20,11 @@ on:
 permissions:
   contents: read
 
+# Cancel obsolete PR contracts only; keep live observations independent.
+concurrency:
+  group: game-identity-exposure-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   contracts:
     name: Fixed host coverage and anonymous-denial classification
@@ -29,6 +34,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          sparse-checkout: |
+            /.github/workflows/game-identity-exposure.yml
+            /scripts/game_identity_exposure.py
+            /tests/test_game_identity_exposure.py
+          sparse-checkout-cone-mode: false
       - run: python3 -m unittest discover -s tests -p 'test_game_identity_exposure.py' -v
       - run: python3 -m py_compile scripts/game_identity_exposure.py
   live:
@@ -44,6 +54,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          sparse-checkout: |
+            /scripts/game_identity_exposure.py
+          sparse-checkout-cone-mode: false
       - name: Test fixed game hosts and predictable Pages main aliases anonymously
         shell: bash
         run: |
