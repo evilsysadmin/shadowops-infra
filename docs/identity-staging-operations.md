@@ -84,8 +84,11 @@ IDENTITY_STAGING_AUTHORITY docker=no identity_wrapper=no repo=yes operator_sudo=
 
 This verifies that the current agent can observe the A1 but cannot perform the
 first Identity installation. No permission was granted or root command executed.
-The credential-backed one-use workflow is retired by this handoff; the source
-and output-validation tests remain for audit. A first authorized operator must
+The credential-backed one-use workflow was retired by this handoff. Its
+historical [source](https://github.com/evilsysadmin/shadowops-infra/blob/8123c5cbedfeca5ea9d7f268822232c220c85530/scripts/identity_staging_authority_once.py)
+and [output-validation tests](https://github.com/evilsysadmin/shadowops-infra/blob/8123c5cbedfeca5ea9d7f268822232c220c85530/tests/test_identity_staging_authority_once.py)
+are retained in Git history, not in the active runtime or recurring CI.
+The receipt above describes the October 30 observation, not current host state. A first authorized operator must
 install the reviewed fixed wrapper/sudo rule before Actions can deploy Identity.
 The existing `/opt/shadowops-infra` checkout is present. Never use another
 product's wrapper or alter its scope to get around this missing installation.
