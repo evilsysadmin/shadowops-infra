@@ -166,5 +166,70 @@ class RetentionTests(unittest.TestCase):
                 r.revisions(bad)
 
 
+class ReceiptSelectionTests(unittest.TestCase):
+    def chain(self):
+        import pawn_action_retention_selection as selection
+        from pawn_action_release_receipt import build_receipt, HOST
+        rows = []
+        inventory = {}
+        # Oldest to newest; IDs intentionally not ordered lexically.
+        for index, revision in enumerate(["e"*16, "4"*16, "c"*16, "2"*16, "a"*16]):
+            sha = str(index+1)*40
+            files = {name: {"key": pub.PREFIX+revision+"/"+name, "bytes": 100,
+                            "sha256": "b"*64} for name in sorted(pub.REQUIRED)}
+            manifest = {"release": revision, "sourceSha": sha, "files": files,
+                        "sourceArtifact": {"runId": index+1, "artifactId": index+10,
+                                           "digest": "sha256:"+"a"*64}}
+            audit = {"host": HOST, "sourceSha": sha, "release": revision,
+                     "deploymentId": "deployment-"+str(index), "guestChecks": 50,
+                     "authenticatedGameplay": "not-tested"}
+            prev = rows[-1] if rows else {}
+            row = build_receipt(manifest, audit, source_sha=sha, infra_sha="d"*40,
+                                run_id=index+100, attempt=1,
+                                previous_sha=prev.get("sourceSha", ""),
+                                previous_release=prev.get("release", ""))
+            rows.append(row)
+            inventory.update({f["key"]: f["bytes"] for f in row["files"]})
+        anchor = {k: rows[-1][k] for k in ("release", "sourceSha", "deploymentId")}
+        return selection, rows, inventory, anchor
+
+    def test_selects_only_canonical_old_chain_and_preserves_candidate(self):
+        s, rows, inventory, anchor = self.chain()
+        inventory.update(group("9"*16))
+        result = s.select(list(reversed(rows)), inventory, anchor=anchor, candidate="e"*16)
+        self.assertEqual(result["rollbackReleases"], ["2"*16, "c"*16])
+        self.assertEqual(result["retireCandidates"], ["4"*16])
+        self.assertEqual(result["reclaimBytes"], len(pub.REQUIRED)*100)
+        self.assertFalse(result["deletionAuthorized"])
+        self.assertEqual(result["writes"], 0)
+
+    def test_unknown_or_mismatched_old_objects_are_never_selected(self):
+        s, rows, inventory, anchor = self.chain()
+        inventory[pub.PREFIX+"e"*16+"/unrecognized"] = 10
+        inventory[rows[1]["files"][0]["key"]] += 1
+        self.assertEqual(s.select(rows, inventory, anchor=anchor, candidate="9"*16)["retireCandidates"], [])
+
+    def test_protected_mismatch_missing_receipts_and_duplicates_fail_closed(self):
+        s, rows, inventory, anchor = self.chain()
+        for history, live in [(rows[-2:], anchor), (rows+[rows[0]], anchor),
+                              (rows, {**anchor, "deploymentId": "different"})]:
+            with self.assertRaises(AdmissionError):
+                s.select(history, inventory, anchor=live, candidate="9"*16)
+        inventory[rows[-2]["files"][0]["key"]] += 1
+        with self.assertRaises(AdmissionError):
+            s.select(rows, inventory, anchor=anchor, candidate="9"*16)
+
+    def test_receipt_identity_and_chain_mismatch_fail_closed(self):
+        import copy
+        s, rows, inventory, anchor = self.chain()
+        for mutate in (lambda r: r["producer"].update(repository="other/repo"),
+                       lambda r: r.update(deletionAuthorized=True),
+                       lambda r: r["previous"].update(sourceSha="f"*40)):
+            changed = copy.deepcopy(rows)
+            mutate(changed[-1])
+            with self.assertRaises(AdmissionError):
+                s.select(changed, inventory, anchor=anchor, candidate="9"*16)
+
+
 if __name__ == "__main__":
     unittest.main()

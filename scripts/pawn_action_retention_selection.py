@@ -1,110 +1,113 @@
-"""Offline receipt selection preview. Shape validation is not authentication.
+"""Read-only selection from an independently authenticated receipt chain.
 
-No network, writes, approval tokens or deletion. A future caller must
-authenticate producer provenance and independently audit the live anchor.
+The caller must authenticate receipt artifacts and producing workflow attempts.
+This module is not an authorization source and has no network/write operations.
+Unknown releases are never selected by age, digest ordering or size alone.
 """
+from __future__ import annotations
+
+import re
 import pawn_action_private_r2_publish as pub
-import pawn_action_private_r2_retention as retention
-import pawn_action_release_receipt as receipt
+import pawn_action_release_receipt as evidence
 from pawn_action_source_admission import AdmissionError
 
 MAX_RECEIPTS = 128
+KEEP = 3
 
-
-def canonical(value):
+def checked_receipt(row):
+    # Reuse the producer's validation, then require an exact canonical record.
+    if not isinstance(row, dict):
+        raise AdmissionError("Invalid release receipt")
     try:
-        rev = value["release"]
-        files = value["files"]
-        entries = {row["key"].removeprefix(pub.PREFIX + rev + "/"): row for row in files}
-        if len(entries) != len(files):
-            raise AdmissionError("Duplicate receipt object")
-        previous = value["previous"] or {}
-        producer = value["producer"]
-        manifest = {"release": rev, "sourceSha": value["sourceSha"],
-                    "sourceArtifact": value["sourceArtifact"], "files": entries}
-        rebuilt = receipt.build_receipt(
-            manifest, value, source_sha=value["sourceSha"],
+        producer = row["producer"]
+        previous = row["previous"]
+        files = row["files"]
+        if not isinstance(files, list) or not 1 <= len(files) <= len(pub.SUPPORTED):
+            raise AdmissionError("Invalid receipt file list")
+        prefix = pub.PREFIX + row["release"] + "/"
+        entries = {}
+        for file in files:
+            key = file["key"]
+            if not isinstance(key, str) or not key.startswith(prefix):
+                raise AdmissionError("Receipt object outside release")
+            name = key.removeprefix(prefix)
+            if name in entries:
+                raise AdmissionError("Duplicate receipt object")
+            entries[name] = file
+        manifest = {"release": row["release"], "sourceSha": row["sourceSha"],
+                    "sourceArtifact": row["sourceArtifact"], "files": entries}
+        canonical = evidence.build_receipt(
+            manifest, row, source_sha=row["sourceSha"],
             infra_sha=producer["infraSha"], run_id=producer["runId"],
-            attempt=producer["runAttempt"], previous_sha=previous.get("sourceSha", ""),
-            previous_release=previous.get("release", ""))
-        if rebuilt != value:
+            attempt=producer["runAttempt"],
+            previous_sha=previous["sourceSha"] if previous is not None else "",
+            previous_release=previous["release"] if previous is not None else "")
+        if canonical != row:
             raise AdmissionError("Noncanonical release receipt")
-        return rebuilt
-    except (KeyError, AttributeError, TypeError, ValueError):
+        return row
+    except (KeyError, TypeError, AttributeError, ValueError):
         raise AdmissionError("Malformed release receipt") from None
 
-
-def preview(existing, entries, *, anchor, candidate, source_sha, receipts):
-    if not isinstance(receipts, list) or len(receipts) > MAX_RECEIPTS:
-        raise AdmissionError("Invalid receipt collection")
-    by_revision, source_ids, deployment_ids, producers = {}, set(), set(), set()
+def select(receipts, inventory, *, anchor, candidate):
+    """Propose older chain members; never return a deletion approval."""
+    if not isinstance(receipts, list) or not 1 <= len(receipts) <= MAX_RECEIPTS:
+        raise AdmissionError("Bounded receipt history required")
+    if not evidence.exact(candidate, evidence.REV):
+        raise AdmissionError("Exact candidate release required")
+    if not isinstance(inventory, dict) or any(
+        not isinstance(k, str) or not k.startswith(pub.PREFIX)
+        or type(v) is not int or v < 0 for k, v in inventory.items()):
+        raise AdmissionError("Invalid dedicated inventory")
+    by_release = {}
+    producers = set()
     for raw in receipts:
-        row = canonical(raw)
-        rev, sha, deploy = row["release"], row["sourceSha"], row["deploymentId"]
+        row = checked_receipt(raw)
+        revision = row["release"]
         producer = (row["producer"]["runId"], row["producer"]["runAttempt"])
-        if rev in by_revision or sha in source_ids or deploy in deployment_ids or producer in producers:
-            raise AdmissionError("Ambiguous receipt lineage")
-        by_revision[rev] = row
-        source_ids.add(sha)
-        deployment_ids.add(deploy)
+        if revision in by_release or producer in producers:
+            raise AdmissionError("Ambiguous receipt history")
+        by_release[revision] = row
         producers.add(producer)
-    active = by_revision.get(anchor["release"])
-    if (active is None or active["sourceSha"] != anchor["sourceSha"]
-            or active["deploymentId"] != anchor["deploymentId"]):
-        raise AdmissionError("Receipt does not match live anchor")
-    chain, seen = [], set()
-    row = active
-    while row is not None:
-        rev = row["release"]
-        if rev in seen:
-            raise AdmissionError("Receipt lineage cycle")
-        seen.add(rev)
-        chain.append(row)
-        prev = row["previous"]
-        row = by_revision.get(prev["release"]) if prev else None
-        if row is not None and row["sourceSha"] != prev["sourceSha"]:
-            raise AdmissionError("Receipt predecessor source mismatch")
-    if len(chain) < 3:
-        raise AdmissionError("Two contiguous rollback receipts required")
-    if (candidate in by_revision or source_sha in source_ids
-            or not receipt.exact(candidate, receipt.REV)
-            or not receipt.exact(source_sha, receipt.SHA)):
-        raise AdmissionError("Invalid or already deployed candidate")
-    if not entries or any(not k.startswith(pub.PREFIX + candidate + "/") for k in entries):
-        raise AdmissionError("Candidate inventory mismatch")
+    active = by_release.get(anchor.get("release"))
+    if not active or any(active[k] != anchor.get(k) for k in ("release", "sourceSha", "deploymentId")):
+        raise AdmissionError("Missing canonical receipt")
+    chain = []
+    seen = set()
+    current = active
+    while current is not None:
+        revision = current["release"]
+        if revision in seen:
+            raise AdmissionError("Cyclic receipt history")
+        seen.add(revision)
+        chain.append(current)
+        predecessor = current["previous"]
+        if predecessor is None:
+            break
+        current = by_release.get(predecessor["release"])
+        if current is not None and current["sourceSha"] != predecessor["sourceSha"]:
+            raise AdmissionError("Predecessor source mismatch")
+    if len(chain) < KEEP:
+        raise AdmissionError("Two verified rollback receipts required")
 
     def matches(row):
         prefix = pub.PREFIX + row["release"] + "/"
-        actual = {k: v for k, v in existing.items() if k.startswith(prefix)}
-        return actual == {f["key"]: f["bytes"] for f in row["files"]}
+        expected = {f["key"]: f["bytes"] for f in row["files"]}
+        actual = {k: v for k, v in inventory.items() if k.startswith(prefix)}
+        return actual == expected
 
-    for row in chain[:3]:
-        if not matches(row):
-            raise AdmissionError("Protected release inventory differs from receipt")
-    keep = [r["release"] for r in chain[:3]]
-    eligible = [r for r in reversed(chain[3:]) if matches(r)]
-    report = pub.capacity_report(existing, entries)
-    retire = []
-    remaining = report["shortfallBytes"]
-    for row in eligible:
-        if remaining <= 0 or len(retire) >= retention.MAX_RETIRE:
-            break
-        retire.append(row["release"])
-        remaining -= sum(f["bytes"] for f in row["files"])
-    proposed = None
-    if retire and remaining <= 0:
-        proposed = retention.build_plan(existing, entries, anchor=anchor, candidate=candidate,
-                                         source_sha=source_sha, retain=keep[1:], retire=retire)
-    return {
-        "mode": "receipt-selection-preview", "protectedReleases": keep + [candidate],
-        "eligibleOldestFirst": [r["release"] for r in eligible],
-        "suggestedRetireReleases": retire if proposed else [],
-        "shortfallBytes": report["shortfallBytes"],
-        "remainingShortfallBytes": max(0, remaining) if proposed else report["shortfallBytes"],
-        "reclaimBytes": proposed["reclaimBytes"] if proposed else 0,
-        "projectedBytes": proposed["projectedBytes"] if proposed else report["projectedBytes"],
-        "status": "capacity-ok" if not report["shortfallBytes"] else
-                  ("manual-plan-possible" if proposed else "insufficient-evidenced-capacity"),
-        "receiptProvenance": "not-verified-by-preview",
-        "writes": 0, "deletionAuthorized": False,
-    }
+    protected = {row["release"] for row in chain[:KEEP]}
+    if not all(matches(row) for row in chain[:KEEP]):
+        raise AdmissionError("Protected inventory differs from receipt")
+    protected.add(candidate)
+    # Choose only older, fully matching releases in the canonical lineage.
+    # An unknown/missing/mismatched group is left untouched, including any
+    # historical orphan branches not represented in that lineage.
+    retire = [row["release"] for row in reversed(chain[KEEP:])
+              if row["release"] not in protected and matches(row)]
+    if len(retire) > 32:
+        retire = retire[:32]
+    return {"rollbackReleases": [r["release"] for r in chain[1:KEEP]],
+            "protectedReleases": sorted(protected), "retireCandidates": retire,
+            "reclaimBytes": sum(size for key, size in inventory.items()
+                                if any(key.startswith(pub.PREFIX + r + "/") for r in retire)),
+            "deletionAuthorized": False, "writes": 0}
