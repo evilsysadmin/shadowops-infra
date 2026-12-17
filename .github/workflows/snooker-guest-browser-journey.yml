@@ -64,7 +64,21 @@ jobs:
           mkdir -p "$RUNNER_TEMP/snooker-guest-tool"
           npm install --prefix "$RUNNER_TEMP/snooker-guest-tool" \
             --no-save --ignore-scripts --no-audit --no-fund '@playwright/test@1.56.1'
-          "$RUNNER_TEMP/snooker-guest-tool/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Resolve installed Playwright version
+        id: playwright
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require(process.env.RUNNER_TEMP + '/snooker-guest-tool/node_modules/@playwright/test/package.json').version")"
+          [[ "$version" == '1.56.1' ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Restore exact Chromium download cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: snooker-guest-chromium-${{ runner.os }}-${{ runner.arch }}-playwright-${{ steps.playwright.outputs.version }}
+      - name: Ensure Chromium and system dependencies
+        run: '"$RUNNER_TEMP/snooker-guest-tool/node_modules/.bin/playwright" install --with-deps chromium'
       - name: Real staging guest to Identity and back, no login or route mocks
         env:
           SNOOKER_GUEST_TOOL_ROOT: ${{ runner.temp }}/snooker-guest-tool
