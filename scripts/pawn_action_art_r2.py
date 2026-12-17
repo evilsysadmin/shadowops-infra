@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import struct
 import sys
@@ -18,8 +19,6 @@ import urllib.request
 from cloudflare_control_plane import CloudflareReadClient, InventoryError
 from pawn_action_private_r2 import ACCOUNT, read_r2
 from pawn_action_locked_pages_deploy import NoRedirect
-from pawn_action_private_r2_publish import derived_credentials
-from pawn_action_source_admission import AdmissionError as ReleaseAdmissionError
 
 BUCKET = "pawn-action"
 SOURCE = "https://assets.chess-studio.shadowops.dpdns.org/pawn-slug-godot/releases/f9134382bb1adb60/pawn_slug_godot_atlases_v2/"
@@ -157,21 +156,72 @@ def publish(reader, client, pack, confirmation):
     }
 
 
-def s3_credentials(environ):
+def cf_result(opener, request, label):
+    # No redirects or raw provider response/error text in logs.
+    try:
+        with opener.open(request, timeout=20) as response:
+            if response.status != 200:
+                raise ValueError("Unexpected status")
+            raw = response.read(32769)
+            if len(raw) > 32768:
+                raise ValueError("Oversized response")
+            payload = json.loads(raw)
+        if not isinstance(payload, dict) or payload.get("success") is not True:
+            raise ValueError("Unsuccessful response")
+        result = payload.get("result")
+        if not isinstance(result, dict):
+            raise ValueError("Missing result")
+        return result
+    except (OSError, ValueError, UnicodeError):
+        raise AdmissionError("Cloudflare " + label + " unavailable") from None
+
+
+def temporary_credentials(token, account, *, opener=None):
+    """Ask R2 for short-lived credentials scoped to the four exact object keys.
+
+    https://developers.cloudflare.com/r2/api/s3/temporary-credentials/
+    The provider derives/signs credentials; we never hash the parent token.
+    """
+    if not isinstance(account, str) or not ACCOUNT.fullmatch(account):
+        raise AdmissionError("Exact Cloudflare account required")
+    if not isinstance(token, str) or not token or len(token) > 1024:
+        raise AdmissionError("Cloudflare R2 token required")
+    client = opener or urllib.request.build_opener(NoRedirect())
+    headers = {"Authorization": "Bearer " + token, "Accept": "application/json"}
+    root = "https://api.cloudflare.com/client/v4"
+    verified = cf_result(client, urllib.request.Request(
+        root + "/user/tokens/verify", headers=headers), "R2 token verification")
+    parent = verified.get("id")
+    if verified.get("status") != "active" or not isinstance(parent, str) or not re.fullmatch(r"[a-f0-9]{32}", parent):
+        raise AdmissionError("Cloudflare R2 token verification unavailable")
+    body = json.dumps({
+        "bucket": BUCKET, "parentAccessKeyId": parent,
+        "ttlSeconds": 900, "permission": "object-read-write",
+        "objects": [object_key(weapon) for weapon in HASHES],
+    }).encode("utf-8")
+    result = cf_result(client, urllib.request.Request(
+        root + f"/accounts/{account}/r2/temp-access-credentials",
+        data=body, method="POST",
+        headers={**headers, "Content-Type": "application/json"}),
+        "R2 temporary credentials")
+    values = tuple(result.get(k) for k in ("accessKeyId", "secretAccessKey", "sessionToken"))
+    if any(not isinstance(value, str) or not value or len(value) > 16384
+           or any(ord(char) < 33 or ord(char) > 126 for char in value) for value in values):
+        raise AdmissionError("Cloudflare R2 temporary credential response invalid")
+    return values
+
+
+def s3_credentials(environ, account):
     mode = environ.get("PAWN_ACTION_ASSETS_R2_AUTH_MODE", "dedicated-s3")
     if mode == "cloudflare-token":
-        try:
-            # Same verified, in-memory derivation as the private release publisher.
-            return derived_credentials(environ.get("CLOUDFLARE_API_TOKEN", ""))
-        except ReleaseAdmissionError:
-            raise AdmissionError("Cloudflare R2 token verification unavailable") from None
+        return temporary_credentials(environ.get("CLOUDFLARE_API_TOKEN", ""), account)
     if mode != "dedicated-s3":
         raise AdmissionError("Unknown art R2 credential mode")
     key = environ.get("PAWN_ACTION_ASSETS_R2_ACCESS_KEY_ID", "")
     secret = environ.get("PAWN_ACTION_ASSETS_R2_SECRET_ACCESS_KEY", "")
     if not key or not secret:
         raise AdmissionError("Dedicated pawn-action art bucket S3 credentials required")
-    return key, secret
+    return key, secret, None
 
 
 def s3_client(environ, reader):
@@ -179,9 +229,10 @@ def s3_client(environ, reader):
     from botocore.config import Config
     if not ACCOUNT.fullmatch(getattr(reader, "account", "")):
         raise AdmissionError("Exact Cloudflare account required")
-    key, secret = s3_credentials(environ)
+    key, secret, session = s3_credentials(environ, reader.account)
     return boto3.client("s3", endpoint_url=f"https://{reader.account}.r2.cloudflarestorage.com",
                         region_name="auto", aws_access_key_id=key, aws_secret_access_key=secret,
+                        aws_session_token=session,
                         config=Config(retries={"mode": "standard", "total_max_attempts": 1}))
 
 

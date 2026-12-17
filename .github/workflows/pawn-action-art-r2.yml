@@ -4,14 +4,12 @@ on:
     paths:
       - '.github/workflows/pawn-action-art-r2.yml'
       - 'scripts/pawn_action_art_r2.py'
-      - 'scripts/pawn_action_private_r2_publish.py'
       - 'tests/test_pawn_action_art_r2.py'
   push:
     branches: [main]
     paths:
       - '.github/workflows/pawn-action-art-r2.yml'
       - 'scripts/pawn_action_art_r2.py'
-      - 'scripts/pawn_action_private_r2_publish.py'
       - 'tests/test_pawn_action_art_r2.py'
   workflow_dispatch:
     inputs:
