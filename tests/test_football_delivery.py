@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'scripts'))
 import football_delivery as delivery
 import football_pages as pages
@@ -199,6 +199,47 @@ class FootballDelivery(unittest.TestCase):
       if fault=='job_incomplete':value['jobs'][0]['completed_at']=None
      return value
     self.assertIsNone(delivery.admit(reader),'Must fail closed before staging publication')
+ def test_exact_queued_source_uses_real_http_reader_and_both_ci_workflows(self):
+  newer='c'*40
+  paths=[]
+  def http(req,timeout):
+   path=req.full_url.removeprefix('https://api.github.com')
+   paths.append(path)
+   if path.endswith('/commits/main'):value={'sha':newer}
+   elif '/compare/' in path:
+    self.assertTrue(path.endswith('/compare/'+SHA+'...'+newer+'?per_page=1'))
+    value={'status':'ahead','ahead_by':1,'behind_by':0,'base_commit':{'sha':SHA},'merge_base_commit':{'sha':SHA}}
+   elif '/workflows/' in path:
+    self.assertIn('head_sha='+SHA,path)
+    value={'workflow_runs':[{'id':5 if delivery.XI_WORKFLOW in path else 4,'head_sha':SHA,'head_branch':'main','event':'push','status':'completed','conclusion':'success'}]}
+   elif '/jobs?' in path:
+    names=[delivery.XI_CHECK] if '/runs/5/' in path else ['Football · required visual gate','Real Chromium · Godot Web boot','Manager · deterministic career and save isolation','validate']
+    value={'jobs':[{'name':n,'status':'completed','conclusion':'success','completed_at':'today'} for n in names]}
+   elif '/artifacts?' in path:value={'artifacts':[{'id':7,'name':'football-staging-'+SHA,'expired':False,'digest':'sha256:'+'b'*64}]}
+   else:raise AssertionError(path)
+   import io
+   response=MagicMock()
+   response.__enter__.return_value=io.StringIO(json.dumps(value))
+   return response
+  with patch.dict(os.environ,{'GH_TOKEN':'fixture'}),patch.object(delivery.urllib.request,'urlopen',side_effect=http):
+   self.assertEqual(delivery.admit(source_sha=SHA)['source_sha'],SHA)
+  self.assertEqual(sum('/compare/' in p for p in paths),2)
+  self.assertEqual(sum('/workflows/' in p for p in paths),2)
+ def test_queued_ancestry_fails_closed_for_divergence_or_malformed_proof(self):
+  newer='c'*40
+  proof={'status':'ahead','ahead_by':1,'behind_by':0,'base_commit':{'sha':SHA},'merge_base_commit':{'sha':SHA}}
+  for fault in ({'status':'diverged'},{'behind_by':1},{'ahead_by':True},{'merge_base_commit':{'sha':newer}},{'base_commit':None}):
+   def reader(path):
+    if path.endswith('/commits/main'):return {'sha':newer}
+    if '/compare/' in path:return {**proof,**fault}
+    raise AssertionError('CI must not be queried for unproven ancestry')
+   with self.subTest(fault=fault),self.assertRaises(delivery.DeliveryError):delivery.admit(reader,source_sha=SHA)
+ def test_football_compare_transport_only_allows_exact_sha_pair(self):
+  prefix='/repos/'+delivery.REPO+'/compare/'
+  with patch.object(delivery.urllib.request,'urlopen') as request:
+   for bad in (prefix+'main...'+SHA+'?per_page=1',prefix+SHA+'...'+'c'*40+'?per_page=2',prefix+SHA+'...'+'c'*40+'/../main?per_page=1','/repos/other/football/compare/'+SHA+'...'+'c'*40+'?per_page=1'):
+    with self.subTest(path=bad),self.assertRaises(delivery.DeliveryError):delivery.github(bad)
+   request.assert_not_called()
  def test_pages_generated_subdomain_is_used_without_adopting_foreign_domains(self):
   project={'name':pages.PROJECT,'production_branch':'main','subdomain':'football-staging-aha.pages.dev','domains':['football-staging-aha.pages.dev']}
   with patch.dict(os.environ,{'CLOUDFLARE_ACCOUNT_ID':'a'*32}),patch.object(pages,'request',return_value=(200,project)):
