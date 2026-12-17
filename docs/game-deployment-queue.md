@@ -19,3 +19,5 @@
 For each migration prove: A and B green in quick succession; A can finish when B advances main; B starts only after A releases the environment lock; unrelated Infra changes do not discard A; verified live predecessor advances monotonically; a stale queued candidate cannot downgrade; a relevant security change or unverified live predecessor still fails closed. Record active SHA and deployment receipt.
 
 This policy describes the target, not proof that all publishers already comply.
+
+Pawn Action pre-binding recovery: a normal uncorrelated release that is stopped by an Infra revision fence before binding may queue one fresh reviewed run for the same admitted SHA, provided protected Infra main strictly advanced and source admission passes again. The recovery is event-driven, bounded to one fresh dispatch, and never bypasses the existing mutation gates or retries an uncertain cutover. Correlated operator runs retain their explicit recovery contract. The original failed run is not a release receipt.
