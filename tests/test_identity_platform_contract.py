@@ -26,6 +26,17 @@ class IdentityPlatformContractTests(unittest.TestCase):
         self.assertEqual(flow.count("'services/identity/rbac/**'"), 2)
         self.assertNotIn("secrets.", flow)
 
+    def test_identity_go_workflows_cancel_only_obsolete_pr_revisions(self):
+        for name in ("identity-core", "identity-mongo", "identity-replica"):
+            with self.subTest(workflow=name):
+                flow = (ROOT / ".github/workflows" / (name + ".yml")).read_text()
+                self.assertIn("group: " + name + "-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}", flow)
+                self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", flow)
+                self.assertIn("persist-credentials: false", flow)
+                self.assertEqual(flow.count("'services/identity/**'"), 2)
+                self.assertIn("go test -race -count=1", flow)
+                self.assertNotIn("secrets.", flow)
+
     def test_explicitly_target_not_current_operational_state(self):
         self.assertEqual(self.data["status"], "design-only-not-deployed")
         self.assertEqual(set(self.data["environments"]), {"staging", "production"})
