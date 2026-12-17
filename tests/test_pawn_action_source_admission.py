@@ -188,6 +188,40 @@ class PawnAdmissionTests(unittest.TestCase):
             with self.subTest(fault=fault), self.assertRaises(gate.AdmissionError):
                 gate.admit(reader, SHA)
 
+    def test_visual_evidence_has_independent_metadata_budget(self):
+        reader = Reader()
+        # Real green main run 50046417332 was rejected at the old common cap.
+        reader.artifacts[0]["size_in_bytes"] = 12670879
+        reader.artifacts[1]["size_in_bytes"] = 144370994
+        receipt = gate.admit(reader, SHA)
+        self.assertEqual(receipt["artifact_id"], 1)
+        self.assertEqual(receipt["visual_artifact_id"], 2)
+        reader.artifacts[0]["size_in_bytes"] = gate.MAX_ZIP + 1
+        with self.assertRaisesRegex(gate.AdmissionError, "size outside role budget"):
+            gate.admit(reader, SHA)
+        reader.artifacts[0]["size_in_bytes"] = gate.MAX_ZIP
+        reader.artifacts[1]["size_in_bytes"] = gate.MAX_VISUAL_EVIDENCE_ZIP
+        self.assertEqual(gate.admit(reader, SHA)["visual_artifact_id"], 2)
+        reader.artifacts[1]["size_in_bytes"] += 1
+        with self.assertRaisesRegex(gate.AdmissionError, "size outside role budget"):
+            gate.admit(reader, SHA)
+
+    def test_larger_visual_evidence_must_still_be_authenticated(self):
+        for fault in ("expired", "digest", "duplicate", "missing"):
+            reader = Reader()
+            artifact = reader.artifacts[1]
+            artifact["size_in_bytes"] = 144370994
+            if fault == "expired":
+                artifact["expired"] = True
+            elif fault == "digest":
+                artifact["digest"] = "invalid"
+            elif fault == "duplicate":
+                reader.artifacts.append(dict(artifact))
+            else:
+                reader.artifacts.remove(artifact)
+            with self.subTest(fault=fault), self.assertRaises(gate.AdmissionError):
+                gate.admit(reader, SHA)
+
     def test_zip_exact_digest_and_godot_entries(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "web.zip"
