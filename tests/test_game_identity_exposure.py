@@ -11,6 +11,30 @@ spec.loader.exec_module(e)
 
 
 class Coverage(unittest.TestCase):
+    def test_workflow_sparse_inputs_and_pr_only_cancellation(self):
+        flow = (MODULE.parents[1] / ".github/workflows/game-identity-exposure.yml").read_text()
+        contracts, live = flow.split("\n  live:\n", 1)
+
+        def sparse_paths(block):
+            return block.split("          sparse-checkout: |\n", 1)[1].split(
+                "          sparse-checkout-cone-mode: false", 1)[0].split()
+
+        self.assertEqual(sparse_paths(contracts), [
+            "/.github/workflows/game-identity-exposure.yml",
+            "/scripts/game_identity_exposure.py",
+            "/tests/test_game_identity_exposure.py",
+        ])
+        self.assertEqual(sparse_paths(live), ["/scripts/game_identity_exposure.py"])
+        self.assertIn("group: game-identity-exposure-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}", flow)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", flow)
+        self.assertIn("cron: '41 5 * * *'", flow)
+        self.assertIn("github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'", live)
+        self.assertIn("github.ref == 'refs/heads/main'", live)
+        self.assertIn("github.repository == 'evilsysadmin/shadowops-infra'", live)
+        self.assertIn("persist-credentials: false", contracts)
+        self.assertIn("persist-credentials: false", live)
+        self.assertNotIn("secrets.", flow)
+
     def test_all_game_repositories_have_unique_coverage(self):
         expected = {
             "chess-studio", "chronicles-of-matthias", "star-adventures",
