@@ -75,3 +75,15 @@ the exact chosen configuration. Godot checks the full content SHA before
 decoding, and retains its original animation on any unavailable asset.
 No public domain or credential scope changes. Actual authenticated
 delivery and in-game visual acceptance remain required.
+
+### Verify crouch candidates independently of executable releases
+
+Run the existing art custody workflow with `action=verify-crouch`,
+`credential_mode=cloudflare-token`, and `confirm_bucket=pawn-action`.
+It mints a 900-second object-read-only session for the four exact crouch
+keys, checks private bucket surfaces before and after the read, validates
+PNG dimensions, size, MIME and SHA-256, and writes only a local CI receipt.
+No object mutation, release deployment or runtime activation. Dedicated-S3
+mode remains explicit; no automatic credential fallback. A missing or
+changed object fails the check. A successful receipt establishes custody,
+not authenticated Web rendering or visual approval.
