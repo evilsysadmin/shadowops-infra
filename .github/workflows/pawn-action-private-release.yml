@@ -19,7 +19,7 @@ on:
     inputs:
       operation:
         type: choice
-        options: [prepare, publish, activate, audit, reconcile, verify, update, refresh-worker, release, capacity, receipt-preview, retention-plan, retention-apply, cleanup-plan, cleanup-apply]
+        options: [prepare, publish, activate, audit, reconcile, verify, update, refresh-worker, release, capacity, receipt-preview, receipt-cleanup-preview, retention-plan, retention-apply, cleanup-plan, cleanup-apply]
         default: prepare
       source_sha:
         description: 'Exact green game SHA on main history for release; other operations retain their existing admission contract'
@@ -49,7 +49,7 @@ on:
         required: false
 
       retain_releases:
-        description: 'Retention: two verified rollback release IDs, comma-separated'
+        description: 'Retention: one verified rollback release ID (or two, comma-separated)'
         type: string
         required: false
       retire_releases:
@@ -95,7 +95,7 @@ jobs:
 
   release:
     needs: contracts
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.operation == 'prepare' || inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || inputs.operation == 'reconcile' || inputs.operation == 'release' || inputs.operation == 'capacity' || inputs.operation == 'receipt-preview' || inputs.operation == 'retention-plan' || inputs.operation == 'retention-apply' || inputs.operation == 'cleanup-plan' || inputs.operation == 'cleanup-apply')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.operation == 'prepare' || inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || inputs.operation == 'reconcile' || inputs.operation == 'release' || inputs.operation == 'capacity' || inputs.operation == 'receipt-preview' || inputs.operation == 'receipt-cleanup-preview' || inputs.operation == 'retention-plan' || inputs.operation == 'retention-apply' || inputs.operation == 'cleanup-plan' || inputs.operation == 'cleanup-apply')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: staging
@@ -119,11 +119,11 @@ jobs:
         run: |
           set -euo pipefail
           [[ -z "$REQUEST_ID" || "$REQUEST_ID" =~ ^[a-f0-9]{32}$ ]]
-          if [[ "$OPERATION" == capacity || "$OPERATION" == receipt-preview || "$OPERATION" == retention-plan || "$OPERATION" == retention-apply || "$OPERATION" == cleanup-plan || "$OPERATION" == cleanup-apply ]]; then
+          if [[ "$OPERATION" == capacity || "$OPERATION" == receipt-preview || "$OPERATION" == receipt-cleanup-preview || "$OPERATION" == retention-plan || "$OPERATION" == retention-apply || "$OPERATION" == cleanup-plan || "$OPERATION" == cleanup-apply ]]; then
             [[ -z "$CONFIRM_RELEASE" && -z "$PREVIOUS_SOURCE_SHA" && -z "$PREVIOUS_RELEASE" ]]
           fi
           if [[ "$OPERATION" == retention-plan || "$OPERATION" == retention-apply || "$OPERATION" == cleanup-plan || "$OPERATION" == cleanup-apply ]]; then
-            [[ "$RETAIN_RELEASES" =~ ^[a-f0-9]{16},[a-f0-9]{16}$ ]]
+            [[ "$RETAIN_RELEASES" =~ ^[a-f0-9]{16}(,[a-f0-9]{16})?$ ]]
             [[ "$RETIRE_RELEASES" =~ ^[a-f0-9]{16}(,[a-f0-9]{16}){0,31}$ ]]
             if [[ "$OPERATION" == retention-apply || "$OPERATION" == cleanup-apply ]]; then
               [[ "$RETENTION_CONFIRMATION" =~ ^sha256:[a-f0-9]{64}$ ]]
@@ -140,7 +140,7 @@ jobs:
             [[ -z "$PREVIOUS_SOURCE_SHA" && -z "$PREVIOUS_RELEASE" ]]
           fi
       - name: Admit exact source main and download its authenticated CI ZIP
-        if: inputs.operation != 'cleanup-plan' && inputs.operation != 'cleanup-apply'
+        if: inputs.operation != 'cleanup-plan' && inputs.operation != 'cleanup-apply' && inputs.operation != 'receipt-cleanup-preview'
         env:
           GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
         run: |
@@ -198,7 +198,7 @@ jobs:
           python3 scripts/pawn_action_protected_pages.py identity
           python3 scripts/pawn_action_protected_pages.py package --out "$RUNNER_TEMP/pawn-action-protected"
       - name: Install pinned S3 client
-        if: inputs.operation == 'cleanup-plan' || inputs.operation == 'cleanup-apply' || inputs.operation == 'retention-plan' || inputs.operation == 'retention-apply' || inputs.operation == 'capacity' || inputs.operation == 'receipt-preview' || inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
+        if: inputs.operation == 'cleanup-plan' || inputs.operation == 'cleanup-apply' || inputs.operation == 'retention-plan' || inputs.operation == 'retention-apply' || inputs.operation == 'capacity' || inputs.operation == 'receipt-preview' || inputs.operation == 'receipt-cleanup-preview' || inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
         run: python3 -m pip install --disable-pip-version-check 'boto3==1.40.45'
       - name: Inspect private R2 capacity without writes
         if: inputs.operation == 'capacity'
@@ -212,7 +212,7 @@ jobs:
           set -euo pipefail
           python3 scripts/pawn_action_private_r2_publish.py capacity --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/pawn-action-release/candidate"
       - name: Preview authenticated receipt retention without writes
-        if: inputs.operation == 'receipt-preview'
+        if: inputs.operation == 'receipt-preview' || inputs.operation == 'receipt-cleanup-preview'
         env:
           GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
           INFRA_ACTIONS_READ_TOKEN: ${{ github.token }}
@@ -224,7 +224,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$(GH_TOKEN="$INFRA_ACTIONS_READ_TOKEN" gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
-          python3 scripts/pawn_action_retention_preview.py --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/pawn-action-release/candidate"
+          if [[ "$OPERATION" == receipt-cleanup-preview ]]; then
+            python3 scripts/pawn_action_retention_preview.py --source-sha "$SOURCE_SHA" --cleanup-only
+          else
+            python3 scripts/pawn_action_retention_preview.py --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/pawn-action-release/candidate"
+          fi
       - name: Plan or apply exact private R2 retirement
         if: inputs.operation == 'retention-plan' || inputs.operation == 'retention-apply' || inputs.operation == 'cleanup-plan' || inputs.operation == 'cleanup-apply'
         env:

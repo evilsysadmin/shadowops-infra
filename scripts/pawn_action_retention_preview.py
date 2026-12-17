@@ -97,6 +97,28 @@ def diagnose(existing, entries, *, anchor, candidate, source_sha, reader, source
         return {**base, "status": "capacity-ok"}
     require_ahead(source_reader, anchor["sourceSha"], source_sha)
     receipts = discover(reader)
+    chain = authenticated_chain(receipts, anchor, source_reader)
+    if not chain:
+        return {**base, "status": "manual-review-required", "reason": "active-receipt-unavailable",
+                "authenticatedReceipts": len(receipts)}
+    if len(chain) < 3:
+        return {**base, "status": "manual-review-required", "reason": "rollback-receipts-unavailable",
+                "authenticatedReceipts": len(receipts)}
+    result = selection.preview(existing, entries, anchor=anchor, candidate=candidate,
+                               source_sha=source_sha, receipts=chain)
+    readback = None
+    if result["suggestedRetireReleases"]:
+        readback = verify_selected_bytes(
+            client, chain, [r["release"] for r in chain[:3]] + result["suggestedRetireReleases"])
+    return {**base, "status": result["status"], "authenticatedReceipts": len(receipts),
+            "verifiedChainLength": len(chain), "selection": result,
+            "suggestedRetireReleases": result["suggestedRetireReleases"],
+            "receiptProvenance": "verified-exact-run-attempt-artifact",
+            "sourceLineage": "verified-strict-ancestors",
+            "objectContentReadback": readback if readback is not None else "not-required"}
+
+
+def authenticated_chain(receipts, anchor, source_reader):
     by_revision = {}
     for row in receipts:
         if row["release"] in by_revision:
@@ -104,8 +126,7 @@ def diagnose(existing, entries, *, anchor, candidate, source_sha, reader, source
         by_revision[row["release"]] = row
     active = by_revision.get(anchor["release"])
     if active is None:
-        return {**base, "status": "manual-review-required", "reason": "active-receipt-unavailable",
-                "authenticatedReceipts": len(receipts)}
+        return []
     if (active["sourceSha"] != anchor["sourceSha"]
             or active["deploymentId"] != anchor["deploymentId"]):
         raise AdmissionError("Authenticated receipt differs from audited live anchor")
@@ -123,44 +144,52 @@ def diagnose(existing, entries, *, anchor, candidate, source_sha, reader, source
                 raise AdmissionError("Authenticated predecessor mismatch")
             require_ahead(source_reader, older["sourceSha"], row["sourceSha"])
         row = older
-    if len(chain) < 3:
-        return {**base, "status": "manual-review-required", "reason": "rollback-receipts-unavailable",
-                "authenticatedReceipts": len(receipts)}
-    result = selection.preview(existing, entries, anchor=anchor, candidate=candidate,
-                               source_sha=source_sha, receipts=chain)
-    # A proposal is not evidence that the reserved rollback bytes are intact.
-    # Read the active release, both rollbacks and each proposed obsolete release.
-    # No readback is needed for a report that cannot suggest retirement.
-    readback = None
-    if result["suggestedRetireReleases"]:
-        readback = verify_selected_bytes(
-            client, chain, [r["release"] for r in chain[:3]] + result["suggestedRetireReleases"])
-    return {**base, "status": result["status"], "authenticatedReceipts": len(receipts),
-            "verifiedChainLength": len(chain), "selection": result,
+    return chain
+
+
+def diagnose_cleanup(existing, *, anchor, reader, source_reader, client):
+    receipts = discover(reader)
+    chain = authenticated_chain(receipts, anchor, source_reader)
+    base = {"mode": "authenticated-two-release-cleanup-preview", "anchor": anchor,
+            "authenticatedReceipts": len(receipts), "verifiedChainLength": len(chain),
+            "historyWindow": MAX_RUNS, "writes": 0, "deletionAuthorized": False,
+            "suggestedRetireReleases": []}
+    if len(chain) < 2:
+        return {**base, "status": "manual-review-required",
+                "reason": "active-or-rollback-receipt-unavailable"}
+    result = selection.cleanup_preview(existing, anchor=anchor, receipts=chain,
+                                       readback_limit=min(pub.MAX_BYTES, MAX_READBACK_BYTES))
+    readback = verify_selected_bytes(
+        client, chain, result["protectedReleases"] + result["suggestedRetireReleases"])
+    return {**base, "status": result["status"], "selection": result,
             "suggestedRetireReleases": result["suggestedRetireReleases"],
             "receiptProvenance": "verified-exact-run-attempt-artifact",
             "sourceLineage": "verified-strict-ancestors",
-            "objectContentReadback": readback if readback is not None else "not-required"}
+            "objectContentReadback": readback}
 
 
 def main(argv=None, environ=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--source-sha", required=True)
-    parser.add_argument("--candidate", required=True, type=Path)
+    parser.add_argument("--candidate", type=Path)
+    parser.add_argument("--cleanup-only", action="store_true")
     args = parser.parse_args(argv)
     env = os.environ if environ is None else environ
     try:
         if (env.get("GITHUB_REPOSITORY") != provenance.REPO
                 or env.get("GITHUB_REF") != "refs/heads/main"
                 or env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
-                or env.get("OPERATION") != "receipt-preview"):
-            raise AdmissionError("Preview requires protected main receipt-preview dispatch")
-        manifest, entries = pub.entries_for(args.candidate, args.source_sha)
+                or env.get("OPERATION") != ("receipt-cleanup-preview" if args.cleanup_only else "receipt-preview")):
+            raise AdmissionError("Preview requires protected main dispatch")
+        if args.cleanup_only != (args.candidate is None) or not SHA.fullmatch(args.source_sha):
+            raise AdmissionError("Exact source SHA and matching preview mode required")
         source_reader = GithubReader(env.get("GH_TOKEN", ""))
-        pub.require_receipt(manifest, admit(source_reader, args.source_sha))
-        for path, data in entries.values():
-            if pub._sha_file(path) != data["sha256"]:
-                raise AdmissionError("Candidate bytes changed")
+        if not args.cleanup_only:
+            manifest, entries = pub.entries_for(args.candidate, args.source_sha)
+            pub.require_receipt(manifest, admit(source_reader, args.source_sha))
+            for path, data in entries.values():
+                if pub._sha_file(path) != data["sha256"]:
+                    raise AdmissionError("Candidate bytes changed")
         privacy = BucketInventory(BucketCreator(env))
         pub.private(privacy)
         cloud = CloudflareReadClient({**env, "CLOUDFLARE_API_TOKEN":
@@ -168,14 +197,22 @@ def main(argv=None, environ=None):
         anchor = retention.live_anchor(cloud)
         client = pub.create_client(env, no_retry=True)
         existing = pub.inventory(client)
-        result = diagnose(existing, entries, anchor=anchor, candidate=manifest["release"],
-                          source_sha=args.source_sha, reader=provenance.Reader(env.get("INFRA_ACTIONS_READ_TOKEN", "")),
-                          source_reader=source_reader, client=client)
+        reader = provenance.Reader(env.get("INFRA_ACTIONS_READ_TOKEN", ""))
+        if args.cleanup_only:
+            if args.source_sha != anchor["sourceSha"]:
+                raise AdmissionError("Cleanup preview requires exact deployed source SHA")
+            result = diagnose_cleanup(existing, anchor=anchor, reader=reader,
+                                      source_reader=source_reader, client=client)
+        else:
+            result = diagnose(existing, entries, anchor=anchor, candidate=manifest["release"],
+                              source_sha=args.source_sha, reader=reader,
+                              source_reader=source_reader, client=client)
         pub.private(privacy)
         retention.assert_anchor(cloud, anchor)
         if pub.inventory(client) != existing:
             raise AdmissionError("Inventory changed during preview")
-        pub.require_receipt(manifest, admit(source_reader, args.source_sha))
+        if not args.cleanup_only:
+            pub.require_receipt(manifest, admit(source_reader, args.source_sha))
         print("PAWN_ACTION_RECEIPT_PREVIEW " + json.dumps(result, sort_keys=True))
         return 0
     except Exception:
