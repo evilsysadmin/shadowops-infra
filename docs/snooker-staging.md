@@ -172,7 +172,9 @@ full staging rollout accepted. Failed steps are fail-closed; do not bypass the
 Worker, make aliases public, or modify other games' Pages projects.
 
 
-## One-use staging resume after SSH Identity host repair (2026-11-09)
+## One-use staging resume after SSH Identity host repair (2026-11-09, retired)
+
+Historical record only. The pinned request/resume and first-addition bootstrap workflows have been retired; their JSON records and implementation remain in Git history. Use the protected activation and explicit recovery paths below for current operations.
 
 The first actual protected rollout reached OCI after the one-use request
 [#541](https://github.com/evilsysadmin/shadowops-infra/pull/541) but stopped
@@ -184,10 +186,10 @@ ran `host/bootstrap-identity-staging-over-ssh.sh` and received both required
 installer success markers. The installer alone does not prove the currently
 running host matches the repository or that a deployment has happened.
 
-The new one-use request
+The historical one-use request
 `ops/snooker-staging/resume-after-identity-ssh-2026-11-09.json`
-starts the
-[protected resume workflow](https://github.com/evilsysadmin/shadowops-infra/actions/workflows/snooker-staging-resume.yml)
+started the
+[former protected resume workflow](https://github.com/evilsysadmin/shadowops-infra/blob/e53bddef52cd68fe561f773e4d763b0f240d9b69/.github/workflows/snooker-staging-resume.yml)
 **only on its first addition** to the exact current protected Infra `main`
 base `f57d3190273dd3c07e387ee2e7e4425935e765a8`.
 It first uses the existing fixed, read-only OCI agent fingerprint to demand
@@ -205,11 +207,9 @@ and this request does not rearm on later pushes.
 
 A green **resume** job is evidence of dispatch, not evidence of deployment.
 The signed-in browser / mobile WebGL, guest denial and revocation checks
-remain release-acceptance criteria. If protected main changes before the
-single-use request is merged, stop and update its pinned base under review
-rather than disable the guard.
+remain release-acceptance criteria. Do not reissue the retired request.
 
-## One-time activation request on PR merge (2026-11-09)
+## One-time activation request on PR merge (2026-11-09, retired)
 
 The original Snooker staging activation was stuck because no authorized
 `workflow_dispatch` was sent from the GitHub UI. To initiate the first
@@ -217,7 +217,7 @@ activation directly from the repository's reviewed change, this single-use
 request lives at `ops/snooker-staging/activate-2026-11-09.json`.
 
 On its **first addition** to protected `main`, the path-filtered
-[one-time activation request workflow](https://github.com/evilsysadmin/shadowops-infra/actions/workflows/snooker-staging-request.yml)
+[former one-time activation request workflow](https://github.com/evilsysadmin/shadowops-infra/blob/e53bddef52cd68fe561f773e4d763b0f240d9b69/.github/workflows/snooker-staging-request.yml)
 enters the existing `staging` environment. The job refuses any unrelated
 source changes, replayed/modified request file, different base commit,
 repository or branch. With environment permissions, it sends a GitHub Actions
@@ -232,11 +232,8 @@ does not activate Snooker on normal future pushes. A skipped or approval-waiting
 job is not a deployed release. Follow the exact Actions run URLs and stop on
 any failure; do not disable the private edge gate.
 
-The request is deliberately tied to base Infra main
-`bbdee7e1b83ab7d2b4688fdc94fc3e59192a7e7e`. If main advances before
-this PR merges, the request will fail closed and must be deliberately reissued.
-After the first successful request, leave the file untouched: modifications
-or deletion cannot reauthorize it. Always complete authenticated
+The historical request was deliberately tied to base Infra main
+`bbdee7e1b83ab7d2b4688fdc94fc3e59192a7e7e`. Leave the preserved request record untouched; it must not be reissued. Always complete authenticated
 browser/WebGL + logout/revocation acceptance before declaring staging live.
 
 ## One-click protected activation from GitHub Actions
