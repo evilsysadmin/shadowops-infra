@@ -22,6 +22,7 @@ const FILES = Object.freeze({
 });
 // Exact review-only overlays. Separate binding; no arbitrary R2 key construction.
 const ART_FILES = Object.freeze({
+  '/art/matthias/vertical-pistol-v1/pistol.png': 744716,
   '/art/matthias/crouch-walk-v6/pistol.png': 103104,
   '/art/matthias/crouch-walk-v6/machinegun.png': 101641,
   '/art/matthias/crouch-walk-v6/shotgun.png': 104900,

@@ -89,3 +89,7 @@ No object mutation, release deployment or runtime activation. Dedicated-S3
 mode remains explicit; no automatic credential fallback. A missing or
 changed object fails the check. A successful receipt establishes custody,
 not authenticated Web rendering or visual approval.
+
+## Reversible pistol vertical staging preview
+
+The game review loader in pawn-action PR #96 only requests the exact same-origin `/art/matthias/vertical-pistol-v1/pistol.png` on protected staging. The owner may upload the immutable object to private bucket `pawn-action`, key `matthias/vertical-pistol-v1/pistol.png` (never overwrite). Expected PNG: 2048 × 512 pixels, 744716 bytes, SHA-256 `aed1c9144270c4ffdf0cd28360dc44d9d57a53115c84774e7a09ede288e026db`. The game checks the digest and exact base bank identity before admission. This route retains existing auth, size, method, no-store and separate binding controls. The crouch-only read verifier and credential scope remain unchanged. No production route or publication is authorized by this change; require reviewed exact-head CI, protected staging reconciliation and authenticated visual verification.
