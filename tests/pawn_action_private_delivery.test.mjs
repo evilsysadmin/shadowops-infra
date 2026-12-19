@@ -259,9 +259,9 @@ test('only exact crouch art keys are served from the separate binding after live
 
 test('only the exact pistol vertical art key is served from the separate binding after live auth', async()=>{
  const f=await fixture(),token=await f.sign();
- const key='matthias/pistol_vertical_v1.png';
+ const key='matthias/pistol_vertical_v1.webp';
  const path=HOST+'/art/'+key;
- const hits=[], bytes=new Uint8Array(744716);
+ const hits=[], bytes=new Uint8Array(485482);
  const bucket={
   async get(k){hits.push(['get',k]);return {size:bytes.length,body:new Response(bytes).body};},
   async head(k){hits.push(['head',k]);return {size:bytes.length};}
@@ -271,17 +271,19 @@ test('only the exact pistol vertical art key is served from the separate binding
  assert.equal((await fetchPrivate(req(path,token,'PUT'),e,options(f))).status,405);
  assert.equal((await fetchPrivate(req(path,token,'GET',{Range:'bytes=0-10'}),e,options(f))).status,416);
  assert.equal((await fetchPrivate(req(path+'?x=1',token),e,options(f))).status,404);
- assert.equal((await fetchPrivate(req(HOST+'/art/'+key.replace('pistol_vertical_v1.png','machinegun_vertical_v1.png'),token),e,options(f))).status,404);
+ assert.equal((await fetchPrivate(req(HOST+'/art/'+key.replace('pistol_vertical_v1.webp','machinegun_vertical_v1.webp'),token),e,options(f))).status,404);
  assert.equal((await fetchPrivate(req(path.replace(HOST,'https://pawn-action-staging.pages.dev'),token),e,options(f))).status,404);
  assert.equal((await fetchPrivate(req(HOST+'/art/matthias/vertical-pistol-v1/pistol/7c85504172956e1b6e5f4b1686c8b06f0acbdc089a0296166b2f121a3a9a2fcb.png',token),e,options(f))).status,404);
  assert.equal((await fetchPrivate(req(HOST+'/art/matthias/vertical-pistol-v1/pistol.png',token),e,options(f))).status,404);
- assert.equal((await fetchPrivate(req(HOST+'/art/matthias/pistol_vertical_v2.png',token),e,options(f))).status,404);
+ assert.equal((await fetchPrivate(req(HOST+'/art/matthias/pistol_vertical_v2.webp',token),e,options(f))).status,404);
+ assert.equal((await fetchPrivate(req(HOST+'/art/matthias/pistol_vertical_v1.png',token),e,options(f))).status,404);
  assert.equal(hits.length,0);
  const yes=await fetchPrivate(req(path,token),e,options(f));
- assert.equal(yes.status,200);assert.equal(yes.headers.get('Content-Type'),'image/png');
+ assert.equal(yes.status,200);assert.equal(yes.headers.get('Content-Type'),'image/webp');
  assert.equal(yes.headers.get('Cache-Control'),'private, no-store, max-age=0, no-transform');
  assert.equal((await yes.arrayBuffer()).byteLength,bytes.length);
- assert.equal((await fetchPrivate(req(path,token,'HEAD'),e,options(f))).status,200);
+ const head=await fetchPrivate(req(path,token,'HEAD'),e,options(f));
+ assert.equal(head.status,200);assert.equal(head.headers.get('Content-Type'),'image/webp');
  assert.deepEqual(hits,[['get',key],['head',key]]);
  assert.equal(f.hits.length,0,'never read executable bucket for art');
  const missing=await fetchPrivate(req(path,token),env(f),options(f));
