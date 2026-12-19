@@ -97,3 +97,7 @@ The game review loader in pawn-action PR #96 only requests the exact same-origin
 New vertical atlas objects use the flat convention `matthias/<weapon>_vertical_v<N>.webp`. Version changes use a new immutable filename, not a new directory; existing atlas paths are not migrated by this preview.
 
 The original PNG candidate is superseded; no R2 deletion or overwrite is performed. New WebP bytes decode to identical RGBA pixels.
+
+### Pistol vertical v2 color and silhouette review
+
+Owner-uploaded key `matthias/pistol_vertical_v2.webp` (487510 bytes, 2048 × 512, SHA-256 `e4f63a01920be062900e290a868061193a3cc24f5fe510eab9995ce62b1e8fac`). Exact protected route only; v1 remains allowed for rollback. V2 uses a warmer palette, darker armor and a fixed 2% placement-scale adjustment with the same boot pivot. Godot pins matching per-frame muzzle sockets. This is staging-only and does not alter production or the original base bank.
