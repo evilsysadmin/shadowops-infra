@@ -22,7 +22,7 @@ const FILES = Object.freeze({
 });
 // Exact review-only overlays. Separate binding; no arbitrary R2 key construction.
 const ART_FILES = Object.freeze({
-  '/art/matthias/pistol_vertical_v1.png': 744716,
+  '/art/matthias/pistol_vertical_v1.webp': 485482,
   '/art/matthias/crouch-walk-v6/pistol.png': 103104,
   '/art/matthias/crouch-walk-v6/machinegun.png': 101641,
   '/art/matthias/crouch-walk-v6/shotgun.png': 104900,
@@ -114,7 +114,7 @@ async function readPrivateArt(env, path, method) {
     return json({error: 'access_unavailable'}, 503, method);
   // Godot independently verifies the full pinned SHA-256 before decoding.
   return new Response(method === 'HEAD' ? null : object.body, {
-    status: 200, headers: {...SECURITY, 'Content-Type': 'image/png'},
+    status: 200, headers: {...SECURITY, 'Content-Type': path === '/art/matthias/pistol_vertical_v1.webp' ? 'image/webp' : 'image/png'},
   });
 }
 async function handle(request, env, options = {}) {
