@@ -101,3 +101,7 @@ The original PNG candidate is superseded; no R2 deletion or overwrite is perform
 ### Pistol vertical v2 color and silhouette review
 
 Owner-uploaded key `matthias/pistol_vertical_v2.webp` (487510 bytes, 2048 × 512, SHA-256 `e4f63a01920be062900e290a868061193a3cc24f5fe510eab9995ce62b1e8fac`). Exact protected route only; v1 remains allowed for rollback. V2 uses a warmer palette, darker armor and a fixed 2% placement-scale adjustment with the same boot pivot. Godot pins matching per-frame muzzle sockets. This is staging-only and does not alter production or the original base bank.
+
+### Pistol diagonal v1 staging preview
+
+Independent immutable owner-uploaded key `matthias/pistol_diagonal_v1.webp` (509542 bytes, 2048 × 512, SHA-256 `425c047ba2f7e98e1d4e5f4903aff2b69c95c1fc7b0ad3ab1809c350d6d31d85`). Exact authenticated route only. Two 8-frame diagonal rows share the horizontal/vertical bank's boot pivot and use pinned per-frame muzzle sockets. Existing vertical v1/v2 keys remain allowed. No production route or scope changes; protected staging visual acceptance remains pending.
