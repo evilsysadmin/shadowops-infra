@@ -24,6 +24,7 @@ const FILES = Object.freeze({
 const ART_FILES = Object.freeze({
   '/art/matthias/pistol_vertical_v1.webp': 485482,
   '/art/matthias/pistol_vertical_v2.webp': 487510,
+  '/art/matthias/pistol_diagonal_v1.webp': 509542,
   '/art/matthias/crouch-walk-v6/pistol.png': 103104,
   '/art/matthias/crouch-walk-v6/machinegun.png': 101641,
   '/art/matthias/crouch-walk-v6/shotgun.png': 104900,
@@ -115,7 +116,7 @@ async function readPrivateArt(env, path, method) {
     return json({error: 'access_unavailable'}, 503, method);
   // Godot independently verifies the full pinned SHA-256 before decoding.
   return new Response(method === 'HEAD' ? null : object.body, {
-    status: 200, headers: {...SECURITY, 'Content-Type': (path === '/art/matthias/pistol_vertical_v1.webp' || path === '/art/matthias/pistol_vertical_v2.webp') ? 'image/webp' : 'image/png'},
+    status: 200, headers: {...SECURITY, 'Content-Type': path.endsWith('.webp') ? 'image/webp' : 'image/png'},
   });
 }
 async function handle(request, env, options = {}) {
