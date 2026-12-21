@@ -397,7 +397,9 @@ class ParallelReactPagesTest(unittest.TestCase):
         artifact_script = (pathlib.Path(__file__).resolve().parents[1]
                            / "scripts/chronicles_frontend_artifacts.sh").read_text()
         for required in [
-            "dist/audio/orchestra/violin-fs3.mp3",
+            "chronicles.music.firstVerse", "chronicles.music.secondVerse",
+            "chronicles/music/Chronicles of matthias - First verse.mp3",
+            "chronicles/music/Chronicles of matthias - Second verse.mp3",
             "dist/models/matthias-home-canonical.glb",
             "test -s dist/release.json", "m.build!==process.env.VITE_BUILD_SHA",
             "ChroniclesOfMatthias-*.js", "ChroniclesOfMatthiasTactics-*.js",
