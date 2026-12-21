@@ -56,6 +56,26 @@ strict defaults. This is not a shared publisher or a credential migration.
 
 The optional descriptor `release` field now supports `{"profile": "protected-web-v1", "max_zip": 31457280}`. The profile fixes the source workflow (`ci.yml`), job (`validate`), six required steps (simulation, build, distribution validation, browser smoke, source revision and artifact upload), and derives the artifact prefix from the registered Pages project. Descriptors cannot disable repository or artifact-run provenance checks or remove required jobs/steps. The exact-main metadata admission function is read-only and does not attest ZIP bytes or live delivery. Tactical is the first descriptor; its existing publisher is unchanged until strict live parity is verified. No credentials or new permissions are introduced.
 
+### Form POST navigation (protected-web-v1 Worker)
+
+The shared Worker template (`edge/protected-web-identity-gate.template.mjs`)
+accepts `POST` on page paths, not only `GET`/`HEAD`, so static games can
+navigate with forms and keep URLs free of query strings. It follows
+Post/Redirect/Get:
+
+- Admitted only same-origin (`Origin` = exact host), with a live session,
+  `application/x-www-form-urlencoded`, no query string, body ≤ 2 KiB,
+  ≤ 24 unique fields, keys `^[a-z][a-z0-9_]{0,31}$`, values ≤ 128 characters
+  without control characters. Rejections keep their status (400/403/413/415).
+- Success answers `303 See Other` to the same path and sets
+  `__Host-shadowops_form` (base64url of the urlencoded form; `Path=/; Secure;
+  SameSite=Strict; Max-Age=30`, readable by the page). The page reads it once,
+  clears it and keeps the values in `history.state` for reloads.
+- A signed-out post gets a plain `303` to the same path, so the login page is
+  reached by `GET` and the browser never offers to resubmit.
+- `/api/*` and `/_shadowops/*` keep their own contracts; the form never reaches
+  static assets. Fields are navigation state chosen by the user, never secrets.
+
 ### Read-only live metadata admission
 
 With an already-authorized repository-scoped read token in `GH_TOKEN` (required
