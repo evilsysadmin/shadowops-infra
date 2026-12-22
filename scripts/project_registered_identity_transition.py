@@ -4,12 +4,13 @@ Only a future protected host adapter holding the shared Atlas lock may call
 this orchestration. Existing fixed operators remain unchanged. The candidate
 path is derived from the validated catalog, never passed in by an operator.
 """
+from copy import deepcopy
 from pathlib import Path
 import re
 
 import project_onboarding as onboarding
 from project_registered_identity import ConsumerPolicy, RegisteredIdentityBlocked, PORTAL_AUDIENCE
-from identity_staging_atlas_activation import activate_consumer
+from identity_staging_atlas_activation import activate_consumer, ActivationBlocked
 from identity_staging_atlas_transition import (
     AtlasTransitionBlocked, TransitionCheckpoint, DIGEST, TARGET,
     _image_from_fixed_config,
@@ -145,6 +146,69 @@ class ReleasePolicy:
             guarded_release=self.guarded_release, **callbacks)
 
 
+    def check_image_pair(self, previous, candidate):
+        """Only a distinct image on the exact active registered mount."""
+        self.check_release(previous)
+        self.check_release(candidate)
+        if (not self.registered_config(previous["config"])
+                or previous["config"] != candidate["config"]
+                or previous["digest"] == candidate["digest"]
+                or previous["source_sha"] == candidate["source_sha"]):
+            raise AtlasTransitionBlocked("Distinct image and unchanged registered config required")
+
+    def unchanged_image_config(self, active, supplied):
+        """Retain every active proof, origin and database-scoped connection."""
+        from identity_staging_atlas_consumer_config import _consumers, DATABASE_FIELDS
+        from identity_staging_atlas import _connection
+        self.consumer.callbacks_for(active)
+        if (not isinstance(supplied, dict) or supplied.get("environment") != "staging"
+                or "registered_origins" in supplied
+                or active.get("mongo_privilege_mode") != "database-scoped"
+                or active.get("mongo_ca_pem") != ""):
+            raise ActivationBlocked("Registered Atlas custody required")
+        self.consumer._runtime_origins(supplied.get("consumers"))
+        known = frozenset(self.consumer._callbacks)
+        old, new = _consumers(active, known), _consumers(supplied, known)
+        if not set(old) <= set(new) or any(new[k] != value for k, value in old.items()):
+            raise ActivationBlocked("Active consumer custody differs")
+        excluded = DATABASE_FIELDS | {"consumers", "registered_origins"}
+        if ({k: v for k, v in active.items() if k not in excluded}
+                != {k: v for k, v in supplied.items() if k not in excluded}):
+            raise ActivationBlocked("Non-database custody changed")
+        app_host, app_user = _connection(active.get("mongo_uri"))
+        inv_host, inv_user = _connection(active.get("admin_inventory_mongo_uri"))
+        if app_host != inv_host or app_user == inv_user:
+            raise ActivationBlocked("Independent same-cluster Atlas users required")
+        return deepcopy(active)
+
+    def image_checkpoint(self, directory, *, expected_uid=0):
+        return RegisteredImageCheckpoint(directory, policy=self, expected_uid=expected_uid)
+
+    def activate_image(self, previous, candidate, *, journal, **callbacks):
+        """Existing rollback engine, no config writes or new consumer."""
+        self.check_image_pair(previous, candidate)
+        if not isinstance(journal, RegisteredImageCheckpoint) or journal.policy is not self:
+            raise AtlasTransitionBlocked("Registered image checkpoint required")
+
+        def guard(old, new, *, journal, activate, verify):
+            self.check_image_pair(old, new)
+            if not isinstance(journal, RegisteredImageCheckpoint) or journal.policy is not self:
+                raise AtlasTransitionBlocked("Registered image checkpoint required")
+            return _guarded_pair(old, new, journal=journal, activate=activate, verify=verify)
+
+        def retain(path, config):
+            if path != previous["config"] or callbacks["load_config"](path) != config:
+                raise ActivationBlocked("Active config changed")
+
+        callbacks["stage_config"] = retain
+        return activate_consumer(
+            previous, candidate, journal=journal, check_pair=self.check_image_pair,
+            candidate_config=self.unchanged_image_config,
+            callbacks_for=self.consumer.callbacks_for,
+            validate_compose=self.validate_compose,
+            guarded_release=guard, **callbacks)
+
+
 class RegisteredCheckpoint(TransitionCheckpoint):
     MAX_CHECKPOINT_BYTES = 1024
 
@@ -154,3 +218,8 @@ class RegisteredCheckpoint(TransitionCheckpoint):
 
     def _check_digests(self, previous, candidate):
         self.policy.check_pair(previous, candidate)
+
+
+class RegisteredImageCheckpoint(RegisteredCheckpoint):
+    def _check_digests(self, previous, candidate):
+        self.policy.check_image_pair(previous, candidate)
