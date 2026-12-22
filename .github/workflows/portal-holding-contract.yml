@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'scripts/portal_holding_release.py'
+      - 'scripts/portal_cutover_binding.py'
+      - 'tests/test_portal_cutover_binding.py'
       - 'tests/test_portal_holding_release.py'
       - 'scripts/project_registered_holding.py'
       - 'scripts/portal_cutover_preflight.py'
@@ -11,6 +13,8 @@ on:
     branches: [main]
     paths:
       - 'scripts/portal_holding_release.py'
+      - 'scripts/portal_cutover_binding.py'
+      - 'tests/test_portal_cutover_binding.py'
       - 'tests/test_portal_holding_release.py'
       - 'scripts/project_registered_holding.py'
       - 'scripts/portal_cutover_preflight.py'
@@ -27,6 +31,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -p test_portal_holding_release.py -v
+      - run: python3 -m unittest discover -s tests -p test_portal_cutover_binding.py -v
       - run: |
           python3 scripts/portal_holding_release.py prepare "$RUNNER_TEMP/portal-holding" "$GITHUB_SHA"
           python3 scripts/portal_holding_release.py verify "$RUNNER_TEMP/portal-holding" "$GITHUB_SHA"
