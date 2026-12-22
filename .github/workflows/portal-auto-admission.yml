@@ -1,9 +1,11 @@
-name: Portal staging auto-admission (read-only shadow)
+name: Portal staging automatic protected delivery
 on:
   pull_request:
     paths:
       - 'scripts/portal_auto_admission.py'
       - 'scripts/portal_main_admission.py'
+      - 'scripts/portal_auto_publish.py'
+      - 'tests/test_portal_auto_publish.py'
       - 'tests/test_portal_auto_admission.py'
       - '.github/workflows/portal-auto-admission.yml'
   workflow_run:
@@ -23,10 +25,14 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -p test_portal_auto_admission.py -v
+      - run: python3 -m unittest discover -s tests -p test_portal_auto_publish.py -v
+      - run: python3 -m unittest discover -s tests -p test_portal_protected_update.py -v
   observe:
     if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == 'evilsysadmin/shadowops-infra' && github.repository == 'evilsysadmin/shadowops-infra'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      source_sha: ${{ steps.admission.outputs.source_sha }}
     steps:
       # Trusted default-branch policy, not source or artifacts supplied by a PR.
       - uses: actions/checkout@v4
@@ -34,6 +40,65 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Observe exact successful CI run and source fence
+        id: admission
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/portal_auto_admission.py
+  publish:
+    needs: observe
+    if: github.event_name == 'workflow_run' && needs.observe.result == 'success' && needs.observe.outputs.source_sha != '' && (vars.PORTAL_AUTO_STAGING_DISABLED == '' || vars.PORTAL_AUTO_STAGING_DISABLED == 'false')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: staging
+    concurrency:
+      group: shadowops-universe-staging-protected-policy
+      cancel-in-progress: false
+    env:
+      REQUIRE_BLENDER_ART: '1'
+      PORTAL_AUTO_SOURCE_SHA: ${{ needs.observe.outputs.source_sha }}
+      PORTAL_AUTO_STAGING_DISABLED: ${{ vars.PORTAL_AUTO_STAGING_DISABLED }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.observe.outputs.source_sha }}
+          persist-credentials: false
+      - name: Recheck exact admitted source before building
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/portal_auto_publish.py --admit
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install build dependencies
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update -qq
+          sudo apt-get -o Acquire::Retries=2 install -y --no-install-recommends blender python3-numpy
+      - name: Install isolated portal dependencies
+        run: npm install --prefix portal --ignore-scripts --no-audit --no-fund
+      - name: Build exact candidate and verify catalogue
+        working-directory: portal
+        run: |
+          npm run check
+          npm test
+          npm run build
+      - name: Install Chromium
+        working-directory: portal
+        run: npx playwright install --with-deps chromium
+      - name: Desktop, mobile and navigation smoke
+        working-directory: portal
+        run: npm run test:browser
+      - name: Seal exact portal candidate locally
+        run: |
+          python3 scripts/portal_release.py portal/dist "$PORTAL_AUTO_SOURCE_SHA"
+          python3 scripts/portal_protected_release.py prepare portal/dist "$PORTAL_AUTO_SOURCE_SHA" "$RUNNER_TEMP/portal-sealed"
+          python3 scripts/portal_protected_release.py verify "$RUNNER_TEMP/portal-sealed" "$PORTAL_AUTO_SOURCE_SHA"
+      # No public artifacts or cloud credentials in build/browser steps.
+      - name: Publish only over exact verified protected predecessor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PORTAL_TEST_USERNAME: ${{ secrets.PORTAL_E2E_USERNAME }}
+          PORTAL_TEST_PASSWORD: ${{ secrets.PORTAL_E2E_PASSWORD }}
+        run: python3 scripts/portal_auto_publish.py "$RUNNER_TEMP/portal-sealed"
