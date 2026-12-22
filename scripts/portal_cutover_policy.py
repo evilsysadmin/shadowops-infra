@@ -19,6 +19,15 @@ class ApplyBlocked(ValueError):
     pass
 
 
+def review_from_parts(env):
+    # Some workflow dispatch clients truncate long fields. Each half remains
+    # a strict 128-bit hex string; the complete SHA256 is still compared.
+    parts = [env.get(key, "") for key in ("PORTAL_REVIEW_DIGEST_A", "PORTAL_REVIEW_DIGEST_B")]
+    if not all(isinstance(part, str) and re.fullmatch(r"[a-f0-9]{32}", part) for part in parts):
+        raise ApplyBlocked("Two exact 32-character review digest halves required")
+    return "sha256:" + "".join(parts)
+
+
 def require_context(env):
     expected = {"GITHUB_EVENT_NAME": "workflow_dispatch",
                 "GITHUB_REPOSITORY": "evilsysadmin/shadowops-infra",
@@ -74,8 +83,9 @@ def apply(reader, writer, *, env, fence):
 
 
 def main():
-    env = os.environ
+    env = dict(os.environ)
     try:
+        env['PORTAL_REVIEW_DIGEST'] = review_from_parts(env)
         require_context(env)
         reader = preflight.Reader({"CLOUDFLARE_ACCOUNT_ID": env["CLOUDFLARE_ACCOUNT_ID"],
                                    "CLOUDFLARE_API_TOKEN": env["CLOUDFLARE_INVENTORY_READ_TOKEN"]})
