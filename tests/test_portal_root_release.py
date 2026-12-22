@@ -35,13 +35,20 @@ class ProductionTests(unittest.TestCase):
     root_path=pathlib.Path(__file__).resolve().parents[1]
     root_workflow=(root_path/".github/workflows/portal-root-release.yml").read_text()
     staging_workflow=(root_path/".github/workflows/portal-pages-staging.yml").read_text()
-    for workflow, job in ((root_workflow,"  promote:"),(staging_workflow,"  release:")):
-      # Verify the actual privileged job, not the trigger or offline contracts.
-      gate=workflow.split(job+"\n",1)[1].split("    runs-on:",1)[0]
-      self.assertIn("github.event_name == 'workflow_dispatch'",gate)
-      self.assertIn("github.ref == 'refs/heads/main'",gate)
-      self.assertIn("github.repository == 'evilsysadmin/shadowops-infra'",gate)
-      self.assertNotIn("github.event_name != 'pull_request'",gate)
+    # Only root promotion is privileged. The staging candidate is now an
+    # offline, read-only build; allow exact main push without adding publication.
+    gate=root_workflow.split("  promote:\n",1)[1].split("    runs-on:",1)[0]
+    self.assertIn("github.event_name == 'workflow_dispatch'",gate)
+    self.assertIn("github.ref == 'refs/heads/main'",gate)
+    self.assertIn("github.repository == 'evilsysadmin/shadowops-infra'",gate)
+    self.assertNotIn("github.event_name != 'pull_request'",gate)
+    candidate=staging_workflow.split("  candidate:\n",1)[1]
+    self.assertIn("github.event_name == 'push' || github.event_name == 'workflow_dispatch'",candidate)
+    self.assertIn("github.ref == 'refs/heads/main'",candidate)
+    self.assertIn("github.repository == 'evilsysadmin/shadowops-infra'",candidate)
+    for forbidden in ("wrangler", "CLOUDFLARE_API_TOKEN", "environment:", "upload-artifact",
+                      "SHADOWOPS_UNIVERSE_STAGING_PUBLIC_READY"):
+      self.assertNotIn(forbidden,candidate)
     self.assertIn('head_sha=$GITHUB_SHA&per_page=100',root_workflow)
     self.assertIn('(.event == "push" or .event == "workflow_dispatch")',root_workflow)
     self.assertIn('.head_branch == "main"',root_workflow)

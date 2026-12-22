@@ -42,8 +42,6 @@ on:
       - 'scripts/portal_ci_artifact.py'
       - 'tests/test_portal_ci_artifact.py'
       - 'tests/test_portal_main_admission.py'
-      - 'scripts/portal_root_release.py'
-      - '.github/workflows/portal-root-release.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -64,10 +62,10 @@ jobs:
       - run: python3 -m unittest discover -s tests -p 'test_portal_ci_artifact.py' -v
       - run: python3 scripts/portal_pages.py self-test
       - run: python3 -m py_compile scripts/portal_pages.py scripts/portal_release.py
-  release:
+  candidate:
     name: Build sealed Universe staging candidate (no publication)
     needs: contracts
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'
     runs-on: ubuntu-24.04
     timeout-minutes: 28
     permissions:
