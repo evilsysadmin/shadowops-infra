@@ -13,7 +13,7 @@ func TestRegisteredPortalOriginIsExactAndStagingOnly(t *testing.T) {
 		t.Fatalf("exact portal registration rejected: %v", err)
 	}
 	for _, candidate := range []struct {
-		app Application
+		app    Application
 		origin string
 	}{
 		{portal, "https://shadowops.dpdns.org"},
