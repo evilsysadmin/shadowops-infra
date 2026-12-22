@@ -17,14 +17,18 @@ on:
       - '.github/workflows/portal-cutover-policy.yml'
   workflow_dispatch:
     inputs:
-      review_digest:
-        required: true
-        type: string
-        description: Exact review digest from GET-only portal cutover plan
       infra_sha:
         required: true
         type: string
-        description: Exact reviewed protected-main Infra SHA
+        description: Exact 40-character reviewed protected-main Infra SHA
+      review_digest_a:
+        required: true
+        type: string
+        description: First 32 lowercase hex characters after sha256 colon
+      review_digest_b:
+        required: true
+        type: string
+        description: Last 32 lowercase hex characters of same review digest
       confirm:
         required: true
         type: choice
@@ -56,7 +60,8 @@ jobs:
       cancel-in-progress: false
     env:
       GH_TOKEN: ${{ github.token }}
-      PORTAL_REVIEW_DIGEST: ${{ inputs.review_digest }}
+      PORTAL_REVIEW_DIGEST_A: ${{ inputs.review_digest_a }}
+      PORTAL_REVIEW_DIGEST_B: ${{ inputs.review_digest_b }}
       REVIEWED_INFRA_SHA: ${{ inputs.infra_sha }}
       PORTAL_POLICY_CONFIRM: ${{ inputs.confirm }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

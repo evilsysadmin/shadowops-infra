@@ -35,6 +35,24 @@ def env(client):
 
 
 class ApplyTests(unittest.TestCase):
+    def test_dispatch_digest_halves_reconstruct_full_review_without_truncation(self):
+        full=env(Fake())["PORTAL_REVIEW_DIGEST"]
+        digest=full.removeprefix("sha256:")
+        self.assertEqual(len(digest),64)
+        parts={"PORTAL_REVIEW_DIGEST_A":digest[:32],"PORTAL_REVIEW_DIGEST_B":digest[32:]}
+        self.assertEqual(policy.review_from_parts(parts),full)
+        # Truncation, prefix or concatenation in a single input may never pass.
+        for value in (digest[:31],digest,"sha256:"+digest[:32],"A"*32,""):
+            invalid={**parts,"PORTAL_REVIEW_DIGEST_A":value}
+            with self.assertRaises(policy.ApplyBlocked):
+                policy.review_from_parts(invalid)
+        swapped={"PORTAL_REVIEW_DIGEST_A":digest[32:],"PORTAL_REVIEW_DIGEST_B":digest[:32]}
+        client=Fake();writer=Writer(client)
+        settings={**env(client),"PORTAL_REVIEW_DIGEST":policy.review_from_parts(swapped)}
+        with self.assertRaises(policy.ApplyBlocked):
+            policy.apply(client,writer,env=settings,fence=lambda:None)
+        self.assertEqual(writer.calls,[])
+
     def test_exact_single_patch_preserves_predecessor_and_binding_absence(self):
         client = Fake()
         writer = Writer(client)
