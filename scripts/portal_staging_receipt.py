@@ -33,6 +33,10 @@ class ReceiptBlocked(ValueError):
     pass
 
 
+class AuthReceiptTransient(ReceiptBlocked):
+    pass
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -73,10 +77,14 @@ def request(origin, path, method, *, limit=16384, token=None, body=None):
             if len(data) > limit:
                 error=ReceiptBlocked("Probe body exceeded expected budget")
                 error.http_status=response.code
+                error.observed_bytes_at_least=len(data)
+                error.encoding=response.headers.get("Content-Encoding","identity")
                 raise error
             return Response(response.code, response.headers, data)
     except (OSError, urllib.error.URLError, TimeoutError):
-        raise ReceiptBlocked("Portal HTTPS probe unavailable") from None
+        error=ReceiptBlocked("Portal HTTPS probe unavailable")
+        error.transport=True
+        raise error from None
 
 
 def require(response, code):
@@ -212,14 +220,65 @@ def signed_in(manifest, root, token, expected_subject, get=request):
         size = (root / name).stat().st_size
         if not 0 < size <= MAX_FILE:
             raise ReceiptBlocked("Unexpected asset probe size")
-        data = get(HOST, path, "GET", limit=size, token=token)
-        require(data, 200)
-        if len(data.body) != size or hashlib.sha256(data.body).hexdigest() != digest:
+        kind = "index" if path=="/" else Path(name).suffix.lstrip(".")
+        if kind not in {"index","js","css","glb","svg","png","webp","jpg","jpeg","woff2","ico"}:
+            kind="other"
+        opaque = hashlib.sha256(path.encode()).hexdigest()[:12]
+
+        def report(reason,status="none",actual="unknown",encoding="identity"):
+            # Never include an asset path or raw response/body, session or token.
+            if encoding not in ("identity","gzip","deflate","br","zstd"):
+                encoding="other"
+            print("PORTAL_AUTH_ASSET_BLOCKED kind="+kind+" path_id="+opaque+
+                  " status="+str(status)+" expected_bytes="+str(size)+
+                  " actual_bytes="+str(actual)+" encoding="+encoding+" reason="+reason,flush=True)
+
+        try:
+            data = get(HOST, path, "GET", limit=size, token=token)
+        except ReceiptBlocked as exc:
+            status=getattr(exc,"http_status","none")
+            actual=getattr(exc,"observed_bytes_at_least","unknown")
+            encoding=getattr(exc,"encoding","identity")
+            transient=getattr(exc,"transport",False) or status in (401,404,429,503)
+            report("transient-transport-or-denial" if transient else "body-limit",
+                   status,actual,encoding)
+            if transient:
+                raise AuthReceiptTransient("Authenticated asset temporarily unavailable") from None
+            raise
+        encoding=data.headers.get("Content-Encoding","identity").lower()
+        if data.status!=200:
+            transient=data.status in (401,404,429,503)
+            report("transient-denial" if transient else "status",data.status,len(data.body),encoding)
+            if transient:
+                raise AuthReceiptTransient("Authenticated asset temporarily unavailable")
+            raise ReceiptBlocked("Authenticated asset status differs")
+        try:
+            require(data,200)
+        except ReceiptBlocked:
+            report("cache",data.status,len(data.body),encoding)
+            raise
+        if len(data.body)!=size:
+            report("size",data.status,len(data.body),encoding)
+            raise ReceiptBlocked("Authenticated portal asset size differs")
+        if hashlib.sha256(data.body).hexdigest()!=digest:
+            report("digest",data.status,len(data.body),encoding)
             raise ReceiptBlocked("Authenticated portal asset digest differs")
 
     print("PORTAL_AUTH_PHASE exact-assets",flush=True)
+    # Collect bounded per-asset evidence from the whole matrix. If even one
+    # actual byte/cache/status mismatch exists, do not classify it as a
+    # transient merely because another request timed out.
+    errors=[]
     with ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(verify_asset, paths.items()))
+        futures=[pool.submit(verify_asset,item) for item in paths.items()]
+        for future in futures:
+            try:future.result()
+            except ReceiptBlocked as exc:errors.append(exc)
+    if errors:
+        hard=next((exc for exc in errors if not isinstance(exc,AuthReceiptTransient)),None)
+        if hard is not None:
+            raise hard
+        raise AuthReceiptTransient("Authenticated asset matrix temporarily unavailable")
     return len(paths) + 3
 
 

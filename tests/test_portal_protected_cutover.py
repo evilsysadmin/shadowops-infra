@@ -53,6 +53,8 @@ class CutoverTests(unittest.TestCase):
             calls.append("auth")
             if fail=="auth":
                 raise ValueError("failed")
+            if fail=="transient-auth" and calls.count("auth")==1:
+                raise cutover.receipt.AuthReceiptTransient("temporary")
             return 11
         def rollback(*args,**kwargs):
             calls.append("rollback")
@@ -99,6 +101,11 @@ class CutoverTests(unittest.TestCase):
     def test_bound_resume_never_rewrites_binding_or_holding(self):
         calls,result=self.execute(resume=True,resume_bound=True)
         self.assertEqual(calls,["login","protected","wait","guest","auth","logout"])
+        self.assertEqual(result["authenticated_checks"],11)
+
+    def test_transient_authenticated_asset_rechecks_without_second_upload(self):
+        calls,result=self.execute(resume=True,resume_bound=True,fail="transient-auth")
+        self.assertEqual(calls,["login","protected","wait","guest","auth","guest","auth","logout"])
         self.assertEqual(result["authenticated_checks"],11)
 
     def test_preflight_bad_review_and_login_do_not_publish(self):
