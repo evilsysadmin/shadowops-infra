@@ -7,7 +7,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from portal_staging_receipt import (
-    guest, signed_in, request, Response, ReceiptBlocked, HOST, ALIAS, LOGIN, COOKIE, SESSION,
+    guest, signed_in, request, Response, ReceiptBlocked, AuthReceiptTransient, HOST, ALIAS, LOGIN, COOKIE, SESSION,
 )
 
 SUBJECT = "12345678-1234-4234-8123-123456789abc"
@@ -145,6 +145,31 @@ class ReceiptTests(unittest.TestCase):
                 return self.signed_response(o, p, m, **kw)
             with self.assertRaises(ReceiptBlocked):
                 signed_in(self.manifest, self.root, TOKEN, SUBJECT, get)
+
+    def test_asset_diagnostics_are_redacted_and_transient_distinguished(self):
+        import contextlib,io
+        def transient(o,p,m,**kw):
+            if p=="/assets/main.js":
+                return Response(404,{"Cache-Control":"no-store"},b"not found")
+            return self.signed_response(o,p,m,**kw)
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out),self.assertRaises(AuthReceiptTransient):
+            signed_in(self.manifest,self.root,TOKEN,SUBJECT,transient)
+        log=out.getvalue()
+        self.assertIn("kind=js",log)
+        self.assertIn("status=404",log)
+        self.assertNotIn("/assets/main.js",log)
+        self.assertNotIn(TOKEN,log)
+        def mixed(o,p,m,**kw):
+            if p=="/":
+                return Response(200,{"Cache-Control":"no-store"},b"wrong")
+            return transient(o,p,m,**kw)
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out),self.assertRaises(ReceiptBlocked) as exc:
+            signed_in(self.manifest,self.root,TOKEN,SUBJECT,mixed)
+        self.assertNotIsInstance(exc.exception,AuthReceiptTransient)
+        self.assertIn("kind=index",out.getvalue())
+        self.assertIn("reason=size",out.getvalue())
 
     def test_wrong_subject_or_cross_origin_session_refused(self):
         with self.assertRaises(ReceiptBlocked):

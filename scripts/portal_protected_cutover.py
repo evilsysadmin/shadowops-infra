@@ -257,7 +257,20 @@ def execute(reader, writer, *, env, candidate, directory, source, issuer, review
             guest_checks=guest(manifest)
             print("PORTAL_CUTOVER_PHASE protected-authenticated-receipt",flush=True)
             token,subject=session.issue()
-            auth_checks=signed_in(manifest,candidate,token,subject)
+            try:
+                auth_checks=signed_in(manifest,candidate,token,subject)
+            except receipt.AuthReceiptTransient:
+                # A short-lived denial/transport failure can be re-observed,
+                # never a byte mismatch or cache defect. No deployment retry.
+                print("PORTAL_AUTH_ASSET_CONVERGENCE_RECHECK",flush=True)
+                source_fence(source)
+                if snapshot(reader)!=(forward_pair,forward_message,True,forward_policy):
+                    raise CutoverBlocked("Portal canonical changed during receipt")
+                guest_checks=guest(manifest)
+                fresh_token,fresh_subject=session.issue()
+                if fresh_subject!=subject:
+                    raise CutoverBlocked("Synthetic subject changed")
+                auth_checks=signed_in(manifest,candidate,fresh_token,fresh_subject)
             if snapshot(reader)!=(forward_pair,forward_message,True,forward_policy):
                 raise CutoverBlocked("Portal canonical changed during receipt")
             source_fence(source)

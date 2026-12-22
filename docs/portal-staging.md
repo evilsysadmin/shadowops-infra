@@ -90,3 +90,13 @@ metadata and live holding denial; never replay an uncertain rollback POST.
 Changes to the cutover/receipt now trigger the existing protected-main
 GET-only preflight with the existing independent inventory-read token, so the
 operator can reuse a fresh reviewed digest without a separate manual dispatch.
+
+The authenticated receipt verifies every exact built asset and index, not just
+a successful login or a matching manifest. Failures report resource kind,
+hashed path identifier, HTTP status, expected and observed size, bounded
+content-encoding category and failure reason without exposing protected
+filenames, resource bytes or sessions. A temporary denial/transport failure
+permits one new complete guest and authenticated observation using a fresh
+token for the same synthetic session. Never retry a known byte, cache or
+body-size mismatch as transient; those fail immediately to the verified
+holding. The protected candidate is not re-uploaded during receipt retries.
