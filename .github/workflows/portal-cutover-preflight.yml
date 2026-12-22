@@ -1,0 +1,41 @@
+name: Portal protected staging cutover plan (read-only)
+on:
+  pull_request:
+    paths:
+      - 'scripts/portal_cutover_preflight.py'
+      - 'tests/test_portal_cutover_preflight.py'
+      - '.github/workflows/portal-cutover-preflight.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/portal_cutover_preflight.py'
+      - 'tests/test_portal_cutover_preflight.py'
+      - '.github/workflows/portal-cutover-preflight.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    name: Exact portal ownership and fail-closed planning contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_portal_cutover_preflight.py -v
+  observe:
+    name: Owned portal policy, binding inventory and predecessor (GET only)
+    needs: contracts
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: staging
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/portal_cutover_preflight.py plan
