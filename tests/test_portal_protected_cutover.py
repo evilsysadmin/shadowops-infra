@@ -22,8 +22,9 @@ MANIFEST={"fixture":True}
 
 
 class CutoverTests(unittest.TestCase):
-    def execute(self, *, fail=None, bad_review=False):
+    def execute(self, *, fail=None, bad_review=False, resume=False):
         calls=[]
+        held={**HELD,"source_sha":OLD[0] if resume else SHA}
         client=SimpleNamespace(account="account")
         session=SimpleNamespace(login=lambda *_:calls.append("login"),
                                 issue=lambda:("token","subject"),
@@ -57,7 +58,7 @@ class CutoverTests(unittest.TestCase):
             if fail=="rollback":
                 raise ValueError("failed")
             return True
-        def observe(*args):return HELD.copy()
+        def observe(*args):return held.copy()
         with tempfile.TemporaryDirectory() as d:
             candidate=Path(d)/"candidate";candidate.mkdir()
             (candidate/"release.json").write_text("{}")
@@ -68,13 +69,14 @@ class CutoverTests(unittest.TestCase):
                  patch.object(cutover.preflight,"plan_snapshot",return_value=plan),\
                  patch.object(cutover.pages,"canonical_identity",return_value=OLD),\
                  patch.object(cutover.holding,"prepare",return_value=PKG),\
+                 patch.object(cutover.holding,"canonical_holding",return_value=(OLD,{})),\
                  patch.object(cutover,"snapshot",return_value=(NEW,forward,True,{})):
                 try:
                     result=cutover.execute(client,client,env=ENV,candidate=candidate,directory=Path(d)/"holding",
-                            source=SHA,issuer=ISSUER,reviewed=REVIEW,read_custody=lambda:PROOF,
+                            source=SHA,issuer=ISSUER,reviewed=None if resume else REVIEW,read_custody=lambda:PROOF,
                             session=session,source_fence=lambda _:None,identity_ready=lambda _:None,
                             upload_page=upload,wait_page=wait,holding_observe=observe,binding_apply=bind,
-                            guest=guest,signed_in=signed,rollback=rollback)
+                            guest=guest,signed_in=signed,rollback=rollback,holding_sha=OLD[0] if resume else None)
                 except (ValueError,RuntimeError) as exc:
                     return calls,exc
         return calls,result
@@ -87,6 +89,11 @@ class CutoverTests(unittest.TestCase):
         self.assertNotIn(PROOF,str(result))
         self.assertEqual(result["historical_aliases"],"not-verified")
         self.assertEqual(result["synthetic_logout"],"verified")
+
+    def test_resume_uses_existing_holding_without_reupload(self):
+        calls,result=self.execute(resume=True)
+        self.assertEqual(calls,["login","binding","protected","wait","guest","auth","logout"])
+        self.assertEqual(result["authenticated_checks"],11)
 
     def test_preflight_bad_review_and_login_do_not_publish(self):
         for case in (dict(bad_review=True),dict(fail="login")):
@@ -126,6 +133,9 @@ class CutoverTests(unittest.TestCase):
              "PORTAL_REVIEW_DIGEST_A":"e"*32,"PORTAL_REVIEW_DIGEST_B":"e"*32,
              "CLOUDFLARE_API_TOKEN":"write-fixture","CLOUDFLARE_INVENTORY_READ_TOKEN":"read-fixture"}
         self.assertEqual(cutover.require_context(env),(SHA,ISSUER,REVIEW))
+        self.assertEqual(cutover.require_context({**env,"PORTAL_CUTOVER_CONFIRM":cutover.RESUME,
+                         "PORTAL_HOLDING_SHA":OLD[0],"PORTAL_REVIEW_DIGEST_A":"","PORTAL_REVIEW_DIGEST_B":""}),
+                         (SHA,ISSUER,None))
         for key,bad in (("GITHUB_RUN_ATTEMPT","2"),("GITHUB_REF","refs/heads/feature"),
                         ("PORTAL_CUTOVER_CONFIRM","REVIEW_ONLY"),("OCI_REGION","us-ashburn-1"),
                         ("PORTAL_TEST_USERNAME","personal_user"),("PORTAL_TEST_PASSWORD","short")):

@@ -66,6 +66,20 @@ class HoldingTests(unittest.TestCase):
         with self.assertRaises(holding.HoldingBlocked):
             rollback.observe(self.dest,SHA,self.fake_holding(),check=denied)
 
+    def test_only_complete_successful_matrix_is_accepted_after_transient_denial(self):
+        calls=[]
+        failed=False
+        def probe(*target):
+            nonlocal failed
+            calls.append(target)
+            if not failed and target[1:]==("/release.json","HEAD"):
+                failed=True
+                raise holding.HoldingBlocked("transient guest response")
+        count=rollback.denial_matrix(probe,pause=lambda _:None)
+        self.assertTrue(failed)
+        self.assertEqual(count,len(rollback.PATHS)*6)
+        self.assertEqual(len(calls),count*2)
+
     def test_changed_canonical_after_guest_denial_blocks_receipt(self):
         client=self.fake_holding()
         def move(*a):
