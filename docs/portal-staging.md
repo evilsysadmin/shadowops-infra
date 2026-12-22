@@ -56,3 +56,20 @@ are scoped to the existing staging Pages project. Guest transport or eventual
 consistency may warrant a bounded complete re-observation; no individual access
 requirement is relaxed. If a binding already exists or holding is foreign, stop
 for separate reviewed recovery rather than rotate or guess.
+
+## Resume from already-bound deny-only holding
+
+If a protected candidate was attempted after the binding was configured and
+rollback returned to the holding page, obtain a fresh GET-only
+`portal-cutover-preflight.yml` receipt. Require the exact older canonical
+holding source, `binding=configured-unverified`, and both fail-closed policies.
+Dispatch `RESUME_PORTAL_STAGING_BOUND_HOLDING` with that exact holding SHA,
+current reviewed Infra SHA, live Identity SHA and both halves of the fresh
+review digest. The resume verifies the current provider state, existing Vault
+proof and complete holding guest matrix. It **does not patch or rotate** the
+binding, reupload the holding or assume the redacted secret is correct; only the
+new candidate's actual authenticated receipt can prove its value works. A
+failed guest matrix emits finite route categories, methods, status and reason,
+rechecks the complete unweakened matrix once, and if still invalid falls back to
+the exact previous holding. Rollback acknowledgements, including errors, must
+be independently verified through read-only canonical and guest observations.

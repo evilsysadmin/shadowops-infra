@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import ssl
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -92,29 +93,52 @@ def asset_paths(manifest):
     return sorted(paths)
 
 
-def guest(manifest, get=request):
+def guest(manifest, get=request, *, pause=time.sleep, attempts=2):
     paths = ["/", "/index.html", "/release.json", *asset_paths(manifest)]
     targets = [(origin, path, method) for origin in (HOST, ALIAS)
                for path in paths for method in ("GET", "HEAD")]
+    targets.append((HOST,"/_shadowops/session.js","GET"))
 
     def probe(target):
-        origin, path, method = target
-        response = get(origin, path, method)
-        if origin == ALIAS:
-            require(response, 404)
-        else:
-            require(response, 401)
-            if method == "GET" and path in ("/", "/index.html"):
-                if LOGIN not in response.body or b"/_shadowops/session.js" not in response.body:
-                    raise ReceiptBlocked("Expected ShadowOps ID guest shell")
+        origin,path,method=target
+        prefix="canonical" if origin==HOST else "main-alias"
+        kind={"/":"root","/index.html":"index","/release.json":"manifest",
+              "/_shadowops/session.js":"bootstrap"}.get(path,"asset")
+        expected=404 if origin==ALIAS else 200 if kind=="bootstrap" else 401
+        code="none"
+        try:
+            response=get(origin,path,method)
+            code=str(response.status) if type(response.status) is int and 100<=response.status<=599 else "invalid"
+            if response.status!=expected:
+                reason="status"
+            elif "no-store" not in [x.strip().lower() for x in response.headers.get("Cache-Control","").split(",")]:
+                reason="cache"
+            elif origin==HOST and kind in ("root","index") and method=="GET" and (
+                    LOGIN not in response.body or b"/_shadowops/session.js" not in response.body):
+                reason="login-shell"
+            elif origin==HOST and kind=="bootstrap" and b"/api/universe-portal/session" not in response.body:
+                reason="bootstrap"
+            else:
+                return None
+        except ReceiptBlocked:
+            reason="transport-or-body"
+        # Finite categories; no opaque aliases, asset names, response bodies,
+        # cookies or tokens are printed.
+        return (prefix,kind,method,code,reason)
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        list(pool.map(probe, targets))
-    bootstrap = get(HOST, "/_shadowops/session.js", "GET")
-    require(bootstrap, 200)
-    if b"/api/universe-portal/session" not in bootstrap.body:
-        raise ReceiptBlocked("Expected portal session bootstrap")
-    return len(targets) + 1
+    # A complete fresh successful matrix is mandatory. Read-only retries
+    # absorb transient edge propagation without weakening any expectation.
+    for attempt in range(attempts):
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            failures=[item for item in pool.map(probe,targets) if item is not None]
+        if not failures:
+            return len(targets)
+        for scope,kind,method,status,reason in sorted(set(failures)):
+            print("PORTAL_GUEST_PROBE_BLOCKED scope="+scope+" kind="+kind+
+                  " method="+method+" status="+status+" reason="+reason,flush=True)
+        if attempt+1<attempts:
+            pause(2)
+    raise ReceiptBlocked("Complete protected guest matrix not verified")
 
 
 def session_body(response, expected):
@@ -129,6 +153,7 @@ def signed_in(manifest, root, token, expected_subject, get=request):
     if (not isinstance(token, str) or not 1 <= len(token) <= 8192
             or not TOKEN.fullmatch(token) or not SUBJECT.fullmatch(expected_subject)):
         raise ReceiptBlocked("Explicit fresh synthetic Identity session required")
+    print("PORTAL_AUTH_PHASE session-exchange",flush=True)
     response = get(HOST, SESSION, "POST", body=json.dumps({"token": token}).encode())
     session_body(response, expected_subject)
     cookies = SimpleCookie()
@@ -142,8 +167,10 @@ def signed_in(manifest, root, token, expected_subject, get=request):
             or not morsel["max-age"].isdigit()
             or not 0 < int(morsel["max-age"]) <= 120):
         raise ReceiptBlocked("Portal cookie boundary differs")
+    print("PORTAL_AUTH_PHASE session-cookie",flush=True)
     session_body(get(HOST, SESSION, "GET", token=token), expected_subject)
     expected_release = (root / "release.json").read_bytes()
+    print("PORTAL_AUTH_PHASE manifest",flush=True)
     release = get(HOST, "/release.json", "GET", limit=len(expected_release), token=token)
     require(release, 200)
     if release.body != expected_release:
@@ -162,6 +189,7 @@ def signed_in(manifest, root, token, expected_subject, get=request):
         if len(data.body) != size or hashlib.sha256(data.body).hexdigest() != digest:
             raise ReceiptBlocked("Authenticated portal asset digest differs")
 
+    print("PORTAL_AUTH_PHASE exact-assets",flush=True)
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(verify_asset, paths.items()))
     return len(paths) + 3

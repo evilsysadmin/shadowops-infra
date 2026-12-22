@@ -7,6 +7,7 @@ on:
       - 'scripts/portal_cutover_binding.py'
       - 'scripts/portal_holding_release.py'
       - 'scripts/portal_staging_receipt.py'
+      - 'tests/test_portal_staging_receipt.py'
       - 'tests/test_portal_protected_cutover.py'
       - 'tests/test_portal_test_session.py'
       - '.github/workflows/portal-protected-cutover.yml'
@@ -27,15 +28,15 @@ on:
       review_digest_a:
         required: false
         type: string
-        description: First 32 lowercase hex characters of review digest (first cutover only)
+        description: First 32 lowercase hex characters of review digest (first or already-bound resume)
       review_digest_b:
         required: false
         type: string
-        description: Last 32 lowercase hex characters of review digest (first cutover only)
+        description: Last 32 lowercase hex characters of review digest (first or already-bound resume)
       confirm:
         required: true
         type: choice
-        options: [REVIEW_ONLY, PROTECT_PORTAL_STAGING_NOW, RESUME_PORTAL_STAGING_FROM_HOLDING]
+        options: [REVIEW_ONLY, PROTECT_PORTAL_STAGING_NOW, RESUME_PORTAL_STAGING_FROM_HOLDING, RESUME_PORTAL_STAGING_BOUND_HOLDING]
         default: REVIEW_ONLY
         description: Authorize temporary deny-only holding then protected portal staging publication
 permissions:
@@ -52,10 +53,11 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_portal_protected_cutover.py -v
       - run: python3 -m unittest discover -s tests -p test_portal_test_session.py -v
       - run: python3 -m unittest discover -s tests -p test_portal_cutover_binding.py -v
+      - run: python3 -m unittest discover -s tests -p test_portal_staging_receipt.py -v
   credential-preflight:
     name: Require only dedicated portal synthetic credentials before building
     needs: contracts
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.confirm == 'PROTECT_PORTAL_STAGING_NOW' || inputs.confirm == 'RESUME_PORTAL_STAGING_FROM_HOLDING')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.confirm == 'PROTECT_PORTAL_STAGING_NOW' || inputs.confirm == 'RESUME_PORTAL_STAGING_FROM_HOLDING' || inputs.confirm == 'RESUME_PORTAL_STAGING_BOUND_HOLDING')
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     environment: staging
@@ -75,7 +77,7 @@ jobs:
   candidate:
     name: Build exact sealed candidate without credentials
     needs: credential-preflight
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.confirm == 'PROTECT_PORTAL_STAGING_NOW' || inputs.confirm == 'RESUME_PORTAL_STAGING_FROM_HOLDING')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.confirm == 'PROTECT_PORTAL_STAGING_NOW' || inputs.confirm == 'RESUME_PORTAL_STAGING_FROM_HOLDING' || inputs.confirm == 'RESUME_PORTAL_STAGING_BOUND_HOLDING')
     runs-on: ubuntu-24.04
     timeout-minutes: 28
     permissions:
@@ -122,7 +124,7 @@ jobs:
   publish:
     name: Deny-only holding, portal binding, protected publish, exact receipt
     needs: candidate
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.confirm == 'PROTECT_PORTAL_STAGING_NOW' || inputs.confirm == 'RESUME_PORTAL_STAGING_FROM_HOLDING')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.confirm == 'PROTECT_PORTAL_STAGING_NOW' || inputs.confirm == 'RESUME_PORTAL_STAGING_FROM_HOLDING' || inputs.confirm == 'RESUME_PORTAL_STAGING_BOUND_HOLDING')
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     permissions:

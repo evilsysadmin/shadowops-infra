@@ -22,7 +22,7 @@ MANIFEST={"fixture":True}
 
 
 class CutoverTests(unittest.TestCase):
-    def execute(self, *, fail=None, bad_review=False, resume=False):
+    def execute(self, *, fail=None, bad_review=False, resume=False, resume_bound=False):
         calls=[]
         held={**HELD,"source_sha":OLD[0] if resume else SHA}
         client=SimpleNamespace(account="account")
@@ -31,7 +31,8 @@ class CutoverTests(unittest.TestCase):
                                 logout=lambda:calls.append("logout"))
         if fail=="login":
             session.login=lambda *_:(_ for _ in ()).throw(ValueError("failed"))
-        plan={"review_digest":"wrong" if bad_review else REVIEW,"policy_drift":False,"binding":"absent"}
+        plan={"review_digest":"wrong" if bad_review else REVIEW,"policy_drift":False,
+              "binding":"configured-unverified" if resume_bound else "absent"}
         def upload(path,sha,message,*,env):
             calls.append("holding" if message=="HOLD" else "protected")
         def wait(reader,sha,message,predecessor):
@@ -69,14 +70,14 @@ class CutoverTests(unittest.TestCase):
                  patch.object(cutover.preflight,"plan_snapshot",return_value=plan),\
                  patch.object(cutover.pages,"canonical_identity",return_value=OLD),\
                  patch.object(cutover.holding,"prepare",return_value=PKG),\
-                 patch.object(cutover.holding,"canonical_holding",return_value=(OLD,{})),\
+                 patch.object(cutover.holding,"canonical_holding",side_effect=[(OLD,{"bound":resume_bound}),((OLD[0],HELD["deployment_id"]),{"bound":resume_bound})]),\
                  patch.object(cutover,"snapshot",return_value=(NEW,forward,True,{})):
                 try:
                     result=cutover.execute(client,client,env=ENV,candidate=candidate,directory=Path(d)/"holding",
-                            source=SHA,issuer=ISSUER,reviewed=None if resume else REVIEW,read_custody=lambda:PROOF,
+                            source=SHA,issuer=ISSUER,reviewed=None if resume and not resume_bound else REVIEW,read_custody=lambda:PROOF,
                             session=session,source_fence=lambda _:None,identity_ready=lambda _:None,
                             upload_page=upload,wait_page=wait,holding_observe=observe,binding_apply=bind,
-                            guest=guest,signed_in=signed,rollback=rollback,holding_sha=OLD[0] if resume else None)
+                            guest=guest,signed_in=signed,rollback=rollback,holding_sha=OLD[0] if resume else None,resume_bound=resume_bound)
                 except (ValueError,RuntimeError) as exc:
                     return calls,exc
         return calls,result
@@ -93,6 +94,11 @@ class CutoverTests(unittest.TestCase):
     def test_resume_uses_existing_holding_without_reupload(self):
         calls,result=self.execute(resume=True)
         self.assertEqual(calls,["login","binding","protected","wait","guest","auth","logout"])
+        self.assertEqual(result["authenticated_checks"],11)
+
+    def test_bound_resume_never_rewrites_binding_or_holding(self):
+        calls,result=self.execute(resume=True,resume_bound=True)
+        self.assertEqual(calls,["login","protected","wait","guest","auth","logout"])
         self.assertEqual(result["authenticated_checks"],11)
 
     def test_preflight_bad_review_and_login_do_not_publish(self):
@@ -124,6 +130,10 @@ class CutoverTests(unittest.TestCase):
                 cutover.safe_rollback(object(),writer,directory=Path("/fixture"),sha=SHA,held=HELD,
                           forward_message="PROTECTED",holding_observe=lambda *_:HELD)
         self.assertEqual(calls,[])
+        writer.request=lambda *args: (_ for _ in ()).throw(OSError("lost response"))
+        with patch.object(cutover,"snapshot",side_effect=[(NEW,"PROTECTED",True,{}),((SHA,HELD["deployment_id"]),"HOLD",True,{})]):
+            self.assertTrue(cutover.safe_rollback(object(),writer,directory=Path("/fixture"),sha=SHA,held=HELD,
+                                   forward_message="PROTECTED",holding_observe=lambda *_:HELD))
 
     def test_context_admits_only_explicit_reviewed_manual_staging(self):
         env={**ENV,"GITHUB_SHA":SHA,"GITHUB_REPOSITORY":cutover.admission.REPO,
@@ -136,6 +146,8 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(cutover.require_context({**env,"PORTAL_CUTOVER_CONFIRM":cutover.RESUME,
                          "PORTAL_HOLDING_SHA":OLD[0],"PORTAL_REVIEW_DIGEST_A":"","PORTAL_REVIEW_DIGEST_B":""}),
                          (SHA,ISSUER,None))
+        self.assertEqual(cutover.require_context({**env,"PORTAL_CUTOVER_CONFIRM":cutover.RESUME_BOUND,
+                         "PORTAL_HOLDING_SHA":OLD[0]}),(SHA,ISSUER,REVIEW))
         for key,bad in (("GITHUB_RUN_ATTEMPT","2"),("GITHUB_REF","refs/heads/feature"),
                         ("PORTAL_CUTOVER_CONFIRM","REVIEW_ONLY"),("OCI_REGION","us-ashburn-1"),
                         ("PORTAL_TEST_USERNAME","personal_user"),("PORTAL_TEST_PASSWORD","short")):

@@ -73,7 +73,21 @@ class ReceiptTests(unittest.TestCase):
                 return self.guest_response(o, p, m, **kw)
             with self.subTest(origin=origin, path=path, code=code):
                 with self.assertRaises(ReceiptBlocked):
-                    guest(self.manifest, get)
+                    guest(self.manifest, get,pause=lambda _:None)
+
+    def test_transient_guest_failure_rechecks_complete_matrix(self):
+        calls=[]
+        failed=False
+        def get(origin,path,method,**kw):
+            nonlocal failed
+            calls.append((origin,path,method))
+            if not failed and (origin,path,method)==(HOST,"/release.json","HEAD"):
+                failed=True
+                return Response(503,{"Cache-Control":"no-store"},b"")
+            return self.guest_response(origin,path,method,**kw)
+        self.assertEqual(guest(self.manifest,get,pause=lambda _:None),17)
+        self.assertTrue(failed)
+        self.assertEqual(len(calls),34)
 
     def test_authenticated_receipt_requires_exact_session_and_assets(self):
         self.assertEqual(signed_in(self.manifest, self.root, TOKEN, SUBJECT, self.signed_response), 5)
