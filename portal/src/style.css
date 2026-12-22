@@ -108,3 +108,22 @@ button:focus-visible, a:focus-visible { outline: 2px solid #d8ae72; outline-offs
 
 /* The fallback is an accessible, intentional visual state, not an error page. */
 .stage.no-webgl canvas { visibility: hidden; }
+
+/* Staging library: direct play is the primary interaction, with no WebGL. */
+.library-main { width: 100%; max-width: 1540px; margin: auto; padding: 48px clamp(22px,6vw,92px) 72px; flex: 1; }
+.library-heading { border-bottom: 1px solid #c9a77c44; padding-bottom: 38px; margin-bottom: 34px; }
+.library-title { font: 600 clamp(38px,5.7vw,85px)/1.04 Manrope,system-ui,sans-serif; letter-spacing: -.055em; margin: 18px 0; max-width: 900px; }
+.library-intro { color: #b1bac7; font-size: clamp(15px,1.5vw,19px); margin: 0; }
+.library-section-title { color: #c9a77c; font-size: 13px; letter-spacing: .16em; text-transform: uppercase; margin: 0 0 20px; }
+.library-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,290px),1fr)); gap: 16px; }
+.library-card { display: flex; flex-direction: column; min-width: 0; min-height: 235px; padding: 23px; border: 1px solid #313d4d; border-top: 2px solid var(--game-tone); background: #101927; }
+.library-meta { display: flex; align-items: baseline; gap: 12px; color: var(--game-tone); font-size: 10px; letter-spacing: .08em; }
+.library-number { font-variant-numeric: tabular-nums; color: #a4afbf; }
+.library-genre { font-weight: 700; }
+.library-game-title { font: 600 clamp(22px,2.1vw,30px)/1.14 Manrope,system-ui,sans-serif; letter-spacing: -.035em; margin: 18px 0 9px; }
+.library-description { font-size: 14px; color: #b1bac7; line-height: 1.5; margin: 0 0 22px; }
+.library-play,.library-status { margin-top: auto; align-self: flex-start; display: inline-flex; min-height: 44px; align-items: center; padding: 0 16px; font-size: 13px; font-weight: 700; }
+.library-play { text-decoration: none; border: 1px solid var(--game-tone); color: #f0f3f5; }
+.library-play:hover { background: #ffffff14; }
+.library-status { color: #a4afbf; border: 1px solid #445263; }
+@media (max-width: 720px) { .library-main { padding-top: 36px; } .library-heading { padding-bottom: 28px; } .library-card { min-height: 200px; } }
