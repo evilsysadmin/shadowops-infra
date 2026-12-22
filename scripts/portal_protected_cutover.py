@@ -23,6 +23,7 @@ from portal_test_session import Session
 import project_pages_inventory as pages
 
 CONFIRM = "PROTECT_PORTAL_STAGING_NOW"
+RESUME = "RESUME_PORTAL_STAGING_FROM_HOLDING"
 SHA = re.compile(r"[a-f0-9]{40}\Z")
 
 
@@ -46,7 +47,7 @@ def require_context(env):
             or env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
             or env.get("GITHUB_REF") != "refs/heads/main"
             or env.get("GITHUB_RUN_ATTEMPT") != "1"
-            or env.get("PORTAL_CUTOVER_CONFIRM") != CONFIRM
+            or env.get("PORTAL_CUTOVER_CONFIRM") not in (CONFIRM,RESUME)
             or not SHA.fullmatch(source) or env.get("REVIEWED_INFRA_SHA") != source
             or not SHA.fullmatch(issuer)
             or env.get("OCI_REGION") != "eu-frankfurt-1"):
@@ -56,6 +57,13 @@ def require_context(env):
     if not read or not write or read == write:
         raise CutoverBlocked("Independent existing Pages credentials required")
     require_synthetic_account(env)
+    if env.get("PORTAL_CUTOVER_CONFIRM")==RESUME:
+        held=env.get("PORTAL_HOLDING_SHA","")
+        if not SHA.fullmatch(held) or held==source:
+            raise CutoverBlocked("Exact existing holding source required")
+        return source, issuer, None
+    if env.get("PORTAL_HOLDING_SHA"):
+        raise CutoverBlocked("Unexpected holding source for first cutover")
     return source, issuer, policy.review_from_parts(env)
 
 
@@ -105,7 +113,8 @@ def await_canonical(reader, sha, message, predecessor, *, sleep=time.sleep):
 
 
 def safe_rollback(reader, writer, *, directory, sha, held, forward_message,
-                  holding_observe=holding.observe, sleep=time.sleep):
+                  holding_observe=holding.observe, sleep=time.sleep, holding_sha=None):
+    holding_sha=holding_sha or sha
     pair, message, _, _ = snapshot(reader)
     target = pages.canonical_deployment_id(held["deployment_id"])
     if pair[1] != target:
@@ -120,8 +129,8 @@ def safe_rollback(reader, writer, *, directory, sha, held, forward_message,
     # propagation, refuse a foreign canonical deployment during verification.
     for attempt in range(12):
         current, current_message, _, _ = snapshot(reader)
-        if current == (sha,target):
-            verified = holding_observe(directory, sha, reader)
+        if current == (holding_sha,target):
+            verified = holding_observe(directory, holding_sha, reader)
             if verified != held:
                 raise CutoverBlocked("Deny-only rollback outcome unverified")
             return True
@@ -136,57 +145,80 @@ def execute(reader, writer, *, env, candidate, directory, source, issuer, review
             read_custody, session, source_fence=fence, identity_ready=identity.ready,
             upload_page=upload, wait_page=await_canonical,
             holding_observe=holding.observe, binding_apply=binding.bind_holding,
-            guest=receipt.guest, signed_in=receipt.signed_in, rollback=safe_rollback):
+            guest=receipt.guest, signed_in=receipt.signed_in, rollback=safe_rollback,
+            holding_sha=None):
     if reader.account != writer.account:
         raise CutoverBlocked("Pages credential scope differs")
+    resume=holding_sha is not None
+    if resume and (not SHA.fullmatch(holding_sha) or holding_sha==source or reviewed is not None):
+        raise CutoverBlocked("Exact existing holding source required")
+    holding_sha=holding_sha or source
     source_fence(source)
+    print("PORTAL_CUTOVER_PHASE candidate-admission",flush=True)
     manifest = sealed.verify(candidate,source)
     manifest_digest=hashlib.sha256((candidate/"release.json").read_bytes()).hexdigest()
     forward_message="PORTAL_PROTECTED sha256:"+manifest_digest
     initial=preflight.owned_snapshot(reader)
     plan=preflight.plan_snapshot(initial)
-    if (not hmac.compare_digest(plan["review_digest"],reviewed)
-            or plan["policy_drift"] or plan["binding"]!="absent"):
-        raise CutoverBlocked("Reviewed first cutover predecessor changed")
+    if (plan["policy_drift"] or plan["binding"]!="absent"
+            or (not resume and not hmac.compare_digest(plan["review_digest"],reviewed))):
+        raise CutoverBlocked("Reviewed portal predecessor or binding changed")
     old_pair=pages.canonical_identity(initial["canonical_deployment"])
+    if resume and old_pair[0]!=holding_sha:
+        raise CutoverBlocked("Exact existing holding source required")
     # Both Identity proof and existing synthetic account must work before
     # taking the public portal offline. The token is not emitted or persisted.
+    print("PORTAL_CUTOVER_PHASE live-identity-and-custody",flush=True)
     identity_ready(issuer)
     early_proof=binding._proof(read_custody)
     held=None
     session_open=False
     completed=None
     try:
+        print("PORTAL_CUTOVER_PHASE synthetic-login",flush=True)
         session.login(env["PORTAL_TEST_USERNAME"],env["PORTAL_TEST_PASSWORD"])
         session_open=True
-        package=holding.prepare(directory,source)
+        package=holding.prepare(directory,holding_sha)
         source_fence(source)
-        if preflight.plan_snapshot(preflight.owned_snapshot(reader))["review_digest"]!=reviewed:
-            raise CutoverBlocked("Portal predecessor changed before holding")
-        upload_page(directory,source,package["commit_message"],env=env)
-        wait_page(reader,source,package["commit_message"],old_pair)
-        held=holding_observe(directory,source,reader)
+        if resume:
+            print("PORTAL_CUTOVER_PHASE resume-existing-holding",flush=True)
+            fresh=preflight.owned_snapshot(reader)
+            if holding.canonical_holding(fresh,package)[0]!=old_pair:
+                raise CutoverBlocked("Existing holding identity changed")
+        else:
+            if preflight.plan_snapshot(preflight.owned_snapshot(reader))["review_digest"]!=reviewed:
+                raise CutoverBlocked("Portal predecessor changed before holding")
+            print("PORTAL_CUTOVER_PHASE holding-upload",flush=True)
+            upload_page(directory,source,package["commit_message"],env=env)
+            wait_page(reader,source,package["commit_message"],old_pair)
+        print("PORTAL_CUTOVER_PHASE holding-evidence",flush=True)
+        held=holding_observe(directory,holding_sha,reader)
         if (held["manifest_sha256"]!=package["manifest_sha256"]
-                or held["source_sha"]!=source or held["mode"]!="deny-only"):
+                or held["source_sha"]!=holding_sha or held["mode"]!="deny-only"):
             raise CutoverBlocked("Live deny-only predecessor not verified")
+        print("PORTAL_CUTOVER_HOLDING_VERIFIED",flush=True)
         try:
             if not hmac.compare_digest(early_proof,binding._proof(read_custody)):
                 raise CutoverBlocked("Portal custody changed before binding")
-            binding_apply(reader,writer,directory=directory,sha=source,identity_sha=issuer,
+            print("PORTAL_CUTOVER_PHASE binding",flush=True)
+            binding_apply(reader,writer,directory=directory,sha=holding_sha,identity_sha=issuer,
                           expected_holding=held,read_custody=read_custody,
                           fence=lambda:source_fence(source))
             source_fence(source)
             identity_ready(issuer)
-            if holding_observe(directory,source,reader)!=held:
+            if holding_observe(directory,holding_sha,reader)!=held:
                 raise CutoverBlocked("Holding changed before protected publication")
             sealed.verify(candidate,source)
             if hashlib.sha256((candidate/"release.json").read_bytes()).hexdigest()!=manifest_digest:
                 raise CutoverBlocked("Sealed candidate changed")
+            print("PORTAL_CUTOVER_PHASE protected-upload",flush=True)
             upload_page(candidate,source,forward_message,env=env)
-            forward_pair,bound,forward_policy=wait_page(reader,source,forward_message,(source,held["deployment_id"]))
+            forward_pair,bound,forward_policy=wait_page(reader,source,forward_message,(holding_sha,held["deployment_id"]))
             if not bound:
                 raise CutoverBlocked("Portal binding unavailable after publication")
+            print("PORTAL_CUTOVER_PHASE protected-guest-receipt",flush=True)
             guest_checks=guest(manifest)
+            print("PORTAL_CUTOVER_PHASE protected-authenticated-receipt",flush=True)
             token,subject=session.issue()
             auth_checks=signed_in(manifest,candidate,token,subject)
             if snapshot(reader)!=(forward_pair,forward_message,True,forward_policy):
@@ -195,7 +227,7 @@ def execute(reader, writer, *, env, candidate, directory, source, issuer, review
         except Exception:
             try:
                 rollback(reader,writer,directory=directory,sha=source,held=held,
-                         forward_message=forward_message)
+                         forward_message=forward_message,holding_sha=holding_sha)
             except Exception:
                 raise CutoverBlocked("Protected cutover failed; deny-only rollback unverified") from None
             raise CutoverBlocked("Protected cutover failed; deny-only rollback verified") from None
@@ -230,7 +262,8 @@ def main(args):
         writer=portal.CloudflareClient(env)
         result=execute(reader,writer,env=env,candidate=Path(args[0]),directory=Path(args[1]),
                        source=source,issuer=issuer,reviewed=reviewed,
-                       session=Session(),read_custody=lambda:read_consumer_proof(oci,env,"universe-portal"))
+                       session=Session(),read_custody=lambda:read_consumer_proof(oci,env,"universe-portal"),
+                       holding_sha=env.get("PORTAL_HOLDING_SHA") or None)
         print("PORTAL_PROTECTED_PUBLISHED "+json.dumps(result,sort_keys=True))
         return 0
     except Exception as exc:
@@ -240,7 +273,10 @@ def main(args):
             "Independent existing Pages credentials required":"provider-credentials",
             "Explicit dedicated portal test account required":"synthetic-account",
             "Reviewed Infra source superseded":"source-superseded",
-            "Reviewed first cutover predecessor changed":"predecessor-changed",
+            "Reviewed portal predecessor or binding changed":"predecessor-or-binding-changed",
+            "Exact existing holding source required":"holding-source",
+            "Existing holding identity changed":"holding-changed",
+            "Live deny-only predecessor not verified":"holding-not-verified",
             "Portal predecessor changed before holding":"predecessor-changed",
             "Pages upload outcome uncertain; inspect before retry":"upload-uncertain",
             "New canonical deployment not verified":"canonical-unverified",
@@ -248,7 +284,7 @@ def main(args):
             "Protected cutover failed; deny-only rollback verified":"deny-only-rollback-verified",
         }
         code=labels.get(str(exc),"unclassified") if isinstance(exc,CutoverBlocked) else "unclassified"
-        print("PORTAL_PROTECTED_CUTOVER_BLOCKED reason="+code,file=sys.stderr)
+        print("PORTAL_PROTECTED_CUTOVER_BLOCKED reason="+code+" type="+type(exc).__name__,file=sys.stderr)
         return 1
 
 

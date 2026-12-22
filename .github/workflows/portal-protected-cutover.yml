@@ -20,18 +20,22 @@ on:
         required: true
         type: string
         description: Verified active staging Identity source SHA
+      holding_sha:
+        required: false
+        type: string
+        description: Exact existing deny-only holding SHA (resume only)
       review_digest_a:
-        required: true
+        required: false
         type: string
-        description: First 32 lowercase hex characters of reviewed portal policy digest
+        description: First 32 lowercase hex characters of review digest (first cutover only)
       review_digest_b:
-        required: true
+        required: false
         type: string
-        description: Last 32 lowercase hex characters of reviewed portal policy digest
+        description: Last 32 lowercase hex characters of review digest (first cutover only)
       confirm:
         required: true
         type: choice
-        options: [REVIEW_ONLY, PROTECT_PORTAL_STAGING_NOW]
+        options: [REVIEW_ONLY, PROTECT_PORTAL_STAGING_NOW, RESUME_PORTAL_STAGING_FROM_HOLDING]
         default: REVIEW_ONLY
         description: Authorize temporary deny-only holding then protected portal staging publication
 permissions:
@@ -51,7 +55,7 @@ jobs:
   credential-preflight:
     name: Require only dedicated portal synthetic credentials before building
     needs: contracts
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && inputs.confirm == 'PROTECT_PORTAL_STAGING_NOW'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.confirm == 'PROTECT_PORTAL_STAGING_NOW' || inputs.confirm == 'RESUME_PORTAL_STAGING_FROM_HOLDING')
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     environment: staging
@@ -71,7 +75,7 @@ jobs:
   candidate:
     name: Build exact sealed candidate without credentials
     needs: credential-preflight
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && inputs.confirm == 'PROTECT_PORTAL_STAGING_NOW'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.confirm == 'PROTECT_PORTAL_STAGING_NOW' || inputs.confirm == 'RESUME_PORTAL_STAGING_FROM_HOLDING')
     runs-on: ubuntu-24.04
     timeout-minutes: 28
     permissions:
@@ -118,7 +122,7 @@ jobs:
   publish:
     name: Deny-only holding, portal binding, protected publish, exact receipt
     needs: candidate
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && inputs.confirm == 'PROTECT_PORTAL_STAGING_NOW'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.confirm == 'PROTECT_PORTAL_STAGING_NOW' || inputs.confirm == 'RESUME_PORTAL_STAGING_FROM_HOLDING')
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     permissions:
@@ -132,6 +136,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REVIEWED_INFRA_SHA: ${{ inputs.infra_sha }}
       PORTAL_IDENTITY_SHA: ${{ inputs.identity_sha }}
+      PORTAL_HOLDING_SHA: ${{ inputs.holding_sha }}
       PORTAL_REVIEW_DIGEST_A: ${{ inputs.review_digest_a }}
       PORTAL_REVIEW_DIGEST_B: ${{ inputs.review_digest_b }}
       PORTAL_CUTOVER_CONFIRM: ${{ inputs.confirm }}

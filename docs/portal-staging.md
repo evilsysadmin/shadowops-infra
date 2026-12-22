@@ -40,3 +40,19 @@ checks issuance of a portal-only token, verifies signed-in asset bytes after
 publication, and revokes only the synthetic session it created. Missing or
 incorrect credentials stop before any Pages mutation. Do not rerun an uncertain
 mutation; first observe canonical position, binding and guest denial.
+
+## Resume from already deployed deny-only holding
+
+If a first cutover stopped after the holding deployment but before binding,
+observe the current anonymous denial and canonical provider metadata; do not
+rerun first cutover or deploy the holding again. Dispatch the same workflow with
+`RESUME_PORTAL_STAGING_FROM_HOLDING`, current reviewed Infra SHA, live Identity
+SHA and the exact older `holding_sha`. The two first-cutover review digest input
+halves are left empty in this mode. The publisher deterministically reconstructs
+and verifies the exact holding commit metadata and complete anonymous denial
+matrix, requires the portal binding still absent, then continues with one
+isolated binding and protected candidate. Provider writes and rollback target
+are scoped to the existing staging Pages project. Guest transport or eventual
+consistency may warrant a bounded complete re-observation; no individual access
+requirement is relaxed. If a binding already exists or holding is foreign, stop
+for separate reviewed recovery rather than rotate or guess.

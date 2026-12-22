@@ -4,6 +4,8 @@
 The existing registered-game holding bytes/probes are reused without granting
 the root staging portal a generic descriptor or a deploy entrypoint.
 """
+from concurrent.futures import ThreadPoolExecutor
+import time
 import hashlib
 import json
 from pathlib import Path
@@ -68,6 +70,27 @@ def canonical_holding(snapshot, package):
     return pair, {"config": observed, "bound": bound}
 
 
+def denial_matrix(check, *, attempts=2, pause=time.sleep):
+    targets=[(host,path,method) for host in (portal.HOST,portal.TARGET)
+             for path in PATHS for method in ("GET","HEAD","POST")]
+    # Retry only observations, never a deployment. Require one entire
+    # successful matrix with all original exact headers/body/method checks.
+    for attempt in range(attempts):
+        errors=[]
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            jobs=[pool.submit(check,*target) for target in targets]
+            for job in jobs:
+                try:
+                    job.result()
+                except holding.HoldingBlocked as exc:
+                    errors.append(exc)
+        if not errors:
+            return len(targets)
+        if attempt+1==attempts:
+            raise errors[0]
+        pause(2)
+
+
 def observe(directory, sha, client, *, check=holding.probe):
     """Return exact canonical deny-only rollback evidence in memory.
 
@@ -78,14 +101,9 @@ def observe(directory, sha, client, *, check=holding.probe):
     package = verify(directory, sha)
     snapshot = cutover.owned_snapshot(client)
     predecessor, policy = canonical_holding(snapshot, package)
-    count = 0
     # The canonical custom hostname and main Pages alias exercise the same
     # reviewed deny-only Worker. Never send a credential or follow a redirect.
-    for host in (portal.HOST, portal.TARGET):
-        for path in PATHS:
-            for method in ("GET", "HEAD", "POST"):
-                check(host, path, method)
-                count += 1
+    count = denial_matrix(check)
     after = cutover.owned_snapshot(client)
     if canonical_holding(after, package) != (predecessor, policy):
         raise RollbackBlocked("Holding canonical identity or policy changed")
