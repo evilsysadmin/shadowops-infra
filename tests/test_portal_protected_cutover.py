@@ -17,7 +17,7 @@ NEW=(SHA,"33333333-3333-4333-8333-333333333333")
 PROOF="soc1_"+"q"*43
 REVIEW="sha256:"+"e"*64
 PKG={"manifest_sha256":HELD["manifest_sha256"],"commit_message":"HOLD"}
-ENV={"PORTAL_TEST_USERNAME":"fixture","PORTAL_TEST_PASSWORD":"fixture-password"}
+ENV={"PORTAL_TEST_USERNAME":"portal_e2e","PORTAL_TEST_PASSWORD":"fixture-password"}
 MANIFEST={"fixture":True}
 
 
@@ -127,22 +127,31 @@ class CutoverTests(unittest.TestCase):
              "CLOUDFLARE_API_TOKEN":"write-fixture","CLOUDFLARE_INVENTORY_READ_TOKEN":"read-fixture"}
         self.assertEqual(cutover.require_context(env),(SHA,ISSUER,REVIEW))
         for key,bad in (("GITHUB_RUN_ATTEMPT","2"),("GITHUB_REF","refs/heads/feature"),
-                        ("PORTAL_CUTOVER_CONFIRM","REVIEW_ONLY"),("OCI_REGION","us-ashburn-1")):
+                        ("PORTAL_CUTOVER_CONFIRM","REVIEW_ONLY"),("OCI_REGION","us-ashburn-1"),
+                        ("PORTAL_TEST_USERNAME","personal_user"),("PORTAL_TEST_PASSWORD","short")):
             with self.assertRaises(cutover.CutoverBlocked):
                 cutover.require_context({**env,key:bad})
 
     def test_explicit_workflow_scope_and_separate_build(self):
         workflow=(Path(__file__).resolve().parents[1]/".github/workflows/portal-protected-cutover.yml").read_text()
         unprivileged,privileged=workflow.split("\n  publish:\n",1)
-        self.assertNotIn("secrets.",unprivileged)
+        contracts,preflight=unprivileged.split("\n  credential-preflight:\n",1)
+        credentials,candidate=preflight.split("\n  candidate:\n",1)
+        self.assertNotIn("secrets.",contracts)
+        self.assertNotIn("secrets.",candidate)
+        self.assertIn("PORTAL_E2E_USERNAME",credentials)
+        self.assertIn("PORTAL_E2E_PASSWORD",credentials)
+        self.assertNotIn("CLOUDFLARE",credentials)
+        self.assertIn("needs: credential-preflight",candidate)
         self.assertNotIn("\n  push:",unprivileged)
         for marker in ("github.event_name == 'workflow_dispatch'", "github.ref == 'refs/heads/main'",
                        "github.repository == 'evilsysadmin/shadowops-infra'",
                        "inputs.confirm == 'PROTECT_PORTAL_STAGING_NOW'", "environment: staging",
                        "group: shadowops-universe-staging-protected-policy","cancel-in-progress: false"):
             self.assertIn(marker,privileged)
-        self.assertIn("SNOOKER_E2E_USERNAME",privileged)
-        self.assertIn("SNOOKER_E2E_PASSWORD",privileged)
+        self.assertIn("PORTAL_E2E_USERNAME",privileged)
+        self.assertIn("PORTAL_E2E_PASSWORD",privileged)
+        self.assertNotIn("SNOOKER_E2E",workflow)
 
 
 if __name__=="__main__":

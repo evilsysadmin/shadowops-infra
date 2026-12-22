@@ -30,6 +30,15 @@ class CutoverBlocked(ValueError):
     pass
 
 
+def require_synthetic_account(env):
+    # This is an explicitly dedicated staging test identity. Refuse personal
+    # credentials and fail before any upload, holding or provider write.
+    username=env.get("PORTAL_TEST_USERNAME","")
+    password=env.get("PORTAL_TEST_PASSWORD","")
+    if username!="portal_e2e" or not 15<=len(password)<=1024:
+        raise CutoverBlocked("Explicit dedicated portal test account required")
+
+
 def require_context(env):
     source = env.get("GITHUB_SHA","")
     issuer = env.get("PORTAL_IDENTITY_SHA","")
@@ -46,8 +55,7 @@ def require_context(env):
     write = env.get("CLOUDFLARE_API_TOKEN","")
     if not read or not write or read == write:
         raise CutoverBlocked("Independent existing Pages credentials required")
-    if not env.get("PORTAL_TEST_USERNAME") or not env.get("PORTAL_TEST_PASSWORD"):
-        raise CutoverBlocked("Explicit synthetic test account required")
+    require_synthetic_account(env)
     return source, issuer, policy.review_from_parts(env)
 
 
@@ -230,7 +238,7 @@ def main(args):
         labels={
             "Explicit reviewed first staging cutover required":"dispatch-admission",
             "Independent existing Pages credentials required":"provider-credentials",
-            "Explicit synthetic test account required":"synthetic-account",
+            "Explicit dedicated portal test account required":"synthetic-account",
             "Reviewed Infra source superseded":"source-superseded",
             "Reviewed first cutover predecessor changed":"predecessor-changed",
             "Portal predecessor changed before holding":"predecessor-changed",

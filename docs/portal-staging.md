@@ -14,3 +14,29 @@ Before enabling a protected publisher, verify the registered staging audience, s
 The owner-specific preflight remains GET-only: `python3 scripts/portal_pages.py preflight` with existing authorized staging credentials. Legacy public verification is not a protected release verifier.
 
 **Production/root** `shadowops.dpdns.org` remains separate. No apex changes or promotion are authorized by this workflow; the protected manifest cannot be admitted by the old root publisher. Preserve a sealed, authenticated rollback rather than republishing an unprotected static copy.
+
+## Dedicated synthetic account and first cutover
+
+The first protected publisher is `portal-protected-cutover.yml`. It must be
+explicitly dispatched against reviewed Infra main with an exact live Identity
+source SHA, reviewed provider digest and `PROTECT_PORTAL_STAGING_NOW`. The
+manual dispatch authorizes the temporary deny-only holding window, one portal
+binding and the protected forward release. Rollback may only select that verified
+holding deployment, never the older public portal.
+
+Create the independent synthetic account `portal_e2e` using ShadowOps ID staging.
+The operator keeps the recovery information privately and sets
+`PORTAL_E2E_USERNAME` and `PORTAL_E2E_PASSWORD` (15 or more characters) in
+the Infra repository's GitHub Actions **staging environment** secrets. Do not
+reuse a game test account, production identity, personal account or a password
+stored in source. Neither the account password nor its recovery code belongs in
+logs or dispatch inputs. No workflow creates or recovers this user.
+
+A credential-only preflight checks the dedicated account name and password
+configuration before allocating the Blender builder. If missing, stop before
+build and any cloud API request. This check is not an authenticated receipt.
+The post-build publisher logs in to the fixed staging issuer before holding,
+checks issuance of a portal-only token, verifies signed-in asset bytes after
+publication, and revokes only the synthetic session it created. Missing or
+incorrect credentials stop before any Pages mutation. Do not rerun an uncertain
+mutation; first observe canonical position, binding and guest denial.
