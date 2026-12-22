@@ -1,0 +1,148 @@
+name: Portal staging protected first cutover (manual)
+on:
+  pull_request:
+    paths:
+      - 'scripts/portal_protected_cutover.py'
+      - 'scripts/portal_test_session.py'
+      - 'scripts/portal_cutover_binding.py'
+      - 'scripts/portal_holding_release.py'
+      - 'scripts/portal_staging_receipt.py'
+      - 'tests/test_portal_protected_cutover.py'
+      - 'tests/test_portal_test_session.py'
+      - '.github/workflows/portal-protected-cutover.yml'
+  workflow_dispatch:
+    inputs:
+      infra_sha:
+        required: true
+        type: string
+        description: Exact reviewed protected-main Infra SHA
+      identity_sha:
+        required: true
+        type: string
+        description: Verified active staging Identity source SHA
+      review_digest_a:
+        required: true
+        type: string
+        description: First 32 lowercase hex characters of reviewed portal policy digest
+      review_digest_b:
+        required: true
+        type: string
+        description: Last 32 lowercase hex characters of reviewed portal policy digest
+      confirm:
+        required: true
+        type: choice
+        options: [REVIEW_ONLY, PROTECT_PORTAL_STAGING_NOW]
+        default: REVIEW_ONLY
+        description: Authorize temporary deny-only holding then protected portal staging publication
+permissions:
+  contents: read
+jobs:
+  contracts:
+    name: Protected portal first cutover and synthetic session contracts (offline)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_portal_protected_cutover.py -v
+      - run: python3 -m unittest discover -s tests -p test_portal_test_session.py -v
+      - run: python3 -m unittest discover -s tests -p test_portal_cutover_binding.py -v
+  candidate:
+    name: Build exact sealed candidate without credentials
+    needs: contracts
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && inputs.confirm == 'PROTECT_PORTAL_STAGING_NOW'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    permissions:
+      contents: read
+    env:
+      REVIEWED_INFRA_SHA: ${{ inputs.infra_sha }}
+      GH_TOKEN: ${{ github.token }}
+      REQUIRE_BLENDER_ART: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require exact current reviewed source
+        run: |
+          set -euo pipefail
+          [[ "$REVIEWED_INFRA_SHA" == "$GITHUB_SHA" ]]
+          [[ "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" == "$GITHUB_SHA" ]]
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Blender
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends blender python3-numpy
+      - run: npm install --prefix portal --ignore-scripts --no-audit --no-fund
+      - name: Build and verify portal bytes
+        working-directory: portal
+        run: |
+          npm run check
+          npm test
+          npm run build
+      - name: Seal exact portal candidate
+        run: |
+          python3 scripts/portal_release.py portal/dist "$GITHUB_SHA"
+          python3 scripts/portal_protected_release.py prepare portal/dist "$GITHUB_SHA" "$RUNNER_TEMP/portal-sealed"
+          python3 scripts/portal_protected_release.py verify "$RUNNER_TEMP/portal-sealed" "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portal-protected-cutover-candidate
+          path: ${{ runner.temp }}/portal-sealed
+          if-no-files-found: error
+          retention-days: 1
+  publish:
+    name: Deny-only holding, portal binding, protected publish, exact receipt
+    needs: candidate
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && inputs.confirm == 'PROTECT_PORTAL_STAGING_NOW'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+      actions: read
+    environment: staging
+    concurrency:
+      group: shadowops-universe-staging-protected-policy
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REVIEWED_INFRA_SHA: ${{ inputs.infra_sha }}
+      PORTAL_IDENTITY_SHA: ${{ inputs.identity_sha }}
+      PORTAL_REVIEW_DIGEST_A: ${{ inputs.review_digest_a }}
+      PORTAL_REVIEW_DIGEST_B: ${{ inputs.review_digest_b }}
+      PORTAL_CUTOVER_CONFIRM: ${{ inputs.confirm }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+      OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+      OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+      OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+      OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
+      # Explicitly approved existing synthetic staging account; no personal
+      # login, no account creation, separate opaque session only.
+      PORTAL_TEST_USERNAME: ${{ secrets.SNOOKER_E2E_USERNAME }}
+      PORTAL_TEST_PASSWORD: ${{ secrets.SNOOKER_E2E_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: portal-protected-cutover-candidate
+          path: ${{ runner.temp }}/portal-sealed
+      - name: Validate dispatch and sealed artifact before cloud tooling
+        run: |
+          PYTHONPATH=scripts python3 -c 'import os; from portal_protected_cutover import require_context; require_context(os.environ)'
+          python3 scripts/portal_protected_release.py verify "$RUNNER_TEMP/portal-sealed" "$GITHUB_SHA"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: ./.github/actions/setup-oci-sdk
+      - name: Execute reviewed single-project protected cutover
+        run: python3 scripts/portal_protected_cutover.py "$RUNNER_TEMP/portal-sealed" "$RUNNER_TEMP/portal-holding"
