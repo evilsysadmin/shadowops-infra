@@ -329,6 +329,13 @@ def signed_in(manifest, root, token, expected_subject, get=request, *, previous_
         except ReceiptBlocked:
             report("cache",data.status,len(data.body),encoding)
             raise
+        # Some edge implementations may omit or mislabel the fallback
+        # media type. Only byte-exact candidate index HTML at a different
+        # resource path is a recognised transient, never arbitrary short bytes.
+        if (kind!="index" and len(data.body)<=65536 and data.body==(root/"index.html").read_bytes()
+                and hashlib.sha256(data.body).hexdigest()!=digest):
+            report("exact-index-fallback",data.status,len(data.body),encoding)
+            raise AuthReceiptTransient("Static asset served exact portal document")
         if len(data.body)!=size:
             transform=html_transform(root/name,data.body) if kind=="index" else "not-inspected"
             report("size",data.status,len(data.body),encoding,transform)
