@@ -21,6 +21,10 @@ class RegisteredIdentityBlocked(ValueError):
 
 ORIGIN = re.compile(r"https://staging\.[a-z][a-z0-9-]*\.shadowops\.dpdns\.org\Z")
 PENDING = "explicit-opt-in-required-not-activated"
+# The Infra-owned portal is the sole root staging-host consumer. It is not a
+# game descriptor and must never acquire generic game publication authority.
+PORTAL_AUDIENCE = "universe-portal"
+PORTAL_ORIGIN = "https://staging.shadowops.dpdns.org"
 LEGACY_RUNTIME_AUDIENCES = LEGACY_CONSUMERS | {"chess-studio"}
 MAX_RUNTIME_CONSUMERS = 25
 
@@ -41,7 +45,9 @@ def _registry(root):
             raise RegisteredIdentityBlocked("Invalid staging consumer")
         audience, origin = consumer.get("audience"), consumer.get("origin")
         if (not onboarding.matches(onboarding.SLUG, audience)
-                or not isinstance(origin, str) or not ORIGIN.fullmatch(origin)
+                or not isinstance(origin, str)
+                or (origin != PORTAL_ORIGIN if audience == PORTAL_AUDIENCE
+                    else not ORIGIN.fullmatch(origin))
                 or audience in records or origin in origins):
             raise RegisteredIdentityBlocked("Invalid or duplicate staging consumer")
         records[audience] = dict(consumer)
@@ -59,15 +65,22 @@ class ConsumerPolicy:
             records = _registry(root)
         except onboarding.OnboardingError:
             raise RegisteredIdentityBlocked("Invalid project catalog") from None
-        if (descriptor is None or project == "tactical-shadowops"
-                or descriptor.get("release", {}).get("profile") != "protected-web-v1"):
-            raise RegisteredIdentityBlocked("No eligible registered staging application")
-        audience = descriptor["identity"]["audience"]
-        origin = "https://" + descriptor["frontend"]["hostname"]
+        if project == PORTAL_AUDIENCE:
+            # No descriptor, generic publisher or caller-selected hostname.
+            if descriptor is not None:
+                raise RegisteredIdentityBlocked("Portal cannot be a game descriptor")
+            audience, origin = PORTAL_AUDIENCE, PORTAL_ORIGIN
+        else:
+            if (descriptor is None or project == "tactical-shadowops"
+                    or descriptor.get("release", {}).get("profile") != "protected-web-v1"):
+                raise RegisteredIdentityBlocked("No eligible registered staging application")
+            audience = descriptor["identity"]["audience"]
+            origin = "https://" + descriptor["frontend"]["hostname"]
+            if (audience != project or audience in LEGACY_RUNTIME_AUDIENCES or len(audience) > 45
+                    or origin != "https://staging." + audience + ".shadowops.dpdns.org"):
+                raise RegisteredIdentityBlocked("Explicit pending staging registration required")
         entry = records.get(audience, {})
-        if (audience != project or audience in LEGACY_RUNTIME_AUDIENCES or len(audience) > 45
-                or origin != "https://staging." + audience + ".shadowops.dpdns.org"
-                or entry.get("origin") != origin or entry.get("status") != PENDING):
+        if entry.get("origin") != origin or entry.get("status") != PENDING:
             raise RegisteredIdentityBlocked("Explicit pending staging registration required")
         self.project = project
         self.audience = audience
@@ -84,6 +97,10 @@ class ConsumerPolicy:
                     and "https://" + item["frontend"]["hostname"] == expected
                     and record.get("origin") == expected and record.get("status") == PENDING):
                 self._registered_origins[name] = expected
+        portal = records.get(PORTAL_AUDIENCE, {})
+        if (PORTAL_AUDIENCE not in catalog and portal.get("origin") == PORTAL_ORIGIN
+                and portal.get("status") == PENDING):
+            self._registered_origins[PORTAL_AUDIENCE] = PORTAL_ORIGIN
         self._derive = partial(derive_candidate, audience=audience,
                                registered=frozenset(records), allow_dormant=True)
 

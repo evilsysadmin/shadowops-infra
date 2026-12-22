@@ -87,6 +87,11 @@
           "audience": "cyberradar",
           "origin": "https://staging.cyberradar.shadowops.dpdns.org",
           "status": "explicit-opt-in-required-not-activated"
+        },
+        {
+          "audience": "universe-portal",
+          "origin": "https://staging.shadowops.dpdns.org",
+          "status": "explicit-opt-in-required-not-activated"
         }
       ]
     },

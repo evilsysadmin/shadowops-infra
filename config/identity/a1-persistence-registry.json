@@ -42,6 +42,9 @@
     },
     "cyberradar": {
       "mode": "unclassified"
+    },
+    "universe-portal": {
+      "mode": "none-requested"
     }
   }
 }
