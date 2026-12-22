@@ -1,0 +1,39 @@
+name: Portal staging auto-admission (read-only shadow)
+on:
+  pull_request:
+    paths:
+      - 'scripts/portal_auto_admission.py'
+      - 'scripts/portal_main_admission.py'
+      - 'tests/test_portal_auto_admission.py'
+      - '.github/workflows/portal-auto-admission.yml'
+  workflow_run:
+    workflows: ['ShadowOps Universe portal · isolated CI']
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  contracts:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_portal_auto_admission.py -v
+  observe:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == 'evilsysadmin/shadowops-infra' && github.repository == 'evilsysadmin/shadowops-infra'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # Trusted default-branch policy, not source or artifacts supplied by a PR.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Observe exact successful CI run and source fence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/portal_auto_admission.py
