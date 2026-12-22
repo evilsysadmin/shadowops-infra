@@ -44,6 +44,10 @@ def render(descriptor, identity):
                    else "Una aplicación protegida mediante ShadowOps ID."),
         "HOST_COMMENT": "exact Tactical host" if tactical else "exact application host",
     }
+    return render_template(values)
+
+
+def render_template(values):
     text = TEMPLATE.read_text(encoding="utf-8")
     found = {key: 0 for key in values}
     for match in TOKEN.finditer(text):
@@ -57,6 +61,25 @@ def render(descriptor, identity):
     if "__CFG_" in output:
         raise onboarding.OnboardingError("Unresolved Worker template field")
     return output.encode("utf-8")
+
+
+def render_portal():
+    """Compile the exact Infra-owned staging portal (no activation or deployment)."""
+    return render_template({
+        "HOST": "staging.shadowops.dpdns.org",
+        "COOKIE": "__Host-universe_portal_staging",
+        "BINDING": "SHADOWOPS_UNIVERSE_PORTAL_SERVICE_CREDENTIAL",
+        "AGENT": "ShadowOps-Universe-Portal-Edge/1.0",
+        "API_PREFIX": "/api/universe-portal/",
+        "LOGIN_QUERY": "app=universe-portal",
+        "AUDIENCE_LITERAL": "'universe-portal'",
+        "ERROR_HEADER": "X-Universe-Portal-Identity-Error",
+        "TITLE": "ShadowOps Universe · ShadowOps ID",
+        "LABEL": "SHADOWOPS UNIVERSE",
+        "ACCESS_COPY": "acceso al catálogo",
+        "FOOTER": "Una colección de mundos. Una cuenta ShadowOps ID.",
+        "HOST_COMMENT": "exact staging portal host",
+    })
 
 
 def render_registered(project, *, root=ROOT):
@@ -73,7 +96,7 @@ def main(argv):
         print("Usage: project_identity_worker.py REGISTERED_PROJECT", file=sys.stderr)
         return 2
     try:
-        sys.stdout.buffer.write(render_registered(argv[0]))
+        sys.stdout.buffer.write(render_portal() if argv[0] == "--portal" else render_registered(argv[0]))
         return 0
     except (OSError, ValueError):
         print("IDENTITY_WORKER_RENDER_BLOCKED", file=sys.stderr)
