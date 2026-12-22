@@ -36,8 +36,14 @@ type RegisteredStagingApplication struct {
 var registeredSlug = regexp.MustCompile("^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
 
 func NewRegisteredStagingApplication(application Application, origin string) (RegisteredStagingApplication, error) {
+	expected := "https://staging." + string(application) + ".shadowops.dpdns.org"
+	// The separate staging portal is a single explicit exception to the
+	// per-game origin convention, not a wildcard for sibling domains.
+	if application == "universe-portal" {
+		expected = "https://staging.shadowops.dpdns.org"
+	}
 	if application.valid() || len(application) > 45 || !registeredSlug.MatchString(string(application)) ||
-		origin != "https://staging."+string(application)+".shadowops.dpdns.org" {
+		origin != expected {
 		return RegisteredStagingApplication{}, ErrDenied
 	}
 	return RegisteredStagingApplication{application: application, origin: origin}, nil
