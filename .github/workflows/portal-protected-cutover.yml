@@ -48,9 +48,29 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_portal_protected_cutover.py -v
       - run: python3 -m unittest discover -s tests -p test_portal_test_session.py -v
       - run: python3 -m unittest discover -s tests -p test_portal_cutover_binding.py -v
+  credential-preflight:
+    name: Require only dedicated portal synthetic credentials before building
+    needs: contracts
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && inputs.confirm == 'PROTECT_PORTAL_STAGING_NOW'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    environment: staging
+    steps:
+      - name: Check dedicated account without printing credentials
+        env:
+          PORTAL_TEST_USERNAME: ${{ secrets.PORTAL_E2E_USERNAME }}
+          PORTAL_TEST_PASSWORD: ${{ secrets.PORTAL_E2E_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$PORTAL_TEST_USERNAME" != portal_e2e || ${#PORTAL_TEST_PASSWORD} -lt 15 || ${#PORTAL_TEST_PASSWORD} -gt 1024 ]]; then
+            echo 'PORTAL_SYNTHETIC_ACCOUNT_BLOCKED reason=dedicated-credentials-missing' >&2
+            exit 1
+          fi
+          echo 'PORTAL_SYNTHETIC_ACCOUNT_CONFIGURED'
   candidate:
     name: Build exact sealed candidate without credentials
-    needs: contracts
+    needs: credential-preflight
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && inputs.confirm == 'PROTECT_PORTAL_STAGING_NOW'
     runs-on: ubuntu-24.04
     timeout-minutes: 28
@@ -123,10 +143,10 @@ jobs:
       OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
       OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
       OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
-      # Explicitly approved existing synthetic staging account; no personal
-      # login, no account creation, separate opaque session only.
-      PORTAL_TEST_USERNAME: ${{ secrets.SNOOKER_E2E_USERNAME }}
-      PORTAL_TEST_PASSWORD: ${{ secrets.SNOOKER_E2E_PASSWORD }}
+      # Dedicated staging synthetic account; no personal login, no game
+      # credential fallback, separate opaque session only.
+      PORTAL_TEST_USERNAME: ${{ secrets.PORTAL_E2E_USERNAME }}
+      PORTAL_TEST_PASSWORD: ${{ secrets.PORTAL_E2E_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
         with:
