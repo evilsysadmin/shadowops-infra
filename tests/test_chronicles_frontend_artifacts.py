@@ -19,7 +19,6 @@ class FrontendArtifactsContract(unittest.TestCase):
     def make_build(self, folder, *, api=STAGING, build=SHA):
         dist = folder / "dist"
         (dist / "assets").mkdir(parents=True)
-        (dist / "audio/orchestra").mkdir(parents=True)
         (dist / "models").mkdir(parents=True)
         (dist / "release.json").write_text(json.dumps({"build": build}))
         (dist / "index.html").write_text(
@@ -29,7 +28,11 @@ class FrontendArtifactsContract(unittest.TestCase):
             "// /chronicles/runs\nconst api = " + repr(api) + ";\n")
         (dist / "assets/ChroniclesOfMatthiasTactics-main.js").write_text("/* tactics */")
         (dist / "assets/chroniclesOfMatthiasThree-main.js").write_text("/* renderer */")
-        (dist / "audio/orchestra/violin-fs3.mp3").write_bytes(b"test-audio")
+        (dist / "assets/r2Assets-main.js").write_text(
+            'chronicles.music.firstVerse\n'
+            'chronicles.music.secondVerse\n'
+            'chronicles/music/Chronicles of matthias - First verse.mp3\n'
+            'chronicles/music/Chronicles of matthias - Second verse.mp3\n')
         (dist / "models/matthias-home-canonical.glb").write_bytes(b"test-model")
         return dist
 
@@ -77,7 +80,7 @@ class FrontendArtifactsContract(unittest.TestCase):
             "dist/assets/ChroniclesOfMatthias-main.js",
             "dist/assets/ChroniclesOfMatthiasTactics-main.js",
             "dist/assets/chroniclesOfMatthiasThree-main.js",
-            "dist/audio/orchestra/violin-fs3.mp3",
+            "dist/assets/r2Assets-main.js",
             "dist/models/matthias-home-canonical.glb",
         )
         for path in missing:
@@ -86,6 +89,25 @@ class FrontendArtifactsContract(unittest.TestCase):
                 self.make_build(root)
                 (root / path).unlink()
                 self.assertNotEqual(self.run_gate(root, "staging").returncode, 0)
+
+    def test_each_recorded_soundtrack_marker_is_required(self):
+        markers = (
+            "chronicles.music.firstVerse",
+            "chronicles.music.secondVerse",
+            "chronicles/music/Chronicles of matthias - First verse.mp3",
+            "chronicles/music/Chronicles of matthias - Second verse.mp3",
+        )
+        for mode, api in (("staging", STAGING), ("production", PRODUCTION)):
+            for marker in markers:
+                with self.subTest(mode=mode, marker=marker), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    dist = self.make_build(root, api=api)
+                    music = dist / "assets/r2Assets-main.js"
+                    music.write_text(music.read_text().replace(marker, "missing"))
+                    result = self.run_gate(root, mode)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("CHRONICLES_ARTIFACTS_MISSING_SOUNDTRACK", result.stderr)
+                    self.assertIn(marker, result.stderr)
 
     def test_runtime_api_usage_must_be_present(self):
         with tempfile.TemporaryDirectory() as tmp:
