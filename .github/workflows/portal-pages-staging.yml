@@ -1,4 +1,4 @@
-name: ShadowOps Universe · staging Pages release
+name: ShadowOps Universe · staging protected candidate
 on:
   pull_request:
     paths:
@@ -65,17 +65,15 @@ jobs:
       - run: python3 scripts/portal_pages.py self-test
       - run: python3 -m py_compile scripts/portal_pages.py scripts/portal_release.py
   release:
-    name: Build and publish isolated Universe staging
+    name: Build sealed Universe staging candidate (no publication)
     needs: contracts
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'
     runs-on: ubuntu-24.04
     timeout-minutes: 28
-    environment:
-      name: staging
-      url: https://staging.shadowops.dpdns.org
+    permissions:
+      contents: read
+      actions: read
     env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       GH_TOKEN: ${{ github.token }}
       REQUIRE_BLENDER_ART: '1'
     steps:
@@ -131,54 +129,20 @@ jobs:
           fi
           test -s dist/index.html
           test -n "$(find dist/assets -maxdepth 1 -name '*.js' -print -quit)"
-      - name: Emit exact immutable public build identity and six GLB digests
+      - name: Emit exact immutable source identity and six GLB digests
         run: python3 scripts/portal_release.py portal/dist "$GITHUB_SHA"
-      - name: Refuse superseded portal source or absent Cloudflare secrets
+      - name: Seal and verify reviewed staging Identity Worker and all file digests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/portal_protected_release.py prepare portal/dist "$GITHUB_SHA" "$RUNNER_TEMP/portal-sealed"
+          python3 scripts/portal_protected_release.py verify "$RUNNER_TEMP/portal-sealed" "$GITHUB_SHA"
+      - name: Refuse superseded protected inputs and record candidate evidence only
         shell: bash
         run: |
           set -euo pipefail
           python3 scripts/portal_main_admission.py
-          test -n "$CLOUDFLARE_API_TOKEN"
-          test -n "$CLOUDFLARE_ACCOUNT_ID"
-          python3 scripts/portal_pages.py preflight
-      - name: Create only dedicated Universe staging Pages project
-        run: python3 scripts/portal_pages.py project
-      - name: Recheck current Infra main immediately before publish
-        run: python3 scripts/portal_main_admission.py
-      - name: Publish static build to dedicated staging project
-        run: npx --yes wrangler@4.127.1 pages deploy portal/dist --project-name shadowops-universe-staging --branch main --commit-hash "$GITHUB_SHA" --commit-dirty=false
-      - name: Associate only staging hostname with exact Pages target
-        run: python3 scripts/portal_pages.py domain
-      - name: Verify TLS, actual HTML, entry JS, release SHA and all six GLB assets
-        shell: bash
-        run: |
-          set -euo pipefail
-          for attempt in $(seq 1 18); do
-            if python3 scripts/portal_pages.py verify --sha "$GITHUB_SHA"; then
-              echo "SHADOWOPS_UNIVERSE_STAGING_PUBLIC_READY https://staging.shadowops.dpdns.org sha=$GITHUB_SHA"
-              exit 0
-            fi
-            echo "Staging Pages TLS/asset propagation pending ($attempt/18)"
-            sleep 12
-          done
-          echo "Public staging HTTPS and artifact checks failed" >&2
-          exit 1
-      - name: Preserve exact publicly verified build for future root promotion
-        uses: actions/upload-artifact@v4
-        with:
-          name: shadowops-universe-staging-build-${{ github.sha }}
-          path: portal/dist/
-          if-no-files-found: error
-          retention-days: 45
-      - name: Save verified immutable staging receipt
-        shell: bash
-        run: |
-          mkdir -p portal-receipt
-          printf '%s\n' "$GITHUB_SHA" > portal-receipt/sha.txt
-          printf 'https://staging.shadowops.dpdns.org\n' > portal-receipt/url.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: shadowops-universe-staging-verified-${{ github.sha }}
-          path: portal-receipt/
-          if-no-files-found: error
-          retention-days: 45
+          manifest_sha256="$(sha256sum "$RUNNER_TEMP/portal-sealed/release.json" | cut -d' ' -f1)"
+          [[ "$manifest_sha256" =~ ^[0-9a-f]{64}$ ]]
+          echo "SHADOWOPS_PORTAL_PROTECTED_CANDIDATE_PREPARED sha=$GITHUB_SHA manifest_sha256=$manifest_sha256"
+          printf '%s\n' "Candidate source: $GITHUB_SHA" "Manifest SHA256: $manifest_sha256" "No Pages publication or root promotion receipt." >> "$GITHUB_STEP_SUMMARY"

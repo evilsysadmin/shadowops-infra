@@ -33,6 +33,21 @@ class ProtectedPortalTests(unittest.TestCase):
         receipt = assemble(self.dist, SHA)
         (self.dist / "release.json").write_text(json.dumps(receipt))
 
+    def test_staging_workflow_is_candidate_only_during_identity_transition(self):
+        workflow = (Path(__file__).resolve().parents[1] /
+                    ".github/workflows/portal-pages-staging.yml").read_text()
+        job = workflow.split("  release:\n", 1)[1]
+        for required in ("github.event_name == 'workflow_dispatch'",
+                         "github.ref == 'refs/heads/main'",
+                         "python3 scripts/portal_protected_release.py prepare",
+                         "python3 scripts/portal_protected_release.py verify",
+                         "SHADOWOPS_PORTAL_PROTECTED_CANDIDATE_PREPARED"):
+            self.assertIn(required, job)
+        for forbidden in ("wrangler", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID",
+                          "SHADOWOPS_UNIVERSE_STAGING_PUBLIC_READY",
+                          "upload-artifact", "portal_pages.py domain", "environment:"):
+            self.assertNotIn(forbidden, job)
+
     def test_exact_protected_candidate_and_worker_hash(self):
         result = prepare(self.dist, SHA, self.dest)
         self.assertEqual(result["authentication"], AUTHENTICATION)
