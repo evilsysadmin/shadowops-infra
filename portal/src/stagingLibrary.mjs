@@ -111,7 +111,26 @@ export function mountStagingLibrary(shell, el, hostname) {
   const label = el('h2','library-section-title','Todos los juegos');
   label.id = 'library-games-heading';
   collection.setAttribute('aria-labelledby',label.id);
+  const toolbar = el('div','library-toolbar');
+  const searchLabel = el('label','library-control','Buscar un juego');
+  const search = el('input','library-input');
+  search.type = 'search';
+  search.placeholder = 'Nombre o género';
+  searchLabel.append(search);
+  const genreLabel = el('label','library-control','Explorar por género');
+  const genre = el('select','library-input');
+  const genres = [...new Set(games.flatMap(game => game.genre.split(' · ')))].sort((a,b) => a.localeCompare(b,'es'));
+  for (const value of ['',...genres]) {
+    const option = el('option','',value || 'Todos los géneros');
+    option.value = value;
+    genre.append(option);
+  }
+  genreLabel.append(genre);
+  toolbar.append(searchLabel,genreLabel);
+  const count = el('p','library-count');
+  count.setAttribute('role','status');
   const grid = el('div','library-grid');
+  const cards = [];
   games.forEach((game,index) => {
     const card = el('article','library-card');
     card.dataset.game = game.id;
@@ -131,8 +150,26 @@ export function mountStagingLibrary(shell, el, hostname) {
       card.append(el('span','library-status',game.availability));
     }
     grid.append(card);
+    cards.push({game,card});
   });
-  collection.append(label,grid);
+  const empty = el('p','library-empty','No hay juegos con esos filtros. Prueba otra búsqueda o género.');
+  const normalize = value => value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('es');
+  function filterGames() {
+    const query = normalize(search.value.trim());
+    let visible = 0;
+    for (const {game,card} of cards) {
+      const matches = normalize(`${game.title} ${game.genre} ${game.description}`).includes(query)
+        && (!genre.value || game.genre.split(' · ').includes(genre.value));
+      card.hidden = !matches;
+      if (matches) visible++;
+    }
+    count.textContent = `${visible} ${visible === 1 ? 'juego' : 'juegos'} de ${games.length}`;
+    empty.hidden = visible !== 0;
+  }
+  search.addEventListener('input',filterGames);
+  genre.addEventListener('change',filterGames);
+  filterGames();
+  collection.append(label,toolbar,count,grid,empty);
   main.append(collection);
   shell.append(main);
   const footer = el('footer','footer');
