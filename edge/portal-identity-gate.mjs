@@ -138,7 +138,7 @@ export async function handle(request,env,options={}){
   try{response=await env.ASSETS.fetch(request);}catch{throw new Denied(503,'edge_assets');}
   if(response.status>=500)throw new Denied(503,'edge_assets');
   const next=new Response(response.body,response);
-  next.headers.set('Cache-Control','no-store');return next;
+  next.headers.set('Cache-Control','no-store, no-transform');return next;
  }catch(error){
   const status=error instanceof Denied?error.status:503;
   // A signed-out form post lands on the login page by GET, never as a POST

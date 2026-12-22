@@ -100,3 +100,22 @@ permits one new complete guest and authenticated observation using a fresh
 token for the same synthetic session. Never retry a known byte, cache or
 body-size mismatch as transient; those fail immediately to the verified
 holding. The protected candidate is not re-uploaded during receipt retries.
+
+## Preserve the exact authenticated HTML response
+
+The portal byte receipt is not a normalized HTML comparison. Cloudflare may
+rewrite HTML via supported edge features such as analytics and Rocket Loader
+(see [response body inspection](https://developers.cloudflare.com/rules/configuration-rules/response-body-inspection/)
+and [content compression](https://developers.cloudflare.com/speed/optimization/content/compression/)).
+The portal-only generated Worker returns authenticated assets with
+`Cache-Control: no-store, no-transform`: the no-store protection remains,
+while the no-transform directive requests preservation of the response payload.
+The shared game template and guest responses keep their original headers.
+No zone-level configuration, unrelated game or production policy is changed.
+
+The read-only Pages plan reports only whether project Web Analytics metadata
+was observed, never its tag or token; that observation is not proof of actual
+injection or of zone-level settings. If index bytes still differ, bounded
+in-memory inspection emits only a finite transformation hint and byte sizes,
+not HTML or protected resource contents. The exact expected hash remains the
+gate, and a mismatch always fails closed.

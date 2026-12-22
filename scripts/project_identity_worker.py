@@ -65,7 +65,7 @@ def render_template(values):
 
 def render_portal():
     """Compile the exact Infra-owned staging portal (no activation or deployment)."""
-    return render_template({
+    output = render_template({
         "HOST": "staging.shadowops.dpdns.org",
         "COOKIE": "__Host-universe_portal_staging",
         "BINDING": "SHADOWOPS_UNIVERSE_PORTAL_SERVICE_CREDENTIAL",
@@ -80,6 +80,14 @@ def render_portal():
         "FOOTER": "Una colección de mundos. Una cuenta ShadowOps ID.",
         "HOST_COMMENT": "exact staging portal host",
     })
+    # Only the portal attests every served asset byte. Ask downstream HTTP
+    # intermediaries not to rewrite these authenticated responses. Keep the
+    # shared game template and guest responses exactly unchanged.
+    old = b"next.headers.set(\'Cache-Control\',\'no-store\');return next;"
+    new = b"next.headers.set(\'Cache-Control\',\'no-store, no-transform\');return next;"
+    if output.count(old) != 1:
+        raise onboarding.OnboardingError("Unexpected portal authenticated response contract")
+    return output.replace(old,new)
 
 
 def render_registered(project, *, root=ROOT):

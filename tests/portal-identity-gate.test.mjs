@@ -137,7 +137,7 @@ test('signed-in release is protected end to end; logout and live revocation deny
  const granted=await handle(url('/release.json',{headers:{Cookie:cookie}}),appEnv,f.options);
  assert.equal(granted.status,200);
  assert.deepEqual(await granted.json(),release);
- assert.equal(granted.headers.get('Cache-Control'),'no-store');
+ assert.equal(granted.headers.get('Cache-Control'),'no-store, no-transform');
  assert.equal(assetsFetched,1);
 
  const status=await handle(url('/api/universe-portal/session',{headers:{Cookie:cookie}}),appEnv,f.options);

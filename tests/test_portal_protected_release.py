@@ -48,6 +48,15 @@ class ProtectedPortalTests(unittest.TestCase):
                           "upload-artifact", "portal_pages.py domain", "environment:"):
             self.assertNotIn(forbidden, job)
 
+    def test_portal_only_no_transform_preserves_other_game_worker(self):
+        from project_identity_worker import render_portal, render_registered
+        root=Path(__file__).resolve().parents[1]
+        portal=render_portal()
+        self.assertIn(b"next.headers.set('Cache-Control','no-store, no-transform')",portal)
+        self.assertEqual(portal,(root/"edge/portal-identity-gate.mjs").read_bytes())
+        self.assertEqual(render_registered("tactical-shadowops",root=root),
+                         (root/"edge/tactical-identity-gate.mjs").read_bytes())
+
     def test_exact_protected_candidate_and_worker_hash(self):
         result = prepare(self.dist, SHA, self.dest)
         self.assertEqual(result["authentication"], AUTHENTICATION)

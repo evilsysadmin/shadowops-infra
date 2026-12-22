@@ -171,6 +171,25 @@ class ReceiptTests(unittest.TestCase):
         self.assertIn("kind=index",out.getvalue())
         self.assertIn("reason=size",out.getvalue())
 
+    def test_index_html_transform_diagnosis_is_bounded_and_never_accepted(self):
+        import contextlib,io
+        from portal_staging_receipt import html_transform
+        original=(self.root/"index.html").read_bytes()
+        injected=original+b'<script src="https://static.cloudflareinsights.com/beacon.min.js"></script>'
+        self.assertEqual(html_transform(self.root/"index.html",injected),"analytics-beacon")
+        self.assertEqual(html_transform(self.root/"index.html",original+b"\n"),"trailing-newline")
+        def changed(o,p,m,**kw):
+            if p=="/":
+                self.assertEqual(kw["limit"],65536)
+                return Response(200,{"Cache-Control":"no-store, no-transform"},injected)
+            return self.signed_response(o,p,m,**kw)
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out),self.assertRaises(ReceiptBlocked):
+            signed_in(self.manifest,self.root,TOKEN,SUBJECT,changed)
+        self.assertIn("html_transform=analytics-beacon",out.getvalue())
+        self.assertNotIn("static.cloudflareinsights.com",out.getvalue())
+        self.assertNotIn("<script",out.getvalue())
+
     def test_wrong_subject_or_cross_origin_session_refused(self):
         with self.assertRaises(ReceiptBlocked):
             signed_in(self.manifest, self.root, TOKEN,
