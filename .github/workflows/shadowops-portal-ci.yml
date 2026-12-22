@@ -7,6 +7,17 @@ on:
       - '.github/workflows/portal-auto-admission.yml'
       - 'scripts/portal_auto_admission.py'
       - 'tests/test_portal_auto_admission.py'
+      - 'scripts/portal_auto_publish.py'
+      - 'tests/test_portal_auto_publish.py'
+      - 'scripts/portal_main_admission.py'
+      - 'scripts/portal_protected_update.py'
+      - 'scripts/portal_staging_receipt.py'
+      - 'scripts/portal_protected_predecessor.py'
+      - 'scripts/portal_protected_release.py'
+      - 'scripts/portal_release.py'
+      - 'scripts/project_identity_worker.py'
+      - 'edge/portal-identity-gate.mjs'
+      - 'edge/protected-web-identity-gate.template.mjs'
   push:
     branches: [main]
     paths:
@@ -15,6 +26,17 @@ on:
       - '.github/workflows/portal-auto-admission.yml'
       - 'scripts/portal_auto_admission.py'
       - 'tests/test_portal_auto_admission.py'
+      - 'scripts/portal_auto_publish.py'
+      - 'tests/test_portal_auto_publish.py'
+      - 'scripts/portal_main_admission.py'
+      - 'scripts/portal_protected_update.py'
+      - 'scripts/portal_staging_receipt.py'
+      - 'scripts/portal_protected_predecessor.py'
+      - 'scripts/portal_protected_release.py'
+      - 'scripts/portal_release.py'
+      - 'scripts/project_identity_worker.py'
+      - 'edge/portal-identity-gate.mjs'
+      - 'edge/protected-web-identity-gate.template.mjs'
 concurrency:
   group: shadowops-portal-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true

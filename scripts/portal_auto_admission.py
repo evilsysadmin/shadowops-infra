@@ -92,6 +92,9 @@ def main():
             raise SignalBlocked("execution-context")
         event=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
         result=inspect(event)
+        if os.environ.get("GITHUB_OUTPUT"):
+            with Path(os.environ["GITHUB_OUTPUT"]).open("a") as out:
+                out.write("source_sha="+result["source_sha"]+"\n")
         print("PORTAL_AUTO_ADMISSION_OBSERVED "+json.dumps(result,sort_keys=True))
         return 0
     except Exception as exc:
