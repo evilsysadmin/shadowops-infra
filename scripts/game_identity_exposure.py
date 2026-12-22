@@ -19,7 +19,7 @@ class Game:
 
 
 # Explicit coverage of games not yet separately published.
-UNPUBLISHED = ("tactics-of-matthias",)
+UNPUBLISHED = ("tactics-of-matthias", "ShadowOps-black-protocol")
 GAMES = (
     Game("chess-studio", "staging", "staging.chess-studio.shadowops.dpdns.org"),
     Game("chess-studio", "production", "chess-studio.shadowops.dpdns.org"),
@@ -29,6 +29,8 @@ GAMES = (
     Game("football-of-matthias", "staging", "staging.football.shadowops.dpdns.org", "football-staging"),
     Game("snooker-of-matthias", "staging", "staging.snooker.shadowops.dpdns.org", "snooker-staging"),
     Game("pawn-action", "staging", "staging.pawnaction.shadowops.dpdns.org", "pawn-action-staging"),
+    Game("tactical-shadowops", "staging", "staging.tactical.shadowops.dpdns.org", "tactical-staging"),
+    Game("matthias-bridge-squad", "staging", "staging.bridgesquad.shadowops.dpdns.org", "bridgesquad-staging"),
     Game("matthias-bridge-squad", "production", "bridgesquad.shadowops.dpdns.org", "bridgesquad-production"),
 )
 ROUTES = ("/", "/index.html")
