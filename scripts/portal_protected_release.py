@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import sys
 
 from portal_release import assemble
@@ -87,14 +88,20 @@ def prepare(source, sha, destination):
         raise ProtectedPortalError("Source receipt differs from exact staged build")
     if destination.exists() or destination.is_symlink():
         raise ProtectedPortalError("Refuse to reuse a release directory")
-    files["_worker.js"] = trusted_worker()
-    result = _manifest(base, files)
-    files["release.json"] = (json.dumps(result, sort_keys=True) + "\n").encode()
+    # The edge is reviewed source code, not a provisioned credential.
+    # Keep it separate from source input bytes and materialize it only from
+    # the committed file. Never serialize or read any runtime secret binding.
+    result = _manifest(base, {**files, "_worker.js": trusted_worker()})
     destination.mkdir(parents=True, exist_ok=False)
     for name, data in files.items():
+        if name == "release.json":
+            continue
         path = destination / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
+    shutil.copyfile(ROOT / "edge/portal-identity-gate.mjs", destination / "_worker.js")
+    (destination / "release.json").write_text(json.dumps(result, sort_keys=True) + "\n",
+                                              encoding="utf-8")
     return verify(destination, sha)
 
 
