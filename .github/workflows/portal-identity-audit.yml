@@ -1,0 +1,41 @@
+name: Portal staging Identity guest and historical aliases (read-only)
+on:
+  pull_request:
+    paths:
+      - 'scripts/portal_identity_audit.py'
+      - 'tests/test_portal_identity_audit.py'
+      - '.github/workflows/portal-identity-audit.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/portal_identity_audit.py'
+      - 'tests/test_portal_identity_audit.py'
+      - '.github/workflows/portal-identity-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    name: Portal audit offline, fixed hosts and redacted results
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p 'test_portal_identity_audit.py' -v
+  observe:
+    name: Guest and owned Pages historical inventory, GET only
+    needs: contracts
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: staging
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/portal_identity_audit.py audit
