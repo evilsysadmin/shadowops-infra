@@ -87,7 +87,23 @@ def render_portal():
     new = b"next.headers.set(\'Cache-Control\',\'no-store, no-transform\');return next;"
     if output.count(old) != 1:
         raise onboarding.OnboardingError("Unexpected portal authenticated response contract")
-    return output.replace(old,new)
+    output = output.replace(old,new)
+    # No SPA HTML fallback for a static portal resource. Keep every other
+    # game rendering byte-for-byte unchanged.
+    marker = b"  if(response.status>=500)throw new Denied(503,'edge_assets');\n"
+    guard = b"""  // Pages may serve its SPA document for a missing hashed asset. Never
+  // report HTML as a successful static resource; publish receipts can retry
+  // the explicit temporary denial, still requiring exact candidate bytes.
+  const staticResource=url.pathname==='/release.json'||url.pathname.startsWith('/assets/')||url.pathname.startsWith('/art/');
+  const media=(response.headers.get('Content-Type')||'').split(';')[0].trim().toLowerCase();
+  if(staticResource&&response.status===200&&(media==='text/html'||media==='application/xhtml+xml')){
+   await response.body?.cancel();
+   throw new Denied(503,'edge_asset_html_fallback');
+  }
+"""
+    if output.count(marker) != 1:
+        raise onboarding.OnboardingError("Unexpected portal static response contract")
+    return output.replace(marker, marker + guard)
 
 
 def render_registered(project, *, root=ROOT):

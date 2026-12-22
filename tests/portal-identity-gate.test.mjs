@@ -163,6 +163,33 @@ test('signed-in release is protected end to end; logout and live revocation deny
 });
 
 
+test('portal static paths refuse Pages HTML fallback but keep proper document navigation',async()=>{
+ const f=await signed();
+ const headers={Cookie:COOKIE+'='+f.jwt};
+ for(const path of ['/assets/main-hash.js','/assets/main-hash.css','/art/world-hash.glb','/release.json']){
+  for(const method of ['GET','HEAD']){
+   let fetches=0;
+   const appEnv={SHADOWOPS_UNIVERSE_PORTAL_SERVICE_CREDENTIAL:PROOF,
+    ASSETS:{fetch:async()=>{fetches++;return new Response(method==='HEAD'?null:'<!doctype html><html>catalogue</html>',{status:200,headers:{'Content-Type':'text/html; charset=utf-8'}})}}};
+   const guest=await handle(url(path,{method}),appEnv,f.options);
+   assert.equal(guest.status,401);assert.equal(fetches,0);
+   const result=await handle(url(path,{method,headers}),appEnv,f.options);
+   assert.equal(result.status,503);assert.equal(fetches,1);
+   assert.equal(result.headers.get('Cache-Control'),'no-store');
+   assert.equal(result.headers.get('X-Universe-Portal-Identity-Error'),'edge_asset_html_fallback');
+  }
+ }
+ const documentEnv={SHADOWOPS_UNIVERSE_PORTAL_SERVICE_CREDENTIAL:PROOF,
+  ASSETS:{fetch:async()=>new Response('<html>catalogue</html>',{headers:{'Content-Type':'text/html'}})}};
+ assert.equal((await handle(url('/',{headers}),documentEnv,f.options)).status,200);
+ const assetEnv={SHADOWOPS_UNIVERSE_PORTAL_SERVICE_CREDENTIAL:PROOF,
+  ASSETS:{fetch:async()=>new Response('export const loaded=1',{headers:{'Content-Type':'text/javascript'}})}};
+ const asset=await handle(url('/assets/main-hash.js',{headers}),assetEnv,f.options);
+ assert.equal(asset.status,200);assert.equal(await asset.text(),'export const loaded=1');
+ assert.equal(asset.headers.get('Cache-Control'),'no-store, no-transform');
+});
+
+
 test('portal edge is the byte-exact reviewed template with separate fixed binding',()=>{
  const compiled=execFileSync('python3',['scripts/project_identity_worker.py','--portal'],{cwd:root});
  assert.deepEqual(compiled,readFileSync(new URL('../edge/portal-identity-gate.mjs',import.meta.url)));

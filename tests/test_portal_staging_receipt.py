@@ -182,6 +182,19 @@ class ReceiptTests(unittest.TestCase):
         with self.assertRaises(AuthReceiptTransient):
             signed_in(self.manifest,self.root,TOKEN,SUBJECT,get)
 
+    def test_only_exact_candidate_document_at_asset_path_is_transient(self):
+        import contextlib,io
+        for body,transient in ((self.contents["/"],True),(b"other small body",False)):
+            def get(o,p,m,**kw):
+                if p=="/assets/main.js":
+                    return Response(200,{"Cache-Control":"no-store"},body)
+                return self.signed_response(o,p,m,**kw)
+            out=io.StringIO()
+            with contextlib.redirect_stdout(out),self.assertRaises(ReceiptBlocked) as exc:
+                signed_in(self.manifest,self.root,TOKEN,SUBJECT,get)
+            self.assertEqual(isinstance(exc.exception,AuthReceiptTransient),transient)
+            self.assertIn("reason=exact-index-fallback" if transient else "reason=size",out.getvalue())
+
     def test_asset_diagnostics_are_redacted_and_transient_distinguished(self):
         import contextlib,io
         def transient(o,p,m,**kw):
