@@ -1,0 +1,113 @@
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from portal_staging_receipt import (
+    guest, signed_in, request, Response, ReceiptBlocked, HOST, ALIAS, LOGIN, COOKIE, SESSION,
+)
+
+SUBJECT = "12345678-1234-4234-8123-123456789abc"
+TOKEN = "fixture.payload.signature"
+
+
+class ReceiptTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "assets").mkdir()
+        self.contents = {"/": b"portal index", "/assets/main.js": b"portal bundle"}
+        for path, body in self.contents.items():
+            (self.root / ("index.html" if path == "/" else path[1:])).write_bytes(body)
+        self.manifest = {"files": {
+            "index.html": hashlib.sha256(self.contents["/"]).hexdigest(),
+            "assets/main.js": hashlib.sha256(self.contents["/assets/main.js"]).hexdigest(),
+            "_worker.js": "reviewed", "_headers": "reviewed",
+        }}
+        self.release = json.dumps(self.manifest).encode()
+        (self.root / "release.json").write_bytes(self.release)
+        self.cookie = COOKIE + "=" + TOKEN + "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=100"
+
+    def guest_response(self, origin, path, method, **kwargs):
+        self.assertNotIn("token", kwargs)
+        self.assertIn(origin, (HOST, ALIAS))
+        headers = {"Cache-Control": "no-store"}
+        if origin == ALIAS:
+            return Response(404, headers, b"")
+        if path == "/_shadowops/session.js":
+            return Response(200, headers, b"/api/universe-portal/session")
+        body = LOGIN + b" /_shadowops/session.js" if path in ("/", "/index.html") and method == "GET" else b""
+        return Response(401, headers, body)
+
+    def signed_response(self, origin, path, method, **kwargs):
+        self.assertEqual(origin, HOST)
+        headers = {"Cache-Control": "no-store"}
+        if path == SESSION:
+            if method == "POST":
+                self.assertEqual(json.loads(kwargs["body"]), {"token": TOKEN})
+                headers["Set-Cookie"] = self.cookie
+            else:
+                self.assertEqual(kwargs["token"], TOKEN)
+            return Response(200, headers,
+                            json.dumps({"identity": "universe-portal", "subject": SUBJECT}).encode())
+        self.assertEqual(kwargs["token"], TOKEN)
+        return Response(200, headers, self.release if path == "/release.json" else self.contents[path])
+
+    def test_guest_checks_canonical_and_main_alias_all_assets(self):
+        self.assertEqual(guest(self.manifest, self.guest_response), 17)
+
+    def test_guest_rejects_exposed_alias_or_asset_or_wrong_cache(self):
+        for origin, path, code, cache in (
+            (ALIAS, "/assets/main.js", 200, "no-store"),
+            (HOST, "/assets/main.js", 200, "no-store"),
+            (HOST, "/release.json", 401, "public"),
+            (HOST, "/", 503, "no-store"),
+        ):
+            def get(o, p, m, **kw):
+                if (o, p) == (origin, path):
+                    return Response(code, {"Cache-Control": cache}, b"")
+                return self.guest_response(o, p, m, **kw)
+            with self.subTest(origin=origin, path=path, code=code):
+                with self.assertRaises(ReceiptBlocked):
+                    guest(self.manifest, get)
+
+    def test_authenticated_receipt_requires_exact_session_and_assets(self):
+        self.assertEqual(signed_in(self.manifest, self.root, TOKEN, SUBJECT, self.signed_response), 5)
+
+    def test_rejects_bad_cookie_scope_and_manifest_or_asset_bytes(self):
+        for bad in (self.cookie + "; Domain=shadowops.dpdns.org",
+                    self.cookie.replace("HttpOnly;", ""),
+                    self.cookie.replace("Max-Age=100", "Max-Age=999")):
+            with self.subTest():
+                original, self.cookie = self.cookie, bad
+                try:
+                    with self.assertRaises(ReceiptBlocked):
+                        signed_in(self.manifest, self.root, TOKEN, SUBJECT, self.signed_response)
+                finally:
+                    self.cookie = original
+        for wrong in ("/release.json", "/assets/main.js"):
+            def get(o, p, m, **kw):
+                if p == wrong:
+                    return Response(200, {"Cache-Control": "no-store"}, b"wrong")
+                return self.signed_response(o, p, m, **kw)
+            with self.assertRaises(ReceiptBlocked):
+                signed_in(self.manifest, self.root, TOKEN, SUBJECT, get)
+
+    def test_wrong_subject_or_cross_origin_session_refused(self):
+        with self.assertRaises(ReceiptBlocked):
+            signed_in(self.manifest, self.root, TOKEN,
+                      "22345678-1234-4234-8123-123456789abc", self.signed_response)
+        with self.assertRaises(ReceiptBlocked):
+            request(ALIAS, "/", "GET", token=TOKEN)
+        with self.assertRaises(ReceiptBlocked):
+            request("https://shadowops.dpdns.org", "/", "GET")
+        with self.assertRaises(ReceiptBlocked):
+            request(HOST, "//otherhost/", "GET")
+
+
+if __name__ == "__main__":
+    unittest.main()

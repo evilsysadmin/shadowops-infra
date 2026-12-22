@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Verify the exact staging portal without following redirects or leaking sessions.
+
+The guest check does not need a credential. The signed-in check requires a
+fresh token for an explicitly authorized synthetic subject, supplied on stdin.
+Neither mode emits response bodies, session material or opaque history URLs.
+"""
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+import hashlib
+from http.cookies import SimpleCookie
+import json
+from pathlib import Path
+import re
+import ssl
+import sys
+import urllib.error
+import urllib.request
+
+from portal_protected_release import verify, MAX_FILE
+
+HOST = "https://staging.shadowops.dpdns.org"
+ALIAS = "https://shadowops-universe-staging.pages.dev"
+LOGIN = b"https://id-staging.shadowops.dpdns.org/login?app=universe-portal"
+COOKIE = "__Host-universe_portal_staging"
+SESSION = "/api/universe-portal/session"
+SUBJECT = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z")
+TOKEN = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\Z")
+
+
+class ReceiptBlocked(ValueError):
+    pass
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+@dataclass(frozen=True)
+class Response:
+    status: int
+    headers: object
+    body: bytes
+
+
+def request(origin, path, method, *, limit=16384, token=None, body=None):
+    if (origin not in (HOST, ALIAS) or not path.startswith("/") or path.startswith("//")
+            or "?" in path or "#" in path or "\\" in path):
+        raise ReceiptBlocked("Unexpected probe destination")
+    if token is not None and origin != HOST:
+        raise ReceiptBlocked("Never forward a session to an alias")
+    if method not in ("GET", "HEAD") and (method != "POST" or origin != HOST or path != SESSION):
+        raise ReceiptBlocked("Unexpected probe method")
+    headers = {"Accept-Encoding": "identity", "Cache-Control": "no-cache",
+               "User-Agent": "ShadowOps-Protected-Portal-Receipt/1"}
+    if token is not None:
+        headers["Cookie"] = COOKIE + "=" + token
+    if body is not None:
+        headers["Origin"] = HOST
+        headers["Content-Type"] = "application/json"
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=ssl.create_default_context()), NoRedirect())
+    req = urllib.request.Request(origin + path, method=method, headers=headers, data=body)
+    try:
+        try:
+            response = opener.open(req, timeout=8)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            data = response.read(limit + 1)
+            if len(data) > limit:
+                raise ReceiptBlocked("Probe body exceeded expected budget")
+            return Response(response.code, response.headers, data)
+    except (OSError, urllib.error.URLError, TimeoutError):
+        raise ReceiptBlocked("Portal HTTPS probe unavailable") from None
+
+
+def require(response, code):
+    if (response.status != code or "no-store" not in
+            [item.strip().lower() for item in response.headers.get("Cache-Control", "").split(",")]):
+        raise ReceiptBlocked("Portal status or cache boundary differs")
+
+
+def asset_paths(manifest):
+    paths = ["/" + name for name in manifest["files"]
+             if name not in ("index.html", "_headers", "_worker.js")]
+    # Bound fresh-session traffic; if the distribution grows, explicitly
+    # revise the verification budget rather than silently testing a subset.
+    if not 1 <= len(paths) <= 64:
+        raise ReceiptBlocked("Portal asset probe budget exceeded")
+    return sorted(paths)
+
+
+def guest(manifest, get=request):
+    paths = ["/", "/index.html", "/release.json", *asset_paths(manifest)]
+    targets = [(origin, path, method) for origin in (HOST, ALIAS)
+               for path in paths for method in ("GET", "HEAD")]
+
+    def probe(target):
+        origin, path, method = target
+        response = get(origin, path, method)
+        if origin == ALIAS:
+            require(response, 404)
+        else:
+            require(response, 401)
+            if method == "GET" and path in ("/", "/index.html"):
+                if LOGIN not in response.body or b"/_shadowops/session.js" not in response.body:
+                    raise ReceiptBlocked("Expected ShadowOps ID guest shell")
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(probe, targets))
+    bootstrap = get(HOST, "/_shadowops/session.js", "GET")
+    require(bootstrap, 200)
+    if b"/api/universe-portal/session" not in bootstrap.body:
+        raise ReceiptBlocked("Expected portal session bootstrap")
+    return len(targets) + 1
+
+
+def session_body(response, expected):
+    require(response, 200)
+    result = json.loads(response.body)
+    if (not isinstance(result, dict) or result.get("identity") != "universe-portal"
+            or result.get("subject") != expected):
+        raise ReceiptBlocked("Synthetic portal session not proven")
+
+
+def signed_in(manifest, root, token, expected_subject, get=request):
+    if (not isinstance(token, str) or not 1 <= len(token) <= 8192
+            or not TOKEN.fullmatch(token) or not SUBJECT.fullmatch(expected_subject)):
+        raise ReceiptBlocked("Explicit fresh synthetic Identity session required")
+    response = get(HOST, SESSION, "POST", body=json.dumps({"token": token}).encode())
+    session_body(response, expected_subject)
+    cookies = SimpleCookie()
+    cookies.load(response.headers.get("Set-Cookie", ""))
+    if set(cookies) != {COOKIE}:
+        raise ReceiptBlocked("Expected dedicated host cookie")
+    morsel = cookies[COOKIE]
+    if (morsel.value != token or morsel["domain"] or morsel["path"] != "/"
+            or not morsel["secure"] or not morsel["httponly"]
+            or morsel["samesite"].lower() != "lax"
+            or not morsel["max-age"].isdigit()
+            or not 0 < int(morsel["max-age"]) <= 120):
+        raise ReceiptBlocked("Portal cookie boundary differs")
+    session_body(get(HOST, SESSION, "GET", token=token), expected_subject)
+    expected_release = (root / "release.json").read_bytes()
+    release = get(HOST, "/release.json", "GET", limit=len(expected_release), token=token)
+    require(release, 200)
+    if release.body != expected_release:
+        raise ReceiptBlocked("Authenticated portal release manifest differs")
+    paths = {"/": manifest["files"]["index.html"]}
+    paths.update({path: manifest["files"][path[1:]] for path in asset_paths(manifest)})
+
+    def verify_asset(item):
+        path, digest = item
+        name = "index.html" if path == "/" else path[1:]
+        size = (root / name).stat().st_size
+        if not 0 < size <= MAX_FILE:
+            raise ReceiptBlocked("Unexpected asset probe size")
+        data = get(HOST, path, "GET", limit=size, token=token)
+        require(data, 200)
+        if len(data.body) != size or hashlib.sha256(data.body).hexdigest() != digest:
+            raise ReceiptBlocked("Authenticated portal asset digest differs")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(verify_asset, paths.items()))
+    return len(paths) + 3
+
+
+def main(args):
+    try:
+        if len(args) not in (3, 4):
+            return 64
+        action, root, sha = args[:3]
+        if (action == "guest" and len(args) != 3) or (action == "authenticated" and len(args) != 4):
+            return 64
+        root = Path(root)
+        manifest = verify(root, sha)
+        if action == "guest":
+            count = guest(manifest)
+            marker = "PORTAL_STAGING_GUEST_VERIFIED"
+        elif action == "authenticated":
+            token = sys.stdin.readline(8194).rstrip("\r\n")
+            count = signed_in(manifest, root, token, args[3])
+            marker = "PORTAL_STAGING_AUTHENTICATED_SHA_VERIFIED"
+        else:
+            return 64
+        print(marker + " sha=" + sha + " checks=" + str(count))
+        return 0
+    except Exception:
+        # Fixed marker; cookie, token, subject, provider responses and paths
+        # are never printed, including on malformed or expired credentials.
+        print("PORTAL_STAGING_RECEIPT_BLOCKED", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
