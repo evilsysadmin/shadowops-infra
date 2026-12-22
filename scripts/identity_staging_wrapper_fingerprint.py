@@ -81,13 +81,128 @@ def verdict(output, expected):
     return "IDENTITY_WRAPPER_FINGERPRINT_OUTDATED_BUNDLE"
 
 
+# The registered-reader check covers active shared readers and their catalog
+# dependencies. This is read-only code evidence, not proof of Vault contents
+# or authorization to add a consumer.
+REGISTERED_MODULES = (
+    "identity_staging_bundle", "identity_staging_backup", "identity_staging_atlas_backup",
+    "identity_staging_atlas_admission", "identity_staging_atlas_restore",
+    "identity_staging_host_catalog", "identity_staging_atlas_consumer_config",
+    "project_registered_identity", "project_registered_identity_transition",
+    "radar_atlas_host_operator", "radar_atlas_private_config", "radar_atlas_host_observation",
+    "radar_identity_image_admission", "identity_staging_atlas_pawn_action_release",
+    "project_onboarding", "project_staging_protection", "project_pages_inventory",
+    "project_pages_provision", "project_release_admission", "github_evidence_retry",
+)
+REGISTERED_WRAPPERS = (
+    ("host/identity-staging-deploy.py", "/usr/local/sbin/shadowops-identity-staging", "755"),
+    ("host/identity-staging-backup.py", "/usr/local/sbin/shadowops-identity-staging-backup", "755"),
+    ("host/identity-atlas-staging-backup.py", "/usr/local/sbin/shadowops-identity-atlas-backup", "755"),
+    ("host/identity-atlas-staging-prepare.py", "/usr/local/sbin/shadowops-identity-atlas-prepare", "755"),
+    ("host/identity-atlas-staging-preflight.py", "/usr/local/sbin/shadowops-identity-atlas-preflight", "755"),
+    ("host/identity-atlas-staging-deploy.py", "/usr/local/sbin/shadowops-identity-atlas-deploy", "755"),
+)
+CATALOG = ("football-of-matthias.json", "pawn-action.json", "tactical-shadowops.json")
+REGISTERED_SOURCES = REGISTERED_WRAPPERS + tuple(
+    ("scripts/" + name + ".py", "/usr/local/lib/shadowops/" + name + ".py", "644")
+    for name in REGISTERED_MODULES) + (
+    ("config/identity/platform-contract.json",
+     "/opt/shadowops-infra/config/identity/platform-contract.json", "644"),
+) + tuple(("config/projects/" + name, "/opt/shadowops-infra/config/projects/" + name, "644")
+          for name in CATALOG)
+
+
+def registered_observation():
+    # No arbitrary caller-controlled path or remote command. Collect hashes
+    # only after root ownership, exact modes and nonwritable parents pass.
+    header = r"""set -eu
+hashes=
+missing() { printf '%s\n' PORTAL_REGISTERED_READERS_MISSING; exit 0; }
+unsafe() { printf '%s\n' PORTAL_REGISTERED_READERS_UNSAFE; exit 0; }
+check_file() {
+  f="$1"; mode="$2"
+  [ -e "$f" ] || missing
+  [ -f "$f" ] && [ ! -L "$f" ] || unsafe
+  [ "$(stat -c %u -- "$f")" = 0 ] && [ "$(stat -c %a -- "$f")" = "$mode" ] || unsafe
+  p="$(dirname -- "$f")"
+  while [ "$p" != / ]; do
+    [ -d "$p" ] && [ ! -L "$p" ] || unsafe
+    [ "$(stat -c %u -- "$p")" = 0 ] || unsafe
+    bits="$(stat -c %a -- "$p")"
+    [ "$((0$bits & 022))" -eq 0 ] || unsafe
+    p="$(dirname -- "$p")"
+  done
+  h="$(sha256sum -- "$f")"
+  hashes="$hashes ${h%% *}"
+}
+"""
+    calls = "".join("check_file '" + path + "' '" + mode + "'\n"
+                    for _, path, mode in REGISTERED_SOURCES)
+    catalog = "\n".join(CATALOG)
+    tail = ("actual=\"$(find /opt/shadowops-infra/config/projects -maxdepth 1 -name '*.json' -printf '%f\\n' | LC_ALL=C sort)\"\n"
+            "[ \"$actual\" = '" + catalog + "' ] || unsafe\n"
+            "printf 'PORTAL_REGISTERED_READERS_SHA256%s\\n' \"$hashes\"\n")
+    return header + calls + tail
+
+
+REGISTERED_OBSERVATION = registered_observation()
+
+
+def trusted_registered_digests(root=None):
+    root = Path(root) if root is not None else Path(__file__).resolve().parents[1]
+    if sorted(p.name for p in (root / "config/projects").glob("*.json")) != list(CATALOG):
+        raise InventoryError("Registered reader catalog inventory differs")
+    values = []
+    for source, _, _ in REGISTERED_SOURCES:
+        path = root / source
+        if not path.is_file() or path.is_symlink() or not 0 < path.stat().st_size <= 1024 * 1024:
+            raise InventoryError("Registered reader comparison source missing or unsafe")
+        values.append(hashlib.sha256(path.read_bytes()).hexdigest())
+    return tuple(values)
+
+
+def registered_verdict(output, expected):
+    if (not isinstance(expected, tuple) or len(expected) != len(REGISTERED_SOURCES)
+            or any(not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value)
+                   for value in expected)):
+        raise InventoryError("Invalid registered reader digests")
+    lines = output.strip().splitlines()
+    if len(lines) != 1:
+        raise InventoryError("Unexpected registered host diagnostic output")
+    if lines[0] in ("PORTAL_REGISTERED_READERS_MISSING", "PORTAL_REGISTERED_READERS_UNSAFE"):
+        return lines[0]
+    parts = lines[0].split(" ")
+    if (parts[0] != "PORTAL_REGISTERED_READERS_SHA256" or len(parts) != len(expected) + 1
+            or any(not re.fullmatch(r"[a-f0-9]{64}", value) for value in parts[1:])):
+        raise InventoryError("Malformed registered reader diagnostic")
+    if tuple(parts[1:]) != expected:
+        return "PORTAL_REGISTERED_READERS_OUTDATED"
+    return "PORTAL_REGISTERED_READERS_CURRENT"
+
+
+def diagnose_registered(sdk, config, expected, *, pause=time.sleep, clock=time.monotonic):
+    return _diagnose(sdk, config, expected, mode="registered", pause=pause, clock=clock)
+
+
 def diagnose(sdk, config, expected, *, pause=time.sleep, clock=time.monotonic):
-    if "sudo " in OBSERVATION or "docker " in OBSERVATION or "ssh " in OBSERVATION or len(OBSERVATION) > 3000:
+    return _diagnose(sdk, config, expected, mode="wrapper", pause=pause, clock=clock)
+
+
+def _diagnose(sdk, config, expected, *, mode, pause, clock):
+    profiles = {
+        "wrapper": (OBSERVATION, verdict, "shadowops-identity-read-only-wrapper-fingerprint", 3000),
+        "registered": (REGISTERED_OBSERVATION, registered_verdict,
+                       "shadowops-identity-read-only-registered-readers", 8000),
+    }
+    if mode not in profiles:
+        raise InventoryError("Unknown fixed fingerprint profile")
+    observation, interpret, name, maximum = profiles[mode]
+    if any(token in observation for token in ("sudo ", "docker ", "ssh ")) or len(observation) > maximum:
         raise InventoryError("Unsafe fixed host fingerprint request")
     compartment, instance = verified_run_command_host(sdk, config)
     models = sdk.compute_instance_agent.models
     content = models.InstanceAgentCommandContent(
-        source=models.InstanceAgentCommandSourceViaTextDetails(text=OBSERVATION),
+        source=models.InstanceAgentCommandSourceViaTextDetails(text=observation),
         output=models.InstanceAgentCommandOutputViaTextDetails(output_type="TEXT"),
     )
     details = models.CreateInstanceAgentCommandDetails(
@@ -95,7 +210,7 @@ def diagnose(sdk, config, expected, *, pause=time.sleep, clock=time.monotonic):
         execution_time_out_in_seconds=90,
         target=models.InstanceAgentCommandTarget(instance_id=instance),
         content=content,
-        display_name="shadowops-identity-read-only-wrapper-fingerprint",
+        display_name=name,
     )
     client = sdk.compute_instance_agent.ComputeInstanceAgentClient(config)
     command = client.create_instance_agent_command(create_instance_agent_command_details=details).data
@@ -113,7 +228,7 @@ def diagnose(sdk, config, expected, *, pause=time.sleep, clock=time.monotonic):
             response = getattr(result, "content", None)
             if state != "SUCCEEDED" or type(getattr(response, "exit_code", None)) is not int or response.exit_code != 0:
                 raise InventoryError("Host fingerprint execution unsuccessful")
-            return verdict(str(getattr(response, "text", "") or ""), expected)
+            return interpret(str(getattr(response, "text", "") or ""), expected)
         pause(2)
     raise InventoryError("Host fingerprint execution timed out")
 
@@ -126,6 +241,11 @@ def main():
                 raise InventoryError("Host fingerprint self-test failed")
             print("IDENTITY_WRAPPER_FINGERPRINT_SELF_TEST_OK")
             return 0
+        if sys.argv[1:] == ["registered-readers"]:
+            import oci
+            result = diagnose_registered(oci, config_from_env(oci, os.environ), trusted_registered_digests())
+            print(result + " files=" + str(len(REGISTERED_SOURCES)))
+            return 0 if result == "PORTAL_REGISTERED_READERS_CURRENT" else 2
         if sys.argv[1:] != ["run"]:
             raise InventoryError("Usage: self-test or run")
         import oci
