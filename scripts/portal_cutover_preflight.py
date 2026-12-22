@@ -74,8 +74,7 @@ def policy(snapshot):
     return observed, desired, drift, bound
 
 
-def plan(client):
-    snapshot = owned_snapshot(client)
+def plan_snapshot(snapshot):
     sha, deployment_id = pages.canonical_identity(snapshot.get("canonical_deployment"))
     observed, desired, drift, bound = policy(snapshot)
     # Bind approval to the actual predecessor and observed policy, without
@@ -97,6 +96,10 @@ def plan(client):
                        for mode, cfg in observed.items()},
             "policy_drift": drift, "binding": receipt["binding"], "review_digest": digest,
             "prerequisites": prerequisites, "publication_authorized": False}
+
+
+def plan(client):
+    return plan_snapshot(owned_snapshot(client))
 
 
 def main(args):
