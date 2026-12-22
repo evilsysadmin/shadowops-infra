@@ -135,6 +135,21 @@ class CutoverTests(unittest.TestCase):
             self.assertTrue(cutover.safe_rollback(object(),writer,directory=Path("/fixture"),sha=SHA,held=HELD,
                                    forward_message="PROTECTED",holding_observe=lambda *_:HELD))
 
+    def test_rollback_waits_for_exact_holding_guest_propagation_without_second_post(self):
+        calls=[]
+        writer=SimpleNamespace(account="account",request=lambda *args: calls.append(args) or
+             (200,{"id":HELD["deployment_id"]}))
+        target=(SHA,HELD["deployment_id"])
+        observations=iter((ValueError("old edge"),HELD))
+        def observe(*args):
+            result=next(observations)
+            if isinstance(result,Exception):raise result
+            return result
+        with patch.object(cutover,"snapshot",side_effect=[(NEW,"PROTECTED",True,{}),(target,"HOLD",True,{}),(target,"HOLD",True,{})]):
+            self.assertTrue(cutover.safe_rollback(object(),writer,directory=Path("/fixture"),sha=SHA,held=HELD,
+                   forward_message="PROTECTED",holding_observe=observe,sleep=lambda _:None))
+        self.assertEqual(len(calls),1)
+
     def test_context_admits_only_explicit_reviewed_manual_staging(self):
         env={**ENV,"GITHUB_SHA":SHA,"GITHUB_REPOSITORY":cutover.admission.REPO,
              "GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_REF":"refs/heads/main",
@@ -153,6 +168,15 @@ class CutoverTests(unittest.TestCase):
                         ("PORTAL_TEST_USERNAME","personal_user"),("PORTAL_TEST_PASSWORD","short")):
             with self.assertRaises(cutover.CutoverBlocked):
                 cutover.require_context({**env,key:bad})
+
+    def test_fresh_plan_auto_observes_relevant_main_without_write_token(self):
+        plan=(Path(__file__).resolve().parents[1]/".github/workflows/portal-cutover-preflight.yml").read_text()
+        self.assertIn("push:",plan)
+        self.assertIn("scripts/portal_protected_cutover.py",plan)
+        self.assertIn("scripts/portal_staging_receipt.py",plan)
+        self.assertIn("CLOUDFLARE_INVENTORY_READ_TOKEN",plan)
+        self.assertNotIn("secrets.CLOUDFLARE_API_TOKEN",plan)
+        self.assertIn("python3 scripts/portal_cutover_preflight.py plan",plan)
 
     def test_explicit_workflow_scope_and_separate_build(self):
         workflow=(Path(__file__).resolve().parents[1]/".github/workflows/portal-protected-cutover.yml").read_text()

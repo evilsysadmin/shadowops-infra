@@ -3,12 +3,16 @@ on:
   pull_request:
     paths:
       - 'scripts/portal_cutover_preflight.py'
+      - 'scripts/portal_protected_cutover.py'
+      - 'scripts/portal_staging_receipt.py'
       - 'tests/test_portal_cutover_preflight.py'
       - '.github/workflows/portal-cutover-preflight.yml'
   push:
     branches: [main]
     paths:
       - 'scripts/portal_cutover_preflight.py'
+      - 'scripts/portal_protected_cutover.py'
+      - 'scripts/portal_staging_receipt.py'
       - 'tests/test_portal_cutover_preflight.py'
       - '.github/workflows/portal-cutover-preflight.yml'
   workflow_dispatch:
@@ -32,7 +36,7 @@ jobs:
     timeout-minutes: 5
     environment: staging
     env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@v4

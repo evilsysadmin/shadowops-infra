@@ -89,6 +89,41 @@ class ReceiptTests(unittest.TestCase):
         self.assertTrue(failed)
         self.assertEqual(len(calls),34)
 
+    def test_old_deny_only_asset_may_take_multiple_full_observations(self):
+        calls=[]
+        misses=0
+        def get(origin,path,method,**kw):
+            nonlocal misses
+            calls.append((origin,path,method))
+            if (origin,path,method)==(HOST,"/assets/main.js","GET") and misses<4:
+                misses+=1
+                return Response(404,{"Cache-Control":"no-store","X-ShadowOps-Holding-Shell":"deny-only-v1"},b"Not found")
+            return self.guest_response(origin,path,method,**kw)
+        self.assertEqual(guest(self.manifest,get,pause=lambda _:None),17)
+        self.assertEqual(len(calls),17*5)
+
+    def test_potential_exposure_is_not_retried(self):
+        calls=[]
+        def get(origin,path,method,**kw):
+            calls.append((origin,path,method))
+            if (origin,path,method)==(HOST,"/assets/main.js","GET"):
+                return Response(200,{"Cache-Control":"no-store"},b"should never serve")
+            return self.guest_response(origin,path,method,**kw)
+        with self.assertRaisesRegex(ReceiptBlocked,"Potential guest exposure"):
+            guest(self.manifest,get,pause=lambda _:self.fail("never wait on exposure"))
+        self.assertEqual(len(calls),17)
+
+    def test_convergence_deadline_remains_bounded(self):
+        current=[0.]
+        def pause(seconds):current[0]+=seconds
+        def get(origin,path,method,**kw):
+            if (origin,path,method)==(HOST,"/assets/main.js","GET"):
+                return Response(404,{"Cache-Control":"no-store"},b"not found")
+            return self.guest_response(origin,path,method,**kw)
+        with self.assertRaisesRegex(ReceiptBlocked,"within convergence budget"):
+            guest(self.manifest,get,pause=pause,clock=lambda:current[0],max_wait=10)
+        self.assertEqual(current[0],10)
+
     def test_authenticated_receipt_requires_exact_session_and_assets(self):
         self.assertEqual(signed_in(self.manifest, self.root, TOKEN, SUBJECT, self.signed_response), 5)
 

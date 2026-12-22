@@ -143,7 +143,17 @@ def safe_rollback(reader, writer, *, directory, sha, held, forward_message,
             sleep(5)
             continue
         if current == (holding_sha,target):
-            verified = holding_observe(directory, holding_sha, reader)
+            # Canonical metadata can converge before all edge routes stop
+            # serving the now-reverted protected candidate. Repeat ONLY the
+            # read-only holding observation, never replay the rollback POST.
+            try:
+                verified = holding_observe(directory, holding_sha, reader)
+            except Exception:
+                print("PORTAL_ROLLBACK_CONVERGENCE_WAIT",flush=True)
+                if attempt==11:
+                    raise CutoverBlocked("Deny-only rollback outcome unverified") from None
+                sleep(5)
+                continue
             if verified != held:
                 raise CutoverBlocked("Deny-only rollback outcome unverified")
             return True

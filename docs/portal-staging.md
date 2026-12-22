@@ -73,3 +73,20 @@ failed guest matrix emits finite route categories, methods, status and reason,
 rechecks the complete unweakened matrix once, and if still invalid falls back to
 the exact previous holding. Rollback acknowledgements, including errors, must
 be independently verified through read-only canonical and guest observations.
+
+## Edge convergence after publication or rollback
+
+Canonical provider metadata can move before every edge route has converged.
+The prior live attempt showed a mixture of deny-only 404 and protected 401
+responses. Require a complete successful unchanged guest matrix and permit
+bounded read-only observation of denial/transport inconsistencies over up to
+90 seconds (eight full observations maximum). Never retry a production mutation.
+An unexpected success/redirect, oversized body or invalid login/bootstrap
+content stops immediately and uses the exact verified safe holding rollback.
+The last valid sample is not a substitute for a complete current matrix.
+Rollback acknowledgement likewise requires convergence of exact canonical
+metadata and live holding denial; never replay an uncertain rollback POST.
+
+Changes to the cutover/receipt now trigger the existing protected-main
+GET-only preflight with the existing independent inventory-read token, so the
+operator can reuse a fresh reviewed digest without a separate manual dispatch.

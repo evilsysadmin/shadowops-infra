@@ -71,7 +71,9 @@ def request(origin, path, method, *, limit=16384, token=None, body=None):
         with response:
             data = response.read(limit + 1)
             if len(data) > limit:
-                raise ReceiptBlocked("Probe body exceeded expected budget")
+                error=ReceiptBlocked("Probe body exceeded expected budget")
+                error.http_status=response.code
+                raise error
             return Response(response.code, response.headers, data)
     except (OSError, urllib.error.URLError, TimeoutError):
         raise ReceiptBlocked("Portal HTTPS probe unavailable") from None
@@ -93,7 +95,8 @@ def asset_paths(manifest):
     return sorted(paths)
 
 
-def guest(manifest, get=request, *, pause=time.sleep, attempts=2):
+def guest(manifest, get=request, *, pause=time.sleep, clock=time.monotonic,
+          attempts=8, max_wait=90):
     paths = ["/", "/index.html", "/release.json", *asset_paths(manifest)]
     targets = [(origin, path, method) for origin in (HOST, ALIAS)
                for path in paths for method in ("GET", "HEAD")]
@@ -106,39 +109,64 @@ def guest(manifest, get=request, *, pause=time.sleep, attempts=2):
               "/_shadowops/session.js":"bootstrap"}.get(path,"asset")
         expected=404 if origin==ALIAS else 200 if kind=="bootstrap" else 401
         code="none"
+        previous_holding="no"
+        unsafe=False
         try:
             response=get(origin,path,method)
             code=str(response.status) if type(response.status) is int and 100<=response.status<=599 else "invalid"
+            if response.headers.get("X-ShadowOps-Holding-Shell")=="deny-only-v1":
+                previous_holding="yes"
             if response.status!=expected:
                 reason="status"
+                # An unexpected success/redirect might expose bytes. Never
+                # spend the convergence window on that condition.
+                unsafe=200<=response.status<400
             elif "no-store" not in [x.strip().lower() for x in response.headers.get("Cache-Control","").split(",")]:
                 reason="cache"
             elif origin==HOST and kind in ("root","index") and method=="GET" and (
                     LOGIN not in response.body or b"/_shadowops/session.js" not in response.body):
                 reason="login-shell"
+                unsafe=True
             elif origin==HOST and kind=="bootstrap" and b"/api/universe-portal/session" not in response.body:
                 reason="bootstrap"
+                unsafe=True
             else:
                 return None
-        except ReceiptBlocked:
-            reason="transport-or-body"
+        except ReceiptBlocked as exc:
+            value=getattr(exc,"http_status",None)
+            if type(value) is int and 100<=value<=599:
+                code=str(value)
+                unsafe=True
+                reason="unexpected-body-size"
+            else:
+                reason="transport"
         # Finite categories; no opaque aliases, asset names, response bodies,
         # cookies or tokens are printed.
-        return (prefix,kind,method,code,reason)
+        return (prefix,kind,method,code,reason,previous_holding,unsafe)
 
     # A complete fresh successful matrix is mandatory. Read-only retries
     # absorb transient edge propagation without weakening any expectation.
+    deadline=clock()+max_wait
     for attempt in range(attempts):
         with ThreadPoolExecutor(max_workers=6) as pool:
             failures=[item for item in pool.map(probe,targets) if item is not None]
         if not failures:
+            print("PORTAL_GUEST_MATRIX_VERIFIED attempt="+str(attempt+1),flush=True)
             return len(targets)
-        for scope,kind,method,status,reason in sorted(set(failures)):
+        for scope,kind,method,status,reason,old,unsafe in sorted(set(failures)):
             print("PORTAL_GUEST_PROBE_BLOCKED scope="+scope+" kind="+kind+
-                  " method="+method+" status="+status+" reason="+reason,flush=True)
-        if attempt+1<attempts:
-            pause(2)
-    raise ReceiptBlocked("Complete protected guest matrix not verified")
+                  " method="+method+" status="+status+" reason="+reason+
+                  " holding="+old+" unsafe="+("true" if unsafe else "false"),flush=True)
+        if any(failure[-1] for failure in failures):
+            raise ReceiptBlocked("Potential guest exposure; no convergence retry")
+        if attempt+1==attempts or clock()>=deadline:
+            break
+        delay=min(8,max(0,deadline-clock()))
+        print("PORTAL_GUEST_CONVERGENCE_WAIT attempt="+str(attempt+1),flush=True)
+        pause(delay)
+        if clock()>=deadline:
+            break
+    raise ReceiptBlocked("Complete protected guest matrix not verified within convergence budget")
 
 
 def session_body(response, expected):
