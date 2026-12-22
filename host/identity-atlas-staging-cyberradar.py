@@ -182,6 +182,24 @@ def execute_reconcile(argv, *, uid=os.geteuid, load=load_helper, reconcile=insta
     return reconcile(project, vault=vault, **helpers)
 
 
+def installed_portal_reader_verify(*, vault, local_reader, prepare):
+    prepare_imports()
+    from portal_registered_host_readiness import verify_host_readers
+    return verify_host_readers(vault=vault, local_reader=local_reader, prepare=prepare)
+
+
+def execute_portal_reader_verify(argv, *, uid=os.geteuid, load=load_helper,
+                                 verify=installed_portal_reader_verify):
+    if uid() != 0:
+        raise ValueError("Root operator only")
+    if (len(argv) != 2 or argv[0] != "verify-portal-readers"
+            or not VAULT.fullmatch(argv[1])
+            or not argv[1].startswith("ocid1.vault.oc1.eu-frankfurt-1.")):
+        raise ValueError("Invalid explicit staging Vault reference")
+    return verify(vault=argv[1], local_reader=load("local_reader", SBIN / HELPERS["local_reader"]),
+                  prepare=load("prepare", SBIN / HELPERS["prepare"]))
+
+
 def installed_image_upgrade(*args, **helpers):
     prepare_imports()
     from radar_atlas_host_operator import upgrade_active_image
@@ -213,6 +231,8 @@ def execute_image_upgrade(argv, *, uid=os.geteuid, load=load_helper, upgrade=ins
 # provider output, secrets, file contents or unreviewed exception types.
 BLOCK_REASONS = {
     "Root operator only": "root-required",
+    "Installed registered readers differ from reviewed checkout": "reader-compatibility-unverified",
+    "Registered reader observation changed": "reader-observation-changed",
     "Distinct immutable image pair required": "invalid-release-pair",
     "Invalid explicit staging Vault reference": "vault-discovery-blocked",
     "Distinct image and unchanged active config required": "invalid-release-pair",
@@ -282,6 +302,16 @@ def blocked_reason(exc):
 
 def main():
     try:
+        if sys.argv[1:2] == ["verify-portal-readers"]:
+            result = execute_portal_reader_verify(sys.argv[1:])
+            if result.get("status") != "portal-reader-compatible" or result.get("activation_performed") is not False:
+                raise ValueError("Unknown reconciliation result")
+            print("PORTAL_REGISTERED_READERS_LOCAL_VERIFIED reader_sha=" + result["reader_sha"]
+                  + " files=" + str(result["reader_files"]) + " source_sha=" + result["identity_source_sha"]
+                  + " digest=" + result["identity_digest"] + " custody="
+                  + ("present" if result["custody_present"] else "absent") + " active="
+                  + ("true" if result["active"] else "false"))
+            return 0
         if sys.argv[1:2] in (["reconcile-project"], ["verify-project"]):
             result = execute_reconcile(sys.argv[1:])
             allowed = (("already-configured-callbacks-verified",) if sys.argv[1] == "verify-project"
