@@ -206,7 +206,7 @@ def html_transform(expected_path, actual):
     return "unclassified"
 
 
-def signed_in(manifest, root, token, expected_subject, get=request):
+def prove_session(token, expected_subject, get=request):
     if (not isinstance(token, str) or not 1 <= len(token) <= 8192
             or not TOKEN.fullmatch(token) or not SUBJECT.fullmatch(expected_subject)):
         raise ReceiptBlocked("Explicit fresh synthetic Identity session required")
@@ -226,6 +226,10 @@ def signed_in(manifest, root, token, expected_subject, get=request):
         raise ReceiptBlocked("Portal cookie boundary differs")
     print("PORTAL_AUTH_PHASE session-cookie",flush=True)
     session_body(get(HOST, SESSION, "GET", token=token), expected_subject)
+
+
+def signed_in(manifest, root, token, expected_subject, get=request):
+    prove_session(token, expected_subject, get)
     expected_release = (root / "release.json").read_bytes()
     print("PORTAL_AUTH_PHASE manifest",flush=True)
     release = get(HOST, "/release.json", "GET", limit=len(expected_release), token=token)
