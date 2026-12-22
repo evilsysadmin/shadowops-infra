@@ -36,12 +36,12 @@ class ProtectedPortalTests(unittest.TestCase):
     def test_staging_workflow_is_candidate_only_during_identity_transition(self):
         workflow = (Path(__file__).resolve().parents[1] /
                     ".github/workflows/portal-pages-staging.yml").read_text()
-        job = workflow.split("  release:\n", 1)[1]
-        for required in ("github.event_name == 'workflow_dispatch'",
+        job = workflow.split("  candidate:\n", 1)[1]
+        for required in ("github.event_name == 'push' || github.event_name == 'workflow_dispatch'",
                          "github.ref == 'refs/heads/main'",
                          "python3 scripts/portal_protected_release.py prepare",
                          "python3 scripts/portal_protected_release.py verify",
-                         "SHADOWOPS_PORTAL_PROTECTED_CANDIDATE_PREPARED"):
+                         "SHADOWOPS_PORTAL_PROTECTED_CANDIDATE_PREPARED", "contents: read", "actions: read"):
             self.assertIn(required, job)
         for forbidden in ("wrangler", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID",
                           "SHADOWOPS_UNIVERSE_STAGING_PUBLIC_READY",

@@ -5,7 +5,7 @@
 - **Dedicated Pages project**: `shadowops-universe-staging` / `shadowops-universe-staging.pages.dev`
 - **Identity audience**: `universe-portal`, isolated from game audiences. The reviewed Worker is generated from Infra source, requires real Identity validation, and denies aliases and unauthenticated assets.
 
-During the Identity transition, the manual staging workflow builds and verifies a sealed candidate only. It has read-only GitHub permissions, no Cloudflare environment secrets, no Pages publication, and no public build artifact or production promotion receipt. A successful candidate prints `SHADOWOPS_PORTAL_PROTECTED_CANDIDATE_PREPARED` with its exact source SHA and manifest digest, **not** a live deployment.
+During the Identity transition, a relevant protected-main push or manual main dispatch builds and verifies a sealed candidate only. Pull requests run offline contracts; building never authorizes publication. It has read-only GitHub permissions, no Cloudflare environment secrets, no Pages publication, and no public build artifact or production promotion receipt. A successful candidate prints `SHADOWOPS_PORTAL_PROTECTED_CANDIDATE_PREPARED` with its exact source SHA and manifest digest, **not** a live deployment.
 
 The previous public static publisher is intentionally unavailable while protection is incomplete. Do not use CI success, the old public readiness marker, or a candidate receipt as protected staging proof. Prior live staging bytes remain unchanged.
 
