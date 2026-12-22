@@ -4,6 +4,8 @@ on:
     paths:
       - 'scripts/portal_pages.py'
       - 'scripts/portal_release.py'
+      - 'scripts/portal_protected_release.py'
+      - 'tests/test_portal_protected_release.py'
       - 'tests/test_portal_pages.py'
       - 'tests/test_portal_release.py'
       - '.github/workflows/portal-pages-staging.yml'
@@ -17,6 +19,8 @@ on:
       - 'portal/**'
       - 'scripts/portal_pages.py'
       - 'scripts/portal_release.py'
+      - 'scripts/portal_protected_release.py'
+      - 'tests/test_portal_protected_release.py'
       - 'tests/test_portal_pages.py'
       - 'tests/test_portal_release.py'
       - '.github/workflows/portal-pages-staging.yml'
@@ -41,6 +45,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 -m unittest discover -s tests -p 'test_portal_pages.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_portal_release.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_portal_protected_release.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_portal_main_admission.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_portal_ci_artifact.py' -v
       - run: python3 scripts/portal_pages.py self-test
