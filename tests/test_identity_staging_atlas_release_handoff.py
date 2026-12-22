@@ -122,7 +122,8 @@ class AtlasReleaseHandoffTests(unittest.TestCase):
                 self.assertIn("cancel-in-progress: false", section)
                 self.assertEqual(section.count("uses: ./.github/actions/setup-oci-sdk"), 1)
                 self.assertNotIn("pip install", section)
-                self.assertIn("run: python scripts/identity_staging_release.py " + name + "\n", section)
+                command = f"run: python scripts/identity_staging_release.py {name}"
+                self.assertIn(command, [line.strip() for line in section.splitlines()])
 
     def test_protected_workflow_requires_pinned_digest_and_never_push_deploy(self):
         workflow = (ROOT / ".github/workflows/identity-staging-operations.yml").read_text()
