@@ -12,6 +12,10 @@ on:
       - 'tests/test_portal_identity_audit.py'
       - '.github/workflows/portal-identity-audit.yml'
   workflow_dispatch:
+  workflow_run:
+    workflows: ['Portal staging protected first cutover (manual)']
+    types: [completed]
+    branches: [main]
 permissions:
   contents: read
 jobs:
@@ -27,7 +31,16 @@ jobs:
   observe:
     name: Guest and owned Pages historical inventory, GET only
     needs: contracts
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'
+    # workflow_run uses trusted default-branch code, never the upstream artifact or checkout.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'workflow_dispatch' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == 'evilsysadmin/shadowops-infra'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: staging
