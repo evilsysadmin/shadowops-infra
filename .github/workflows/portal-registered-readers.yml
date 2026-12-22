@@ -1,0 +1,58 @@
+name: Portal registered Identity reader fingerprint (read-only)
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/portal-registered-readers.yml'
+      - '.github/actions/setup-oci-sdk/**'
+      - 'scripts/identity_staging_wrapper_fingerprint.py'
+      - 'tests/test_identity_staging_wrapper_fingerprint.py'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/portal-registered-readers.yml'
+      - '.github/actions/setup-oci-sdk/**'
+      - 'scripts/identity_staging_wrapper_fingerprint.py'
+      - 'tests/test_identity_staging_wrapper_fingerprint.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    name: Fixed registered reader inventory and redaction (offline)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-oci-sdk
+      - run: python3 -m unittest discover -s tests -p test_identity_staging_wrapper_fingerprint.py -v
+      - run: python3 -m unittest discover -s tests -p test_project_registered_identity.py -v
+      - run: python3 -m unittest discover -s tests -p test_identity_staging_backup.py -v
+  probe:
+    name: Verify installed registered reader code on existing pinned A1
+    needs: contracts
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    concurrency:
+      group: shadowops-oci-host-operations
+      cancel-in-progress: false
+    env:
+      OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+      OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+      OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+      OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+      OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require exact trusted main before observation
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+      - uses: ./.github/actions/setup-oci-sdk
+      - name: Nonprivileged installed code and catalog fingerprint only
+        run: python3 scripts/identity_staging_wrapper_fingerprint.py registered-readers
+      - name: Recheck trusted main after observation
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
