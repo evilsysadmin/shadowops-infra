@@ -116,7 +116,8 @@ check_file() {
     catalog = "\n".join(CATALOG)
     tail = ("actual=\"$(find /opt/shadowops-infra/config/projects -maxdepth 1 -name '*.json' -printf '%f\\n' | LC_ALL=C sort)\"\n"
             "[ \"$actual\" = '" + catalog + "' ] || unsafe\n"
-            "printf 'PORTAL_REGISTERED_READERS_SHA256%s\\n' \"$hashes\"\n")
+            "digest=\"$(printf '%s' \"$hashes\" | sha256sum)\"\n"
+            "printf 'PORTAL_REGISTERED_READERS_DIGEST %s\\n' \"${digest%% *}\"\n")
     return header + calls + tail
 
 
@@ -136,6 +137,12 @@ def trusted_registered_digests(root=None):
     return tuple(values)
 
 
+def registered_digest(values):
+    # Fixed order and fixed-width individual hashes; one small receipt rather
+    # than exporting a list that may exceed agent text-output limits.
+    return hashlib.sha256((" " + " ".join(values)).encode("ascii")).hexdigest()
+
+
 def registered_verdict(output, expected):
     if (not isinstance(expected, tuple) or len(expected) != len(REGISTERED_SOURCES)
             or any(not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value)
@@ -146,11 +153,10 @@ def registered_verdict(output, expected):
         raise InventoryError("Unexpected registered host diagnostic output")
     if lines[0] in ("PORTAL_REGISTERED_READERS_MISSING", "PORTAL_REGISTERED_READERS_UNSAFE"):
         return lines[0]
-    parts = lines[0].split(" ")
-    if (parts[0] != "PORTAL_REGISTERED_READERS_SHA256" or len(parts) != len(expected) + 1
-            or any(not re.fullmatch(r"[a-f0-9]{64}", value) for value in parts[1:])):
+    found = re.fullmatch(r"PORTAL_REGISTERED_READERS_DIGEST ([a-f0-9]{64})", lines[0])
+    if not found:
         raise InventoryError("Malformed registered reader diagnostic")
-    if tuple(parts[1:]) != expected:
+    if found.group(1) != registered_digest(expected):
         return "PORTAL_REGISTERED_READERS_OUTDATED"
     return "PORTAL_REGISTERED_READERS_CURRENT"
 
@@ -202,7 +208,8 @@ def _diagnose(sdk, config, expected, *, mode, pause, clock):
         if state in TERMINAL:
             response = getattr(result, "content", None)
             if state != "SUCCEEDED" or type(getattr(response, "exit_code", None)) is not int or response.exit_code != 0:
-                raise InventoryError("Host fingerprint execution unsuccessful")
+                # Never print provider output; finite terminal state only.
+                raise InventoryError("Host fingerprint " + (state if state != "SUCCEEDED" else "BAD_EXIT"))
             return interpret(str(getattr(response, "text", "") or ""), expected)
         pause(2)
     raise InventoryError("Host fingerprint execution timed out")
@@ -229,7 +236,19 @@ def main():
         print(result)
         return 0
     except Exception as exc:
-        print("IDENTITY_WRAPPER_FINGERPRINT_BLOCKED type=" + type(exc).__name__, file=sys.stderr)
+        reasons = {
+            "Host fingerprint FAILED": "agent-failed",
+            "Host fingerprint TIMED_OUT": "agent-timeout",
+            "Host fingerprint CANCELED": "agent-canceled",
+            "Host fingerprint BAD_EXIT": "agent-exit",
+            "Host fingerprint execution timed out": "poll-timeout",
+            "Malformed registered reader diagnostic": "invalid-agent-receipt",
+            "Unexpected registered host diagnostic output": "invalid-agent-receipt",
+            "OCI Run Command plugin not healthy": "agent-unhealthy",
+        }
+        reason = reasons.get(str(exc), "unclassified") if isinstance(exc, InventoryError) else "unclassified"
+        print("IDENTITY_WRAPPER_FINGERPRINT_BLOCKED type=" + type(exc).__name__
+              + " reason=" + reason, file=sys.stderr)
         return 1
 
 
