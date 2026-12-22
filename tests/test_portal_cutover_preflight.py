@@ -78,6 +78,15 @@ class CutoverTests(unittest.TestCase):
         self.assertFalse(result["publication_authorized"])
         self.assertIn("prove-live-identity-session",result["prerequisites"])
 
+    def test_pages_analytics_presence_never_outputs_provider_tokens(self):
+        client=Fake()
+        self.assertEqual(cutover.plan(client)["pages_web_analytics"],"not-observed")
+        client.project["build_config"]={"web_analytics_tag":"fixture-private-tag",
+                                        "web_analytics_token":"fixture-private-token"}
+        result=cutover.plan(client)
+        self.assertEqual(result["pages_web_analytics"],"configured")
+        self.assertNotIn("fixture-private",str(result))
+
     def test_refuses_foreign_binding_or_unsafe_fetch(self):
         for mode, field, value in (
             ("preview","env_vars",{cutover.BINDING:{"type":"secret_text"}}),

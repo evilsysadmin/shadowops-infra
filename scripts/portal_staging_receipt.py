@@ -185,6 +185,27 @@ def session_body(response, expected):
         raise ReceiptBlocked("Synthetic portal session not proven")
 
 
+def html_transform(expected_path, actual):
+    """Finite signature hints only. Never normalize or print transformed HTML."""
+    expected=expected_path.read_bytes()
+    if not isinstance(actual,bytes) or len(actual)>65536 or len(expected)>65536:
+        return "bounded-out"
+    low=actual.lower()
+    prior=expected.lower()
+    for label,signatures in (
+        ("analytics-beacon",(b"static.cloudflareinsights.com",b"data-cf-beacon")),
+        ("rocket-loader",(b"rocket-loader",b"data-cfasync")),
+        ("challenge-script",(b"/cdn-cgi/challenge-platform/",)),
+        ("email-obfuscation",(b"__cf_email__",b"email-decode.min.js")),
+        ("zaraz",(b"/cdn-cgi/zaraz/",)),
+    ):
+        if any(marker in low and marker not in prior for marker in signatures):
+            return label
+    if actual.rstrip(b"\r\n")==expected.rstrip(b"\r\n") and actual!=expected:
+        return "trailing-newline"
+    return "unclassified"
+
+
 def signed_in(manifest, root, token, expected_subject, get=request):
     if (not isinstance(token, str) or not 1 <= len(token) <= 8192
             or not TOKEN.fullmatch(token) or not SUBJECT.fullmatch(expected_subject)):
@@ -225,16 +246,21 @@ def signed_in(manifest, root, token, expected_subject, get=request):
             kind="other"
         opaque = hashlib.sha256(path.encode()).hexdigest()[:12]
 
-        def report(reason,status="none",actual="unknown",encoding="identity"):
+        def report(reason,status="none",actual="unknown",encoding="identity",transform="not-inspected"):
             # Never include an asset path or raw response/body, session or token.
             if encoding not in ("identity","gzip","deflate","br","zstd"):
                 encoding="other"
             print("PORTAL_AUTH_ASSET_BLOCKED kind="+kind+" path_id="+opaque+
                   " status="+str(status)+" expected_bytes="+str(size)+
-                  " actual_bytes="+str(actual)+" encoding="+encoding+" reason="+reason,flush=True)
+                  " actual_bytes="+str(actual)+" encoding="+encoding+" reason="+reason+
+                  " html_transform="+transform,flush=True)
 
         try:
-            data = get(HOST, path, "GET", limit=size, token=token)
+            # Root HTML may be rewritten by an intermediary. Fetch at most
+            # 64KiB for a bounded diagnostic; acceptance still requires the
+            # exact original size and digest, not a normalized comparison.
+            limit=max(size,65536) if kind=="index" else size
+            data = get(HOST, path, "GET", limit=limit, token=token)
         except ReceiptBlocked as exc:
             status=getattr(exc,"http_status","none")
             actual=getattr(exc,"observed_bytes_at_least","unknown")
@@ -258,10 +284,12 @@ def signed_in(manifest, root, token, expected_subject, get=request):
             report("cache",data.status,len(data.body),encoding)
             raise
         if len(data.body)!=size:
-            report("size",data.status,len(data.body),encoding)
+            transform=html_transform(root/name,data.body) if kind=="index" else "not-inspected"
+            report("size",data.status,len(data.body),encoding,transform)
             raise ReceiptBlocked("Authenticated portal asset size differs")
         if hashlib.sha256(data.body).hexdigest()!=digest:
-            report("digest",data.status,len(data.body),encoding)
+            transform=html_transform(root/name,data.body) if kind=="index" else "not-inspected"
+            report("digest",data.status,len(data.body),encoding,transform)
             raise ReceiptBlocked("Authenticated portal asset digest differs")
 
     print("PORTAL_AUTH_PHASE exact-assets",flush=True)

@@ -84,6 +84,13 @@ def plan_snapshot(snapshot):
                "desired": desired, "binding": "configured-unverified" if bound else "absent"}
     digest = "sha256:" + hashlib.sha256(
         json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    build = snapshot.get("build_config")
+    # Provider may attach project Web Analytics to Pages builds. Report only
+    # presence, never the tag/token or raw provider configuration. Absence
+    # does not rule out zone-level edge transformations.
+    analytics = ("configured" if isinstance(build,dict) and any(
+        isinstance(build.get(k),str) and bool(build[k]) for k in ("web_analytics_tag","web_analytics_token"))
+        else "not-observed")
     prerequisites = []
     if drift:
         prerequisites.append("review-fail-closed-policy")
@@ -95,6 +102,7 @@ def plan_snapshot(snapshot):
             "policy": {mode: {"fail_open": cfg["fail_open"], "public_fetch": cfg["public_fetch"]}
                        for mode, cfg in observed.items()},
             "policy_drift": drift, "binding": receipt["binding"], "review_digest": digest,
+            "pages_web_analytics": analytics,
             "prerequisites": prerequisites, "publication_authorized": False}
 
 
