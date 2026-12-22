@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 
 import project_onboarding as onboarding
-from project_registered_identity import ConsumerPolicy, RegisteredIdentityBlocked
+from project_registered_identity import ConsumerPolicy, RegisteredIdentityBlocked, PORTAL_AUDIENCE
 from identity_staging_atlas_activation import activate_consumer
 from identity_staging_atlas_transition import (
     AtlasTransitionBlocked, TransitionCheckpoint, DIGEST, TARGET,
@@ -29,7 +29,11 @@ class ReleasePolicy:
         # Derive a fixed snapshot of admissible paths from reviewed registration,
         # never reconstruct a filesystem path from a Docker or journal string.
         self._registered_paths = {}
-        for name in onboarding.catalog(root):
+        # The staging root portal has its explicit Identity registration, but
+        # deliberately no generic game descriptor or publisher. ConsumerPolicy
+        # must still admit the exact pending registration before a path exists.
+        candidates = set(onboarding.catalog(root)) | {PORTAL_AUDIENCE}
+        for name in sorted(candidates):
             try:
                 consumer = ConsumerPolicy(name, root=root)
             except RegisteredIdentityBlocked:
