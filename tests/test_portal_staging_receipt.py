@@ -146,6 +146,42 @@ class ReceiptTests(unittest.TestCase):
             with self.assertRaises(ReceiptBlocked):
                 signed_in(self.manifest, self.root, TOKEN, SUBJECT, get)
 
+    def test_manifest_only_retries_recognized_transient_or_exact_previous(self):
+        import contextlib,io
+        prior=b"older manifest" * 100
+        digest=hashlib.sha256(prior).hexdigest()
+        for code,cache,body,anchor,transient,reason in (
+            (401,"no-store",b"denied",None,True,"transient-denial"),
+            (503,"no-store",b"unavailable",None,True,"transient-denial"),
+            (200,"no-store",prior,digest,True,"exact-predecessor"),
+            (200,"no-store",prior,None,False,"digest"),
+            (200,"no-store",b"foreign",digest,False,"digest"),
+            (200,"public",prior,digest,False,"cache"),
+            (302,"no-store",b"redirect",digest,False,"status"),
+        ):
+            def get(o,p,m,**kw):
+                if p=="/release.json":
+                    self.assertEqual(kw["limit"],65536)
+                    return Response(code,{"Cache-Control":cache},body)
+                return self.signed_response(o,p,m,**kw)
+            out=io.StringIO()
+            with self.subTest(code=code,reason=reason),contextlib.redirect_stdout(out),self.assertRaises(ReceiptBlocked) as exc:
+                signed_in(self.manifest,self.root,TOKEN,SUBJECT,get,previous_digest=anchor)
+            self.assertEqual(isinstance(exc.exception,AuthReceiptTransient),transient)
+            self.assertIn("reason="+reason,out.getvalue())
+            self.assertNotIn(TOKEN,out.getvalue())
+            self.assertNotIn("older manifest",out.getvalue())
+
+    def test_manifest_transport_classification_is_bounded(self):
+        def get(o,p,m,**kw):
+            if p=="/release.json":
+                exc=ReceiptBlocked("fixture secret must not escape")
+                exc.transport=True
+                raise exc
+            return self.signed_response(o,p,m,**kw)
+        with self.assertRaises(AuthReceiptTransient):
+            signed_in(self.manifest,self.root,TOKEN,SUBJECT,get)
+
     def test_asset_diagnostics_are_redacted_and_transient_distinguished(self):
         import contextlib,io
         def transient(o,p,m,**kw):

@@ -60,18 +60,19 @@ def source_fence(source):
         raise UpdateBlocked("source-superseded") from None
 
 
-def candidate_receipt(manifest,candidate,session,*,guest=receipt.guest,signed_in=receipt.signed_in):
+def candidate_receipt(manifest,candidate,session,*,previous_digest=None,guest=receipt.guest,signed_in=receipt.signed_in):
     guests=guest(manifest)
     token,subject=session.issue()
     try:
-        signed=signed_in(manifest,candidate,token,subject)
+        signed=signed_in(manifest,candidate,token,subject,previous_digest=previous_digest)
     except receipt.AuthReceiptTransient:
         # One fresh matrix and token, never a second write.
+        print("PORTAL_UPDATE_AUTH_CONVERGENCE_RETRY",flush=True)
         guests=guest(manifest)
         fresh,seen=session.issue()
         if seen!=subject:
             raise UpdateBlocked("synthetic-subject-changed")
-        signed=signed_in(manifest,candidate,fresh,seen)
+        signed=signed_in(manifest,candidate,fresh,seen,previous_digest=previous_digest)
     return guests,signed
 
 
@@ -190,7 +191,8 @@ def execute(reader,writer,*,env,candidate,source,issuer,previous_sha,previous_me
                 raise UpdateBlocked("foreign-canonical")
             try:
                 print("PORTAL_UPDATE_PHASE candidate-receipt",flush=True)
-                guest_checks,auth_checks=verify_candidate(manifest,candidate,session)
+                guest_checks,auth_checks=verify_candidate(manifest,candidate,session,
+                    previous_digest=previous[1].removeprefix("PORTAL_PROTECTED sha256:"))
                 if snapshot(reader)!=forward:
                     raise UpdateBlocked("foreign-canonical")
                 fence(source)

@@ -56,7 +56,7 @@ class UpdateTests(unittest.TestCase):
     def wait(self,reader,sha,message,previous):
         self.assertEqual(previous,self.previous[0])
         return self.current[0],self.current[2],self.current[3]
-    def verify(self,*args):self.receipts+=1;return 53,14
+    def verify(self,*args,**kwargs):self.receipts+=1;return 53,14
     def restore(self,reader,writer,previous,forward,session):
         return update.rollback(reader,writer,previous,forward,session,
              snapshot=self.snapshot,observe=self.observe,sleep=lambda _:None)
@@ -68,6 +68,41 @@ class UpdateTests(unittest.TestCase):
                     verify_candidate=self.verify,restore=self.restore)
         config.update(kwargs)
         return update.execute(self.reader,self.writer,**config)
+    def test_authenticated_manifest_convergence_does_not_repeat_upload(self):
+        seen=[]
+        def checked(*args,**kwargs):
+            seen.append(kwargs["previous_digest"])
+            if len(seen)==1:
+                raise receipt.AuthReceiptTransient("exact predecessor")
+            return 14
+        guests=[]
+        def guest(m):
+            guests.append(m)
+            return 53
+        def verify(manifest,candidate,session,**kwargs):
+            return update.candidate_receipt(manifest,candidate,session,guest=guest,signed_in=checked,**kwargs)
+        result=self.execute(verify_candidate=verify)
+        self.assertEqual(result["publication"],"uploaded")
+        self.assertEqual(seen,["a"*64,"a"*64])
+        self.assertEqual(len(guests),2)
+        self.assertEqual(len(self.uploads),1)
+        self.assertEqual(self.posts,[])
+
+    def test_persistent_transient_still_rolls_back_after_one_read_retry(self):
+        seen=[]
+        def checked(*args,**kwargs):
+            seen.append(1)
+            raise receipt.AuthReceiptTransient("fixture")
+        def verify(manifest,candidate,session,**kwargs):
+            return update.candidate_receipt(manifest,candidate,session,
+                guest=lambda _:53,signed_in=checked,**kwargs)
+        with self.assertRaisesRegex(update.UpdateBlocked,"protected-rollback-verified"):
+            self.execute(verify_candidate=verify)
+        self.assertEqual(len(seen),2)
+        self.assertEqual(len(self.uploads),1)
+        self.assertEqual(len(self.posts),1)
+        self.assertEqual(self.current,self.previous)
+
     def test_update_preserves_binding_and_proves_remote_bytes(self):
         result=self.execute()
         self.assertEqual(result["publication"],"uploaded")
@@ -113,7 +148,7 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(self.uploads,["attempt"])
         self.assertEqual(self.posts,[])
     def test_failed_candidate_receipt_rolls_back_exact_verified_prior(self):
-        def bad(*args):raise receipt.ReceiptBlocked("fixture")
+        def bad(*args,**kwargs):raise receipt.ReceiptBlocked("fixture")
         with self.assertRaisesRegex(update.UpdateBlocked,"protected-rollback-verified"):
             self.execute(verify_candidate=bad)
         self.assertEqual(self.current,self.previous)
@@ -122,7 +157,7 @@ class UpdateTests(unittest.TestCase):
         self.assertTrue(self.posts[0][1].endswith("/"+OLD_ID+"/rollback"))
         self.assertEqual(self.observations,[(OLD,OLD_MSG),(OLD,OLD_MSG)])
     def test_foreign_canonical_after_upload_never_rolled_back(self):
-        def bad(*args):
+        def bad(*args,**kwargs):
             self.current=(("4"*40,"33333333-3333-4333-8333-333333333333"),"foreign",True,self.policy)
             raise receipt.ReceiptBlocked("fixture")
         with self.assertRaisesRegex(update.UpdateBlocked,"rollback-unverified"):

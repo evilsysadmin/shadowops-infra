@@ -228,14 +228,56 @@ def prove_session(token, expected_subject, get=request):
     session_body(get(HOST, SESSION, "GET", token=token), expected_subject)
 
 
-def signed_in(manifest, root, token, expected_subject, get=request):
+MAX_RECEIPT_MANIFEST = 65536
+TRANSIENT_AUTH_STATUS = (401, 404, 429, 503)
+
+
+def verify_manifest(root, token, get, previous_digest=None):
+    expected = (root / "release.json").read_bytes()
+    if not 0 < len(expected) <= MAX_RECEIPT_MANIFEST:
+        raise ReceiptBlocked("Candidate manifest size outside receipt budget")
+
+    def report(reason, status="none", size="unknown"):
+        print("PORTAL_AUTH_MANIFEST_BLOCKED reason="+reason+" status="+str(status)+
+              " expected_bytes="+str(len(expected))+" actual_bytes="+str(size),flush=True)
+
+    try:
+        # A previous exact manifest may be larger than the candidate. A
+        # bounded read permits classification, never acceptance of stale bytes.
+        release = get(HOST, "/release.json", "GET", limit=MAX_RECEIPT_MANIFEST, token=token)
+    except ReceiptBlocked as exc:
+        status=getattr(exc,"http_status","none")
+        transient=getattr(exc,"transport",False) or status in TRANSIENT_AUTH_STATUS
+        report("transient-transport-or-denial" if transient else "body-limit",
+               status,getattr(exc,"observed_bytes_at_least","unknown"))
+        if transient:
+            raise AuthReceiptTransient("Authenticated manifest temporarily unavailable") from None
+        raise
+    if release.status != 200:
+        transient=release.status in TRANSIENT_AUTH_STATUS
+        report("transient-denial" if transient else "status",release.status,len(release.body))
+        if transient:
+            raise AuthReceiptTransient("Authenticated manifest temporarily unavailable")
+        raise ReceiptBlocked("Authenticated manifest status differs")
+    try:
+        require(release, 200)
+    except ReceiptBlocked:
+        report("cache",release.status,len(release.body))
+        raise
+    if release.body == expected:
+        return
+    if (isinstance(previous_digest,str) and re.fullmatch(r"[a-f0-9]{64}",previous_digest)
+            and hashlib.sha256(release.body).hexdigest()==previous_digest):
+        report("exact-predecessor",release.status,len(release.body))
+        raise AuthReceiptTransient("Exact prior manifest still observed")
+    report("digest",release.status,len(release.body))
+    raise ReceiptBlocked("Authenticated portal release manifest differs")
+
+
+def signed_in(manifest, root, token, expected_subject, get=request, *, previous_digest=None):
     prove_session(token, expected_subject, get)
-    expected_release = (root / "release.json").read_bytes()
     print("PORTAL_AUTH_PHASE manifest",flush=True)
-    release = get(HOST, "/release.json", "GET", limit=len(expected_release), token=token)
-    require(release, 200)
-    if release.body != expected_release:
-        raise ReceiptBlocked("Authenticated portal release manifest differs")
+    verify_manifest(root,token,get,previous_digest)
     paths = {"/": manifest["files"]["index.html"]}
     paths.update({path: manifest["files"][path[1:]] for path in asset_paths(manifest)})
 
