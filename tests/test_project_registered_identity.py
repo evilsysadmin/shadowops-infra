@@ -75,6 +75,40 @@ class RegisteredIdentityTests(unittest.TestCase):
         self.assertFalse(plan["publication_authorized"])
         self.assertNotIn(self.vault["consumers"]["example-game"], json.dumps(plan))
 
+    def test_portal_has_single_reviewed_origin_without_game_descriptor(self):
+        portal = registered.ConsumerPolicy("universe-portal", root=self.root)
+        vault = deepcopy(self.vault)
+        vault["consumers"]["universe-portal"] = "soc1_" + key(7)
+        expected = deepcopy(self.active)
+        expected["consumers"]["universe-portal"] = vault["consumers"]["universe-portal"]
+        expected["registered_origins"] = {"universe-portal": "https://staging.shadowops.dpdns.org"}
+        self.assertEqual(portal.candidate_config(self.active, vault), expected)
+        self.assertFalse(portal.plan()["publication_authorized"])
+        self.assertEqual(portal.callback_for("universe-portal"),
+                         "https://staging.shadowops.dpdns.org/?shadowops=central")
+        row = next(c for c in self.identity["environments"]["staging"]["consumers"]
+                   if c["audience"] == "universe-portal")
+        for wrong in ("https://shadowops.dpdns.org",
+                      "https://staging.universe-portal.shadowops.dpdns.org",
+                      "https://staging.shadowops.dpdns.org.evil.example"):
+            row["origin"] = wrong
+            self.save()
+            with self.assertRaises(registered.RegisteredIdentityBlocked):
+                registered.ConsumerPolicy("universe-portal", root=self.root)
+        row["origin"] = "https://staging.shadowops.dpdns.org"
+        row["status"] = "active"
+        self.save()
+        with self.assertRaises(registered.RegisteredIdentityBlocked):
+            registered.ConsumerPolicy("universe-portal", root=self.root)
+
+    def test_other_consumer_cannot_claim_portal_origin(self):
+        row = next(c for c in self.identity["environments"]["staging"]["consumers"]
+                   if c["audience"] == "example-game")
+        row["origin"] = "https://staging.shadowops.dpdns.org"
+        self.save()
+        with self.assertRaises(registered.RegisteredIdentityBlocked):
+            self.policy()
+
     def test_bad_or_reused_proofs_and_existing_consumer_drift_are_blocked(self):
         policy = self.policy()
         for change in (
