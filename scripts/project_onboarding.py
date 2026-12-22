@@ -19,6 +19,9 @@ SLUG = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
 SECRET_NAME = re.compile(r"[A-Z][A-Z0-9_]*_SOURCE_READ_TOKEN\Z")
 PROTECTED_WEB_STEPS = releases.PROTECTED_WEB_STEPS
 DATABASE = re.compile(r"shadowops_[a-z][a-z0-9_]*_staging\Z")
+# Opt-in for the shared Pages/deny-all holding/domain phases without any
+# release profile: a locked staging hostname, never publication authority.
+LOCKED_DOMAIN = "locked-holding-v1"
 
 
 class OnboardingError(ValueError):
@@ -57,7 +60,9 @@ def load_json(path):
 def validate(item, identity):
     required = ("schema_version", "project", "environment", "source",
                 "identity", "frontend", "backend", "persistence")
-    fields(item, required + ("release",) if isinstance(item, dict) and "release" in item else required)
+    optional = tuple(key for key in ("release", "staging_domain") if isinstance(item, dict) and key in item)
+    fields(item, required + optional)
+    require(len(optional) <= 1, "Release profile already includes the staging domain phases")
     require(type(item["schema_version"]) is int and item["schema_version"] == 1,
             "Unsupported descriptor version")
     require(item["environment"] == "staging", "Only staging onboarding is supported")
@@ -112,7 +117,15 @@ def validate(item, identity):
         require(type(config["max_zip"]) is int and 0 < config["max_zip"] <= 50 * 1024 * 1024,
                 "Invalid release artifact budget")
         _release_policy(item)
+    if "staging_domain" in item:
+        require(item["staging_domain"] == LOCKED_DOMAIN, "Unsupported staging domain profile")
     return item
+
+
+def locked_domain_eligible(item):
+    """Pages project, deny-all holding shell and domain only; never publication."""
+    return isinstance(item, dict) and (item.get("release", {}).get("profile") == "protected-web-v1"
+                                       or item.get("staging_domain") == LOCKED_DOMAIN)
 
 
 def _release_policy(item):
@@ -221,6 +234,7 @@ def _plan(project, item):
         "identity": item["identity"],
         "frontend": item["frontend"],
         **({"release": item["release"]} if "release" in item else {}),
+        **({"staging_domain": item["staging_domain"]} if "staging_domain" in item else {}),
         "phases": [
             {"id": "source-preflight", "requires": [], "status": "not-checked"},
             {"id": "identity-preflight", "requires": [], "status": "not-checked"},
@@ -411,8 +425,7 @@ def pages_provision_plan(project, *, client, root=ROOT):
     """Observe ownership and propose project-only changes; never authorize writes."""
     descriptor = catalog(root).get(project)
     require(descriptor is not None, "Unknown staging project")
-    require(descriptor.get("release", {}).get("profile") == "protected-web-v1",
-            "Unsupported staging publication profile")
+    require(locked_domain_eligible(descriptor), "Unsupported staging publication profile")
     frontend = descriptor["frontend"]
     target = frontend["project"]
     result = {"project": project, "environment": "staging", "pages_project": target,

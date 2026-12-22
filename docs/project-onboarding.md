@@ -639,6 +639,37 @@ review and register the proposed descriptor and Identity audience before
 calling plan/inspect. Generic publication is not granted by registration.
 
 
+### Locked staging domain without a release profile: Black Protocol
+
+`"staging_domain": "locked-holding-v1"` is an explicit descriptor opt-in for
+a project that has no reviewed release profile yet. It may only reuse the
+shared phases empty Pages project, deny-all holding Worker (503) and staging
+domain. It cannot be combined with `release`, and publication keeps requiring
+`protected-web-v1`: `project_registered_pages_provision._target` and first
+publish still refuse it. Source is observed as the exact current main SHA
+only (`main-observed-not-admitted`); no CI or artifact admission is claimed.
+
+Black Protocol (Godot web, repository `evilsysadmin/ShadowOps-black-protocol`,
+registered with the lowercase slug `shadowops-black-protocol`) is the first
+such project: Pages `blackprotocol-staging`, hostname
+`staging.blackprotocol.shadowops.dpdns.org` and the inert staging Identity
+audience `blackprotocol`. Like Pawn Action, its WASM/PCK will need a private
+R2 delivery profile before any game is published; until then the game stays
+unpublished in `scripts/game_identity_exposure.py`.
+
+```sh
+make onboard-game PROJECT=shadowops-black-protocol
+make onboard-game PROJECT=shadowops-black-protocol MODE=apply
+make onboard-game PROJECT=shadowops-black-protocol MODE=verify
+```
+
+Apply stops as blocked until the project-scoped
+`SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_DEPLOY_TOKEN` and
+`SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN` exist in the
+staging environment. A 503 holding response proves the locked domain, not
+Identity, a release or gameplay.
+
+
 ### Pawn Action: from DNS to protected gameplay
 
 The existing locked-domain audit succeeded in run 49175788663 on 2026-12-13

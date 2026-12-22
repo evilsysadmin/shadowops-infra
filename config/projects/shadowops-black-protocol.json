@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "project": "shadowops-black-protocol",
+  "environment": "staging",
+  "source": {
+    "repository": "evilsysadmin/shadowops-black-protocol",
+    "access": "public",
+    "read_secret": null
+  },
+  "identity": {"audience": "blackprotocol"},
+  "frontend": {
+    "provider": "cloudflare-pages",
+    "project": "blackprotocol-staging",
+    "hostname": "staging.blackprotocol.shadowops.dpdns.org"
+  },
+  "backend": null,
+  "persistence": null,
+  "staging_domain": "locked-holding-v1"
+}

@@ -1290,6 +1290,74 @@ class OnboardingTests(unittest.TestCase):
         with self.assertRaises(onboarding.OnboardingError):
             onboarding.pages_provision_plan("pawn-action", client=MagicMock())
 
+    def test_black_protocol_locked_domain_without_publication_authority(self):
+        import project_registered_pages_provision as provision
+        item = onboarding.catalog()["shadowops-black-protocol"]
+        host = "staging.blackprotocol.shadowops.dpdns.org"
+        self.assertEqual(item["frontend"], {"provider": "cloudflare-pages",
+                                            "project": "blackprotocol-staging", "hostname": host})
+        self.assertEqual(item["identity"], {"audience": "blackprotocol"})
+        self.assertEqual(item["staging_domain"], onboarding.LOCKED_DOMAIN)
+        self.assertNotIn("release", item)
+        self.assertNotIn("shadowops-black-protocol", onboarding.release_catalog())
+        report = onboarding.plan("shadowops-black-protocol")
+        self.assertEqual(report["staging_domain"], "locked-holding-v1")
+        phases = {p["id"]: p["status"] for p in report["phases"]}
+        self.assertEqual(phases["publish-frontend"], "blocked-specialized-delivery")
+        self.assertEqual(provision._locked_target("shadowops-black-protocol", onboarding.ROOT),
+                         ("blackprotocol-staging", host))
+        with self.assertRaises(provision.ProvisionError):
+            provision._target("shadowops-black-protocol", onboarding.ROOT)
+        with self.assertRaises(provision.ProvisionError):
+            provision._locked_target("pawn-action", onboarding.ROOT)
+        with self.assertRaises(provision.ProvisionError):
+            provision._locked_target("tactical-shadowops", onboarding.ROOT)
+        with self.assertRaises(onboarding.OnboardingError):
+            onboarding.release_policy("shadowops-black-protocol")
+        commands = operator.run({"PROJECT": "shadowops-black-protocol", "MODE": "plan"})
+        self.assertFalse(commands["publication_authorized"])
+        self.assertEqual(commands["operator_commands"]["apply"],
+                         "make onboard-game PROJECT=shadowops-black-protocol MODE=apply")
+
+    def test_locked_domain_profile_is_exact_and_exclusive_with_release(self):
+        identity = onboarding.load_json(onboarding.ROOT / "config/identity/platform-contract.json")
+        item = onboarding.catalog()["shadowops-black-protocol"]
+        onboarding.validate(deepcopy(item), identity)
+        for value in ("locked-holding-v2", "", None, True):
+            with self.assertRaises(onboarding.OnboardingError):
+                onboarding.validate(dict(deepcopy(item), staging_domain=value), identity)
+        both = dict(deepcopy(item), release={"profile": "protected-web-v1", "max_zip": 1024})
+        with self.assertRaises(onboarding.OnboardingError):
+            onboarding.validate(both, identity)
+
+    def test_locked_domain_verify_observes_main_without_claiming_admission(self):
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
+                                       SimpleNamespace(stdout="a" * 40 + "\n")])
+        env = {"PROJECT": "shadowops-black-protocol", "MODE": "verify"}
+        with patch.object(operator, "registered_source") as admitted, \
+             patch.object(operator.holding, "probe") as probe, \
+             patch.object(operator, "dispatch") as dispatch:
+            result = operator.run(env, runner=runner)
+        admitted.assert_not_called()
+        dispatch.assert_not_called()
+        self.assertEqual(runner.call_args_list[1].args[0],
+            ["gh", "api", "--hostname", "github.com",
+             "repos/evilsysadmin/shadowops-black-protocol/commits/main", "--jq", ".sha"])
+        self.assertEqual({call.args[0] for call in probe.call_args_list},
+                         {"staging.blackprotocol.shadowops.dpdns.org"})
+        self.assertEqual(result["source_sha"], "a" * 40)
+        self.assertEqual(result["source"], "main-observed-not-admitted")
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["deployment"], "not-verified")
+        self.assertFalse(operator.journal.state_directory().exists())
+
+    def test_locked_source_refuses_release_profile_and_bad_sha(self):
+        item = onboarding.catalog()["shadowops-black-protocol"]
+        with self.assertRaises(onboarding.OnboardingError):
+            operator.locked_source(dict(item, release={}), runner=MagicMock())
+        with self.assertRaises(onboarding.OnboardingError):
+            operator.locked_source(item, runner=MagicMock(return_value=SimpleNamespace(stdout="main")))
+
     def test_public_dns_https_distinguishes_transport_from_game_readiness(self):
         host = "staging.pawnaction.shadowops.dpdns.org"
         resolve = MagicMock(return_value=[("fixture",)])

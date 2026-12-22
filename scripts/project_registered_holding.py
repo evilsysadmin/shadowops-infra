@@ -32,7 +32,7 @@ class HoldingBlocked(ValueError):
 
 
 def build(project, directory, *, root=onboarding.ROOT):
-    registered._target(project, root)
+    registered._locked_target(project, root)
     if directory.exists() or directory.is_symlink() or not directory.parent.is_dir():
         raise HoldingBlocked("New holding directory required")
     directory.mkdir(mode=0o700)
@@ -42,7 +42,7 @@ def build(project, directory, *, root=onboarding.ROOT):
 
 
 def verify_shell(project, directory, *, root=onboarding.ROOT):
-    registered._target(project, root)
+    registered._locked_target(project, root)
     if directory.is_symlink() or not directory.is_dir() or {p.name for p in directory.iterdir()} != set(FILES):
         raise HoldingBlocked("Unexpected holding shell contents")
     for name, content in FILES.items():
@@ -55,7 +55,7 @@ def verify_shell(project, directory, *, root=onboarding.ROOT):
 
 
 def inventory(project, client, *, root=onboarding.ROOT, empty, allow_routing=False, bound=False):
-    name, host = registered._target(project, root)
+    name, host = registered._locked_target(project, root)
     state, snapshot = pages._inspect(client, project_name=name, hostname=host)
     state_tuple = tuple(state[k] for k in ("project", "domain", "dns"))
     allowed = (registered.EMPTY, ("present", "present", "absent"), registered.OWNED) if allow_routing else (registered.EMPTY,)
@@ -141,13 +141,13 @@ def postflight(project, sha, client, *, root=onboarding.ROOT, check=probe, allow
             for method in ("GET", "HEAD", "POST"):
                 check(host, path, method)
     if allow_routing:
-        state = pages.inspect(client, project_name=name, hostname=registered._target(project, root)[1])
+        state = pages.inspect(client, project_name=name, hostname=registered._locked_target(project, root)[1])
         if require_owned and tuple(state[k] for k in ("project", "domain", "dns")) != registered.OWNED:
             raise HoldingBlocked("Exact routed domain ownership required")
         if state["domain"] == "present" and state["dns"] == "present":
             for path in PATHS:
                 for method in ("GET", "HEAD", "POST"):
-                    check(registered._target(project, root)[1], path, method)
+                    check(registered._locked_target(project, root)[1], path, method)
     return {"project": name, "holding": "guest-denial-observed", "source_sha": sha,
             "dns": "not-attached", "game_ready": False}
 

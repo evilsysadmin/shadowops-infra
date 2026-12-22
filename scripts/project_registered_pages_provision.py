@@ -36,10 +36,20 @@ def _target(project, root):
     return frontend["project"], frontend["hostname"]
 
 
+def _locked_target(project, root):
+    """Pages project, deny-all holding and domain only; publication keeps _target."""
+    descriptor = onboarding.catalog(root).get(project)
+    if (descriptor is None or not onboarding.locked_domain_eligible(descriptor)
+            or project == "tactical-shadowops"):
+        raise ProvisionError("No eligible registered staging project")
+    frontend = descriptor["frontend"]
+    return frontend["project"], frontend["hostname"]
+
+
 class Client(pages.CloudflareClient):
     """Fixed scope, with a fresh ownership/policy check before each mutation."""
     def __init__(self, env, project, *, root=onboarding.ROOT):
-        self.project_name, self.hostname = _target(project, root)
+        self.project_name, self.hostname = _locked_target(project, root)
         super().__init__(env)
         self.collection = "/accounts/" + self.account + "/pages/projects"
         self.path = self.collection + "/" + self.project_name
