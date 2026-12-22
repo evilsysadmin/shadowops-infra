@@ -7,7 +7,9 @@ on:
       - 'scripts/portal_cutover_binding.py'
       - 'scripts/portal_holding_release.py'
       - 'scripts/portal_staging_receipt.py'
+      - 'scripts/portal_protected_predecessor.py'
       - 'tests/test_portal_staging_receipt.py'
+      - 'tests/test_portal_protected_predecessor.py'
       - 'tests/test_portal_protected_cutover.py'
       - 'tests/test_portal_test_session.py'
       - '.github/workflows/portal-protected-cutover.yml'
@@ -54,6 +56,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_portal_test_session.py -v
       - run: python3 -m unittest discover -s tests -p test_portal_cutover_binding.py -v
       - run: python3 -m unittest discover -s tests -p test_portal_staging_receipt.py -v
+      - run: python3 -m unittest discover -s tests -p test_portal_protected_predecessor.py -v
   credential-preflight:
     name: Require only dedicated portal synthetic credentials before building
     needs: contracts
