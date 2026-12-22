@@ -1,14 +1,16 @@
-# ShadowOps Universe · staging Pages and DNS
+# ShadowOps Universe · protected staging Pages transition
 
 - **Owner**: `evilsysadmin/shadowops-infra` exclusively.
-- **Planned staging FQDN**: https://staging.shadowops.dpdns.org
+- **Staging FQDN**: https://staging.shadowops.dpdns.org
 - **Dedicated Pages project**: `shadowops-universe-staging` / `shadowops-universe-staging.pages.dev`
-- **Do not claim live** until trusted-`main` release workflow prints `SHADOWOPS_UNIVERSE_STAGING_PUBLIC_READY` after public TLS, real HTML and JS, immutable SHA and six GLB fetch/checksum checks.
-- GitHub staging environment must contain existing Infra-only `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. Cloudflare token needs scoped Pages:Edit, Zone DNS:Edit, Zone:Read for `shadowops.dpdns.org` and account Pages project access. No credentials in PR jobs.
-- The script refuses foreign or ambiguous staging DNS records, projects and custom domains. It never edits production `shadowops.dpdns.org`, Chess Studio, Chronicles, Star Adventures or the OCI tunnel.
-- A pull request runs only mocked read-only ownership tests. Only an exact, current, checked-out Infra `main` SHA may build and publish. Staging publication runs serially with no other staging owner.
-- Run `python3 scripts/portal_pages.py preflight` to inventory (GET-only) with appropriate credentials; `verify --sha <40-hex>` performs public no-bypass TLS and asset validation.
-- Rollback before root promotion: keep production DNS unchanged; later redeploy a previous known-good SHA in the same dedicated staging Pages project after approval. Never overwrite a foreign DNS entry.
-- **Production/root** `shadowops.dpdns.org` is **separate and intentionally not implemented here**. First verify staging and inventory the apex record. Promotion must be reviewed separately and preserve rollback. See #153 for eventual final art/hardware-GPU acceptance.
+- **Identity audience**: `universe-portal`, isolated from game audiences. The reviewed Worker is generated from Infra source, requires real Identity validation, and denies aliases and unauthenticated assets.
 
-This file describes release infrastructure, not confirmation of a successful live DNS record or staging deployment.
+During the Identity transition, the manual staging workflow builds and verifies a sealed candidate only. It has read-only GitHub permissions, no Cloudflare environment secrets, no Pages publication, and no public build artifact or production promotion receipt. A successful candidate prints `SHADOWOPS_PORTAL_PROTECTED_CANDIDATE_PREPARED` with its exact source SHA and manifest digest, **not** a live deployment.
+
+The previous public static publisher is intentionally unavailable while protection is incomplete. Do not use CI success, the old public readiness marker, or a candidate receipt as protected staging proof. Prior live staging bytes remain unchanged.
+
+Before enabling a protected publisher, verify the registered staging audience, signed Identity image, scoped runtime binding, compatible existing consumers and backup/rollback. Publish only to the dedicated Pages project from reviewed main with a fresh exact candidate. Check canonical guest shell, asset and alias denial; verify an authorized synthetic session can read the exact release and assets. Re-audit owned Pages history (read-only `portal-identity-audit.yml`); an incomplete inventory is not complete coverage. Cloudflare preview restriction is independent of the canonical ShadowOps ID gate. Do not delete historical versions or broaden policies to other projects without explicit review.
+
+The owner-specific preflight remains GET-only: `python3 scripts/portal_pages.py preflight` with existing authorized staging credentials. Legacy public verification is not a protected release verifier.
+
+**Production/root** `shadowops.dpdns.org` remains separate. No apex changes or promotion are authorized by this workflow; the protected manifest cannot be admitted by the old root publisher. Preserve a sealed, authenticated rollback rather than republishing an unprotected static copy.
