@@ -400,6 +400,30 @@ def upgrade_active_image(old_sha, old_digest, new_sha, new_digest, *, prepare, r
                    include_pawn_action=True)
 
 
+def upgrade_registered_portal_image(old_sha, old_digest, new_sha, new_digest, *, root,
+                                    prepare, release_helper, preflight, backup, vault_service,
+                                    lock=exclusive, check_shared=verify_shared_a1_containers,
+                                    restore=require_atlas_restore_evidence, runner=observe_run):
+    """Explicit image-only upgrade on the exact active portal registered mount."""
+    from project_registered_identity_transition import ReleasePolicy
+    policy = ReleasePolicy("universe-portal", root=root)
+    previous = {"config": policy.candidate_config, "source_sha": old_sha, "digest": old_digest}
+    candidate = {**previous, "source_sha": new_sha, "digest": new_digest}
+    policy.check_image_pair(previous, candidate)
+    return _update(previous, candidate, prepare=prepare, release_helper=release_helper,
+                   preflight=preflight, backup=backup, vault_service=vault_service,
+                   image_admitted=lambda item: verify_image(item, registered_policy=policy),
+                   lock=lock, check_shared=check_shared, restore=restore, runner=runner,
+                   compose=lambda item, *, operation: compose_run(item, operation=operation,
+                                                                  registered_policy=policy),
+                   checkpoint=policy.image_checkpoint, pair_policy=policy.check_image_pair,
+                   activation=policy.activate_image,
+                   observation_factory=lambda active_runner: HostObservation(active_runner, registered_policy=policy),
+                   custody_factory=lambda helper: PrivateConfig(helper, candidate_source=policy.candidate_config,
+                                                                registered_policy=policy),
+                   registered_policy=policy)
+
+
 def update_registered(project, previous, candidate, *, root, prepare, release_helper, preflight, backup,
                       vault_service, lock=exclusive, check_shared=verify_shared_a1_containers,
                       restore=require_atlas_restore_evidence, runner=observe_run):

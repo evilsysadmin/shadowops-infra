@@ -84,32 +84,7 @@ def verdict(output, expected):
 # The registered-reader check covers active shared readers and their catalog
 # dependencies. This is read-only code evidence, not proof of Vault contents
 # or authorization to add a consumer.
-REGISTERED_MODULES = (
-    "identity_staging_bundle", "identity_staging_backup", "identity_staging_atlas_backup",
-    "identity_staging_atlas_admission", "identity_staging_atlas_restore",
-    "identity_staging_host_catalog", "identity_staging_atlas_consumer_config",
-    "project_registered_identity", "project_registered_identity_transition",
-    "radar_atlas_host_operator", "radar_atlas_private_config", "radar_atlas_host_observation",
-    "radar_identity_image_admission", "identity_staging_atlas_pawn_action_release",
-    "project_onboarding", "project_staging_protection", "project_pages_inventory",
-    "project_pages_provision", "project_release_admission", "github_evidence_retry",
-)
-REGISTERED_WRAPPERS = (
-    ("host/identity-staging-deploy.py", "/usr/local/sbin/shadowops-identity-staging", "755"),
-    ("host/identity-staging-backup.py", "/usr/local/sbin/shadowops-identity-staging-backup", "755"),
-    ("host/identity-atlas-staging-backup.py", "/usr/local/sbin/shadowops-identity-atlas-backup", "755"),
-    ("host/identity-atlas-staging-prepare.py", "/usr/local/sbin/shadowops-identity-atlas-prepare", "755"),
-    ("host/identity-atlas-staging-preflight.py", "/usr/local/sbin/shadowops-identity-atlas-preflight", "755"),
-    ("host/identity-atlas-staging-deploy.py", "/usr/local/sbin/shadowops-identity-atlas-deploy", "755"),
-)
-CATALOG = ("football-of-matthias.json", "pawn-action.json", "tactical-shadowops.json")
-REGISTERED_SOURCES = REGISTERED_WRAPPERS + tuple(
-    ("scripts/" + name + ".py", "/usr/local/lib/shadowops/" + name + ".py", "644")
-    for name in REGISTERED_MODULES) + (
-    ("config/identity/platform-contract.json",
-     "/opt/shadowops-infra/config/identity/platform-contract.json", "644"),
-) + tuple(("config/projects/" + name, "/opt/shadowops-infra/config/projects/" + name, "644")
-          for name in CATALOG)
+from identity_staging_registered_reader_policy import REGISTERED_SOURCES, CATALOG
 
 
 def registered_observation():
