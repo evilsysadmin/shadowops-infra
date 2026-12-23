@@ -22,6 +22,10 @@ DATABASE = re.compile(r"shadowops_[a-z][a-z0-9_]*_staging\Z")
 # Opt-in for the shared Pages/deny-all holding/domain phases without any
 # release profile: a locked staging hostname, never publication authority.
 LOCKED_DOMAIN = "locked-holding-v1"
+# Pages-published protected web, and Godot Web delivered from private R2.
+# Only protected-web-v1 has a publication adapter; the other one stops at
+# the locked domain until its private delivery adapter is reviewed.
+RELEASE_PROFILES = ("protected-web-v1", "private-r2-godot-v1")
 
 
 class OnboardingError(ValueError):
@@ -113,7 +117,7 @@ def validate(item, identity):
     if "release" in item:
         config = item["release"]
         fields(config, ("profile", "max_zip"))
-        require(config["profile"] == "protected-web-v1", "Unsupported release profile")
+        require(config["profile"] in RELEASE_PROFILES, "Unsupported release profile")
         require(type(config["max_zip"]) is int and 0 < config["max_zip"] <= 50 * 1024 * 1024,
                 "Invalid release artifact budget")
         _release_policy(item)
@@ -124,7 +128,7 @@ def validate(item, identity):
 
 def locked_domain_eligible(item):
     """Pages project, deny-all holding shell and domain only; never publication."""
-    return isinstance(item, dict) and (item.get("release", {}).get("profile") == "protected-web-v1"
+    return isinstance(item, dict) and (item.get("release", {}).get("profile") in RELEASE_PROFILES
                                        or item.get("staging_domain") == LOCKED_DOMAIN)
 
 
@@ -241,7 +245,7 @@ def _plan(project, item):
             {"id": "pages-dns-preflight", "requires": [], "status": "not-checked"},
             {"id": "identity-provision", "requires": ["identity-preflight"], "status": "not-executed"},
             {"id": "identity-activate", "requires": ["identity-provision"], "status": "not-executed"},
-            {"id": "publish-frontend", "requires": ["source-preflight", "identity-activate", "pages-dns-preflight"], "status": "not-executed" if "release" in item else "blocked-specialized-delivery"},
+            {"id": "publish-frontend", "requires": ["source-preflight", "identity-activate", "pages-dns-preflight"], "status": "not-executed" if item.get("release", {}).get("profile") == "protected-web-v1" else "blocked-specialized-delivery"},
             {"id": "verify-staging", "requires": ["publish-frontend"], "status": "not-executed"},
         ],
         "deferred": {key: item[key] for key in ("backend", "persistence") if item[key] is not None},
