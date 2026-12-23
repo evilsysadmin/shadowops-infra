@@ -256,6 +256,36 @@ class ProvisionAndReleaseContracts(unittest.TestCase):
                 provision.read_inputs(dict(env, **{key: value}))
             self.assertNotIn("p@h", str(caught.exception))
 
+    def test_tls_policy_refuses_network_before_tunnel_or_dns_mutation(self):
+        from unittest.mock import Mock, patch
+        transport = Mock(side_effect=AssertionError("network must not be used"))
+        cf = provision.Cloudflare({"CLOUDFLARE_API_TOKEN": "fixture",
+                                   "CLOUDFLARE_ACCOUNT_ID": "fixture"}, opener=transport)
+        bad = "api.nested.shadowops.dpdns.org"
+        with self.assertRaises(provision.ProvisionError):
+            cf.call("PUT", "/accounts/a/cfd_tunnel/t/configurations",
+                    {"config": {"ingress": [{"hostname": bad, "service": "http://example:80"},
+                                             {"service": "http_status:404"}]}})
+        with self.assertRaises(provision.ProvisionError):
+            cf.call("POST", "/zones/z/dns_records",
+                    {"type": "CNAME", "name": bad, "content": "t.cfargotunnel.com"})
+        with patch.object(provision, "HOSTNAME", bad):
+            with self.assertRaises(provision.ProvisionError):
+                provision.provision({}, None, cf)
+            with self.assertRaises(provision.ProvisionError):
+                provision.ensure_dns(cf, "fixture")
+        transport.assert_not_called()
+
+    def test_tls_policy_allows_each_existing_infra_owned_tunnel_plan(self):
+        import identity_staging_provision as identity
+        import cka_account_provision as account
+        import cka_lab_tunnel_provision as lab
+        for owner in (provision, identity, account, lab):
+            with self.subTest(owner=owner.__name__):
+                provision.validate_tunnel_plan(owner.desired_ingress())
+        for environment in provision.ENVIRONMENTS.values():
+            provision.validate_tunnel_dns(environment["hostname"])
+
     def test_tunnel_is_never_chess_studio_and_dns_is_never_overwritten(self):
         self.assertNotIn(provision.TUNNEL_NAME, provision.FORBIDDEN_TUNNELS)
 

@@ -11,6 +11,22 @@ class SealedHandoffWorkflowTests(unittest.TestCase):
         self.text = WORKFLOW.read_text(encoding="utf-8")
         self.job = self.text.split("\n  sealed-candidate:\n", 1)[1]
 
+    def test_pr_and_main_push_cover_the_same_contract_paths(self):
+        pr = self.text.split("\n  pull_request:\n", 1)[1].split("\n  push:\n", 1)[0]
+        push = self.text.split("\n  push:\n", 1)[1].split("\n  workflow_dispatch:", 1)[0]
+        paths = lambda block: re.findall(r"^      - '([^']+)'$", block, re.M)
+        self.assertTrue(paths(pr))
+        self.assertCountEqual(paths(pr), paths(push))
+        self.assertIn("scripts/bridgesquad_source_snapshot.py", paths(push))
+        self.assertIn("tests/test_bridgesquad_source_snapshot.py", paths(push))
+
+    def test_dedupe_contract_runs_before_sealing(self):
+        contracts = self.text.split("\n  contracts:\n", 1)[1].split("\n  candidate:\n", 1)[0]
+        self.assertIn(
+            "python3 -m unittest discover -s tests -p test_bridgesquad_sealed_candidate_dedupe.py -v",
+            contracts,
+        )
+
     def test_handoff_is_bound_to_trusted_main_and_green_contracts(self):
         self.assertIn("needs: contracts", self.job)
         self.assertIn("github.repository == 'evilsysadmin/shadowops-infra'", self.job)
@@ -72,10 +88,18 @@ class SealedHandoffWorkflowTests(unittest.TestCase):
         self.assertIn("retention-days: 14", self.job)
         self.assertIn("persist-credentials: false", self.job)
 
+    def test_offline_pr_revisions_do_not_share_the_protected_main_group(self):
+        self.assertIn(
+            "group: bridgesquad-sealed-handoff-${{ github.event_name == 'pull_request' "
+            "&& github.event.pull_request.number || 'main' }}",
+            self.text,
+        )
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", self.text)
+
     def test_daily_reconciliation_is_read_only_and_uploads_only_once_per_sha_pair(self):
         self.assertIn("  schedule:", self.text)
         self.assertIn("cron: '19 7 * * *'", self.text)
-        self.assertIn("cancel-in-progress: false", self.text)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", self.text)
         self.assertIn("github.event_name == 'schedule'", self.job)
         self.assertIn("needs: contracts", self.job)
         self.assertIn("id: duplicate", self.job)

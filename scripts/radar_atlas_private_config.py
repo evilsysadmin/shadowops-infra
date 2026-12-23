@@ -8,19 +8,46 @@ import stat
 
 from radar_atlas_activation import ActivationBlocked
 from radar_atlas_release_pair import RADAR_CONFIG
-from identity_staging_atlas_transition import ALLOWED_CONFIGS
+from identity_staging_atlas_transition import ALLOWED_CONFIGS, TACTICAL_CONFIG
+from identity_staging_atlas_bridgesquad_release import BRIDGESQUAD_CONFIG
+
+from identity_staging_atlas_pawn_action_release import PAWN_CONFIG
 
 LIMIT = 131072
 
 
 class PrivateConfig:
-    def __init__(self, prepare):
+    def __init__(self, prepare, *, candidate_source=RADAR_CONFIG, registered_policy=None):
+        if registered_policy is not None:
+            from project_registered_identity_transition import ReleasePolicy
+            if not isinstance(registered_policy, ReleasePolicy) or candidate_source != registered_policy.candidate_config:
+                raise ActivationBlocked("Unreviewed candidate path")
+        elif candidate_source not in (RADAR_CONFIG, TACTICAL_CONFIG, BRIDGESQUAD_CONFIG, PAWN_CONFIG):
+            raise ActivationBlocked("Unreviewed candidate path")
         self.prepare = prepare
+        self.candidate_source = candidate_source
+        self.registered_policy = registered_policy
 
     def _path(self, source):
-        if not isinstance(source, str) or source not in ALLOWED_CONFIGS | {RADAR_CONFIG}:
+        allowed = ALLOWED_CONFIGS | {RADAR_CONFIG}
+        if self.candidate_source in (BRIDGESQUAD_CONFIG, PAWN_CONFIG):
+            allowed = allowed | {BRIDGESQUAD_CONFIG}
+        if self.candidate_source == PAWN_CONFIG:
+            allowed = allowed | {PAWN_CONFIG}
+        if self.registered_policy is not None:
+            allowed = allowed | {BRIDGESQUAD_CONFIG, PAWN_CONFIG}
+            try:
+                registered = self.registered_policy.registered_path(source)
+            except ValueError:
+                raise ActivationBlocked("Untrusted private config path") from None
+        else:
+            registered = None
+        if not isinstance(source, str):
             raise ActivationBlocked("Untrusted private config path")
-        path = Path(source)
+        path = registered if registered is not None else next(
+            (Path(item) for item in allowed if item == source), None)
+        if path is None:
+            raise ActivationBlocked("Untrusted private config path")
         self.prepare.trusted_dir(path.parent)
         return path
 
@@ -43,8 +70,8 @@ class PrivateConfig:
         return result
 
     def stage(self, source, config):
-        if source != RADAR_CONFIG or not isinstance(config, dict) or config.get("environment") != "staging":
-            raise ActivationBlocked("Only Radar staging candidate may be created")
+        if source != self.candidate_source or not isinstance(config, dict) or config.get("environment") != "staging":
+            raise ActivationBlocked("Only selected staging candidate may be created")
         path = self._path(source)
         try:
             path.lstat()

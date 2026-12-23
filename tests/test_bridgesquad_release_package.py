@@ -64,6 +64,19 @@ class BridgeSquadSealedReleaseTests(unittest.TestCase):
         self.assertEqual(receipt["files"]["_worker.js"]["sha256"],
                          hashlib.sha256(pkg.EDGE.read_bytes()).hexdigest())
 
+    def test_package_uses_verified_html_even_if_original_zip_changes(self):
+        original = source.load_verified_html
+        def replace_after_validation(path, digest, sha):
+            result = original(path, digest, sha)
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("index.html", HTML.replace(b"Bridge</body>", b"Unverified</body>"))
+            return result
+        with mock.patch.object(source, "load_verified_html", side_effect=replace_after_validation) as load:
+            result = self.prepare()
+            load.assert_called_once_with(self.zip, self.digest, SHA)
+        self.assertEqual((self.dest / "index.html").read_bytes(), HTML)
+        self.assertEqual(pkg.verify(self.dest, self.digest, SHA), result)
+
     def test_wrong_source_digest_and_cross_environment_fail_before_creation(self):
         for digest, sha in [
             ("sha256:" + "0"*64, SHA),
@@ -139,6 +152,20 @@ class BridgeSquadSealedReleaseTests(unittest.TestCase):
             with self.assertRaises(pkg.PackageError):
                 self.prepare()
         self.assertFalse(self.dest.exists())
+
+    def test_manifest_rejects_duplicates_and_noncanonical_receipt_types(self):
+        original = self.prepare()
+        path = self.dest / "release.json"
+        for change in ({"authentication": {**pkg.AUTH, "required": 1}},
+                       {"source_repository": "evilsysadmin/foreign"}):
+            path.write_text(json.dumps({**original, **change}))
+            with self.assertRaises(pkg.PackageError):
+                pkg.verify(self.dest, self.digest, SHA)
+        path.write_text('{"schema":1,' + json.dumps(original)[1:])
+        with self.assertRaises(pkg.PackageError):
+            pkg.verify(self.dest, self.digest, SHA)
+        pkg.manifests.write_manifest(path, original)
+        self.assertEqual(pkg.verify(self.dest, self.digest, SHA), original)
 
     def test_manifest_tampering_or_subject_scope_change_fails_verification(self):
         self.prepare()

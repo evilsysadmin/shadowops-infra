@@ -93,3 +93,14 @@ Wrangler. El procedimiento de origen/túnel continúa en
 `docs/identity-production-origin-operator.md`,
 `docs/identity-production-tunnel-operator.md`, y el binding en
 `docs/bridgesquad-production-proof-operator.md`.
+
+### Immutable prior deployment fence
+
+The protected production job pins both the live game SHA and the canonical
+Pages deployment UUID. The final pre-upload fence rechecks the exact pair,
+including the production Identity and guest-denial audits. A redeploy of the
+same SHA with a different UUID blocks the upload. The snapshot also rechecks
+canonical identity after the multi-request audit. This is a bounded recheck,
+not an atomic Cloudflare compare-and-swap; out-of-band writes after the final
+check are still a residual race. The production environment and existing
+serialized publication remain mandatory.

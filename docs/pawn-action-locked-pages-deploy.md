@@ -9,21 +9,22 @@ The previously reviewed \`pawn_action_pages_shell.py\` generator builds exactly:
 \`index.html\` (no game links, safe static fallback) and \`_headers\`
 (restrictive noncacheable defaults). It rejects extra files or modifications.
 
-1. First reserve the dedicated empty Direct Upload project using the existing
-   manually guarded \`pawn-action-pages-create.yml\`. The create-once script
-   must prove that the Pages project has **no** preview/production deployments,
-   custom domain or staging DNS. Existing content must never be overwritten.
-2. Dispatch \`Pawn Action · deploy locked Pages holding shell (manual only)\`
+1. Dispatch \`Pawn Action · deploy locked Pages holding shell (manual only)\`
    on protected Infra \`main\` with \`operation=deploy-locked\` and exactly
    \`confirm=pawn-action-staging:locked\`. The default \`plan\` does not deploy.
-3. The protected staging environment must contain distinct
+   After verifying the shell and current Infra main, the workflow uses the
+   existing create-once operator to reserve the dedicated project if absent.
+   An existing project is admitted only if it has no preview or production
+   deployments, custom domain or staging DNS; existing content is never overwritten.
+2. The protected staging environment must contain distinct
    \`CLOUDFLARE_API_TOKEN\` (read-only zone/Pages/DNS/deployment inventory)
-   and \`PAWN_ACTION_PAGES_DEPLOY_TOKEN\` (Pages deployment only) plus the
+   \`PAWN_ACTION_PAGES_PROVISION_TOKEN\` (project reservation), and
+   \`PAWN_ACTION_PAGES_DEPLOY_TOKEN\` (Pages deployment only) plus the
    exact \`CLOUDFLARE_ACCOUNT_ID\`. Never reuse production deployment tokens.
    The workflow checks Infra HEAD and performs a **fresh empty-project
    preflight before any Pages deployment**. On an uncertain result, stop
    and inspect manually: no retries or rollback/deletion are automatic.
-4. After the one deployment, read back the Pages project/deployments inventory
+3. After the one deployment, read back the Pages project/deployments inventory
    and require that anonymous GET and HEAD for every path in the
    canonical locked-host deny list, plus the status endpoint, return 404
    on the exact Cloudflare-assigned Pages alias. The alias is validated
@@ -39,10 +40,31 @@ The previously reviewed \`pawn_action_pages_shell.py\` generator builds exactly:
    If Wrangler silently uploaded only the HTML
    fallback, the public root would return 200 and verification must fail.
 
-**This does not attach the canonical staging DNS.** The canonical locked
+**The `deploy-locked` operation does not attach canonical staging DNS.** The canonical locked
 surface probe remains a separate future gate after custom-domain attachment.
 No gameplay, credentials, release pointer, source-main or R2 is published,
 and Chess Studio's legacy game stays untouched.
+
+Alternatively, `operation=bootstrap` with
+`confirm=pawn-action-staging:bootstrap` also attaches the exact canonical
+staging domain after deploying and verifying the new locked shell. It accepts
+only a single production Pages deployment whose SHA equals this workflow's
+reviewed Infra main, whose identity matches the latest and canonical
+deployments, and whose alias denies the protected paths. The domain operator
+then verifies DNS ownership and retries the read-only canonical HTTPS audit
+while TLS propagates. A failed or uncertain write is never retried by the
+workflow. This path is restricted to the first attempt of the protected
+workflow; it does not adopt an already deployed shell or publish gameplay.
+The legacy `deploy-locked` operation remains unrouted.
+
+For a fresh shell, the private-release operator independently reads the
+protected Infra workflow run and requires its first attempt, successful
+contracts and every bootstrap step before admitting it as predecessor. It
+rechecks that evidence and the exact Pages deployment before binding private
+R2. The release audit inventories all Pages deployment aliases and tests
+their anonymous perimeter. The release workflow needs its own GitHub Actions
+read permission for this evidence; the source repository read credential is not
+used for it. No workflow success alone proves gameplay.
 
 PR/push jobs test contract logic offline only; the Cloudflare deployment is
 available solely through explicit \`workflow_dispatch\` under the staging

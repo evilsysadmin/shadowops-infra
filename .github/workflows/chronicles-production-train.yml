@@ -8,6 +8,7 @@ on:
       - 'scripts/chronicles_production_train.py'
       - 'tests/test_chronicles_production_train.py'
       - 'scripts/chronicles_production_admission.py'
+      - 'scripts/chronicles_production_audit.py'
   schedule:
     # Daily at local Madrid wall-clock time; GitHub handles CET/CEST changes.
     - cron: '0 8 * * *'

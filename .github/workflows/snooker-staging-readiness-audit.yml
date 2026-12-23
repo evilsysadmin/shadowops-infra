@@ -4,6 +4,13 @@ on:
     paths:
       - '.github/workflows/snooker-staging-readiness-audit.yml'
       - 'scripts/snooker_staging_publish.py'
+      - '.github/actions/setup-oci-sdk/**'
+      - 'scripts/snooker_source_admission.py'
+      - 'scripts/snooker_pages_provision.py'
+      - 'scripts/snooker_pages_readiness.py'
+      - 'scripts/snooker_staging_operator.py'
+      - 'tests/test_snooker_pages_provision.py'
+      - 'tests/test_snooker_source_admission.py'
       - 'tests/test_snooker_staging_publish.py'
       - 'scripts/snooker_identity_public_probe.py'
       - 'tests/test_snooker_identity_public_probe.py'
@@ -12,6 +19,13 @@ on:
     paths:
       - '.github/workflows/snooker-staging-readiness-audit.yml'
       - 'scripts/snooker_staging_publish.py'
+      - '.github/actions/setup-oci-sdk/**'
+      - 'scripts/snooker_source_admission.py'
+      - 'scripts/snooker_pages_provision.py'
+      - 'scripts/snooker_pages_readiness.py'
+      - 'scripts/snooker_staging_operator.py'
+      - 'tests/test_snooker_pages_provision.py'
+      - 'tests/test_snooker_source_admission.py'
       - 'tests/test_snooker_staging_publish.py'
       - 'scripts/snooker_identity_public_probe.py'
       - 'tests/test_snooker_identity_public_probe.py'
@@ -70,10 +84,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - run: python -m pip install --disable-pip-version-check 'oci==2.185.2'
+      - uses: ./.github/actions/setup-oci-sdk
       - name: Inventory Cloudflare project and private fail-closed Pages policy
         id: policy
         run: |

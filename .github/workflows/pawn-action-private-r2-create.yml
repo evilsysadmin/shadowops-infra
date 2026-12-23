@@ -21,10 +21,10 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "Offline plan or exact bucket creation, no assets"
+        description: "Offline plan, read-only diagnosis or exact bucket creation, no assets"
         required: true
         type: choice
-        options: [plan, create]
+        options: [plan, create, diagnose]
         default: plan
       confirm_bucket:
         description: "For create ONLY: type pawn-action-staging-private"
@@ -33,6 +33,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: pawn-action-private-r2-create
+  cancel-in-progress: false
 
 jobs:
   contracts:
@@ -54,16 +58,18 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
       github.repository == 'evilsysadmin/shadowops-infra' &&
-      inputs.operation == 'create' &&
-      inputs.confirm_bucket == 'pawn-action-staging-private'
+      (inputs.operation == 'diagnose' ||
+      (inputs.operation == 'create' && inputs.confirm_bucket == 'pawn-action-staging-private'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment:
       name: staging
     env:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      PAWN_ACTION_R2_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_R2_PROVISION_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ inputs.operation == 'diagnose' && secrets.CLOUDFLARE_API_TOKEN || '' }}
+      PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+      OPERATION: ${{ inputs.operation }}
       CONFIRM_BUCKET: ${{ inputs.confirm_bucket }}
     steps:
       - uses: actions/checkout@v4
@@ -73,4 +79,5 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 scripts/pawn_action_private_r2_create.py create --confirm-bucket "$CONFIRM_BUCKET"
+          test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          python3 scripts/pawn_action_private_r2_create.py "$OPERATION" --confirm-bucket "$CONFIRM_BUCKET"

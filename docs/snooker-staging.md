@@ -172,7 +172,9 @@ full staging rollout accepted. Failed steps are fail-closed; do not bypass the
 Worker, make aliases public, or modify other games' Pages projects.
 
 
-## One-use staging resume after SSH Identity host repair (2026-11-09)
+## One-use staging resume after SSH Identity host repair (2026-11-09, retired)
+
+Historical record only. The pinned request/resume and first-addition bootstrap workflows have been retired; their JSON records and implementation remain in Git history. Use the protected activation and explicit recovery paths below for current operations.
 
 The first actual protected rollout reached OCI after the one-use request
 [#541](https://github.com/evilsysadmin/shadowops-infra/pull/541) but stopped
@@ -184,10 +186,10 @@ ran `host/bootstrap-identity-staging-over-ssh.sh` and received both required
 installer success markers. The installer alone does not prove the currently
 running host matches the repository or that a deployment has happened.
 
-The new one-use request
+The historical one-use request
 `ops/snooker-staging/resume-after-identity-ssh-2026-11-09.json`
-starts the
-[protected resume workflow](https://github.com/evilsysadmin/shadowops-infra/actions/workflows/snooker-staging-resume.yml)
+started the
+[former protected resume workflow](https://github.com/evilsysadmin/shadowops-infra/blob/e53bddef52cd68fe561f773e4d763b0f240d9b69/.github/workflows/snooker-staging-resume.yml)
 **only on its first addition** to the exact current protected Infra `main`
 base `f57d3190273dd3c07e387ee2e7e4425935e765a8`.
 It first uses the existing fixed, read-only OCI agent fingerprint to demand
@@ -205,11 +207,9 @@ and this request does not rearm on later pushes.
 
 A green **resume** job is evidence of dispatch, not evidence of deployment.
 The signed-in browser / mobile WebGL, guest denial and revocation checks
-remain release-acceptance criteria. If protected main changes before the
-single-use request is merged, stop and update its pinned base under review
-rather than disable the guard.
+remain release-acceptance criteria. Do not reissue the retired request.
 
-## One-time activation request on PR merge (2026-11-09)
+## One-time activation request on PR merge (2026-11-09, retired)
 
 The original Snooker staging activation was stuck because no authorized
 `workflow_dispatch` was sent from the GitHub UI. To initiate the first
@@ -217,7 +217,7 @@ activation directly from the repository's reviewed change, this single-use
 request lives at `ops/snooker-staging/activate-2026-11-09.json`.
 
 On its **first addition** to protected `main`, the path-filtered
-[one-time activation request workflow](https://github.com/evilsysadmin/shadowops-infra/actions/workflows/snooker-staging-request.yml)
+[former one-time activation request workflow](https://github.com/evilsysadmin/shadowops-infra/blob/e53bddef52cd68fe561f773e4d763b0f240d9b69/.github/workflows/snooker-staging-request.yml)
 enters the existing `staging` environment. The job refuses any unrelated
 source changes, replayed/modified request file, different base commit,
 repository or branch. With environment permissions, it sends a GitHub Actions
@@ -232,11 +232,8 @@ does not activate Snooker on normal future pushes. A skipped or approval-waiting
 job is not a deployed release. Follow the exact Actions run URLs and stop on
 any failure; do not disable the private edge gate.
 
-The request is deliberately tied to base Infra main
-`bbdee7e1b83ab7d2b4688fdc94fc3e59192a7e7e`. If main advances before
-this PR merges, the request will fail closed and must be deliberately reissued.
-After the first successful request, leave the file untouched: modifications
-or deletion cannot reauthorize it. Always complete authenticated
+The historical request was deliberately tied to base Infra main
+`bbdee7e1b83ab7d2b4688fdc94fc3e59192a7e7e`. Leave the preserved request record untouched; it must not be reissued. Always complete authenticated
 browser/WebGL + logout/revocation acceptance before declaring staging live.
 
 ## One-click protected activation from GitHub Actions
@@ -623,63 +620,35 @@ the unchanged legacy config on rollback. That change requires another PR,
 complete CI and independent explicit activation; never work around it by
 editing the mounted legacy config or disabling the audience check.
 
-## Scheduled reconciliation and drift audit
+## Event-driven staging delivery and explicit recovery
 
-The protected `Snooker · publish authenticated staging Pages` workflow polls green game
-`main` on an off-hour 15-minute cadence, attempting publication only when
-the existing fail-closed admission determines that Pages is not serving the
-exact source SHA. GitHub scheduled workflows are **best effort** and can be
-delayed or skipped under Actions load; no recent schedule run must never be
-misinterpreted as an up-to-date deployment.
+Green current-main source CI wakes the shared ShadowOps staging notification,
+which dispatches the existing protected Infra publisher. The publisher independently
+admits the exact current SHA and immutable artifact; no timer or watchdog
+dispatches routine releases. Infra pushes affecting publisher contracts and
+manual workflow_dispatch remain available.
 
-Every actual scheduled run now also performs the independent, **read-only**
-guest-denial and canonical source-SHA audit after the publish job, including
-when that job reports "already current". On any mismatch, the scheduled
-workflow fails instead of silently reporting success. The same audit continues
-to run after explicit dispatch and Infra main pushes. It requires the existing
-protected `staging` environment and cannot bypass Identity; no new cloud
-credentials, external tokens or deployment privileges are introduced.
+The independent read-only guest-denial and canonical source-SHA audit still
+runs after publication, including no-op decisions. The separate daily security
+readiness audit remains read-only. Notification success alone is not a
+deployment receipt.
 
-If the scheduler does not run, an authorized operator should use the
-existing manual `workflow_dispatch` on protected Infra `main`, inspect the
-`publish` and `post_publish_audit` jobs, and verify that the deployed source
-SHA agrees with the latest green game `main`. A green game CI alone does not
-establish a deployed release.
+If notification fails, inspect the dispatch outcome and use manual dispatch of
+the protected publisher after fixing the credential or other cause. The former
+drift watchdog remains an explicitly invoked diagnostic and recovery workflow;
+its existing guarded publisher dispatch is available only through manual
+workflow_dispatch. All source, artifact, Identity, ownership and guest-denial
+checks remain authoritative. There is no scheduled recovery loop.
 
-## Independent half-hour drift watchdog (best-effort GitHub scheduler)
-
-The normal protected Snooker Pages publisher polls exact green game `main` every
-15 minutes. GitHub Actions scheduled events can nevertheless be skipped or
-severely delayed, even away from the top of the hour. A second, deliberately
-independent **read-only drift watchdog** polls at minutes 07 and 37. On an
-authorized Infra `main` push modifying its own implementation, it also runs
-once so the new code receives a real no-op check before relying on its cron.
-
-The watchdog reads the canonical **production** Pages SHA, verifies existing
-private Pages and DNS ownership, tests the live Identity callback and anonymous
-custom/alias denial, and reads the current game `main` SHA. A match is a cheap
-no-op and does **not** require historical CI ZIP retention. Only when source
-and deployment differ does it re-admit the exact green `main` CI, unique
-SHA256-bound unexpired artifact and unchanged source HEAD. A guarded Actions
-job with `actions:write` restricted to protected staging may then dispatch
-**only** `snooker-pages-release.yml` on the exact Infra `main`; it first
-rejects stale Infra or game SHAs and skips requests when the protected
-publisher is already active.
-
-The watchdog cannot deploy assets, change DNS, edit Identity or bypass the
-original publisher's independent source/artifact/Vault/guest/commit checks.
-All cloud operations, policy, staging approval, release convergence and
-read-only post-publish audit still happen exclusively inside that original
-protected workflow. A red game `main`, transient failed network probe, expired
-artifact or unsafe ownership blocks dispatch and reports failure.
-
-Both schedules remain **best effort**, not a hard deadline or a guarantee that
-GitHub will emit either event. Operators can use the watchdog's manual
-`workflow_dispatch` or the existing protected publisher workflow on Infra
-`main` when runs have stopped; they must inspect actual publish/audit jobs,
-not just a green watchdog. No extra PAT, GitHub App installation, cloud
-credential or anonymous staging mode is needed. Signed-in desktop/mobile
-WebGL acceptance remains a separate human-operated gate.
+If the pre-write revision fence proves a stable fast-forward of Infra main
+while game main is unchanged, it still fails the old publisher before any
+cloud write. A separate job with only repository Actions write permission
+may request one new run pinned to that observed Infra revision. No checkout
+or cloud credentials are used by the recovery job. A recovered run, rerun,
+ambiguous comparison, moved source, further revision change, or failure
+after writes never produces another automatic dispatch. Set repository
+variable `SNOOKER_INFRA_RECOVERY=disabled` to suspend this one-shot recovery;
+manual dispatch remains available.
 
 ## Signed-in live Snooker browser acceptance (explicit protected operator)
 

@@ -6,7 +6,7 @@ OCI_SSH_KEY ?=
 OCI_SSH_HOSTNAME ?= ssh-chess-studio-staging.shadowops.dpdns.org
 export OCI_SSH_USER OCI_SSH_KEY OCI_SSH_HOSTNAME
 export CKA_OPERATOR_SSH_KEY
-.PHONY: help cka-retire-host cka-retire-inspect identity-staging-bootstrap \
+.PHONY: onboard-game onboard-game-help a1-atlas-evidence a1-atlas-grants a1-atlas-plan a1-atlas-doctor a1-atlas-binding-inventory fleet-observer-doctor help cka-retire-host cka-retire-inspect identity-staging-bootstrap \
   oci-a1-ssh-check oci-a1-ssh \
   identity-prod-mongo-host-plan identity-prod-mongo-host-inspect identity-prod-mongo-host-start \
   identity-prod-mongo-material-plan identity-prod-mongo-material-verify \
@@ -26,6 +26,7 @@ export CKA_OPERATOR_SSH_KEY
   bridgesquad-prod-proof-inspect bridgesquad-prod-proof-bind bridgesquad-prod-release-plan
 help:
 	@printf '%s\n' \
+	  '  make onboard-game PROJECT=<game> MODE=<mode> (see make onboard-game-help)' \
 	  'CKA is local-only; repository/history are retained.' \
 	  '  make cka-retire-host          Remove only CKA runtime/account/factory on the existing A1' \
 	  '  make cka-retire-inspect       Verify CKA is absent from the A1' \
@@ -72,6 +73,12 @@ help:
 	  '  make bridgesquad-prod-proof-inspect | bridgesquad-prod-proof-bind' \
 	  '       Set BRIDGESQUAD_PAGES_SHA=40hex from LIVE Cloudflare deployment' \
 	  '  make bridgesquad-prod-release-plan      Manual protected GitHub Actions release only' \
+	  '  make a1-atlas-binding-inventory  Read-only Identity mount census on A1' \
+	  '  make a1-atlas-evidence      Workstation: collect A1 read-only evidence via SSH' \
+	  '  make a1-atlas-grants        Root-local Mongo effective grants audit (read-only)' \
+	  '  make a1-atlas-plan          Root-local read-only canonical binding plan' \
+	  '  make a1-atlas-doctor        Root-local Atlas host config check, no secret output' \
+	  '  make fleet-observer-doctor    Read-only fleet credential metadata preflight' \
 	  '  Mutations still require their operators root+TTY, private prerequisites and explicit confirmations.'
 cka-retire-host:
 	bash host/cka-retire-over-ssh.sh retire
@@ -264,3 +271,30 @@ bridgesquad-prod-proof-bind:
 
 bridgesquad-prod-release-plan:
 	@$(PYTHON) scripts/bridgesquad_production_release.py plan
+
+# Operator workstation: repository metadata only, no credential values or writes.
+fleet-observer-doctor:
+	@$(PYTHON) scripts/fleet_observer_doctor.py
+
+# Authorized A1 only; no automatic SSH, sudo escalation or cloud writes.
+a1-atlas-binding-inventory:
+	@$(PYTHON) scripts/a1_atlas_binding_inventory.py
+
+a1-atlas-doctor:
+	@$(PYTHON) scripts/a1_atlas_doctor.py
+
+# Read-only; no candidate creation or migration authority.
+a1-atlas-plan:
+	@$(PYTHON) -B scripts/a1_atlas_plan.py
+
+# Use the existing A1 OCI Python environment; no automatic dependency install.
+a1-atlas-grants:
+	@/opt/shadowops/oci-venv/bin/python -B scripts/a1_atlas_grants.py
+
+# Explicit operator workstation only, no automatic remote source updates.
+a1-atlas-evidence:
+	@$(PYTHON) -B scripts/a1_atlas_evidence_over_ssh.py
+
+# Staging-only facade: the domain makefile is not parsed by production targets.
+onboard-game onboard-game-help:
+	@$(MAKE) --no-print-directory -f make/onboarding.mk $@

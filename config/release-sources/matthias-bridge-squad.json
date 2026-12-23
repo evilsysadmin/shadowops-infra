@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "project": "matthias-bridge-squad",
+  "profile": "sealed-html-v1",
+  "artifact_namespace": "bridgesquad",
+  "max_zip": 2000000
+}

@@ -1,0 +1,897 @@
+# ShadowOps project onboarding
+
+The declarative staging catalog lives in `config/projects/`. Identity's
+existing platform contract remains authoritative for registered audiences and
+origins. The project descriptor links that contract to source access, delivery
+and optional application services. It contains references to secret names only,
+never secret values.
+
+## First slice: deterministic offline plan
+
+```sh
+python3 scripts/project_onboarding.py tactical-shadowops
+```
+
+This validates the entire project catalog, rejects duplicate resource ownership
+and emits ordered phases. It does not read cloud inventory, deploy, grant
+authority or confirm live readiness. A plan with `not-checked` phases is not
+evidence of a functioning environment.
+
+Tactical is the pilot for issue #837. Its current protected source token and
+provisioned Vault credential will be reused in later reconciliation. Backend
+and Mongo persistence are explicitly deferred so the first playable staging
+release does not depend on them.
+
+## Next slices
+
+Wire common read-only inventory adapters, shared Identity activation with
+signed image and rollback checks, and existing protected delivery adapters.
+Use one approved operation, resume safely after failure, preserve existing
+consumers and reject ambiguous ownership. Do not copy another game-specific
+privileged operator. Keep production out of scope. Migrate earlier projects
+only after parity is demonstrated.
+
+## Central release discovery contract
+
+The shared `release_inventory(project, reader=...)` adapter observes the registered
+repository's exact current main and matching successful push runs. It is read-only,
+rechecks main after discovery, and never treats an arbitrary green workflow as
+artifact admission or deployment proof. The caller must supply a repository-scoped
+reader; existing Tactical admission remains authoritative. Next: explicit standard
+CI/artifact contract, common scoped credential provider and a bounded central
+reconciler. Prefer eliminating per-game long-lived dispatch PATs rather than copying
+the Tactical wakeup workflow. Issue #837 owns the migration. Keep existing delivery
+paths until a second project proves parity.
+
+### Shared admission core
+
+Tactical and Bridge Squad use `project_release_admission` for exact-main CI and
+artifact metadata evidence, with their existing workflow/job/artifact names,
+size ceilings and package verifiers preserved. Bridge Squad retains strict
+repository and artifact-run binding; Tactical retains its existing metadata
+compatibility until real evidence supports stricter binding. New profiles use
+strict defaults. This is not a shared publisher or a credential migration.
+
+### Standard protected-web-v1 release profile
+
+The optional descriptor `release` field now supports `{"profile": "protected-web-v1", "max_zip": 31457280}`. The profile fixes the source workflow (`ci.yml`), job (`validate`), six required steps (simulation, build, distribution validation, browser smoke, source revision and artifact upload), and derives the artifact prefix from the registered Pages project. Descriptors cannot disable repository or artifact-run provenance checks or remove required jobs/steps. The exact-main metadata admission function is read-only and does not attest ZIP bytes or live delivery. Tactical is the first descriptor; its existing publisher is unchanged until strict live parity is verified. No credentials or new permissions are introduced.
+
+### Form POST navigation (protected-web-v1 Worker)
+
+The shared Worker template (`edge/protected-web-identity-gate.template.mjs`)
+accepts `POST` on page paths, not only `GET`/`HEAD`, so static games can
+navigate with forms and keep URLs free of query strings. It follows
+Post/Redirect/Get:
+
+- Admitted only same-origin (`Origin` = exact host), with a live session,
+  `application/x-www-form-urlencoded`, no query string, body ≤ 2 KiB,
+  ≤ 24 unique fields, keys `^[a-z][a-z0-9_]{0,31}$`, values ≤ 128 characters
+  without control characters. Rejections keep their status (400/403/413/415).
+- Success answers `303 See Other` to the same path and sets
+  `__Host-shadowops_form` (base64url of the urlencoded form; `Path=/; Secure;
+  SameSite=Strict; Max-Age=30`, readable by the page). The page reads it once,
+  clears it and keeps the values in `history.state` for reloads.
+- A signed-out post gets a plain `303` to the same path, so the login page is
+  reached by `GET` and the browser never offers to resubmit.
+- `/api/*` and `/_shadowops/*` keep their own contracts; the form never reaches
+  static assets. Fields are navigation state chosen by the user, never secrets.
+
+### Read-only live metadata admission
+
+With an already-authorized repository-scoped read token in `GH_TOKEN` (required
+for private sources), run:
+
+```sh
+python3 scripts/project_onboarding.py tactical-shadowops --admit-current-release
+python3 scripts/project_onboarding.py tactical-shadowops --admit-release EXACT_40_HEX_SHA
+```
+
+These commands use the registered profile, not the legacy publisher's policy.
+They require the exact current main, green required workflow steps, and strict
+run/repository/artefact provenance. The reader permits only the necessary
+repository-scoped GET routes, rejects redirects and bounds response sizes.
+A successful result is explicitly metadata-only; archive bytes and deployment
+remain unverified. No dispatch, upload, publish or credential retrieval occurs.
+A failed check exits nonzero. Keep the existing publisher until real parity
+has been demonstrated.
+
+### Tactical live parity observation
+
+During an actual Tactical staging publication, the existing legacy admission
+remains authoritative. Immediately after it, a temporary read-only shadow step
+runs strict descriptor admission for the same source SHA and compares the
+source SHA, run ID, artifact ID and digest. Only an exact match emits
+`STRICT_RELEASE_PARITY_OBSERVED`. Failures remain visible in the step log but
+do not authorize or block the existing legacy publisher. The strict result is
+not wired to any deployment inputs. Remove the shadow step and switch the
+authoritative metadata admission only after reviewing real parity evidence;
+preserve the existing archive verification, package and deployment gates.
+
+### Central metadata profile registry
+
+The shared admission module owns both `protected-web-v1` and
+`sealed-html-v1`. Bridge Squad uses the latter with its existing two required
+jobs, exact private-release artifact prefix and 2,000,000-byte ZIP ceiling.
+The archive/package checks and delivery paths remain unchanged. The staging
+onboarding catalog still accepts only `protected-web-v1`: Bridge Squad's
+current production release is not a staging activation, and no new staging
+descriptor or Identity grant is implied by this profile extraction.
+
+Bridge Squad now uses the same bounded GitHub evidence reader as descriptor
+admission, with its existing mandatory read token and repository/workflow
+allowlist. Its compatibility entry point and ZIP/package checks remain intact.
+Artifact downloads stay outside this metadata transport.
+
+The shadow comparison also runs on a successful no-op reconciliation, using
+fresh read-only legacy and strict evidence for the same SHA. This removes
+the dependency on a new deployment for parity observation. Manual historical
+verify mode stays unchanged. The shadow step cannot write deployment outputs
+and remains non-authoritative; a failed observation must not be interpreted
+as a successful parity result.
+
+### Source-only release registrations
+
+`config/release-sources/` adds metadata-only registrations for projects whose
+current release contract is independent of staging activation. Bridge Squad
+uses `sealed-html-v1` there. The repository is derived from the validated
+project filename/identity; the profile owns workflow, jobs and provenance.
+Source-only entries require an explicitly supplied read token and cannot
+shadow a staging descriptor or reuse another registered artifact prefix.
+They do not register Identity, Pages, DNS, backend, or deployment authority.
+
+```sh
+python3 scripts/project_onboarding.py matthias-bridge-squad --admit-current-release
+```
+
+The existing Bridge Squad publisher remains unchanged; source-only admission
+is not evidence that the ZIP or any deployed environment is verified.
+
+### Tactical authoritative cutover
+
+Real shadow parity was observed in Infra run 48645434832 for source
+`b9c3e7f86630c87434c6c8e4b81b3dcc5000d303`, run 48642409733 and artifact
+16452934443, with matching SHA-256 digest. The protected Tactical publisher
+now obtains its admission outputs from the strict descriptor policy only.
+There is no permissive fallback; a rejected proof stops publication before
+Identity or Pages mutations. The temporary shadow comparison is removed.
+No-op and historical verify modes retain their existing behavior. ZIP,
+package, source rechecks, Identity and deployed release checks are unchanged.
+The legacy module remains available for compatibility and archive verification
+pending a separate cleanup.
+
+### Bridge Squad authoritative catalog
+
+Bridge Squad's existing metadata admission entry points now resolve the
+source-only catalog registration instead of constructing a separate policy.
+The compatibility adapter pins repository, artifact namespace, workflow,
+mandatory token and strict provenance, and refuses a catalog ZIP budget
+above the independent archive safety ceiling. Missing or invalid catalog
+evidence fails closed; no fallback is available. The sealed HTML archive
+and manifest checks, read-only sealing, and explicit staging/production
+approval gates are unchanged. CI also watches the catalog dependencies.
+
+### Read-only multiproject reconciliation
+
+`scripts/project_release_reconcile.py` observes strict metadata admission for
+all registered sources (maximum 25 per invocation), or a repeated
+`--project` selection. Supply each existing authorized read token through
+its own environment variable: Tactical uses `TACTICAL_SOURCE_READ_TOKEN`,
+Bridge Squad uses `MATTHIAS_BRIDGE_SQUAD_SOURCE_READ_TOKEN`. There is no
+cross-repository `GH_TOKEN` fallback and no automatic secret retrieval.
+
+```sh
+python3 scripts/project_release_reconcile.py
+python3 scripts/project_release_reconcile.py --project tactical-shadowops \
+  --reference tactical-shadowops=EXACT_40_HEX_SHA
+```
+
+A reference is caller-supplied, not an observed deployment. The result
+distinguishes admitted metadata, matching/differing references and blocked
+source evidence; a blocked project does not prevent reporting the others.
+Every row explicitly denies publication authority and leaves archive and
+deployment unverified. Any blocked row exits nonzero. No scheduled workflow,
+dispatch, deployment, new token or cloud access is introduced in this slice.
+
+### Canonical staging metadata observation
+
+Add `--observe-staging` to the batch CLI to inspect registered staging
+Pages projects using the existing GET-only inventory client and a dedicated
+`CLOUDFLARE_INVENTORY_READ_TOKEN` plus `CLOUDFLARE_ACCOUNT_ID`. The usual
+Cloudflare publishing token is deliberately not a fallback. No new credential
+is provisioned by this change. Only exact ownership and a successful, clean,
+ad-hoc main canonical production deployment of the staging Pages project
+yield a canonical SHA; latest previews are ignored. Source-only projects
+remain not registered for staging. The output distinguishes canonical SHA
+alignment from verified deployment, archive integrity or Identity access.
+No observation grants publication authority.
+
+### Advisory reconciliation plan
+
+```sh
+python3 scripts/project_release_reconcile.py --observe-staging --plan
+```
+
+The optional plan is derived from the same observation report and does not
+perform additional provider calls. It distinguishes missing source evidence,
+source-only registrations, absent or invalid staging resources, canonical
+SHA matches and differences. A match recommends verification, not a claim
+of health; a difference recommends candidate review, not a deployment.
+Caller-supplied reference SHAs cannot substitute for canonical observations.
+All actions are advisory and explicitly deny publication authority; archive,
+Identity and deployment verification are still separate gates.
+
+### Public protection observation
+
+With the existing dedicated inventory read credential, run
+`python3 scripts/project_release_reconcile.py --observe-staging --observe-protection --plan`.
+This optional check uses the same canonical Pages snapshot, verifies fail-closed
+production and preview metadata, probes only exact project/deployment aliases
+and the registered staging host, and checks the registered Identity login
+entry marker. Public requests send no token and follow no redirects. A failed
+observation recommends investigation even if the source and canonical SHA
+match. Guest denial and login entry are observations, not authenticated
+access, full Identity verification, archive integrity or deployment authority.
+No cloud writes, additional credentials or automatic publication are introduced.
+
+### Manual fleet observation workflow
+
+From trusted Infra main, use Actions > ShadowOps · fleet release observation
+(read-only), or `gh workflow run project-release-observation.yml --ref main`.
+The observer runs offline contracts first, then reads all registered sources
+and registered staging metadata/protection, with an advisory plan. It uses
+the existing Tactical source read credential, the read-only workflow token
+for the public Bridge Squad source (as in its existing workflow), and the
+dedicated Cloudflare inventory read token. Secrets must be available to this
+workflow at repository or organization scope; it intentionally does not enter
+a deployment environment. Missing access reports blocked, never falls back
+to publishing credentials. No credential is created or copied here.
+
+The run summary shows source, staging, protection and proposed action per
+project. The JSON report is retained for three days even on partial failure;
+the run remains failed when observation reports blocked. No schedule,
+deployment permissions, automatic dispatch, promotion or cloud mutation.
+
+The fleet observer also runs on a trusted main push changing its own workflow
+file only, so reviewed workflow changes can be validated live without manual
+dispatch. This is not a periodic schedule, source-triggered deployment or
+general push trigger. The read-only permissions and scoped credential boundary
+are unchanged. The actual summary block is tested with a mixed blocked/admitted
+report.
+
+### First live fleet observation and missing credentials
+
+Run 48654126492 (Infra 843a2272) admitted Bridge Squad source
+2100835989b5860686ac1821f3de91fdd2046e38 and retained the report on partial
+failure. Tactical source and Cloudflare inventory were blocked; both
+TACTICAL_SOURCE_READ_TOKEN and CLOUDFLARE_INVENTORY_READ_TOKEN arrived empty
+in this workflow. The account ID and Bridge workflow token were present.
+This does not establish whether the Tactical credential exists at another
+scope. Do not copy a deployment environment secret to repository scope
+without reviewing the access boundary. Provision only a dedicated inventory
+read credential (Pages read, zone/DNS read for the managed resources);
+never reuse a publishing token. Missing credentials now have fixed
+diagnostics and cause no provider calls. No credential value is reported.
+
+### Operator runbook: activate the read-only fleet observer
+
+This is the remaining owner-side setup for issue #837, not another deployment
+workflow. Run the following from the L14 with the correct authenticated
+GitHub CLI account. The observer never needs a publishing token.
+
+1. In [GitHub App settings](https://github.com/settings/apps), create or reuse a
+   private dedicated read-only App. Use the existing ShadowOps homepage,
+   disable webhooks and user OAuth authorization if unused, request only
+   repository Contents and Actions read (Metadata read is implicit), and
+   install on selected repositories, initially only tactical-shadowops.
+   Generate a private key locally; use the **Client ID**, not a client secret.
+2. In [Cloudflare API tokens](https://dash.cloudflare.com/profile/api-tokens),
+   create a dedicated token with Account Cloudflare Pages read for the
+   managed account and Zone read/DNS read for the managed zone only.
+   Do not grant Edit or use the existing publication credential.
+3. Set the repository configuration. The following commands intentionally
+   prompt for values or read the PEM directly rather than placing secrets in
+   command-line arguments. Do not enable shell tracing. Keep the PEM outside
+   the repository with restrictive permissions and follow local key custody.
+
+```bash
+REPO=evilsysadmin/shadowops-infra
+gh auth status --hostname github.com
+# Client ID is not a secret.
+gh variable set SHADOWOPS_SOURCE_READ_APP_CLIENT_ID --repo "$REPO"
+# Replace with your actual local PEM path; never commit the file.
+gh secret set SHADOWOPS_SOURCE_READ_APP_PRIVATE_KEY --repo "$REPO" < "$HOME/path/to/source-read-app.private-key.pem"
+# Enter the new read-only token at the interactive prompt.
+gh secret set CLOUDFLARE_INVENTORY_READ_TOKEN --repo "$REPO"
+```
+
+Check the repository-level configuration with one local command:
+
+```bash
+make fleet-observer-doctor
+```
+
+This first verifies the active GitHub account is evilsysadmin, then lists
+only repository secret names and inspects the two App variables without
+printing their values. Exit 0 means metadata ready, 1 means missing or
+disabled configuration, and 2 means wrong account or inspection unavailable.
+This checks presence only, not validity, permissions, organization/environment
+secrets or installation scope. API access failures are not interpreted as
+missing secrets. It never writes configuration or dispatches workflows.
+
+Only after confirming the App installation and the inventory token's scopes:
+
+```bash
+REPO=evilsysadmin/shadowops-infra
+gh variable set SHADOWOPS_SOURCE_READ_AUTH --body github-app --repo "$REPO"
+gh workflow run project-source-read-matrix.yml --ref main --repo "$REPO"
+gh run list --workflow project-source-read-matrix.yml --branch main --limit 5 --repo "$REPO"
+# Substitute the newly triggered run ID, not an earlier attempt:
+gh run view RUN_ID --repo "$REPO"
+gh run download RUN_ID --repo "$REPO" --pattern 'matrix-fleet-report-*' --dir ./fleet-observation
+```
+
+Acceptance: discover, observe, consolidate and fleet jobs actually run;
+Tactical and Bridge source metadata are observed/admitted; Tactical canonical
+Pages and public protection evidence are available. Review drift and pending
+source CI separately from credential failures. A green run with skipped jobs
+does not count. An admitted matrix SHA is not a fresh publish authorization,
+and authenticated access and deployed bytes remain unverified.
+
+If activation fails, retain the diagnostics, disable App mode explicitly with
+`gh variable set SHADOWOPS_SOURCE_READ_AUTH --body legacy --repo evilsysadmin/shadowops-infra`,
+and leave the protected publishers untouched. Legacy mode may still lack
+observer credentials; it is not a bypass. Revoke a suspected compromised App
+key or token in its owning provider rather than copying privileged secrets.
+Only retire duplicate observer paths after live parity.
+
+References: [GitHub App registration](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app),
+[GitHub CLI secret set](https://cli.github.com/manual/gh_secret_set),
+[Cloudflare token permissions](https://developers.cloudflare.com/fundamentals/api/reference/permissions/).
+
+### Opt-in GitHub App source-read pilot (implementation notes)
+
+Use a dedicated **read-only** GitHub App rather than expanding personal PATs.
+Install it only on approved source repositories; repository permissions are
+Contents: read, Actions: read (plus GitHub's mandatory Metadata: read).
+No administration, write, deployment, workflow dispatch or secret permissions.
+For the initial Tactical pilot, set the repository variable
+`SHADOWOPS_SOURCE_READ_APP_CLIENT_ID` and secret
+`SHADOWOPS_SOURCE_READ_APP_PRIVATE_KEY`, then explicitly set
+`SHADOWOPS_SOURCE_READ_AUTH=github-app`. The pinned official token action
+requests only tactical-shadowops and the two read permissions, and revokes
+the temporary token at job completion. The App private key never reaches the
+observer environment. Keep the App itself read-only, not merely its tokens.
+No App is created or installed by this PR.
+
+Unset or `legacy` selects the existing scoped Tactical read credential.
+App mode never falls back to a PAT; unknown modes give an empty credential.
+If token issuance fails, the workflow remains failed but the observer can
+still report other projects after successful offline contracts. Bridge Squad
+retains its existing public-source workflow token. This is a one-private-repo
+pilot, not yet a dynamic credential matrix or a publisher migration.
+Cloudflare inventory still needs its separate dedicated read-only credential.
+
+### Catalog-driven GitHub App matrix pilot
+
+The separate source-read matrix workflow discovers private staging release
+registrations from the validated catalog (maximum 25). It does not infer
+privacy from source-only token requirements; those entries remain excluded.
+Discovery needs no credentials and runs on trusted main changes to its
+own workflow or manual dispatch. The App jobs run only with explicit
+`SHADOWOPS_SOURCE_READ_AUTH=github-app`, use one repository-scoped read
+installation token per matrix job, and retain only strict metadata proofs.
+No token is placed in matrix output or artifacts. One failure does not
+cancel other jobs. There is no PAT fallback, Cloudflare access or deployment.
+The existing fleet observer remains unchanged until live App parity is proven.
+Registering another private staging source with a release profile makes it
+discoverable; actual access still requires explicit installation of the
+read-only App on that repository.
+
+### Same-run private source evidence consolidation
+
+The App matrix adds an unprivileged aggregation job that downloads only
+source proof artifacts from the same workflow run and attempt. It rebuilds
+the expected project list from the checked-out catalog, validates each
+metadata receipt and its exact artifact name, digest and source run IDs,
+and reports absent/invalid evidence as blocked. No tokens or provider
+credentials enter this job. The consolidated JSON includes Infra revision,
+run and attempt, and is retained even on partial failure. It is an
+observation, not a signed deployment authorization or a substitute for
+fresh admission at publish time. Previous run attempts are not reused.
+The existing fleet observer is unchanged.
+
+### Advisory matrix report input
+
+The reconciler supports `--matrix-report PATH` for a local consolidated
+report from the same Infra run, attempt and revision, validated against
+the complete private source catalog. This is a local metadata contract,
+not cryptographic authentication of a report. Matrix projects never fall
+back to private source tokens; missing or invalid rows block. Other
+sources retain normal live read behavior. The matrix SHA can be compared
+with canonical staging, but is marked not rechecked and the advisory
+plan requests fresh source evidence before release review. No publisher
+consumes the report and no action is authorized. The existing workflows
+are unchanged until the input contract has passed CI.
+
+### Same-run advisory fleet workflow
+
+In opt-in GitHub App mode the source-read matrix now finishes with a fleet
+reconciliation job. It accepts the consolidated report only from the same
+workflow run and attempt, and validates the report against the checked-out
+Infra revision. A failed matrix can still produce a partial report; if
+the report is absent or invalid, the fleet job fails closed. No private
+source tokens or App private key reach this job. Bridge Squad uses its
+existing read-only workflow token; Cloudflare uses the dedicated inventory
+read credential only. The fleet report remains advisory and is retained
+for three days. This workflow does not replace the legacy fleet observer
+or change any publisher. The pilot remains opt-in pending live parity.
+
+### Tactical legacy transport cleanup
+
+The compatibility CLI now uses the same bounded GET-only metadata transport
+as Bridge Squad, with exact routes and redirect denial. Required protected-web
+steps and digest/SHA patterns are shared. Its legacy metadata policy and
+output shape are retained for existing callers; the authoritative Tactical
+publisher still uses strict catalog admission and immutable promotion.
+Neither archive validation nor deployment credentials are changed.
+
+### Shared artifact byte integrity
+
+Tactical and Bridge Squad now use one bounded digest-verification helper,
+rejecting empty, linked, oversized or digest-mismatched input. Both inspect
+the verified byte snapshot rather than reopening the path inside their ZIP
+validators. Game-specific entry allowlists, expanded budgets and manifest
+checks remain in their respective adapters. Tactical also explicitly rejects
+encrypted entries. Packaging and publisher orchestration are unchanged;
+this is not a claim that subsequent package preparation shares the snapshot.
+
+### Package preparation from verified snapshots
+
+The game-specific validators expose their validated byte snapshots to the
+packagers without changing existing verify-archive CLI receipts. Tactical
+reads its source receipt and copies Vite entries from the verified in-memory
+ZIP; Bridge Squad uses the exact verified HTML directly. Replacing the input
+path after validation cannot change the packaged source bytes. This does not
+replace later output-manifest verification or the protected publish fences.
+
+### Shared Pages project reconciliation
+
+The Tactical and Bridge Squad provisioners now delegate their identical
+ownership inspection, create-if-absent, policy comparison, drift repair and
+post-read verification to one engine. The adapters keep their project identity,
+existing client write allowlists, error class, CLI and output receipts. Both
+already-converged projects remain no-ops; no new publication or DNS operations
+are introduced. This is shared reconciliation logic, not a generic write API
+or a new privileged onboarding workflow.
+
+### Shared Pages write transport
+
+The existing Tactical and Bridge Squad write adapters share the same bounded
+HTTP request/response transport and sanitized numeric provider diagnostics.
+Each adapter still checks its own existing method, path and payload rules
+before calling the transport; this refactor does not broaden them. The
+Tactical adapter also supports the existing Identity-binding operation.
+No automatic retries, new credentials or additional workflow are introduced.
+
+### Shared Pages inventory transport
+
+Bridge Squad production and Tactical staging now use the same read-only
+Cloudflare GET client and bounded response/error handling. Bridge Squad retains
+its explicit production ownership inspection; the generic staging catalog
+and staging-only inspection entry point are not broadened. No credential,
+mutation or publication change is introduced.
+
+### Shared Pages ownership inspection
+
+Staging inventory and the fixed Bridge Squad production adapter now share the
+same zone, project, branch, alias, custom domain and proxied CNAME checks.
+The generic inspect and canonical observation entry points still reject every
+production identity before reading the provider. The sole legacy production
+entry point has a fixed Bridge Squad project and hostname and returns only
+inventory, never authenticated-delivery evidence. Existing error diagnostics,
+read paths and receipts are preserved. No new write capability is introduced.
+
+### Shared release manifest contract
+
+Tactical and Bridge Squad use common manifest serialization, pinned identity
+verification, file receipts and bounded duplicate-free JSON reading. Valid
+manifest formats remain unchanged, including the Bridge production-only
+source_repository field. Both reject noncanonical schema/authentication and
+file-size types; Tactical now also requires the exact known top-level keys.
+The 2 MiB manifest ceiling is independent of the existing artifact budgets.
+Game-specific Worker and runtime/HTML verification stay in their adapters.
+
+### Shared canonical deployment metadata
+
+Fleet staging observation, Tactical alignment and Bridge Squad alias bootstrap
+now use one strict parser for successful clean main direct-upload canonical
+metadata. Existing owner checks, expected SHA checks, guest/Identity audits,
+error categories, deployment ID fences and publication authorization remain
+in the respective callers. Preview/latest deployments never stand in for the
+canonical deployment. Parsing metadata alone is not delivery verification.
+
+### Tactical immutable prior deployment identity
+
+The existing promotion adapter now pins the canonical Pages deployment UUID
+alongside its source SHA. Both existing pre-write fences require that pair to
+remain unchanged while revalidating candidate lineage and artifact evidence.
+The canonical observer compares the owned staging snapshot against the private
+policy snapshot. Missing IDs and same-SHA redeployments fail closed. Initial
+activation and exact-head paths are unchanged. The UUID check is a bounded
+observation, not an atomic provider compare-and-swap.
+
+### Shared immutable canonical identity fence
+
+Tactical and Bridge Squad now use the same validated SHA/UUID pair comparison.
+The common contract rejects invalid or changed identities without provider
+writes. Existing adapters retain their scope, guest/Identity requirements,
+lineage checks, error categories, and publication permissions. This is a
+bounded precondition check, not an atomic Cloudflare compare-and-swap.
+
+### Shared promotion pin persistence
+
+The promotion engine exposes a write-once local pin contract for a selected
+candidate, binding the source repository and workflow, canonical deployment
+UUID, full source SHA, strict evidence receipt and package digest. Reads are
+bounded to 16 KiB, reject duplicate JSON keys, links and mismatched package
+inputs. A pin is not a signature, archive proof or publication authorization;
+callers must still revalidate live lineage, canonical identity, package bytes
+and trusted Infra revision. The Tactical promotion adapter uses this contract for selection and both
+existing pre-write fences. A new run creates its own pin; repeated creation
+in the same runner fails closed. No workflow or credential changes.
+
+
+### Common DNS-first onboarding: Pawn Action pilot
+
+Pawn Action is registered in the same project catalog with its existing
+canonical hostname, Pages project and Identity audience. Its source is public.
+It deliberately has no generic protected-web release profile: Godot WASM/PCK
+requires the existing private R2 delivery adapter, not the small HTML package
+publisher. Generic publish/Pages apply and generic Identity activation remain
+ineligible until a reviewed delivery profile is integrated. No app-local
+backend or database is requested by this descriptor.
+
+From the operator workstation (no credentials):
+
+    python3 scripts/project_onboarding.py pawn-action --check-public
+
+For Cloudflare ownership and an independent external reachability observation:
+
+    gh workflow run project-onboarding.yml --ref main --repo evilsysadmin/shadowops-infra -f project=pawn-action -f mode=inspect
+
+The shared inspect mode uses only the existing dedicated inventory read token
+for the provider step. Public DNS/HTTPS is checked separately without credentials.
+A 503 locked shell can prove connectivity, not authentication or playable
+release. Compare the workstation result with the runner's result when ISP
+blocking is suspected. No DNS write, identity activation or publication is
+performed by inspect. Continue with the existing Pawn Action staging runbook
+for exact-main Godot admission, private R2 delivery and authenticated gameplay.
+
+
+### Single operator entrypoint (staging only)
+
+```sh
+make onboard-game PROJECT=pawn-action
+make onboard-game PROJECT=pawn-action MODE=public
+make onboard-game PROJECT=pawn-action MODE=status
+make onboard-game PROJECT=pawn-action MODE=verify
+make onboard-game PROJECT=pawn-action MODE=inspect
+```
+
+Default plan and scaffold are offline. Public checks DNS/HTTPS from this
+workstation; inspect dispatches the existing read-only protected-main workflow.
+Remote requests require the authenticated evilsysadmin GitHub CLI account and
+are disabled in CI. A submitted dispatch does not mean the job succeeded.
+For Tactical, `make onboard-game PROJECT=tactical-shadowops MODE=apply` invokes
+the existing protected reconciler and waits for its exact correlated run and
+guest-denial and deployed-SHA checks. It records a pending request before
+dispatch; rerunning the command observes an uncertain request without sending
+it again. Success reports what that run verified, not authenticated gameplay.
+The staging environment approval and existing source/Identity gates still apply.
+`make onboard-game PROJECT=tactical-shadowops MODE=verify` runs the existing
+read-only audit and waits for its correlated result; it never publishes.
+Status observes local DNS/HTTPS and any existing local onboarding journal
+without creating files or starting workflows. It is a point-in-time observation;
+it does not verify the current source, Identity, deployment or gameplay.
+For other eligible registered `protected-web-v1` projects, apply admits the
+source, reconciles an absent or empty dedicated Pages project, deploys a
+deny-all holding Worker, and attaches its staging domain when the independent
+project credentials exist. It checks locked HTTPS from the workstation and
+reports the remaining Identity and game-publication adapters as blocked.
+Interrupted Pages, holding and domain requests are observed by their saved
+request IDs and are not automatically submitted again. These phases require
+the existing staging workflow enable flag and credentials.
+For Tactical and eligible registered games, use
+`make onboard-game PROJECT=<slug> MODE=resume REQUEST_ID=<printed-id>`
+to observe only the matching local pending request without dispatching
+another workflow. A successful registered phase records its ready state;
+a subsequent explicit MODE=apply may continue to the next phase. Failed
+or uncertain evidence preserves the journal. This is not a live deployment
+audit or an authenticated gameplay check.
+For other eligible registered projects, MODE=verify admits current source
+metadata and checks the deny-only HTTPS holding surface without dispatching
+a workflow or creating/updating the local journal. It remains blocked for
+playable staging until Identity and game publication can be verified; neither
+historical journal evidence nor a locked HTTP response proves provider ownership.
+For Pawn Action, verify discovers source main, dispatches one correlated
+read-only audit, derives the immutable release from the admitted CI artifact,
+and checks bucket privacy, the canonical protected Worker and workstation HTTPS.
+It does not check authenticated asset access or prove playable gameplay.
+
+For Pawn Action only, the already-reviewed locked-domain adapter from #972
+is also available through this same facade. After reviewing the inventory,
+explicitly request its canonical DNS reconciliation:
+
+```sh
+make onboard-game PROJECT=pawn-action MODE=dns CONFIRM=staging.pawnaction.shadowops.dpdns.org
+make onboard-game PROJECT=pawn-action MODE=dns-audit
+```
+
+The DNS action delegates to pawn-action-domain-reconcile.yml on main and
+retains its first-holding-deployment and deny-only alias checks, protected
+staging environment, confirmation and HTTPS audit. It never deploys gameplay
+or changes Identity/R2. Eligible registered projects instead use the shared
+MODE=apply domain phase described above. Review workflow outcomes before
+retrying an unknown result.
+
+For a new project, use MODE=scaffold (optionally SOURCE_ACCESS=public), then
+review and register the proposed descriptor and Identity audience before
+calling plan/inspect. Generic publication is not granted by registration.
+
+
+### Locked staging domain without a release profile: Black Protocol
+
+`"staging_domain": "locked-holding-v1"` is an explicit descriptor opt-in for
+a project that has no reviewed release profile yet. It may only reuse the
+shared phases empty Pages project, deny-all holding Worker (503) and staging
+domain. It cannot be combined with `release`, and publication keeps requiring
+`protected-web-v1`: `project_registered_pages_provision._target` and first
+publish still refuse it. Source is observed as the exact current main SHA
+only (`main-observed-not-admitted`); no CI or artifact admission is claimed.
+
+Black Protocol (Godot web, repository `evilsysadmin/ShadowOps-black-protocol`,
+registered with the lowercase slug `shadowops-black-protocol`) is the first
+such project: Pages `blackprotocol-staging`, hostname
+`staging.blackprotocol.shadowops.dpdns.org` and the inert staging Identity
+audience `blackprotocol`. Like Pawn Action, its WASM/PCK will need a private
+R2 delivery profile before any game is published; until then the game stays
+unpublished in `scripts/game_identity_exposure.py`.
+
+```sh
+make onboard-game PROJECT=shadowops-black-protocol
+make onboard-game PROJECT=shadowops-black-protocol MODE=apply
+make onboard-game PROJECT=shadowops-black-protocol MODE=verify
+```
+
+Apply stops as blocked until the project-scoped
+`SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_DEPLOY_TOKEN` and
+`SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN` exist in the
+staging environment. A 503 holding response proves the locked domain, not
+Identity, a release or gameplay.
+
+
+### Pawn Action: from DNS to protected gameplay
+
+The existing locked-domain audit succeeded in run 49175788663 on 2026-12-13
+(HTTPS holding shell returned 503 and its status returned 200). This is
+historical runner-side evidence, not proof of workstation accessibility or
+current state. Vault provision succeeded in run 49261352971, but the live
+Identity callback check failed in 49269030483 on 2026-12-14. Do not retry DNS
+writes simply because this separate authentication check failed. The existing
+root-local shared operator documented in docs/pawn-action-staging.md is the
+reviewed path for activating the already-provisioned consumer on A1 (#989).
+
+The common facade can now request the existing live Identity check and
+private release workflow without new deployment authority:
+
+```sh
+make onboard-game PROJECT=pawn-action MODE=identity-check
+# After source visual acceptance, merge and green current main push CI:
+make onboard-game PROJECT=pawn-action MODE=release-prepare SOURCE_SHA="$SOURCE_SHA"
+# Only after reviewing successful prepare and live Identity evidence:
+make onboard-game PROJECT=pawn-action MODE=release-activate SOURCE_SHA="$SOURCE_SHA" CONFIRM="$CONFIRM_RELEASE"
+make onboard-game PROJECT=pawn-action MODE=release-audit SOURCE_SHA="$SOURCE_SHA" CONFIRM="$CONFIRM_RELEASE"
+````
+
+Set SOURCE_SHA to the reviewed exact 40-hex source main SHA and CONFIRM_RELEASE
+to the exact pawn-action/releases/<16hex> confirmation from the prepare
+receipt. The protected workflow independently revalidates current main,
+artifact bytes, confirmation, Identity, private R2 and Pages bindings. No
+Draft PR merge, host activation, token provisioning or publication is implied
+by these facade commands. A dispatch receipt is not a successful run or an
+authenticated game journey; inspect the run and test the browser afterwards.
+Other registered games remain ineligible for these Pawn Action-specific modes.
+
+
+### Restore evidence reconciliation during consumer activation
+
+On 2026-12-14 the real Pawn Action activation stopped at restore admission:
+the existing encrypted Atlas backup verified successfully, but the matching
+quarantine restore receipt did not. A fresh rehearsal of that exact backup
+allowed the existing guarded operator to complete the config-only deployment
+with unchanged image SHA/digest. No new database or Mongo credentials were needed.
+
+The shared root-local consumer operator now reuses valid restore evidence;
+if it is missing, stale or mismatched and the authenticated backup still
+verifies, it runs the existing quarantine rehearsal under the already-held
+Atlas lock, verifies the resulting receipt, and continues. It emits only
+`IDENTITY_ATLAS_RESTORE_EVIDENCE reused` or `refreshed`. The final admission
+before cutover remains read-only. Pending transitions, unsafe receipt files,
+invalid backups and failed rehearsals block activation. There is deliberately
+no automatic new backup or repair of unsafe custody in this increment.
+
+Install the reviewed operator via the existing `make identity-staging-bootstrap`
+procedure before using this behavior. It does not activate a consumer by
+itself. Existing live Pawn Action does not need another activation merely
+to exercise this code. Confirm its public Identity callback and continue
+with the source acceptance/private release workflow.
+
+
+### Safe activation diagnostics
+
+The shared Atlas root operator retains its nonzero exit status and legacy
+`IDENTITY_ATLAS_RADAR_BLOCKED` marker, now with an allowlisted reason code.
+Examples: `backup-invalid-or-expired`, `restore-evidence-invalid`,
+`consumer-custody`, `active-release-changed`, `image-attestation-failed`,
+`connectivity-preflight-failed`, and `candidate-failed-rollback-verified`.
+`rollback-unverified-stop` means the journal must be reconciled by an
+operator; never automatically retry it. Unknown exceptions produce
+`unclassified-stop`. No raw exception messages, provider bodies or secret
+configuration are emitted by this diagnostic path.
+
+The standalone read-only effective grants audit reports
+`driver-dependencies-missing` if PyMongo or dnspython cannot be imported.
+This was observed on A1 during Pawn Action onboarding and is distinct from
+an Atlas authentication or permissions failure. No runtime dependency
+installation is performed by these changes; the existing signed-image
+connectivity gate is unchanged.
+
+
+### Discover and reconcile the active Identity consumer from the L14
+
+The first config-only reconciliation adapter is Pawn Action. With the reviewed
+host wrapper installed using `make identity-staging-bootstrap`, run from a
+normal interactive operator workstation:
+
+```sh
+make onboard-game PROJECT=pawn-action MODE=identity-reconcile
+````
+
+The command uses the existing Cloudflare Access SSH route, a known host key,
+and the fixed root-only wrapper; it adds no sudo delegation. The workstation
+uses the protected read-only Vault locator by default; an explicit VAULT_OCID
+override remains available. The host discovers the current
+healthy immutable image and approved mount. It derives the config-only pair
+and delegates to the existing guarded operator, which rechecks the release
+under its exclusive lock before any transition. If the audience is already
+configured, it instead checks the private config against Vault and verifies
+all public callbacks and the public SHA; no service recreation or backup
+refresh is needed for this no-op. Pending transitions, unknown mounts and
+custody or callback drift fail closed. No auto-retry after SSH uncertainty.
+The no-op is not a proof of authenticated gameplay or current effective
+Atlas grants. The remaining delivery steps still need their own evidence.
+
+This is one phase of the planned full MODE=apply, not full onboarding yet.
+Other projects remain ineligible for automatic config-only reconciliation
+until their predecessor and successor policies are reviewed. The current
+adapter does not provision missing Vault credentials or upgrade the image.
+
+
+### First one-call apply pilot: provisioned Pawn Action staging
+
+After the existing operator bootstrap and source acceptance/merge, the local
+interactive operator can run:
+
+```sh
+make onboard-game PROJECT=pawn-action MODE=apply
+```
+
+The pilot discovers the exact current source main SHA via the authenticated
+GitHub CLI and uses the existing source admission policy to check the exact
+main push, CI jobs, Chromium evidence and artifact metadata before any
+provisioning or Identity write. The release workflow repeats this admission
+independently. If DNS or HTTPS is unavailable locally, it dispatches the protected
+bootstrap workflow, which admits only an absent or empty dedicated Pages
+project and verifies its locked shell, exact DNS and HTTPS. It waits for the
+correlated run and checks local HTTPS before proceeding. An unexpected HTTP
+response or ambiguous Cloudflare state stops the operation. It then reconciles
+Identity over the existing SSH route (resolving the staging Vault through the
+protected locator by default). Only after that succeeds does it dispatch the existing
+protected private-release workflow in reconcile mode. The workflow independently
+admits the source push and artifact, derives the exact immutable confirmation
+from that artifact, and uses read-only Pages inventory to choose an audited
+no-op for the exact release or first activation from the known holding shell.
+All existing private upload, byte verification, identity, binding and guest
+perimeter controls remain mandatory. Unexpected predecessors or failed audits
+stop rather than cause a blind redeployment. The staging environment approval
+still applies.
+
+This pilot can bootstrap an absent/empty Pages project, create the dedicated
+private R2 bucket, and reconcile the independent Pawn Action credential in the
+existing staging Vault bundle. Vault reconciliation is serialized with the
+existing staging host operations, reuses a valid credential without writes,
+and uses a single ETag-conditional update with verified readback if absent.
+It does not create an Identity Vault or replace the existing bundle. An unknown
+custody workflow outcome stays in the workstation journal and is observed
+without re-dispatch. It does not
+automatically adopt an ambiguous partially configured Pages state, upgrade an
+existing playable release, merge a draft source PR, or provision
+other games. The local command now correlates its own workflow request, waits for terminal
+success and verifies the required release job and evidence steps. It then
+checks local canonical HTTPS for the expected anonymous login response.
+Authenticated gameplay still requires a browser check. Do not retry an
+uncertain SSH or dispatch outcome blindly. Reusable provisioning phases
+remain a separate increment.
+
+R2 verification uses the general read-only inventory credential. A denied
+bucket, managed-domain or custom-domain read reports the failing phase and
+points to the account and read-only R2 permissions; it does not switch to a
+write-capable credential. A denial is not proof that the bucket is absent.
+
+
+### Correlated completion of MODE=apply
+
+Each apply dispatch includes a new 32-hex request ID in the workflow run
+name. The local operator prints the request ID before dispatch, locates exactly
+one matching main workflow_dispatch run by the authenticated owner, and
+polls that run ID without dispatching again. It rejects ambiguous requests,
+rerun attempts, changed identities, failed runs, skipped release jobs or
+missing terminal evidence. Discovery is bounded to 180 seconds and completion
+to 45 minutes. The exact run URL is printed as soon as it is known. A timeout
+or unknown outcome is not permission to retry; inspect that request/run first.
+
+For new `MODE=apply` invocations, a private, locked workstation journal in
+`~/.shadowops-onboarding` records the source SHA, request ID and phase before
+the SSH and workflow operations. It contains no credentials. After interruption,
+the same `MODE=apply` resumes observing the stored bootstrap or release request
+without another dispatch. It retains unresolved state when the
+request cannot be found, a run fails, or local HTTPS is unavailable. When an
+Identity outcome is unknown, the installed host operator can prove the active
+consumer, Vault custody, callbacks and absence of a pending transition under
+the existing lock without activating anything. Only that proof permits the
+stored request to proceed; an inactive or ambiguous consumer remains blocked.
+This recovery requires the updated fixed host operator to be installed via the
+existing bootstrap. Concurrent invocations, invalid state and unsafe journal permissions
+also stop. The journal only covers invocations started after this feature was
+installed; the explicit `MODE=resume` remains available for earlier requests.
+
+To continue observing the original request after the workstation is
+interrupted, use the exact ID printed as `ONBOARD_GAME_REQUEST`:
+
+```sh
+make onboard-game PROJECT=pawn-action MODE=resume REQUEST_ID=<printed-id>
+```
+
+Resume observes the correlated run and checks local HTTPS; it does not dispatch
+again or rerun Identity. A successful historical run and a current HTTP 401
+do not establish that the same release is still deployed. The output therefore
+reports the historical evidence separately and marks current deployment and
+authenticated gameplay as unverified. If the SSH phase ended before a request
+ID was printed, this command cannot determine its outcome; inspect that phase
+before taking another action.
+
+`status=verified` means the workflow's protected release/no-op audit succeeded
+and the L14 observed the expected anonymous HTTP 401 response at the canonical
+HTTPS hostname. It does not claim an authenticated gameplay session. If the
+remote verification succeeds but local HTTPS does not, the report retains
+remote evidence and exits blocked. Existing manual workflow dispatch modes
+retain their previous submit-only behavior. No new cloud credentials or
+privileges are introduced.
+
+
+### Staging Vault discovery
+
+After updating the installed wrappers with `make identity-staging-bootstrap`,
+normal `MODE=identity-reconcile` and `MODE=apply` do not require a Vault
+OCID in the workstation environment. The workstation uses the existing
+staging-environment locator with an ephemeral RSA key, verifies the exact
+workflow run and required steps at the observed Infra main SHA, and decrypts
+the reference locally. It passes the reference over the existing SSH route;
+neither reference nor credentials are logged. An explicit `VAULT_OCID` skips
+the locator. Locator failure stops the operation without an automatic fallback.
+
+The host's direct no-argument Instance Principals discovery remains available
+for authorized operators. On 2026-12-14 the A1's list call returned HTTP 404;
+the explicit reference was successfully verified without activating a
+consumer. A 404 alone does not establish its cause. No IAM permissions are
+added and no Vault or secret is created by discovery.

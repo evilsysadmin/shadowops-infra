@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "project": "football-of-matthias",
+  "environment": "staging",
+  "source": {
+    "repository": "evilsysadmin/football-of-matthias",
+    "access": "public",
+    "read_secret": null
+  },
+  "identity": {"audience": "football"},
+  "frontend": {
+    "provider": "cloudflare-pages",
+    "project": "football-staging",
+    "hostname": "staging.football.shadowops.dpdns.org"
+  },
+  "backend": null,
+  "persistence": null
+}

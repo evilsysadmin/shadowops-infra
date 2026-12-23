@@ -1,0 +1,152 @@
+name: ShadowOps · GitHub App source-read matrix (pilot)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/project-source-read-matrix.yml'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: shadowops-source-read-matrix
+  cancel-in-progress: false
+jobs:
+  discover:
+    if: github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      count: ${{ steps.matrix.outputs.count }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_project_source_read_matrix.py -v
+      - id: matrix
+        run: |
+          set -euo pipefail
+          matrix="$(python3 scripts/project_source_read_matrix.py)"
+          count="$(python3 -c 'import json,sys; print(len(json.loads(sys.argv[1])["include"]))' "$matrix")"
+          printf 'matrix=%s\ncount=%s\n' "$matrix" "$count" >> "$GITHUB_OUTPUT"
+      - name: Explain selected source-read mode
+        env:
+          SOURCE_READ_AUTH: ${{ vars.SHADOWOPS_SOURCE_READ_AUTH }}
+        run: |
+          set -euo pipefail
+          case "$SOURCE_READ_AUTH" in
+            github-app)
+              echo 'SOURCE_READ_MATRIX_ENABLED: repository-scoped GitHub App mode'
+              echo 'GitHub App mode selected; source evidence still requires successful observation.' >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            ''|legacy)
+              echo 'SOURCE_READ_MATRIX_SKIPPED: GitHub App mode not selected'
+              echo 'GitHub App pilot disabled. No private source or fleet evidence was collected.' >> "$GITHUB_STEP_SUMMARY"
+              if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+                echo '::error::Select SHADOWOPS_SOURCE_READ_AUTH=github-app before manually validating the pilot.'
+                exit 1
+              fi
+              ;;
+            *)
+              echo '::error::Unsupported source-read authentication mode'
+              echo 'Invalid source-read mode; observation blocked.' >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+              ;;
+          esac
+  observe:
+    needs: discover
+    if: github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && vars.SHADOWOPS_SOURCE_READ_AUTH == 'github-app' && needs.discover.outputs.count != '0'
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - id: source-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          client-id: ${{ vars.SHADOWOPS_SOURCE_READ_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SHADOWOPS_SOURCE_READ_APP_PRIVATE_KEY }}
+          owner: evilsysadmin
+          repositories: ${{ matrix.repository }}
+          permission-contents: read
+          permission-actions: read
+      - name: Admit exact current source metadata
+        env:
+          GH_TOKEN: ${{ steps.source-token.outputs.token }}
+          PROJECT: ${{ matrix.project }}
+        run: |
+          set -euo pipefail
+          python3 scripts/project_onboarding.py "$PROJECT" --admit-current-release > "$RUNNER_TEMP/source-proof.json"
+      - name: Retain source metadata proof
+        uses: actions/upload-artifact@v4
+        with:
+          name: source-read-proof-${{ matrix.project }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/source-proof.json
+          retention-days: 3
+          if-no-files-found: error
+  fleet:
+    needs: [discover, observe]
+    if: ${{ !cancelled() && needs.discover.result == 'success' && github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && vars.SHADOWOPS_SOURCE_READ_AUTH == 'github-app' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - id: report-contracts
+        name: Validate reconciliation contracts without credentials
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests -p test_project_release_reconcile.py -v
+          python3 -m unittest discover -s tests -p test_project_source_read_report.py -v
+          python3 -m unittest discover -s tests -p test_project_staging_protection.py -v
+          python3 -m unittest discover -s tests -p test_project_pages_inventory.py -v
+      - id: download
+        name: Download only this run and attempt's source proofs
+        if: needs.discover.outputs.count != '0'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: source-read-proof-*-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/source-proofs
+      - id: report
+        name: Consolidate metadata receipts even on matrix failure
+        if: ${{ !cancelled() && steps.report-contracts.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/project_source_read_report.py "$RUNNER_TEMP/source-proofs" > "$RUNNER_TEMP/source-read-report.json"
+      - id: retain-source-report
+        name: Retain consolidated metadata report
+        if: always() && (steps.report.outcome == 'success' || steps.report.outcome == 'failure')
+        uses: actions/upload-artifact@v4
+        with:
+          name: source-read-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/source-read-report.json
+          retention-days: 3
+          if-no-files-found: error
+      - id: reconcile
+        name: Reconcile fleet metadata without private source credentials
+        if: ${{ !cancelled() && steps.report-contracts.outcome == 'success' && (steps.report.outcome == 'success' || steps.report.outcome == 'failure') && steps.retain-source-report.outcome == 'success' }}
+        env:
+          MATTHIAS_BRIDGE_SQUAD_SOURCE_READ_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/project_release_reconcile.py --matrix-report "$RUNNER_TEMP/source-read-report.json" --observe-staging --observe-protection --plan > "$RUNNER_TEMP/matrix-fleet-report.json"
+      - name: Summarize read-only observations, including blocked projects
+        if: always() && (steps.reconcile.outcome == 'success' || steps.reconcile.outcome == 'failure')
+        run: python3 scripts/project_release_summary.py "$RUNNER_TEMP/matrix-fleet-report.json"
+      - name: Retain advisory fleet report even on blocked observations
+        if: always() && (steps.reconcile.outcome == 'success' || steps.reconcile.outcome == 'failure')
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrix-fleet-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/matrix-fleet-report.json
+          retention-days: 3
+          if-no-files-found: error

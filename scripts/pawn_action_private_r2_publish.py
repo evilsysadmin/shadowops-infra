@@ -4,7 +4,7 @@
 Never upload to chess-studio-assets, publish CDN URLs, modify a pointer,
 delete an object, change DNS/Pages or enable public bucket access.
 An actual upload requires manual confirmation, current-green source evidence,
-a verifiably private bucket and independent bucket-scoped S3 credentials.
+a verifiably private bucket and explicitly configured R2 credentials.
 """
 from __future__ import annotations
 
@@ -15,14 +15,21 @@ import os
 from pathlib import Path
 import re
 import sys
+import urllib.error
+import urllib.request
 
-from cloudflare_control_plane import CloudflareReadClient, InventoryError
+from cloudflare_control_plane import InventoryError
+from pawn_action_private_r2_create import BucketCreator, BucketInventory, ProvisionError, WRITE_TOKEN
 from pawn_action_private_r2 import ACCOUNT, BUCKET, inspect
 from pawn_action_source_admission import AdmissionError, GithubReader, admit
+from pawn_action_locked_pages_deploy import NoRedirect
 import pawn_action_web_package as pkg
 
 PREFIX = "pawn-action/releases/"
-MAX_BYTES = 512 * 1024**2
+# Dedicated staging bucket only; shared/public budgets are unchanged.
+MAX_BYTES = 1024**3
+HEADROOM_WARNING_PERCENT = 75
+HEADROOM_WARNING_RELEASES = 4
 MAX_PAGES = 100
 S3_KEYS = ("PAWN_ACTION_PRIVATE_R2_ACCESS_KEY_ID",
            "PAWN_ACTION_PRIVATE_R2_SECRET_ACCESS_KEY")
@@ -87,6 +94,35 @@ def private(reader) -> None:
         raise AdmissionError("Pawn Action R2 privacy not proven; no object write allowed")
 
 
+def inventory_failure(exc):
+    """Report only fixed diagnostic categories, never provider text or IDs."""
+    response = getattr(exc, "response", None)
+    if not isinstance(response, dict):
+        return "transport-or-client-error"
+    error = response.get("Error")
+    meta = response.get("ResponseMetadata")
+    code = error.get("Code") if isinstance(error, dict) else None
+    status = meta.get("HTTPStatusCode") if isinstance(meta, dict) else None
+    if isinstance(code, str):
+        categories = {
+            "InvalidAccessKeyId": "invalid-access-key",
+            "SignatureDoesNotMatch": "signature-mismatch",
+            "AccessDenied": "access-denied",
+            "Unauthorized": "unauthorized",
+            "NoSuchBucket": "bucket-or-jurisdiction-mismatch",
+            "AuthorizationHeaderMalformed": "signing-region-or-endpoint",
+            "PermanentRedirect": "endpoint-or-jurisdiction-mismatch",
+            "InvalidToken": "invalid-token",
+            "ExpiredToken": "expired-token",
+            "NotEntitled": "account-not-entitled",
+        }
+        if code in categories:
+            return categories[code]
+    if type(status) is int and status in (400, 401, 403, 404, 429, 500, 502, 503, 504):
+        return "http-" + str(status)
+    return "unclassified-provider-error"
+
+
 def inventory(client) -> dict[str, int]:
     keys: dict[str, int] = {}
     cursor = None
@@ -97,8 +133,8 @@ def inventory(client) -> dict[str, int]:
             args["ContinuationToken"] = cursor
         try:
             response = client.list_objects_v2(**args)
-        except Exception:
-            raise AdmissionError("Private R2 inventory unavailable") from None
+        except Exception as exc:
+            raise AdmissionError("Private R2 inventory unavailable: " + inventory_failure(exc)) from None
         if (not isinstance(response, dict)
                 or type(response.get("IsTruncated")) is not bool
                 or not isinstance(response.get("Contents", []), list)):
@@ -122,7 +158,7 @@ def inventory(client) -> dict[str, int]:
     raise AdmissionError("Private R2 inventory exceeded pagination limit")
 
 
-def budget(existing: dict[str, int], entries: dict) -> dict:
+def _projection(existing: dict[str, int], entries: dict) -> dict:
     new_bytes = 0
     for key, (_, data) in entries.items():
         if key in existing:
@@ -131,9 +167,64 @@ def budget(existing: dict[str, int], entries: dict) -> dict:
         else:
             new_bytes += data["bytes"]
     total = sum(existing.values()) + new_bytes
-    if total > MAX_BYTES or total <= 0:
-        raise AdmissionError("Private Pawn Action 512 MiB storage budget exceeded")
     return {"newBytes": new_bytes, "projectedBytes": total, "objects": len(entries)}
+
+
+def capacity_report(existing: dict[str, int], entries: dict) -> dict:
+    """Size accounting only: no release is declared safe to delete.
+
+    Historical Pages deployments, bindings and rollback references need an
+    independent inventory before any future retention operation.
+    """
+    projection = _projection(existing, entries)
+    grouped = {}
+    unknown_bytes = 0
+    unknown_objects = 0
+    for key, size in existing.items():
+        relative = key.removeprefix(PREFIX)
+        revision, sep, name = relative.partition("/")
+        if (not key.startswith(PREFIX) or not sep
+                or not re.fullmatch(r"[a-f0-9]{16}", revision)
+                or name not in SUPPORTED):
+            unknown_bytes += size
+            unknown_objects += 1
+            continue
+        row = grouped.setdefault(revision, {"bytes": 0, "files": set()})
+        row["bytes"] += size
+        row["files"].add(name)
+    releases = [
+        {"release": revision, "bytes": row["bytes"], "objects": len(row["files"]),
+         "hasRequiredFiles": REQUIRED.issubset(row["files"])}
+        for revision, row in sorted(grouped.items())
+    ]
+    # Bound diagnostic output, not the underlying inventory or budget.
+    omitted = releases[64:]
+    candidate_bytes = sum(data["bytes"] for _, data in entries.values())
+    available = max(0, MAX_BYTES - projection["projectedBytes"])
+    slots = available // candidate_bytes if candidate_bytes > 0 else None
+    warning = (projection["projectedBytes"] * 100 >= MAX_BYTES * HEADROOM_WARNING_PERCENT
+               or (slots is not None and slots < HEADROOM_WARNING_RELEASES))
+    return {"bucket": BUCKET, "limitBytes": MAX_BYTES,
+            "candidateBytes": candidate_bytes, "availableBytesAfter": available,
+            "additionalFullReleaseSlotsEstimate": slots, "headroomWarning": warning,
+            "existingBytes": sum(existing.values()), **projection,
+            "shortfallBytes": max(0, projection["projectedBytes"] - MAX_BYTES),
+            "releases": releases[:64], "releaseCount": len(releases),
+            "omittedReleaseBytes": sum(row["bytes"] for row in omitted),
+            "unclassifiedBytes": unknown_bytes, "unclassifiedObjects": unknown_objects,
+            "writes": 0, "deletionAuthorized": False}
+
+
+def budget(existing: dict[str, int], entries: dict) -> dict:
+    projection = _projection(existing, entries)
+    if projection["projectedBytes"] > MAX_BYTES or projection["projectedBytes"] <= 0:
+        print("PAWN_ACTION_PRIVATE_R2_CAPACITY " +
+              json.dumps(capacity_report(existing, entries), sort_keys=True))
+        raise AdmissionError("Private Pawn Action staging storage budget exceeded")
+    report = capacity_report(existing, entries)
+    if report["headroomWarning"]:
+        print("PAWN_ACTION_PRIVATE_R2_HEADROOM " + json.dumps(report, sort_keys=True))
+    return projection
 
 
 def verify_remote(client, key: str, metadata: dict) -> None:
@@ -216,15 +307,39 @@ def publish(client, reader, candidate: Path, sha: str, receipt: dict) -> dict:
             "reused": len(entries) - created, **projection}
 
 
-def create_client(environ):
+def derived_credentials(token, *, opener=None):
+    """Derive S3 credentials from the configured Cloudflare token in memory."""
+    if not isinstance(token, str) or not token or len(token) > 1024:
+        raise AdmissionError("Cloudflare R2 token required")
+    request = urllib.request.Request(
+        "https://api.cloudflare.com/client/v4/user/tokens/verify",
+        headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
+    client = opener or urllib.request.build_opener(NoRedirect())
+    try:
+        with client.open(request, timeout=20) as response:
+            data = json.loads(response.read(16385))
+        result = data.get("result") if isinstance(data, dict) and data.get("success") is True else None
+        if (not isinstance(result, dict) or result.get("status") != "active"
+                or not isinstance(result.get("id"), str)
+                or not re.fullmatch(r"[a-f0-9]{32}", result["id"])):
+            raise ValueError("Invalid token verification")
+        return result["id"], hashlib.sha256(token.encode("utf-8")).hexdigest()
+    except (OSError, ValueError, UnicodeError, urllib.error.URLError):
+        raise AdmissionError("Cloudflare R2 token verification unavailable") from None
+
+
+def create_client(environ, *, no_retry=False):
     account = environ.get("CLOUDFLARE_ACCOUNT_ID", "")
     if not isinstance(account, str) or not ACCOUNT.fullmatch(account):
         raise AdmissionError("Exact Cloudflare account required")
-    if any(not environ.get(key) for key in S3_KEYS):
-        raise AdmissionError("Dedicated private-bucket S3 credentials required")
-    if (environ.get("CLOUDFLARE_API_TOKEN") in
-            (environ[S3_KEYS[0]], environ[S3_KEYS[1]])):
-        raise AdmissionError("Read-only inventory credential must be distinct")
+    if environ.get("PAWN_ACTION_R2_USE_CF_TOKEN") == "1":
+        access_key, secret_key = derived_credentials(environ.get("CLOUDFLARE_API_TOKEN", ""))
+    else:
+        if any(not environ.get(key) for key in S3_KEYS):
+            raise AdmissionError("Dedicated private-bucket S3 credentials required")
+        access_key, secret_key = (environ[key] for key in S3_KEYS)
+        if environ.get(WRITE_TOKEN) in (access_key, secret_key):
+            raise AdmissionError("Provisioning credential must be distinct from S3 credentials")
     try:
         import boto3
         from botocore.config import Config
@@ -232,15 +347,16 @@ def create_client(environ):
         raise AdmissionError("boto3 required only for manual private upload") from None
     return boto3.client(
         "s3", endpoint_url=f"https://{account}.r2.cloudflarestorage.com",
-        region_name="auto", aws_access_key_id=environ[S3_KEYS[0]],
-        aws_secret_access_key=environ[S3_KEYS[1]],
-        config=Config(retries={"mode": "standard", "max_attempts": 1}),
+        region_name="auto", aws_access_key_id=access_key,
+        aws_secret_access_key=secret_key,
+        config=Config(retries={"mode": "standard", **(
+            {"total_max_attempts": 1} if no_retry else {"max_attempts": 1})}),
     )
 
 
 def main(argv: list[str] | None = None, environ=None) -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("plan", "apply"))
+    parser.add_argument("action", choices=("plan", "capacity", "apply"))
     parser.add_argument("--candidate", required=True, type=Path)
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--confirm-immutable-upload", default="")
@@ -256,20 +372,29 @@ def main(argv: list[str] | None = None, environ=None) -> int:
             }, sort_keys=True))
             return 0
         confirmation = PREFIX + manifest["release"]
-        if args.confirm_immutable_upload != confirmation:
+        if args.action == "apply" and args.confirm_immutable_upload != confirmation:
             raise AdmissionError("Manual private upload requires exact confirmation " + confirmation)
-        # Re-admit the exact CURRENT Pawn Action main before even creating
-        # Cloudflare clients; Draft source PRs are not eligible.
-        receipt = admit(GithubReader(environ.get("GH_TOKEN", "")), args.source_sha)
+        if args.action == "capacity" and args.confirm_immutable_upload:
+            raise AdmissionError("Capacity inspection does not accept upload confirmation")
+        # Re-admit exact green main history before creating Cloudflare clients.
+        # Only the normal serialized release operation opts into ancestry.
+        receipt = admit(GithubReader(environ.get("GH_TOKEN", "")), args.source_sha,
+                        **({"allow_ancestor": True} if environ.get("PAWN_ACTION_QUEUED_RELEASE") == "1" else {}))
         require_receipt(manifest, receipt)
-        reader = CloudflareReadClient(environ)
+        reader = BucketInventory(BucketCreator(environ))
         private(reader)
         client = create_client(environ)
+        if args.action == "capacity":
+            result = capacity_report(inventory(client), entries)
+            private(reader)
+            result.update({"candidateRelease": manifest["release"], "sourceSha": args.source_sha})
+            print("PAWN_ACTION_PRIVATE_R2_CAPACITY " + json.dumps(result, sort_keys=True))
+            return 0
         result = publish(client, reader, args.candidate, args.source_sha, receipt)
         print("PAWN_ACTION_PRIVATE_R2_IMMUTABLE_VERIFIED " +
               json.dumps(result, sort_keys=True))
         return 0
-    except (AdmissionError, InventoryError, OSError) as exc:
+    except (AdmissionError, InventoryError, ProvisionError, OSError) as exc:
         print("PAWN_ACTION_PRIVATE_R2_BLOCKED: " + str(exc), file=sys.stderr)
         return 1
     except Exception:

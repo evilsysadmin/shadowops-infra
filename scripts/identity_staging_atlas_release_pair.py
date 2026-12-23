@@ -8,7 +8,7 @@ from copy import deepcopy
 import re
 
 from identity_staging_atlas_transition import (
-    ALLOWED_CONFIGS, CONFIG, SNOOKER_CONFIG, STARADVS_CONFIG, TARGET, DIGEST,
+    ALLOWED_CONFIGS, CONFIG, SNOOKER_CONFIG, STARADVS_CONFIG, TACTICAL_CONFIG, TARGET, DIGEST,
     AtlasTransitionBlocked, TransitionCheckpoint, image_from_atlas_container,
 )
 
@@ -37,7 +37,7 @@ def live_release(rows):
     return {"digest": digest, "source_sha": sha, "config": sources[0]}
 
 
-def check_pair(previous, candidate):
+def _check_release_identities(previous, candidate):
     for release in (previous, candidate):
         if (not isinstance(release, dict)
                 or set(release) != {"digest", "source_sha", "config"}
@@ -48,12 +48,25 @@ def check_pair(previous, candidate):
                 or not isinstance(release["config"], str)
                 or release["config"] not in ALLOWED_CONFIGS):
             raise AtlasTransitionBlocked("Invalid Atlas release identity")
-    if (previous["config"] not in {CONFIG, SNOOKER_CONFIG}
-            or candidate["config"] != STARADVS_CONFIG):
-        raise AtlasTransitionBlocked("Invalid Star Adventures config transition")
     if (previous["digest"] == candidate["digest"]
             and previous["source_sha"] != candidate["source_sha"]):
         raise AtlasTransitionBlocked("Conflicting image source identity")
+
+
+def check_pair(previous, candidate):
+    """Preserve the existing Star Adventures release contract."""
+    _check_release_identities(previous, candidate)
+    if (previous["config"] not in {CONFIG, SNOOKER_CONFIG}
+            or candidate["config"] != STARADVS_CONFIG):
+        raise AtlasTransitionBlocked("Invalid Star Adventures config transition")
+
+
+def check_tactical_pair(previous, candidate):
+    """Only a distinct, fixed Tactical configuration may follow a known release."""
+    _check_release_identities(previous, candidate)
+    if (previous["config"] not in {CONFIG, SNOOKER_CONFIG, STARADVS_CONFIG}
+            or candidate["config"] != TACTICAL_CONFIG):
+        raise AtlasTransitionBlocked("Invalid Tactical config transition")
 
 
 class ReleaseCheckpoint(TransitionCheckpoint):
@@ -69,6 +82,16 @@ class ReleaseCheckpoint(TransitionCheckpoint):
 def guarded_release(previous, candidate, *, journal, activate, verify):
     """Verify exact image AND config; a config-only change may reuse the image."""
     check_pair(previous, candidate)
+    _guarded_pair(previous, candidate, journal=journal, activate=activate, verify=verify)
+
+
+class TacticalReleaseCheckpoint(ReleaseCheckpoint):
+    """Same exclusive pending journal, with the Tactical-only pair contract."""
+    _check_digests = staticmethod(check_tactical_pair)
+
+
+def guarded_tactical_release(previous, candidate, *, journal, activate, verify):
+    check_tactical_pair(previous, candidate)
     _guarded_pair(previous, candidate, journal=journal, activate=activate, verify=verify)
 
 

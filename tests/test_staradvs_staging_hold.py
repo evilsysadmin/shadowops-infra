@@ -89,7 +89,7 @@ class HoldGateTests(unittest.TestCase):
 
     def test_automatic_staging_reconciliation_contract(self):
         workflow = (ROOT / ".github/workflows/staradvs-pages-staging.yml").read_text(encoding="utf-8")
-        self.assertIn("cron: '3,13,23,33,43,53 * * * *'", workflow)
+        self.assertNotIn("  schedule:\n", workflow)
         self.assertIn("  workflow_dispatch:", workflow)
         self.assertIn("  push:", workflow)
         self.assertIn("|| 'shadowops-staradvs-staging-pages' }}", workflow)
@@ -101,7 +101,7 @@ class HoldGateTests(unittest.TestCase):
         self.assertIn("STARADVS_STAGING_PUBLIC_READY", workflow)
         self.assertIn("STARADVS_STAGING_SUPERSEDED", workflow)
         # Documentation-only merges must not trigger a live publish.
-        push_block = workflow.split('  push:', 1)[1].split('  schedule:', 1)[0]
+        push_block = workflow.split('  push:', 1)[1].split('  workflow_dispatch:', 1)[0]
         self.assertNotIn("'docs/staradvs-staging.md'", push_block)
 
     def test_default_repo_state_leaves_existing_automatic_staging_enabled(self):

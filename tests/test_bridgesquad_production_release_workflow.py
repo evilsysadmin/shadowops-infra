@@ -74,10 +74,10 @@ class WorkflowTests(unittest.TestCase):
             "bridgesquad_source_admission.py check",
             "commits/main --jq .sha",
             "bridgesquad_production_release.py preflight \"$LIVE_SHA\" \"$TARGET_SHA\"",
-            "npx --yes wrangler@4.127.1 pages deploy",
-            "--project-name bridgesquad-production",
-            "--branch main",
-            "--commit-hash \"$TARGET_SHA\"",
+            "project_pages_publish.py bridgesquad-production",
+            'BRIDGESQUAD_RELEASE_CONFIRM: ${{ inputs.confirm }}',
+            'unset GH_TOKEN',
+            '"$RUNNER_TEMP/bridgesquad-protected" "$TARGET_SHA" "$ARTIFACT_DIGEST"',
             "bridgesquad_production_release.py postflight \"$TARGET_SHA\" \"$PRIOR_DEPLOYMENT_ID\"",
         ):
             with self.subTest(required=required):
@@ -87,9 +87,15 @@ class WorkflowTests(unittest.TestCase):
         self.assertLess(self.publish.index("release_package.py verify"),
                         self.publish.index("production_release.py preflight"))
         self.assertLess(self.publish.index("production_release.py preflight"),
-                        self.publish.index("wrangler@4.127.1 pages deploy"))
-        self.assertLess(self.publish.index("wrangler@4.127.1 pages deploy"),
+                        self.publish.index("project_pages_publish.py bridgesquad-production"))
+        self.assertLess(self.publish.index("project_pages_publish.py bridgesquad-production"),
                         self.publish.index("production_release.py postflight"))
+        upload = "project_pages_publish.py bridgesquad-production"
+        self.assertLess(self.publish.index("production_release.py fence"), self.publish.index(upload))
+        self.assertLess(self.publish.index("unset GH_TOKEN"), self.publish.index(upload))
+        self.assertNotIn("wrangler@", self.publish)
+        self.assertNotIn(upload, self.prepare)
+        self.assertNotIn(upload, self.contracts)
         self.assertIn("steps.before.outputs.prior_deployment_id", self.publish)
         self.assertIn("guest=401", self.publish)
         self.assertNotIn("wrangler pages project create", self.publish)
@@ -97,6 +103,15 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("secret put", self.publish)
         self.assertNotIn("github.io", self.yaml)
         self.assertNotIn("legacy_pages_guard", self.yaml)
+
+    def test_final_fence_reuses_exact_prior_deployment_id(self):
+        before_upload = self.publish.split("      - name: Upload only", 1)[0]
+        self.assertIn('PRIOR_DEPLOYMENT_ID: ${{ steps.before.outputs.prior_deployment_id }}', before_upload)
+        fence = 'bridgesquad_production_release.py fence "$LIVE_SHA" "$TARGET_SHA" "$PRIOR_DEPLOYMENT_ID"'
+        self.assertIn(fence, before_upload)
+        self.assertLess(before_upload.rindex("commits/main --jq .sha"), before_upload.index(fence))
+        self.assertEqual(before_upload.count("production_release.py preflight"), 1)
+        self.assertNotIn("continue-on-error", before_upload)
 
     def test_admission_only_reads_provider_and_rejects_unbound_identity(self):
         for required in ("quarantine.project(client, allow_bound=True)",

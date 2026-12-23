@@ -12,6 +12,10 @@ on:
 
 permissions:
   contents: read
+concurrency:
+  # Cancel only obsolete PR revisions; keep every main SHA's validation.
+  group: identity-core-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   core:
@@ -20,9 +24,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
           cache: false
       - name: Reject unformatted Go
         run: |

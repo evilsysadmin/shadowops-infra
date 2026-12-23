@@ -1,0 +1,5 @@
+# Only runtime source belongs in the exporter build context.
+*
+!Dockerfile
+!exporter.py
+!fleet_observation.py

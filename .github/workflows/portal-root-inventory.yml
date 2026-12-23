@@ -3,23 +3,31 @@ on:
   pull_request:
     paths:
       - 'scripts/portal_root_inventory.py'
+      - 'scripts/portal_pages.py'
       - 'tests/test_portal_root_inventory.py'
       - '.github/workflows/portal-root-inventory.yml'
   push:
     branches: [main]
     paths:
       - 'scripts/portal_root_inventory.py'
+      - 'scripts/portal_pages.py'
       - 'tests/test_portal_root_inventory.py'
       - '.github/workflows/portal-root-inventory.yml'
   workflow_dispatch:
 permissions:
   contents: read
+# Only obsolete PR revisions may cancel; preserve each main/manual observation.
+concurrency:
+  group: portal-root-inventory-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   offline-contracts:
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: python3 -m unittest discover -s tests -p 'test_portal_root_inventory.py' -v
       - run: python3 scripts/portal_root_inventory.py self-test
   observe-live-root:

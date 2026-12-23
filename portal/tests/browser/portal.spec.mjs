@@ -183,21 +183,28 @@ test('both deployed hosts link only to their own world environments, even withou
       await expect(page.locator('.mobile-environment')).toHaveCount(0);
       await expect(page.locator('.shell')).toHaveAttribute('data-environment','production');
     }
+    if (starLaunchable) {
+      await expect(page.locator('.library-card')).toHaveCount(10);
+      await expect(page.locator('a.library-play')).toHaveCount(8);
+      for (const [id,destination] of Object.entries(expected)) {
+        await expect(page.locator(`.library-card[data-game="${id}"] a.library-play`)).toHaveAttribute('href',destination);
+      }
+      await expect(page.locator('.stage')).toHaveCount(0);
+      await expect(page.locator('.header-aside')).toHaveText('STAGING · ENTORNO DE PRUEBAS');
+      await page.unrouteAll();
+      continue;
+    }
     for (const [id,destination] of Object.entries(expected)) {
       await page.locator(`.world-button[data-world="${id}"]`).click();
       if (destination) {
         await expect(page.locator('a.enter-link')).toHaveAttribute('href', destination);
         await expect(page.locator('a.enter-link')).toHaveAttribute('aria-label',
-          `Abrir ${id === 'chess' ? 'Chess Studio' : id === 'chronicles' ? 'Chronicles' : 'Star Adventures'} en ${starLaunchable ? 'staging' : 'producción'}`);
-        await expect(page.locator('a.enter-link')).toHaveText(starLaunchable
-          ? 'Entrar · staging ↗' : 'Visitar mundo ↗');
+          `Abrir ${id === 'chess' ? 'Chess Studio' : id === 'chronicles' ? 'Chronicles' : 'Star Adventures'} en producción`);
+        await expect(page.locator('a.enter-link')).toHaveText('Visitar mundo ↗');
       } else {
         await expect(page.locator('a.enter-link')).toHaveCount(0);
         await expect(page.locator('.unavailable')).toHaveText('EN DESARROLLO');
       }
-    }
-    if (starLaunchable) {
-      await expect(page.locator('.header-aside')).toHaveText('STAGING · ENTORNO DE PRUEBAS');
     }
     await page.unrouteAll();
   }
@@ -526,3 +533,48 @@ test('normal catalog does not enable render timing instrumentation',async({page}
   await expect(stage).toHaveAttribute('data-scene','active',{timeout:15000});
   expect(await stage.evaluate(el=>typeof el.portalPerfSnapshot)).toBe('undefined');
 });
+
+for (const width of [360,390,430,1440]) {
+  test(`staging library ${width}: eight direct links, no scroll overflow or WebGL`, async ({page},testInfo)=>{
+    await page.setViewportSize({width,height:900});
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await page.route('https://staging.shadowops.dpdns.org/**',async route=>{
+      const u=new URL(route.request().url());
+      await route.fulfill({response:await route.fetch({url:'http://127.0.0.1:4173'+u.pathname+u.search})});
+    });
+    await page.goto('https://staging.shadowops.dpdns.org/');
+    await expect(page.getByRole('heading',{name:'Todos los juegos'})).toBeVisible();
+    await expect(page.locator('.library-card')).toHaveCount(10);
+    await expect(page.locator('a.library-play')).toHaveCount(8);
+    await expect(page.locator('.library-card[data-game="tactics"] a')).toHaveCount(0);
+    await expect(page.locator('.library-card[data-game="black-protocol"] a')).toHaveCount(0);
+    await expect(page.locator('canvas')).toHaveCount(0);
+    const search = page.getByRole('searchbox',{name:'Buscar un juego'});
+    await search.fill('futbol');
+    await expect(page.locator('.library-card:visible')).toHaveCount(1);
+    await expect(page.locator('.library-card[data-game="football"]')).toBeVisible();
+    await search.fill('no existe');
+    await expect(page.getByText('No hay juegos con esos filtros. Prueba otra búsqueda o género.')).toBeVisible();
+    await search.clear();
+    await page.getByLabel('Explorar por género').selectOption('DEPORTE');
+    await expect(page.locator('.library-card:visible')).toHaveCount(2);
+    await page.getByLabel('Explorar por género').selectOption('');
+    await expect(page.locator('.library-card:visible')).toHaveCount(10);
+    expect(await page.locator('a.library-play').evaluateAll(links=>links.map(a=>a.href))).toEqual([
+      'https://staging.chess-studio.shadowops.dpdns.org/',
+      'https://staging.chronicles.shadowops.dpdns.org/',
+      'https://staging.staradvs.shadowops.dpdns.org/',
+      'https://staging.tactical.shadowops.dpdns.org/',
+      'https://staging.football.shadowops.dpdns.org/',
+      'https://staging.pawnaction.shadowops.dpdns.org/',
+      'https://staging.snooker.shadowops.dpdns.org/',
+      'https://staging.bridgesquad.shadowops.dpdns.org/',
+    ]);
+    await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth)).toBeLessThanOrEqual(1);
+    await testInfo.attach('staging-library-'+width,{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
+    // Verify a native play link navigates on one activation, intercepting the target.
+    await page.route('https://staging.pawnaction.shadowops.dpdns.org/',route=>route.fulfill({body:'Pawn destination'}));
+    await page.getByRole('link',{name:'Jugar a Pawn Action en staging'}).click();
+    await expect(page).toHaveURL('https://staging.pawnaction.shadowops.dpdns.org/');
+  });
+}

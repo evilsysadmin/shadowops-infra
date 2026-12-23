@@ -17,7 +17,7 @@ on:
       - 'tests/staradvs-browser-release-gate.test.mjs'
       - 'docs/staradvs-protected-publish.md'
   workflow_run:
-    workflows: ['Star Adventures · protected ShadowOps ID Pages staging publish (manual only)']
+    workflows: ['Star Adventures · protected ShadowOps ID Pages staging publish']
     types: [completed]
   workflow_dispatch:
 

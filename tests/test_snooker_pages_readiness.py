@@ -55,6 +55,17 @@ def own_record():
 
 
 class SnookerReadinessTests(unittest.TestCase):
+    def test_adapter_uses_shared_inventory_with_fixed_identity(self):
+        import project_pages_inventory as shared
+        from unittest.mock import patch
+        self.assertIs(readiness.CloudflareClient, shared.CloudflareClient)
+        self.assertIs(readiness.InventoryError, shared.InventoryError)
+        cf = inventory()
+        with patch.object(readiness, "inspect_project", return_value={"proof": True}) as engine:
+            self.assertEqual(readiness.inspect(cf), {"proof": True})
+            engine.assert_called_once_with(cf, project_name=readiness.PROJECT,
+                                           hostname=readiness.HOST)
+
     def test_absent_resources_are_safe_and_not_claimed_as_deployed(self):
         cf = inventory()
         self.assertEqual(readiness.inspect(cf), {

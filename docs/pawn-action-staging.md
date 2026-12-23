@@ -430,7 +430,7 @@ The new `scripts/pawn_action_private_r2_create.py` supports:
 python3 scripts/pawn_action_private_r2_create.py plan
 
 # MANUAL ONLY, when operator has independently checked target account:
-# The two distinct Cloudflare API tokens must be set in the protected
+# Use the existing Pawn Action provisioning credential in the protected
 # staging GitHub environment. No secret values may be written to logs.
 python3 scripts/pawn_action_private_r2_create.py create \
   --confirm-bucket pawn-action-staging-private
@@ -442,16 +442,18 @@ PRs and pushes run **offline unit tests only** and have no Cloudflare
 secrets. A manual `workflow_dispatch` from the protected `main`
 branch, with `operation=create` and exact
 `confirm_bucket=pawn-action-staging-private`, is the **only** job path
-that receives a provisioning credential under environment `staging`.
+that may create the bucket. The explicit `diagnose` operation is GET-only.
 
 The operator must configure:
 
 - `CLOUDFLARE_ACCOUNT_ID` — existing exact 32-hex account identity.
-- `CLOUDFLARE_API_TOKEN` — read-only token permitted to GET bucket,
-  managed r2.dev settings and custom domains.
-- `PAWN_ACTION_R2_PROVISION_TOKEN` — **different** Cloudflare API
-  token with R2 create/write permission, reserved for this manual job.
-  Do **not** reuse the read-only token or a Chess Studio publisher key.
+- `PAWN_ACTION_PAGES_PROVISION_TOKEN` — existing Pawn Action provisioning
+  token, also used for Pages and canonical DNS; requires Workers R2 Storage Edit.
+  For this create-once operation it authenticates both exact-bucket GETs and
+  the single creation POST. It is not a read-only provider credential.
+- `CLOUDFLARE_API_TOKEN` — general read-only inventory token, unchanged;
+  needed by this workflow only for the explicit two-token `diagnose` operation.
+  S3 publication keys remain separate.
 
 The implementation can issue **at most one** Cloudflare write, a
 POST creating only the exact new bucket name. It never tries to
@@ -463,8 +465,12 @@ Safety behavior:
 - An absent bucket is the only state in which creation may be attempted;
   a matching already-private bucket returns `already_private` with no
   writes; public or unverified existing buckets are rejected.
-- The explicit confirmation, account equality and separate API token
-  checks all run **before** any Cloudflare write.
+- Explicit confirmation, exact account identity and provisioning credential
+  checks run **before** any Cloudflare write. The create-specific reader only
+  allows GETs for the exact bucket and its two privacy endpoints; redirects
+  are refused. Only HTTP 404 with R2 error 10006 establishes absence.
+  This narrow application allowlist does not reduce the provider-side scope
+  of the provisioning token.
 - API conflicts, timeouts, unexpected response/status or ownership mismatch
   **never trigger automatic retries**. An unknown outcome requires a new
   read-only inventory and operator inspection.
@@ -512,8 +518,9 @@ A private upload requires **all** of these conditions:
   Chromium gameplay evidence. A draft migration branch is not eligible.
 - The provided candidate and every per-file digest are reproduced
   locally, and its visual/source CI receipt matches the verified run.
-- Cloudflare `CLOUDFLARE_API_TOKEN` can read bucket and domain settings;
-  `inspect` proves the exact bucket is private, with `r2.dev`
+- The existing `PAWN_ACTION_PAGES_PROVISION_TOKEN` authenticates the
+  exact-bucket GET-only inventory used for provisioning; `inspect` proves
+  the exact bucket is private, with `r2.dev`
   disabled and no custom domains, **both before and after** the upload.
 - A separate, narrowly scoped R2 S3 token is provisioned only for
   bucket `pawn-action-staging-private` as
@@ -523,7 +530,10 @@ A private upload requires **all** of these conditions:
   bucket name on **every** list/get/put request.
 - The bucket inventory is bounded, fully paginated and restricted to
   the `pawn-action/releases/` namespace. The projected private
-  bucket budget must not exceed **512 MiB**.
+  bucket budget must not exceed **1 GiB**. When the budget blocks an
+  upload, the publisher emits `PAWN_ACTION_PRIVATE_R2_CAPACITY`: existing,
+  projected and missing bytes, grouped release sizes, and any unclassified
+  bytes. This is diagnostic only; the upload still fails before any PUT.
 - All existing release-key content is verified with full SHA-256
   readback before a new upload. New writes require atomic
   `If-None-Match: *`, then SHA-256 readback. A concurrent 412 is
@@ -556,8 +566,8 @@ upload would still require a later, independently approved
 `PAWN_ACTION_PRIVATE_RELEASE` binding, session-capable bootstrap
 and end-to-end browser acceptance before gameplay can be revealed.
 
-**Release status:** The actual private bucket has not yet been
-observed/created, and `evilsysadmin/pawn-action` PR #1 is still
+**Release status:** The private bucket was created and verified private
+in Infra run 49174314629. `evilsysadmin/pawn-action` PR #1 is still
 Draft rather than an admitted current-`main` release. No real R2
 upload is performed by this PR or its automatic GitHub Actions jobs.
 The `Pawn Action · exact source Web artifact admission` workflow
@@ -617,3 +627,118 @@ DNS or release was changed in this PR. The standalone source
 acceptance and an admitted green `main` release. Next acceptance:
 test a real browser login and gameplay lifecycle once the private
 bucket and trusted staging service identity actually exist.
+
+
+## Activate the provisioned Pawn Action consumer on the existing Atlas runtime
+
+A successful `provision pawn_action_consumer=enable` is custody only; the live
+login check must still pass. The root-only shared Atlas operator now has an
+explicit `pawn-action` adapter. It adds only the previously provisioned Pawn
+Action proof to a new private candidate, preserves all existing consumers
+and Atlas credentials, and requires the same signed image digest and source
+SHA on both sides of the transition. It refuses to enable dormant consumers,
+change image, overwrite the previous config, or bypass the restore checkpoint.
+
+On the OCI staging host, inspect the active Identity image, source SHA and
+mount without printing the secret JSON:
+
+```bash
+sudo docker ps --filter label=com.docker.compose.project=shadowops-identity-staging \
+  --filter label=com.docker.compose.service=identity --format '{{.ID}}'
+# Require exactly one container; substitute its ID below.
+sudo docker inspect --format '{{.Config.Image}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{range .Mounts}}{{if eq .Destination "/run/secrets/identity-staging.json"}}{{.Source}}{{end}}{{end}}' CONTAINER_ID
+```
+
+Install the reviewed Infra revision using the existing root-owned checkout
+and `host/install-identity-staging.sh <exact-reviewed-infra-SHA>` through
+operator SSH, not OCI Run Command. Refresh encrypted backup/restore evidence
+using the existing reviewed operators if needed. Use the existing staging
+Vault OCID, and the predecessor selector matching the observed mount:
+`atlas`, `snooker`, `staradvs`, `tactical`, `cyberradar`, or `bridgesquad`.
+
+```bash
+sudo /usr/local/sbin/shadowops-identity-atlas-project deploy-project \
+  pawn-action "$VAULT_OCID" "$PREDECESSOR" "$ACTIVE_SHA" "$ACTIVE_DIGEST" \
+  "$ACTIVE_SHA" "$ACTIVE_DIGEST"
+```
+
+The operator verifies the actual active release, independently checks signed
+image provenance, existing and candidate connectivity and exact public return
+URLs, and recreates only Identity. It rolls back to the exact prior
+image/config if the candidate is not verified. Do not retry an unverified
+rollback. No new delegated sudo permission, no database writes, and no
+DNS or Pages changes are introduced by this operation. If the currently
+running image cannot admit Pawn Action, stop and separately review its
+image upgrade. After a successful receipt, rerun
+`pawn-action-protected-pages.yml` to confirm the public login callback.
+
+
+### Recover a failed pre-deployment reconciliation
+
+If the exact local Pawn Action release request completed with a binding-step failure after successful private R2 upload/readback, and the protected Worker deployment and final audit were skipped, an operator may explicitly start a new reconciliation with `make onboard-game PROJECT=pawn-action MODE=recover REQUEST_ID=FAILED_REQUEST_ID`. The command verifies the exact terminal first-attempt run and its job/step evidence, requires the matching pending local journal and observed holding HTTP 503, and re-admits current source before atomically recording a new request. The protected workflow must independently reclassify the live holding release and verify all bindings and immutable bytes; this does not repeat custody or Identity activation. Do not use this route after deployment began, for uncertain/active runs, or to repair an unrelated live release. `MODE=resume` remains observation-only; never delete the journal to retry an unknown write.
+
+
+### Update an existing protected staging release
+
+After the existing release passes a read-only perimeter audit, dispatch `pawn-action-private-release.yml` with `operation=update`, `source_sha` equal to the exact newly admitted current game main, `previous_source_sha` equal to the exact canonical deployed predecessor, and `previous_release` equal to its 16-character immutable R2 release. Leave `confirm_release` empty; the workflow derives the new immutable receipt from its admitted artifact. It audits the old guest perimeter, checks exact old deployment and binding state again before mutation, verifies immutable new bytes, then publishes only the new Worker. No Identity custody, DNS, production or public asset changes. If an update fails after binding or deployment, inspect the live state before retrying; no blind rollback or duplicate write is authorized. The old workstation journal remains historical until a separate reviewed verification/closure operation.
+
+## Private R2 capacity diagnosis (read-only)
+
+Dispatch `pawn-action-private-release.yml` with `operation=capacity`, exact current green Pawn Action `source_sha`, and all confirmation/predecessor inputs empty. It uses the existing serialized protected staging workflow and source admission, proves the dedicated bucket private, lists its entire inventory, and prints `PAWN_ACTION_PRIVATE_R2_CAPACITY` even when over budget. It does not create buckets, upload/delete objects, bind or deploy Pages, or emit a deployment receipt. The report lists up to 64 validated release IDs with byte counts (the complete inventory is always counted); unclassified bytes are never ignored. `hasRequiredFiles` describes names only, not verified content integrity. The report does not determine references, ordering or rollback eligibility and explicitly sets `deletionAuthorized=false`. Do not infer a deletion list from it: first verify the live canonical release, historical deployment/alias references and explicit rollback set; retirement/deletion requires a separate reviewed protected operation. The dedicated private staging limit is 1 GiB; the separate legacy shared/public uploader limits are unchanged.
+
+## Explicit private R2 retirement (staging only)
+
+Proposed retention window: canonical active release plus two verified rollback releases, with space reserved for the next admitted candidate. Historical Pages aliases are deny-only; retiring their R2 release also intentionally retires the ability to roll back to those old deployments. Do not select rollback IDs by lexical digest order, object age alone or unverified deployment history. Select the two rollback IDs and exact obsolete IDs from reviewed successful cutover receipts, and keep unclassified or uncertain objects. Do not perform out-of-band writes to this bucket while the serialized workflow is running.
+
+1. Dispatch `operation=retention-plan` with current green `source_sha`, two comma-separated `retain_releases` IDs, exact comma-separated `retire_releases` IDs and no confirmation. The plan audits the current canonical deployment and historical aliases, proves privacy, validates retained runtime file presence and inventories the entire bucket. Check every named retired release, reclaimed bytes, resulting capacity and the plan's `sha256:` confirmation. File presence is not a fresh rollback integrity or authenticated gameplay test.
+2. If the plan is correct, dispatch `operation=retention-apply` with exactly the same inputs and `retention_confirmation` copied from the plan. No other operations are authorized. It re-admits the exact candidate and recomputes the plan, fences the canonical deployment and private bucket, deletes only explicitly enumerated keys (never prefixes), and verifies the exact remaining inventory and unchanged canonical perimeter. Any changed inventory, identity, insufficient space, unknown object within a selected release or uncertain delete stops; obtain a fresh plan rather than retrying blindly. A partial failure may have removed some approved obsolete keys and requires inspection.
+3. After successful retirement, dispatch `operation=release` for the still-current green source SHA. No automatic retry or rollback is implicit in retirement.
+
+The 1 GiB private staging cap stays enforced. These first cleanup operations are explicitly reviewed and manual, not a timer or lifecycle rule. Automatic release-time retention requires a subsequent reviewed policy that derives its rollback set from durable verified receipts, not from guessed age or digest ordering.
+
+### Cleanup independent of pending game builds
+
+Use `cleanup-plan` then `cleanup-apply` when retiring known obsolete releases without reserving a specific new candidate. Here `source_sha` is the exact **currently deployed** game source SHA from the audited canonical Pages deployment, not current game main. All other retention inputs and explicit confirmation rules remain unchanged. The same serialized protected workflow fences the live deployment, verifies privacy and explicit rollback IDs, confirms the exact complete inventory and approved object keys, and verifies remaining inventory. No candidate is downloaded or uploaded, no source admission is bypassed for publishing, and no deployment is performed. The receipt has `mode=cleanup-only`, `candidateRelease=null`, `availableBytesAfter` and `publicationCapacityVerified=false`. A changed live deployment or inventory invalidates the plan; a merge that has not deployed does not. Do not select unpublished or unverified objects for retirement; select exact obsolete IDs from reviewed historical successful deployment receipts. Actual next release capacity and current-green source checks still occur independently in the normal `release` operation. The existing candidate-bound `retention-plan` / `retention-apply` operations remain available.
+
+### Cutover receipts for future retention
+
+Actual protected cutovers (not prepare, cleanup, no-op release, standalone audit or Worker refresh) preserve a small immutable GitHub Actions artifact `pawn-action-release-receipt-<run-id>-<attempt>` after the successful canonical/alias audit. It binds the admitted source artifact, exact runtime keys/sizes/SHA256, canonical deployment, audited guest perimeter, and known immediate predecessor where available. It carries no credentials or runtime bytes and does not claim authenticated gameplay or authorize deletion. Artifacts request 90-day retention, subject to repository policy; missing/expired receipts are not permission to guess. A future automatic retention consumer must authenticate exact producing workflow, successful run/attempt/job, source lineage and current live anchor before selecting a rollback set; legacy/untracked objects remain manual-review only. If receipt creation/upload fails after deployment, treat that as missing evidence, not proof that the cutover did not occur: inspect live state before retrying. No automatic deletion or new schedule is enabled.
+
+
+### Receipt selection preview (offline prerequisite)
+
+The pure `pawn_action_retention_selection.preview` helper validates receipt shape, exact anchor, contiguous predecessor lineage and inventory keys/sizes. Protects active, two immediate rollbacks and candidate. Suggests only oldest evidenced complete releases needed for capacity; excludes unknown or mismatched releases and rejects insufficient evidence. No approval token, provider calls, deletion authority or release integration. Producer authenticity and fresh live audit must be established separately. Existing manual retention remains unchanged.
+
+
+### Authenticated receipt reader (read-only prerequisite)
+
+The `pawn_action_receipt_provenance.read_receipt` helper binds an exact Infra Actions run, current attempt, pinned workflow identity, reviewed producer ancestry, successful release job and cutover/receipt steps to one unexpired artifact. It verifies ZIP size/digest, bounds and validates the sole JSON member, checks payload producer identity and rechecks the run against reruns. Authenticated requests stay on api.github.com; signed artifact downloads receive no token. No release integration or deletion authority yet; source lineage, current live audit and inventory/rollback verification remain independent gates. Older releases without receipts stay manual-review only.
+
+
+### Authenticated retention diagnostic
+
+Dispatch `operation=receipt-preview` with exact current green `source_sha`, no confirmations or retain/retire inputs. It uses the serialized staging workflow, source admission, private inventory and audited live anchor. Under capacity pressure it checks a bounded window of 24 successful main dispatches, authenticates available current-attempt receipt artifacts and verifies strict source ancestry before selection. The report never authorizes or performs deletion and never returns a confirmation. When it can suggest retirement, it first streams SHA256 readback of the active release, both immediate rollbacks and every proposed obsolete release against authenticated receipt metadata. The total selected readback is separately bounded to 512 MiB (or the lower configured private staging budget); missing or changed bytes block the proposal. Capacity-ok or insufficient-evidence results do not perform unnecessary content readback. Missing active/two rollback receipts returns manual-review-required; older expired/untracked objects remain untouched. Rechecks privacy, live identity, inventory and candidate admission before returning. Normal release and explicit retention/cleanup workflows remain unchanged. The bounded window is not exhaustive history.
+
+
+### Capacity headroom and storage efficiency
+
+The observed 2026-12-17 capacity refusal was caused by the internal 512 MiB budget, not a provider quota: 507,107,521 existing bytes plus a 42,337,936-byte admitted candidate. Each immutable Web release currently stores its own nine runtime objects, even when individual files are unchanged. The dedicated staging budget is now a bounded 1 GiB to give the receipt-backed retention migration room; the account-wide Cloudflare billing allowance is shared across buckets and is not guaranteed by this per-bucket limit. Privacy, exact source admission, SHA256 readback, conditional PUT, serialized deployment and explicit deletion authorization are unchanged. No public/shared budget is raised.
+
+Capacity reports include candidate bytes, post-publication headroom, and an estimate of additional full releases of the same size (null for cleanup-only operations). A successful publication preflight logs PAWN_ACTION_PRIVATE_R2_HEADROOM at 75% projected utilization or fewer than four estimated additional full releases. This is diagnostic only, never automatic deletion. Hard-cap violations still fail before writes. The intended steady state remains active plus two verified rollbacks and one admitted candidate, rather than filling 1 GiB. Keep legacy objects under reviewed cleanup; never infer that absent receipt evidence makes them disposable. Future storage optimization should measure SHA256-equal payloads across receipts before introducing shared content-addressed runtime objects and reference-aware GC. Do not change runtime URL/access contracts or expire live/rollback objects by age alone.
+
+
+### Two-release staging retention policy
+
+Keep the canonical active release and its immediate verified rollback in steady state; the candidate is temporary until a successful audited cutover. At the observed ~40.4 MiB per release this is ~81 MiB steady state and ~121 MiB during publication. The 1 GiB cap is a safety ceiling, not the retention target. Do not use age-based R2 lifecycle rules for deployment data. Explicit cleanup and retention operations accept either one verified rollback ID (normal policy) or two (optional extra rollback). Existing plan confirmations still bind the exact inventory and retained IDs.
+
+New read-only `receipt-cleanup-preview` dispatch requires the exact **currently deployed** source SHA, no candidate download, no confirmations, and no operator-supplied retirement IDs. It authenticates the active and immediate predecessor receipts and strict source ancestry even when capacity is available, selects older complete matching receipts in lineage order, bounds the SHA256 readback batch, and checks privacy/live anchor/inventory again before returning. It never authorizes or performs deletion. Legacy/untracked, altered or ambiguous releases remain untouched; missing active/predecessor evidence requires manual review. Use the resulting reviewed explicit IDs with `cleanup-plan` and `cleanup-apply`. The existing pressure-only candidate diagnostic retains its conservative two-rollback behavior for compatibility; automatic post-cutover deletion is not yet enabled. No changes to public assets or historical aliases.
+
+
+### Automatic post-cutover retention
+
+A normal serialized `release` update performs the two-release policy only after the canonical audit and exact receipt artifact upload succeed. It rebuilds the current receipt from the admitted local package and audit (the current run is not yet a completed historical producer), authenticates older successful receipt attempts, verifies contiguous main ancestry and checks live deployment identity and private bucket state. The active and immediate predecessor plus each selected obsolete release receive bounded SHA256 readback. The reviewed workflow policy supplies the authority for exact inventory-bound deletion; no caller-provided retirement IDs, wildcard deletes or expiry rules are used. Recheck the reviewed Infra revision, canonical fence, privacy and inventory before writes. An uncertain delete stops; never blindly retry. Missing rollback evidence defers cleanup. A cleanup error is surfaced separately as a warning after a successful cutover so the deployment receipt remains usable; inspect inventory, not redeploy, to recover. Historical releases lacking authenticated receipts remain manual-review only; steady-state two-release retention applies to the evidenced chain after the legacy backlog is cleaned. No changes to public assets, Pages aliases, DNS or Identity.
+
+
+### Bounded fresh-run recovery on reviewed Infra advancement
+
+A normal uncorrelated `release` that fails at one of the reviewed-Infra fences before binding, with the binding step skipped, may automatically enqueue one fresh run. The recovery job verifies a strictly newer protected Infra main revision and re-admits the **original** exact green game SHA, even if game main advanced. It uses only Actions write and source read capability, never Cloudflare write credentials. The new run joins the existing serialized queue and repeats all gates on its own pinned Infra revision; it cannot downgrade a newer active release. `recovery_attempt=true` prevents an automatic retry of the recovery itself. Same-revision failures, explicit operator-correlated operations, uncertain binding or deployment, or missing evidence remain manual. The failed original run stays failed; a recovery request is not a cutover receipt. No scheduled polling or blind retry of an ambiguous dispatch. This recovers the observed Infra-race failure; missing initial source notifications are a separate reconciliation concern.

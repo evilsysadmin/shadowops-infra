@@ -2,7 +2,14 @@ name: Bridge Squad · source release admission (read-only)
 on:
   pull_request:
     paths:
+      - 'scripts/project_onboarding.py'
+      - 'scripts/project_pages_inventory.py'
+      - 'config/projects/**'
+      - 'config/release-sources/**'
+      - 'config/identity/platform-contract.json'
       - 'scripts/bridgesquad_source_admission.py'
+      - 'scripts/project_release_admission.py'
+      - 'scripts/project_release_manifest.py'
       - 'scripts/bridgesquad_source_snapshot.py'
       - 'tests/test_bridgesquad_source_snapshot.py'
       - 'scripts/bridgesquad_sealed_candidate_dedupe.py'
@@ -19,7 +26,16 @@ on:
   push:
     branches: [main]
     paths:
+      - 'scripts/project_onboarding.py'
+      - 'scripts/project_pages_inventory.py'
+      - 'config/projects/**'
+      - 'config/release-sources/**'
+      - 'config/identity/platform-contract.json'
       - 'scripts/bridgesquad_source_admission.py'
+      - 'scripts/project_release_admission.py'
+      - 'scripts/project_release_manifest.py'
+      - 'scripts/bridgesquad_source_snapshot.py'
+      - 'tests/test_bridgesquad_source_snapshot.py'
       - 'scripts/bridgesquad_sealed_candidate_dedupe.py'
       - 'tests/test_bridgesquad_source_admission.py'
       - 'tests/test_bridgesquad_sealed_candidate_dedupe.py'
@@ -38,7 +54,8 @@ on:
     - cron: '19 7 * * *'
 concurrency:
   group: bridgesquad-sealed-handoff-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'main' }}
-  cancel-in-progress: false
+  # Cancel only obsolete offline PR revisions; keep protected main runs serialized.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
   actions: read
@@ -55,6 +72,7 @@ jobs:
         run: |
           python3 -m unittest discover -s tests -p test_bridgesquad_source_admission.py -v
           python3 -m unittest discover -s tests -p test_bridgesquad_source_snapshot.py -v
+          python3 -m unittest discover -s tests -p test_bridgesquad_sealed_candidate_dedupe.py -v
           python3 -m py_compile scripts/bridgesquad_source_snapshot.py
       - run: python3 -m py_compile scripts/bridgesquad_source_admission.py
       - name: Verify sealed Pages package contains only trusted Infra Worker
@@ -160,12 +178,26 @@ jobs:
           set -euo pipefail
           python3 scripts/bridgesquad_release_package.py prepare             "$RUNNER_TEMP/bridgesquad-source.zip" "$ARTIFACT_DIGEST"             "$SOURCE_SHA" "$RUNNER_TEMP/bridgesquad-sealed"
           python3 scripts/bridgesquad_release_package.py verify             "$RUNNER_TEMP/bridgesquad-sealed" "$ARTIFACT_DIGEST" "$SOURCE_SHA"
+      # Pin the browser tooling proven by the successful sealed candidate run.
+      - name: Install pinned Playwright and resolve browser cache key
+        if: steps.duplicate.outputs.sealed_exists != 'true'
+        id: playwright
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check 'playwright==1.66.0'
+          python3 -c 'from importlib.metadata import version; print("version=" + version("playwright"))' >> "$GITHUB_OUTPUT"
+      - name: Restore exact Playwright browser downloads
+        if: steps.duplicate.outputs.sealed_exists != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: bridgesquad-sealed-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
       - name: Real Chromium against exactly sealed HTML and real signed-Ed25519 Infra Worker
         if: steps.duplicate.outputs.sealed_exists != 'true'
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m pip install --disable-pip-version-check 'playwright>=1.50,<2'
           python3 -m playwright install --with-deps chromium
           python3 scripts/bridgesquad_sealed_worker_browser.py "$RUNNER_TEMP/bridgesquad-sealed"
           echo 'BRIDGESQUAD_SEALED_CHROMIUM_OK guest-401 signed-login gameplay renewal revocation aliases-404'

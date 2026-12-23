@@ -1,4 +1,5 @@
 name: ShadowOps Identity · isolated staging operational handoff
+run-name: ${{ inputs.action == 'pawn-action-custody' && format('Pawn Action custody {0}', inputs.request_id || github.run_id) || github.workflow }}
 on:
   pull_request:
     paths:
@@ -6,6 +7,7 @@ on:
       - 'compose.identity.staging.atlas-evaluation.yaml'
       - 'compose.identity.atlas.staging.yaml'
       - 'host/*identity-staging*'
+      - 'host/ensure-identity-staging-gh.sh'
       - 'host/identity-atlas-staging-backup.py'
       - 'host/identity-atlas-staging-backup.service'
       - 'host/identity-atlas-staging-backup.timer'
@@ -17,14 +19,26 @@ on:
       - 'host/identity-atlas-staging-staradvs.py'
       - 'host/inspect-identity-atlas-snooker-audience-over-ssh.sh'
       - 'scripts/identity_staging_*.py'
+      - 'scripts/project_registered_custody.py'
+      - 'scripts/project_registered_identity.py'
+      - 'scripts/radar_identity_vault.py'
+      - 'scripts/radar_atlas_*.py'
+      - 'scripts/radar_identity_image_admission.py'
+      - 'tests/test_radar_atlas_*.py'
+      - 'tests/test_radar_identity_image_admission.py'
+      - 'tests/test_cyberradar_identity_custody.py'
+      - 'tests/test_identity_staging_project_entrypoint.py'
+      - 'host/identity-atlas-staging-cyberradar.py'
       - 'tests/test_identity_staging_*.py'
       - 'tests/test_identity_pawn_action.py'
       - 'tests/test_identity_snooker.py'
       - 'tests/test_identity_staradvs.py'
       - 'tests/test_identity_bridgesquad.py'
+      - 'tests/test_identity_tactical.py'
       - 'tests/test_identity_platform_contract.py'
       - 'config/identity/platform-contract.json'
       - '.github/workflows/identity-staging-operations.yml'
+      - '.github/actions/setup-oci-sdk/**'
   push:
     branches: [main]
     paths:
@@ -32,6 +46,7 @@ on:
       - 'compose.identity.staging.atlas-evaluation.yaml'
       - 'compose.identity.atlas.staging.yaml'
       - 'host/*identity-staging*'
+      - 'host/ensure-identity-staging-gh.sh'
       - 'host/identity-atlas-staging-backup.py'
       - 'host/identity-atlas-staging-backup.service'
       - 'host/identity-atlas-staging-backup.timer'
@@ -43,21 +58,37 @@ on:
       - 'host/identity-atlas-staging-staradvs.py'
       - 'host/inspect-identity-atlas-snooker-audience-over-ssh.sh'
       - 'scripts/identity_staging_*.py'
+      - 'scripts/project_registered_custody.py'
+      - 'scripts/project_registered_identity.py'
+      - 'scripts/radar_identity_vault.py'
+      - 'scripts/radar_atlas_*.py'
+      - 'scripts/radar_identity_image_admission.py'
+      - 'tests/test_radar_atlas_*.py'
+      - 'tests/test_radar_identity_image_admission.py'
+      - 'tests/test_cyberradar_identity_custody.py'
+      - 'tests/test_identity_staging_project_entrypoint.py'
+      - 'host/identity-atlas-staging-cyberradar.py'
       - 'tests/test_identity_staging_*.py'
       - 'tests/test_identity_pawn_action.py'
       - 'tests/test_identity_snooker.py'
       - 'tests/test_identity_staradvs.py'
       - 'tests/test_identity_bridgesquad.py'
+      - 'tests/test_identity_tactical.py'
       - 'tests/test_identity_platform_contract.py'
       - 'config/identity/platform-contract.json'
       - '.github/workflows/identity-staging-operations.yml'
+      - '.github/actions/setup-oci-sdk/**'
   workflow_dispatch:
     inputs:
       action:
         type: choice
-        options: [provision, deploy, inspect, backup, atlas-custody, atlas-prepare, atlas-prepare-database-scoped, atlas-snooker-config, atlas-preflight, atlas-canary, atlas-journey, atlas-restore-rehearsal, atlas-release, atlas-staradvs-release, staradvs-activate, atlas-backup, atlas-roles-plan, atlas-roles-apply, atlas-roles-check, atlas-rotate-inventory, atlas-refresh-inventory]
+        options: [provision, deploy, inspect, backup, pawn-action-custody, atlas-custody, atlas-prepare, atlas-prepare-database-scoped, atlas-snooker-config, atlas-preflight, atlas-canary, atlas-journey, atlas-restore-rehearsal, atlas-release, atlas-staradvs-release, staradvs-activate, atlas-backup, atlas-roles-plan, atlas-roles-apply, atlas-roles-check, atlas-rotate-inventory, atlas-refresh-inventory]
         required: true
         description: Provision local custody, deploy, inspect, backup, or create separate Atlas custody
+      request_id:
+        type: string
+        required: false
+        description: Optional correlation ID for Pawn Action custody reconciliation
       cka_consumer:
         type: choice
         options: [preserve]
@@ -88,6 +119,11 @@ on:
         options: [preserve, enable]
         default: preserve
         description: Provision only — add Bridge Squad staging consumer, without Pages rollout
+      tactical_consumer:
+        type: choice
+        options: [preserve, enable]
+        default: preserve
+        description: Provision only — isolated Tactical staging service proof
       admin_inventory:
         type: choice
         options: [preserve, enable]
@@ -113,15 +149,20 @@ jobs:
           persist-credentials: false
       - run: python3 -m pip install --disable-pip-version-check 'oci==2.185.2' 'pymongo==4.16.0' 'dnspython==2.8.0'
       - run: python3 -m unittest discover -s tests -p 'test_identity_staging_*.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_radar_atlas_*.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_radar_identity_image_admission.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_cyberradar_identity_custody.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_chronicles_identity_activation.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_identity_football.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_identity_pawn_action.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_identity_snooker.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_identity_staradvs.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_identity_bridgesquad.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_identity_tactical.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_identity_platform_contract.py' -v
       - run: bash -n host/install-identity-staging.sh && bash -n host/bootstrap-identity-staging-over-ssh.sh
       - run: bash -n host/install-shared-identity-staging.sh
+      - run: bash -n host/ensure-identity-staging-gh.sh
       - run: bash -n host/inspect-identity-atlas-snooker-audience-over-ssh.sh
       - run: sudo visudo -cf host/identity-staging.sudoers
       - name: Real isolated image + Mongo TLS persistence journey
@@ -177,6 +218,42 @@ jobs:
       - run: python -m pip install --disable-pip-version-check 'oci==2.185.2' 'pymongo==4.16.0' 'dnspython==2.8.0'
       - name: Verify Atlas access without writes
         run: python scripts/identity_staging_atlas_roles_check.py
+  pawn-action-custody:
+    needs: contracts
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'pawn-action-custody' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: staging
+    concurrency:
+      group: shadowops-oci-host-operations
+      cancel-in-progress: false
+    env:
+      OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+      OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+      OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+      OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+      OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install --disable-pip-version-check 'oci==2.185.2'
+      - name: Validate optional operator correlation ID
+        env:
+          REQUEST_ID: ${{ inputs.request_id }}
+        run: |
+          set -euo pipefail
+          [[ -z "$REQUEST_ID" || "$REQUEST_ID" =~ ^[a-f0-9]{32}$ ]]
+      - name: Require current reviewed Infra main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+      - name: Reconcile only Pawn Action staging Vault credential
+        run: python scripts/identity_staging_pawn_custody.py reconcile
+
   provision:
     needs: contracts
     if: github.event_name == 'workflow_dispatch' && inputs.action == 'provision' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'
@@ -193,6 +270,7 @@ jobs:
       IDENTITY_STAGING_SNOOKER: ${{ inputs.snooker_consumer || 'preserve' }}
       IDENTITY_STAGING_STARADVS: ${{ inputs.staradvs_consumer || 'preserve' }}
       IDENTITY_STAGING_BRIDGESQUAD: ${{ inputs.bridgesquad_consumer || 'preserve' }}
+      IDENTITY_STAGING_TACTICAL: ${{ inputs.tactical_consumer || 'preserve' }}
       IDENTITY_STAGING_ADMIN_INVENTORY: ${{ inputs.admin_inventory || 'preserve' }}
       OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
       OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
@@ -370,10 +448,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - run: python -m pip install --disable-pip-version-check 'oci==2.185.2'
+      - name: Install and verify pinned OCI SDK
+        uses: ./.github/actions/setup-oci-sdk
       - name: Run the fixed encrypted Atlas backup
         run: python scripts/identity_staging_release.py atlas-backup
   atlas-restore-rehearsal:
@@ -395,10 +471,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - run: python -m pip install --disable-pip-version-check 'oci==2.185.2'
+      - name: Install and verify pinned OCI SDK
+        uses: ./.github/actions/setup-oci-sdk
       - name: Restore the authenticated Atlas backup in a networkless disposable database
         run: python scripts/identity_staging_release.py atlas-restore-rehearsal
   atlas-roles:
@@ -528,10 +602,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - run: python -m pip install --disable-pip-version-check 'oci==2.185.2'
+      - name: Install and verify pinned OCI SDK
+        uses: ./.github/actions/setup-oci-sdk
       - name: Check Atlas connections from an isolated staging container
         run: python scripts/identity_staging_release.py atlas-preflight
   atlas-canary:
@@ -705,10 +777,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - run: python -m pip install --disable-pip-version-check 'oci==2.185.2'
+      - name: Install and verify pinned OCI SDK
+        uses: ./.github/actions/setup-oci-sdk
       - name: Read only the sanitized previous Identity release receipt
         run: python scripts/identity_staging_release.py inspect
   backup:
@@ -730,9 +800,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - run: python -m pip install --disable-pip-version-check 'oci==2.185.2'
+      - name: Install and verify pinned OCI SDK
+        uses: ./.github/actions/setup-oci-sdk
       - name: Run only the fixed staging backup wrapper; never transfer plaintext
         run: python scripts/identity_staging_release.py backup

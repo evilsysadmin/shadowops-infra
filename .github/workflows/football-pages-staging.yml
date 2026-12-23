@@ -1,12 +1,12 @@
 name: Football · independent staging Pages
+run-name: ${{ inputs.request_id && format('Football {0} {1}', inputs.verify_only && 'verify' || 'reconcile', inputs.request_id) || github.workflow }}
 on:
   pull_request:
     paths: ['.github/workflows/football-pages-staging.yml', 'scripts/football_*', 'tests/test_football*.py', 'docs/football-staging.md']
   push:
     branches: [main]
     paths: ['.github/workflows/football-pages-staging.yml', 'scripts/football_*', 'tests/test_football*.py', 'docs/football-staging.md']
-  schedule:
-    - cron: '13,43 * * * *'
+  # Source CI completion signals delivery; explicit dispatch is recovery.
   workflow_dispatch:
     inputs:
       force:
@@ -22,6 +22,14 @@ on:
         type: boolean
         default: false
         description: Once per activation, exercise native signup/login/logout using one ordinary disposable staging test account
+      verify_only:
+        type: boolean
+        default: false
+        description: Check current staging without publishing
+      request_id:
+        type: string
+        required: false
+        description: Optional onboarding correlation ID
 permissions:
   contents: read
   actions: read
@@ -57,14 +65,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Validate optional onboarding request
+        env:
+          REQUEST_ID: ${{ inputs.request_id }}
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+          FORCE: ${{ inputs.force }}
+          IDENTITY_BINDING: ${{ inputs.identity_binding }}
+          REAL_IDENTITY_SMOKE: ${{ inputs.real_identity_smoke }}
+        run: |
+          set -euo pipefail
+          [[ -z "$REQUEST_ID" || "$REQUEST_ID" =~ ^[a-f0-9]{32}$ ]]
+          if [[ "$VERIFY_ONLY" == true ]]; then
+            [[ "$FORCE" != true && "$IDENTITY_BINDING" != activate && "$REAL_IDENTITY_SMOKE" != true ]]
+          fi
       - id: admit
+        name: Admit exact Football source
         env:
           GH_TOKEN: ${{ github.token }}
           FOOTBALL_FORCE_REDEPLOY: ${{ inputs.force || false }}
         run: python3 scripts/football_delivery.py candidate
   publish:
     needs: candidate
-    if: needs.candidate.outputs.publish == 'true'
+    if: needs.candidate.outputs.publish == 'true' && inputs.verify_only != true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment:
@@ -168,12 +190,15 @@ jobs:
     name: Football · public ShadowOps ID gate
     needs: [contracts, candidate, publish]
     # An explicit authenticated smoke may run against an already-published,
-    # admitted SHA without redeploying Pages or R2. Normal cron still creates
+    # admitted SHA without redeploying Pages or R2. Routine event delivery creates
     # no synthetic accounts because real_identity_smoke defaults to false.
     if: >-
       ${{ always() && needs.contracts.result == 'success' && (
           github.event_name == 'pull_request' || needs.publish.result == 'success' ||
           (github.event_name == 'workflow_dispatch' && inputs.real_identity_smoke == true &&
+           needs.candidate.result == 'success' && needs.candidate.outputs.publish == 'false' &&
+           needs.candidate.outputs.source_sha != '') ||
+          (github.event_name == 'workflow_dispatch' && inputs.request_id != '' &&
            needs.candidate.result == 'success' && needs.candidate.outputs.publish == 'false' &&
            needs.candidate.outputs.source_sha != '')
         ) }}

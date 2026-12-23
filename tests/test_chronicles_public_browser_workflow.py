@@ -408,8 +408,9 @@ printf '%s\\n' "$FAKE_SOURCE_MAIN"
         # PRs only test contracts; all Cloudflare mutation jobs stay gated
         # away from pull_request events.
         jobs = workflow["jobs"]
-        self.assertIn("github.event_name == 'schedule'",
-                      jobs["staging-candidate"]["if"])
+        self.assertNotIn("schedule", workflow["on"])
+        self.assertNotIn("github.event_name == 'schedule'",
+                         jobs["staging-candidate"]["if"])
         self.assertIn("github.event_name == 'push'",
                       jobs["staging-candidate"]["if"])
         self.assertIn("workflow_dispatch", jobs["production"]["if"])

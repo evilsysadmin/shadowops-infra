@@ -15,6 +15,7 @@ from chronicles_staging_receipt import ReceiptError, trusted_staging_receipt
 
 PAGES_WORKFLOW = ".github/workflows/chronicles-pages-release.yml"
 ORIGIN = "https://staging.chronicles.shadowops.dpdns.org"
+PRODUCTION_ORIGIN = "https://chronicles.shadowops.dpdns.org"
 MAX_MANIFEST_BYTES = 4096
 
 
@@ -36,8 +37,17 @@ def receipt_ok(sha: str, listing: dict, read_run) -> bool:
 
 def read_manifest(url: str, *, opener=None) -> dict:
     """Require bounded JSON served directly from the exact staging hostname."""
+    return _read_manifest(url, ORIGIN, opener=opener)
+
+
+def read_production_manifest(url: str, *, opener=None) -> dict:
+    """Production counterpart; no caller-selected or cross-environment host."""
+    return _read_manifest(url, PRODUCTION_ORIGIN, opener=opener)
+
+
+def _read_manifest(url: str, origin: str, *, opener=None) -> dict:
     parsed = urllib.parse.urlsplit(url)
-    expected = urllib.parse.urlsplit(ORIGIN)
+    expected = urllib.parse.urlsplit(origin)
     if (parsed.scheme != "https" or parsed.netloc != expected.netloc
             or parsed.path != "/release.json" or not parsed.query
             or parsed.fragment):

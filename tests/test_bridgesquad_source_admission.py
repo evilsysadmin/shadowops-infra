@@ -5,6 +5,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch, MagicMock
 import zipfile
 from pathlib import Path
 from urllib.parse import urlencode
@@ -203,6 +204,104 @@ class BridgeSquadAdmissionTests(unittest.TestCase):
                 verify_bytes(zipped(html=html))
         with self.assertRaises(source.AdmissionError):
             verify_bytes(archive([("index.html",HTML),("release.json",b" "*10000)]))
+
+
+class SharedReaderTests(unittest.TestCase):
+    def test_existing_bridge_reader_uses_shared_bounded_transport(self):
+        with self.assertRaises(source.AdmissionError):
+            source.GithubReader("")
+        reader = source.GithubReader("test-token")
+        self.assertIsInstance(reader, source.shared.GithubEvidenceReader)
+        data = evidence()
+        def open_evidence(req, **kwargs):
+            self.assertEqual(req.get_method(), "GET")
+            self.assertEqual(kwargs["timeout"], 20)
+            self.assertEqual(req.get_header("Authorization"), "Bearer test-token")
+            url = req.full_url
+            self.assertTrue(url.startswith("https://api.github.com"))
+            path = url.removeprefix("https://api.github.com")
+            response = MagicMock()
+            response.status = 200
+            response.read.return_value = json.dumps(data[path]).encode()
+            response.__enter__.return_value = response
+            return response
+        with patch.object(reader.opener, "open", side_effect=open_evidence) as request:
+            self.assertEqual(source.admit(reader, SHA)["artifact_id"], 88)
+            self.assertEqual(request.call_count, 5)
+            for path in (ROOT + "/actions/artifacts/88/zip",
+                         ROOT + "/contents/index.html",
+                         ROOT + "/actions/runs/19/jobs?per_page=101",
+                         "/repos/evilsysadmin/other/commits/main"):
+                with self.subTest(path=path), self.assertRaises(source.AdmissionError):
+                    reader.get(path)
+            self.assertEqual(request.call_count, 5)
+
+    def test_redirect_is_rejected(self):
+        with self.assertRaises(source.AdmissionError):
+            source.shared._NoRedirect().redirect_request(
+                None, None, 302, "Found", {}, "https://example.invalid")
+
+
+class CatalogAuthorityTests(unittest.TestCase):
+    def test_metadata_policy_is_catalog_authoritative(self):
+        from dataclasses import replace
+        narrower = replace(source.POLICY, max_zip=1000)
+        with patch.object(source.onboarding, "release_registration",
+                          return_value=(narrower, True)) as registration:
+            self.assertIs(source._registered_policy(), narrower)
+            registration.assert_called_once_with("matthias-bridge-squad")
+        self.assertEqual(source.MAX_ZIP, 2_000_000)
+
+    def test_missing_or_unexpected_catalog_policy_fails_closed(self):
+        from dataclasses import replace
+        for policy, required in (
+            (replace(source.POLICY, repository="evilsysadmin/other"), True),
+            (replace(source.POLICY, artifact_prefix="other-"), True),
+            (replace(source.POLICY, workflow="ci.yml"), True),
+            (replace(source.POLICY, max_zip=2_000_001), True),
+            (replace(source.POLICY, require_head_repository=False), True),
+            (replace(source.POLICY, require_artifact_run=False), True),
+            (source.POLICY, False),
+        ):
+            with self.subTest(policy=policy, required=required):
+                with patch.object(source.onboarding, "release_registration",
+                                  return_value=(policy, required)):
+                    with self.assertRaises(source.AdmissionError):
+                        source._registered_policy()
+        with patch.object(source.onboarding, "release_registration",
+                          side_effect=source.onboarding.OnboardingError("missing")):
+            with self.assertRaises(source.AdmissionError):
+                source._registered_policy()
+
+
+class ProfileRegistryTests(unittest.TestCase):
+    def test_sealed_html_profile_preserves_legacy_contract(self):
+        policy = source.POLICY
+        self.assertEqual(policy.repository, "evilsysadmin/matthias-bridge-squad")
+        self.assertEqual(policy.workflow, "pages.yml")
+        self.assertEqual(policy.artifact_prefix, "bridgesquad-private-release-")
+        self.assertEqual(policy.max_zip, 2_000_000)
+        self.assertTrue(policy.require_head_repository)
+        self.assertTrue(policy.require_artifact_run)
+        self.assertEqual(dict(policy.jobs), {
+            "smoke": {"Test private release packaging contract (offline)",
+                      "Verify desktop, mobile and 12 levels"},
+            "package-private-candidate": {
+                "Verify source-pinned release package policy (offline)",
+                "Build immutable private candidate for Infra admission",
+                "Upload exact SHA-bound candidate; never deploy publicly",
+            },
+        })
+
+    def test_profile_rejects_untrusted_inputs_and_larger_sealed_budget(self):
+        for profile, namespace, budget in (
+                ("unknown", "bridgesquad", 1),
+                ("sealed-html-v1", "../bridgesquad", 1),
+                ("sealed-html-v1", "bridgesquad", 2_000_001),
+                ("sealed-html-v1", "bridgesquad", True)):
+            with self.subTest(profile=profile, namespace=namespace, budget=budget):
+                with self.assertRaises(source.AdmissionError):
+                    source.shared.profile_policy(profile, source.SOURCE, namespace, budget)
 
 
 if __name__ == "__main__":

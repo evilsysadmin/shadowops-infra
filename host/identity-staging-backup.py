@@ -15,7 +15,7 @@ import tempfile
 from datetime import datetime, timezone
 
 sys.path.insert(0,'/usr/local/lib/shadowops')
-from identity_staging_bundle import validate
+from identity_staging_host_catalog import validate_reader_bundle
 from identity_staging_backup import BackupError, MAX_BYTES, encrypt_snapshot, decrypt_snapshot, export_script, restore_script
 
 STATE=Path('/var/lib/shadowops/identity-staging')
@@ -58,7 +58,7 @@ def operator_bundle(vault):
     bundle=client.get_secret_bundle_by_name(secret_name='identity-staging-operator-bundle',vault_id=vault,stage='CURRENT').data
     raw=base64.b64decode(bundle.secret_bundle_content.content,validate=True)
     if len(raw)>24000:raise BackupError('Invalid operator custody')
-    value=json.loads(raw);validate(value);return value
+    value=json.loads(raw);validate_reader_bundle(value);return value
 
 
 def mongo_container():

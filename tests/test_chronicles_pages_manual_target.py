@@ -67,7 +67,7 @@ class ManualPagesTargetTests(unittest.TestCase):
                         contracts.index("test_pages_owner_admission.py"))
         self.assertIn("  production:\n", workflow)
         self.assertIn("inputs.environment == 'production'", workflow)
-        self.assertIn("  schedule:\n", workflow)
+        self.assertNotIn("  schedule:\n", workflow)
         self.assertIn("  push:\n    branches: [main]", workflow)
 
 

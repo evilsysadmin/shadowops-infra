@@ -55,7 +55,8 @@ def fetch(path: str, method: str):
     if path not in (STATUS, *DENIED) or method not in ("GET", "HEAD"):
         raise SurfaceBlocked("Unexpected public probe target")
     request = urllib.request.Request(BASE + path, method=method,
-                                     headers={"Accept": "application/json, text/html"})
+                                     headers={"User-Agent": "ShadowOps-Healthcheck/1.0",
+                                              "Accept": "application/json, text/html"})
     opener = urllib.request.build_opener(NoRedirect())
     try:
         try:

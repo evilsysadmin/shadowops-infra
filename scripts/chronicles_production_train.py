@@ -6,7 +6,7 @@ This orchestrator does not handle OCI, MongoDB, or Cloudflare secrets.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, time as wall_time, timezone
 from zoneinfo import ZoneInfo
 import json
 import os
@@ -22,7 +22,8 @@ from chronicles_source_ci import RejectGithubRedirects
 from chronicles_production_admission import (INFRA, SHA, CandidateEvidenceError,
                                              PromotionError, admit, candidate_read,
                                              evidence_reason, verified_receipt)
-from chronicles_production_audit import (audit as public_audit, check_api, check_sso_jwks,
+from chronicles_production_audit import (AuditError, SAFE_AUDIT_STAGES,
+                                         audit as public_audit, check_api, check_sso_jwks,
                                          probe_https, probe_react_preview, read_release,
                                          read_live_api_build)
 
@@ -168,6 +169,30 @@ def _is_automatic_run(run: dict) -> bool:
              or (run.get("event") == "workflow_dispatch"
                  and run.get("display_title") == DAILY_EXTERNAL_TITLE))
     )
+
+
+def admit_automatic_window(token: str, current_run_id: int, *, now=None,
+                           call=github_api) -> None:
+    """Reject late or replayed automatic trains before any production mutation."""
+    if not token or type(current_run_id) is not int or current_run_id <= 0:
+        raise TrainError("invalid automatic train identity")
+    instant = now if now is not None else datetime.now(timezone.utc)
+    if instant.tzinfo is None or instant.utcoffset() is None:
+        raise TrainError("automatic train clock needs timezone")
+    local = instant.astimezone(ZoneInfo("Europe/Madrid"))
+    # Allow queue/contracts delay up to the independent 09:15 audit deadline.
+    # This is an admission deadline, not a timeout for an in-flight deployment.
+    if not wall_time(7, 45) <= local.time() <= wall_time(9, 15):
+        raise CandidateEvidenceError("automatic-window", "outside-start-window")
+    record = candidate_read("automatic-run-identity", lambda: call(
+        "GET", f"repos/{INFRA}/actions/runs/{current_run_id}", token))
+    if (not isinstance(record, dict) or record.get("id") != current_run_id
+            or not _is_automatic_run(record)):
+        raise CandidateEvidenceError("automatic-window", "invalid-run-identity")
+    created = _daily_train_created(record)
+    if (created.date() != local.date() or created > local
+            or not wall_time(7, 45) <= created.time() <= wall_time(8, 15)):
+        raise CandidateEvidenceError("automatic-window", "outside-trigger-window")
 
 
 def previous_daily_train(token: str, current_run_id: int, *, now=None,
@@ -520,11 +545,14 @@ def main() -> int:
                 raise TrainError("external automatic train requires daily deduplication")
             if source_sha:
                 raise TrainError("external automatic train must select live staging")
-        if not dry_run and automated and dedupe_enabled:
+        if not dry_run and automated:
             try:
                 run_id = int(os.environ.get("GITHUB_RUN_ID", ""))
             except ValueError as exc:
                 raise TrainError("invalid current daily train run ID") from exc
+            progress_stage(progress, "automatic-window")
+            admit_automatic_window(token, run_id)
+        if not dry_run and automated and dedupe_enabled:
             progress_stage(progress, "daily-duplicate-check")
             previous = previous_daily_train(token, run_id)
             if previous is not None:
@@ -539,7 +567,7 @@ def main() -> int:
                            scheduled=automated, progress=progress, **mode))
         progress.update(result)
         return 0
-    except (TrainError, PromotionError, urllib.error.URLError, ValueError,
+    except (TrainError, AuditError, PromotionError, urllib.error.URLError, ValueError,
             TypeError, OSError, TimeoutError) as exc:
         # The error type/short message contains no API body, token or secret.
         progress["result"] = "blocked"
@@ -550,7 +578,16 @@ def main() -> int:
         elif isinstance(exc, TrainError):
             print("CHRONICLES_TRAIN_BLOCKED " + str(exc), file=sys.stderr)
         else:
-            print("CHRONICLES_TRAIN_BLOCKED provider evidence unavailable", file=sys.stderr)
+            reason, _ = evidence_reason(exc)
+            progress["evidence_reason"] = reason
+            if isinstance(exc, AuditError):
+                phase = str(exc)
+                progress["evidence_phase"] = phase if phase in SAFE_AUDIT_STAGES else "internal"
+                reason = "audit-rejected"
+                progress["evidence_reason"] = reason
+            phase = progress.get("evidence_phase", progress["stage"])
+            print(f"CHRONICLES_TRAIN_BLOCKED provider evidence unavailable "
+                  f"stage={progress['stage']} phase={phase} reason={reason}", file=sys.stderr)
         return 1
     finally:
         # upload-artifact has if: always(). Do not replace the original gate

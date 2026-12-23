@@ -21,6 +21,16 @@ def make_zip(files):
     return out.getvalue()
 
 class PackagerTests(unittest.TestCase):
+    def test_read_only_admission_tracks_packager_worker_input(self):
+        workflow = (package.ROOT / ".github/workflows/snooker-source-admission.yml").read_text()
+        pr = workflow.split("  pull_request:\n", 1)[1].split("  push:\n", 1)[0]
+        push = workflow.split("  push:\n", 1)[1].split("  workflow_dispatch:", 1)[0]
+        expected = "      - 'edge/snooker-identity-gate.mjs'"
+        self.assertIn(expected, pr.splitlines())
+        self.assertIn(expected, push.splitlines())
+        self.assertEqual(package.EDGE.relative_to(package.ROOT).as_posix(),
+                         "edge/snooker-identity-gate.mjs")
+
     def test_exact_source_zip_gets_audited_worker_and_immutable_receipt(self):
         original = {"index.html": b"<html>game</html>",
                     "assets/bundle.js": b"const buildSha='" + SHA.encode() + b"';console.log('works')",

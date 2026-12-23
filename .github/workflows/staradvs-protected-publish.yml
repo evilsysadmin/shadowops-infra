@@ -1,4 +1,4 @@
-name: Star Adventures · protected ShadowOps ID Pages staging publish (manual only)
+name: Star Adventures · protected ShadowOps ID Pages staging publish
 
 on:
   pull_request:
@@ -13,6 +13,14 @@ on:
       - '.github/workflows/staradvs-protected-publish.yml'
       - 'scripts/staradvs_protected_publish.py'
       - 'tests/test_staradvs_protected_publish.py'
+  # Routine delivery, like Football and Chronicles: every successful
+  # protected candidate built on Infra main for the current green game main
+  # is published automatically. Every admission, provenance, preflight,
+  # bundle, guest-denial and freshness gate below still applies.
+  workflow_run:
+    workflows: ['Star Adventures · protected ShadowOps ID bundle candidate (no deploy)']
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       operation:
@@ -57,9 +65,14 @@ jobs:
     name: Exact current Infra candidate artifact and green game source SHA
     needs: contracts
     if: >-
-      github.event_name == 'workflow_dispatch' &&
       github.repository == 'evilsysadmin/shadowops-infra' &&
-      github.ref == 'refs/heads/main'
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.event != 'pull_request' &&
+        github.event.workflow_run.head_repository.full_name == 'evilsysadmin/shadowops-infra'))
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     permissions:
@@ -69,6 +82,8 @@ jobs:
       game_sha: ${{ steps.admission.outputs.game_sha }}
       artifact: ${{ steps.admission.outputs.artifact }}
       run_id: ${{ steps.admission.outputs.run_id }}
+      operation: ${{ steps.admission.outputs.operation }}
+      confirm: ${{ steps.admission.outputs.confirm }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -77,12 +92,32 @@ jobs:
         id: admission
         env:
           GH_TOKEN: ${{ github.token }}
+          AUTOMATIC: ${{ github.event_name == 'workflow_run' }}
+          AUTOMATIC_RUN_ID: ${{ github.event.workflow_run.id }}
           CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
           REQUESTED_OPERATION: ${{ inputs.operation }}
           PUBLISH_CONFIRM: ${{ inputs.confirm }}
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "$AUTOMATIC" == "true" ]]; then
+            # A completed candidate on Infra main is the routine release
+            # request. Its run ID comes from the trusted event, never input.
+            CANDIDATE_RUN_ID="$AUTOMATIC_RUN_ID"
+            REQUESTED_OPERATION=publish
+            PUBLISH_CONFIRM=STARADVS_PUBLISH_AND_RETIRE_OLD_DEPLOYMENTS
+            [[ "$CANDIDATE_RUN_ID" =~ ^[1-9][0-9]{0,14}$ ]]
+            built="$(gh api "repos/evilsysadmin/shadowops-infra/actions/runs/$CANDIDATE_RUN_ID/artifacts" \
+              --jq '[.artifacts[].name | select(startswith("staradvs-protected-candidate-"))] | first // ""')"
+            built_sha="${built#staradvs-protected-candidate-}"
+            current_sha="$(gh api repos/evilsysadmin/star-adventures/commits/main --jq .sha)"
+            if [[ -z "$built" || "$built_sha" != "$current_sha" ]]; then
+              # A newer game main exists: its own candidate will publish.
+              echo "STARADVS_AUTO_PUBLISH_SUPERSEDED candidate=${built_sha:-none} main=$current_sha"
+              echo "operation=skip" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
           # Reject accidental green on publish with a wrong/missing confirmation:
           # the previous job condition only skipped the publisher, leaving an
           # apparently successful preflight run. Wrong intent must FAIL.
@@ -109,10 +144,13 @@ jobs:
           echo "game_sha=$game_sha" >> "$GITHUB_OUTPUT"
           echo "artifact=staradvs-protected-candidate-$game_sha" >> "$GITHUB_OUTPUT"
           echo "run_id=$CANDIDATE_RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "operation=$REQUESTED_OPERATION" >> "$GITHUB_OUTPUT"
+          echo "confirm=$PUBLISH_CONFIRM" >> "$GITHUB_OUTPUT"
 
   preflight:
     name: GET-only Active Identity audience, private Pages credential and historical inventory
     needs: [contracts, admit]
+    if: needs.admit.outputs.operation == 'preflight' || needs.admit.outputs.operation == 'publish'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     environment: staging
@@ -135,9 +173,9 @@ jobs:
     name: Approved private Pages Worker release (never unpause static publisher)
     needs: [contracts, admit, preflight]
     if: >-
-      github.event_name == 'workflow_dispatch' &&
-      inputs.operation == 'publish' &&
-      inputs.confirm == 'STARADVS_PUBLISH_AND_RETIRE_OLD_DEPLOYMENTS' &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run') &&
+      needs.admit.outputs.operation == 'publish' &&
+      needs.admit.outputs.confirm == 'STARADVS_PUBLISH_AND_RETIRE_OLD_DEPLOYMENTS' &&
       github.repository == 'evilsysadmin/shadowops-infra' &&
       github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -223,7 +261,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           SOURCE_SHA: ${{ needs.admit.outputs.game_sha }}
-          STARADVS_RETIRE_CONFIRM: ${{ inputs.confirm }}
+          STARADVS_RETIRE_CONFIRM: ${{ needs.admit.outputs.confirm }}
         shell: bash
         run: |
           set -euo pipefail

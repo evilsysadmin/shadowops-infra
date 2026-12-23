@@ -1,18 +1,29 @@
 name: Pawn Action · deploy locked Pages holding shell (manual only)
+run-name: Pawn Action ${{ inputs.operation || github.event_name }} ${{ inputs.request_id || github.run_id }}
 
 on:
   pull_request:
     paths:
       - '.github/workflows/pawn-action-locked-pages-deploy.yml'
       - 'scripts/pawn_action_locked_pages_deploy.py'
+      - 'scripts/pawn_action_pages_create.py'
+      - 'scripts/pawn_action_domain_reconcile.py'
+      - 'scripts/pawn_action_staging_surface.py'
       - 'tests/test_pawn_action_locked_pages_deploy.py'
+      - 'tests/test_pawn_action_pages_create.py'
+      - 'tests/test_pawn_action_domain_reconcile.py'
       - 'docs/pawn-action-locked-pages-deploy.md'
   push:
     branches: [main]
     paths:
       - '.github/workflows/pawn-action-locked-pages-deploy.yml'
       - 'scripts/pawn_action_locked_pages_deploy.py'
+      - 'scripts/pawn_action_pages_create.py'
+      - 'scripts/pawn_action_domain_reconcile.py'
+      - 'scripts/pawn_action_staging_surface.py'
       - 'tests/test_pawn_action_locked_pages_deploy.py'
+      - 'tests/test_pawn_action_pages_create.py'
+      - 'tests/test_pawn_action_domain_reconcile.py'
       - 'docs/pawn-action-locked-pages-deploy.md'
   workflow_dispatch:
     inputs:
@@ -20,10 +31,14 @@ on:
         description: 'Safe offline plan or an operator-authorized deny-all shell deployment'
         required: true
         type: choice
-        options: [plan, deploy-locked]
+        options: [plan, deploy-locked, bootstrap]
         default: plan
       confirm:
-        description: 'For deployment only: type pawn-action-staging:locked'
+        description: 'Use pawn-action-staging:locked or pawn-action-staging:bootstrap'
+        required: false
+        type: string
+      request_id:
+        description: 'Optional local reconciler correlation ID (32 lowercase hex characters)'
         required: false
         type: string
 
@@ -45,6 +60,8 @@ jobs:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_pages_shell.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_locked_pages_deploy.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_pages_create.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_domain_reconcile.py' -v
       - run: python3 scripts/pawn_action_locked_pages_deploy.py plan
 
   deploy-locked:
@@ -54,12 +71,15 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
       github.repository == 'evilsysadmin/shadowops-infra' &&
-      inputs.operation == 'deploy-locked' &&
-      inputs.confirm == 'pawn-action-staging:locked'
+      ((inputs.operation == 'deploy-locked' && inputs.confirm == 'pawn-action-staging:locked') ||
+       (inputs.operation == 'bootstrap' && inputs.confirm == 'pawn-action-staging:bootstrap'))
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     environment:
       name: staging
+    concurrency:
+      group: pawn-action-canonical-domain
+      cancel-in-progress: false
     env:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_READ_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -69,6 +89,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Validate optional operator correlation ID
+        env:
+          REQUEST_ID: ${{ inputs.request_id }}
+        run: |
+          set -euo pipefail
+          [[ -z "$REQUEST_ID" || "$REQUEST_ID" =~ ^[a-f0-9]{32}$ ]]
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -79,6 +105,15 @@ jobs:
           python3 scripts/pawn_action_pages_shell.py build --out "$RUNNER_TEMP/pawn-action-locked-shell"
           python3 scripts/pawn_action_pages_shell.py verify --out "$RUNNER_TEMP/pawn-action-locked-shell"
           test "$(find "$RUNNER_TEMP/pawn-action-locked-shell" -maxdepth 1 -type f | wc -l)" -eq 3
+      - name: Reconcile only the dedicated empty Pages project
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          python3 scripts/pawn_action_pages_shell.py verify --out "$RUNNER_TEMP/pawn-action-locked-shell"
+          python3 scripts/pawn_action_pages_create.py reserve --confirm-project pawn-action-staging
       - name: Recheck Infra main, empty Pages inventory, independent write token
         shell: bash
         env:
@@ -97,7 +132,7 @@ jobs:
           test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
           python3 scripts/pawn_action_pages_shell.py verify --out "$RUNNER_TEMP/pawn-action-locked-shell"
           # Recheck empty preview/production inventory immediately before the
-          # only Cloudflare write; use the read-only token for this subprocess.
+          # deployment write; use the read-only token for this subprocess.
           CLOUDFLARE_API_TOKEN="$CLOUDFLARE_READ_TOKEN" python3 scripts/pawn_action_locked_pages_deploy.py preflight --shell "$RUNNER_TEMP/pawn-action-locked-shell" --confirm-project pawn-action-staging
           npx --yes wrangler@4.127.1 pages deploy "$RUNNER_TEMP/pawn-action-locked-shell" --project-name pawn-action-staging --branch main --commit-hash "$GITHUB_SHA" --commit-dirty=false
       - name: Verify live pages.dev alias denies ALL protected paths
@@ -107,3 +142,23 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/pawn_action_locked_pages_deploy.py verify-alias
+      - name: Attach exact staging domain to newly deployed locked shell
+        if: inputs.operation == 'bootstrap'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          python3 scripts/pawn_action_domain_reconcile.py attach-fresh --confirm staging.pawnaction.shadowops.dpdns.org
+      - name: Verify canonical locked HTTPS after DNS and TLS propagation
+        if: inputs.operation == 'bootstrap'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 12); do
+            if python3 scripts/pawn_action_domain_reconcile.py audit-fresh; then exit 0; fi
+            sleep 15
+          done
+          exit 1

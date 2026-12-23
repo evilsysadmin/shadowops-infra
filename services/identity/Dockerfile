@@ -1,4 +1,4 @@
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS build
 ARG TARGETOS
 ARG TARGETARCH
 ARG IDENTITY_SOURCE_SHA=development
@@ -7,13 +7,13 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY . .
-RUN test "$(go env GOVERSION)" = go1.27.4 && \
+RUN test "$(go env GOVERSION)" = go1.27.5 && \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
     -ldflags="-s -w -X github.com/evilsysadmin/shadowops-infra/services/identity/runtime.BuildSHA=$IDENTITY_SOURCE_SHA" \
     -o /out/identity ./cmd/service-staging
 # Inspect the actual stripped cross-compiled executable before it enters scratch.
 RUN set -eu; \
-    test "$(go version /out/identity)" = "/out/identity: go1.27.4"; \
+    test "$(go version /out/identity)" = "/out/identity: go1.27.5"; \
     go version -m /out/identity | grep -Fqx "$(printf '\tbuild\tGOOS=%s' "$TARGETOS")"; \
     go version -m /out/identity | grep -Fqx "$(printf '\tbuild\tGOARCH=%s' "$TARGETARCH")"
 

@@ -24,6 +24,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any, Callable, Mapping
+from shadowops_tls_policy import require_flat_hostname, validate_tunnel_ingress
 
 CF_API = "https://api.cloudflare.com/client/v4"
 ZONE = "shadowops.dpdns.org"
@@ -67,6 +68,21 @@ UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 
 class ProvisionError(RuntimeError):
     pass
+
+
+def validate_tunnel_plan(payload):
+    """Strict admission for new or reconciled Infra-owned tunnel configurations."""
+    try:
+        validate_tunnel_ingress(payload["config"]["ingress"])
+    except (KeyError, TypeError, ValueError):
+        raise ProvisionError("Tunnel TLS hostname policy refused configuration") from None
+
+
+def validate_tunnel_dns(hostname):
+    try:
+        require_flat_hostname(hostname)
+    except ValueError:
+        raise ProvisionError("Tunnel TLS hostname policy refused DNS name") from None
 
 
 # ---------------------------------------------------------------- inputs
@@ -116,6 +132,17 @@ class Cloudflare:
         self.opener = opener
 
     def call(self, method: str, path: str, payload: object | None = None) -> Any:
+        # Shared final guard before sending an Infra-owned tunnel mutation.
+        # Pages custom domains and DNS retirement have separate contracts.
+        route = path.partition("?")[0].rstrip("/")
+        if method.upper() in {"POST", "PUT", "PATCH"}:
+            if re.fullmatch(r"/accounts/[^/]+/cfd_tunnel/[^/]+/configurations", route):
+                validate_tunnel_plan(payload)
+            if (re.fullmatch(r"/zones/[^/]+/dns_records(?:/[^/]+)?", route)
+                    and isinstance(payload, dict) and payload.get("type") == "CNAME"
+                    and isinstance(payload.get("content"), str)
+                    and payload["content"].rstrip(".").lower().endswith(".cfargotunnel.com")):
+                validate_tunnel_dns(payload.get("name"))
         data = None if payload is None else json.dumps(payload).encode("utf-8")
         request = urllib.request.Request(CF_API + path, data=data, method=method, headers={
             "Authorization": "Bearer " + self.token, "Accept": "application/json",
@@ -165,7 +192,9 @@ def desired_ingress() -> dict:
 
 
 def configure_tunnel(cf: Cloudflare, tunnel_id: str) -> None:
-    cf.call("PUT", f"/accounts/{cf.account}/cfd_tunnel/{tunnel_id}/configurations", desired_ingress())
+    plan = desired_ingress()
+    validate_tunnel_plan(plan)
+    cf.call("PUT", f"/accounts/{cf.account}/cfd_tunnel/{tunnel_id}/configurations", plan)
 
 
 def tunnel_token(cf: Cloudflare, tunnel_id: str) -> str:
@@ -176,6 +205,7 @@ def tunnel_token(cf: Cloudflare, tunnel_id: str) -> str:
 
 
 def ensure_dns(cf: Cloudflare, tunnel_id: str) -> str:
+    validate_tunnel_dns(HOSTNAME)
     zones = cf.call("GET", "/zones?" + urllib.parse.urlencode({"name": ZONE})) or []
     if len(zones) != 1:
         raise ProvisionError("Expected exactly one Cloudflare zone")
@@ -256,6 +286,8 @@ def upsert_bundle(oci: Any, config: dict, compartment_id: str, vault_id: str, ke
 # ---------------------------------------------------------------- main
 
 def provision(env: Mapping[str, str], oci: Any, cf: Cloudflare) -> list[str]:
+    validate_tunnel_plan(desired_ingress())
+    validate_tunnel_dns(HOSTNAME)
     from oci_control_plane import config_from_env, resolve_existing_host
 
     central_mode = env.get("CHRONICLES_CENTRAL_IDENTITY", "preserve") or "preserve"

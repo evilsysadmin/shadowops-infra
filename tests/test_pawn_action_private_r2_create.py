@@ -18,7 +18,26 @@ from cloudflare_control_plane import API, InventoryError
 ACCOUNT = "a" * 32
 ENV = {"CLOUDFLARE_ACCOUNT_ID": ACCOUNT,
        "CLOUDFLARE_API_TOKEN": "read-only-fixture",
-       "PAWN_ACTION_R2_PROVISION_TOKEN": "separate-create-fixture"}
+       "PAWN_ACTION_PAGES_PROVISION_TOKEN": "separate-create-fixture"}
+
+
+class WorkflowIntegrationTests(unittest.TestCase):
+    def test_create_and_privacy_gates_precede_upload_and_cover_noop(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/pawn-action-private-release.yml").read_text()
+        main = workflow.index("- name: Require current reviewed infra main")
+        create_step = workflow.index("- name: Reconcile dedicated private R2 bucket")
+        privacy = workflow.index("- name: Verify dedicated R2 bucket privacy")
+        upload = workflow.index("- name: Upload only exact private immutable objects")
+        self.assertLess(main, create_step)
+        self.assertLess(create_step, privacy)
+        self.assertLess(privacy, upload)
+        create_block = workflow[create_step:privacy]
+        privacy_block = workflow[privacy:upload]
+        self.assertIn("steps.reconcile.outputs.action == 'activate'", create_block)
+        self.assertIn("create --confirm-bucket pawn-action-staging-private", create_block)
+        self.assertIn("inputs.operation == 'reconcile'", privacy_block)
+        self.assertNotIn("steps.reconcile.outputs.action", privacy_block)
+        self.assertIn("pawn_action_private_r2.py require-private", privacy_block)
 
 
 class ReadOnlyCloudflare:
@@ -199,16 +218,62 @@ class CreateOnlyTests(unittest.TestCase):
             self.assertNotIn("secret", str(issue.exception))
             http.assert_called_once()
 
-    def test_independent_credential_contract_before_io(self):
+    def test_provisioning_credential_contract_before_io(self):
         for change in (
-            {"PAWN_ACTION_R2_PROVISION_TOKEN": ""},
-            {"CLOUDFLARE_API_TOKEN": ""},
-            {"PAWN_ACTION_R2_PROVISION_TOKEN": ENV["CLOUDFLARE_API_TOKEN"]},
+            {"PAWN_ACTION_PAGES_PROVISION_TOKEN": ""},
             {"CLOUDFLARE_ACCOUNT_ID": "football"},
         ):
             with self.subTest(change=change):
                 with self.assertRaises(create.ProvisionError):
                     create.BucketCreator({**ENV, **change})
+
+    def test_create_uses_only_provisioning_token_for_inventory_and_creation(self):
+        env = {key: value for key, value in ENV.items() if key != "CLOUDFLARE_API_TOKEN"}
+        with patch.object(create, "create_once", return_value={"private": "true"}) as run, \
+             patch.object(create, "CloudflareReadClient") as general, \
+             redirect_stdout(io.StringIO()):
+            self.assertEqual(create.main(["create", "--confirm-bucket", BUCKET], env), 0)
+            general.assert_not_called()
+        reader, writer, confirm = run.call_args.args
+        self.assertIsInstance(reader, create.BucketInventory)
+        self.assertEqual(reader.token, writer.token)
+        self.assertEqual(reader.account, writer.account)
+        self.assertEqual(confirm, BUCKET)
+
+    def test_scoped_inventory_rejects_all_unrelated_targets_before_io(self):
+        reader = create.BucketInventory(create.BucketCreator(ENV))
+        with patch.object(create.urllib.request, "build_opener") as opener:
+            for path in (reader.root + "/objects", reader.root + "2",
+                         reader.root + "/domains/custom?x=1", "/zones",
+                         reader.root.replace(ACCOUNT, "b"*32)):
+                with self.assertRaises(InventoryError):
+                    reader.get(path)
+            with self.assertRaises(InventoryError):
+                reader.get(reader.root + "/domains/custom", allow_missing=True)
+            opener.assert_not_called()
+
+    def test_scoped_inventory_uses_get_and_same_token(self):
+        reader = create.BucketInventory(create.BucketCreator(ENV))
+        with patch.object(create.urllib.request, "build_opener") as opener:
+            opener.return_value.open.return_value = FakeHTTP()
+            self.assertEqual(reader.get(reader.root), (200, {"name": BUCKET}))
+            req = opener.return_value.open.call_args.args[0]
+            self.assertEqual(req.get_method(), "GET")
+            self.assertEqual(req.full_url, API + reader.root)
+            self.assertEqual(req.get_header("Authorization"), "Bearer separate-create-fixture")
+
+    def test_only_confirmed_missing_bucket_is_accepted(self):
+        reader = create.BucketInventory(create.BucketCreator(ENV))
+        with patch.object(create.urllib.request, "build_opener") as opener:
+            for status, code in ((404, 10006), (404, 10000), (403, 10006)):
+                error = urllib.error.HTTPError("https://example.invalid", status, "private-message",
+                    {}, io.BytesIO(json.dumps({"errors": [{"code": code}]}).encode()))
+                opener.return_value.open.side_effect = error
+                if (status, code) == (404, 10006):
+                    self.assertEqual(reader.get(reader.root, allow_missing=True), (404, None))
+                else:
+                    with self.assertRaises(InventoryError):
+                        reader.get(reader.root, allow_missing=True)
 
     def test_cli_missing_confirmation_denies_even_if_tokens_present(self):
         with patch.object(create, "CloudflareReadClient") as reader, \
@@ -217,6 +282,36 @@ class CreateOnlyTests(unittest.TestCase):
             self.assertEqual(create.main(["create"], ENV), 1)
             reader.assert_not_called()
             creator.assert_not_called()
+
+    def test_diagnose_checks_both_credentials_without_any_write(self):
+        with patch.object(create, "diagnostic_probe", return_value={"http": 200, "apiSuccess": True}) as probe, \
+             patch.object(create.BucketCreator, "create_bucket") as write, \
+             redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(create.main(["diagnose"], ENV), 0)
+            write.assert_not_called()
+        calls = [call.args for call in probe.call_args_list]
+        self.assertEqual(len(calls), 8)
+        self.assertEqual([call[2] for call in calls], ["list", "bucket", "managed", "custom"] * 2)
+        self.assertEqual([call[0] for call in calls], [ENV["CLOUDFLARE_API_TOKEN"]] * 4
+                         + [ENV["PAWN_ACTION_PAGES_PROVISION_TOKEN"]] * 4)
+        self.assertTrue(all(call[1].startswith("/accounts/" + ACCOUNT + "/r2/buckets") for call in calls))
+        self.assertNotIn(ENV["CLOUDFLARE_API_TOKEN"], output.getvalue())
+        self.assertNotIn(ENV["PAWN_ACTION_PAGES_PROVISION_TOKEN"], output.getvalue())
+        self.assertEqual(output.getvalue().count("PAWN_ACTION_R2_DIAGNOSTIC "), 8)
+
+    def test_diagnostic_probe_get_only_and_sanitized_error(self):
+        error = urllib.error.HTTPError("https://example.invalid", 403, "private-message",
+                                      {"CF-Ray": "private-ray"}, io.BytesIO(
+                                          json.dumps({"errors": [{"code": 10000,
+                                                                   "message": "private-body"}]}).encode()))
+        with patch.object(create.urllib.request, "build_opener") as opener:
+            opener.return_value.open.side_effect = error
+            result = create.diagnostic_probe("private-token", "/accounts/" + ACCOUNT + "/r2/buckets", "list")
+            req = opener.return_value.open.call_args.args[0]
+            self.assertEqual(req.get_method(), "GET")
+            self.assertEqual(req.get_header("Authorization"), "Bearer private-token")
+            self.assertIn("api_codes=10000", result["error"])
+            self.assertNotIn("private", result["error"])
 
     def test_no_mutation_capabilities_beyond_bucket_create(self):
         source = Path(create.__file__).read_text(encoding="utf-8")

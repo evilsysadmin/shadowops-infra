@@ -13,7 +13,19 @@ import sys
 REPO="evilsysadmin/shadowops-infra"
 SHA=re.compile(r"^[a-f0-9]{40}$")
 WATCH=("portal/","scripts/portal_","tests/test_portal_",".github/workflows/portal-")
-EXACT={".github/workflows/shadowops-portal-ci.yml"}
+EXACT={
+    ".github/workflows/shadowops-portal-ci.yml",
+    # The protected candidate includes rendered Identity Worker bytes and
+    # depends on the exact staging audience. These are portal release inputs,
+    # even when the static portal source tree is unchanged.
+    "edge/portal-identity-gate.mjs",
+    "edge/protected-web-identity-gate.template.mjs",
+    "scripts/project_identity_worker.py",
+    "scripts/project_onboarding.py",
+    "config/identity/platform-contract.json",
+    "scripts/project_registered_identity.py",
+    "services/identity/issuance/applications.go",
+}
 
 def check(candidate,current,compare=None):
     if not SHA.fullmatch(candidate) or not SHA.fullmatch(current):

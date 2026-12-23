@@ -33,31 +33,89 @@ type Service struct {
 // digest remains in the handler, and duplicate/cross-audience secrets fail.
 // This does not provision credentials, change a consumer or deploy a listener.
 func NewStagingServiceHandler(ctx context.Context, issuer *issuance.Issuer, seed []byte, credentials ConsumerCredentials) (*Service, error) {
-	if len(credentials) == 0 || len(credentials) > len(consumers) {
+	return NewStagingServiceHandlerWithRegisteredOrigins(ctx, issuer, seed, credentials, nil)
+}
+
+// RegisteredOrigins is private operator configuration, not an HTTP input.
+// Every added origin must have one matching independent configured proof.
+type RegisteredOrigins map[issuance.Application]string
+
+const MaxStagingConsumers = 25
+
+func registeredBindings(credentials ConsumerCredentials, origins RegisteredOrigins) (map[issuance.Application]issuance.RegisteredStagingApplication, error) {
+	if len(credentials) == 0 || len(credentials) > MaxStagingConsumers || len(origins) > len(credentials) {
 		return nil, issuance.ErrDenied
+	}
+	legacy := make(map[issuance.Application]bool)
+	for _, app := range consumers {
+		legacy[app] = true
+	}
+	bindings := make(map[issuance.Application]issuance.RegisteredStagingApplication)
+	seenOrigins := make(map[string]bool)
+	for app, origin := range origins {
+		_, collision := consumers[origin]
+		if legacy[app] || collision || seenOrigins[origin] || credentials[app] == "" {
+			return nil, issuance.ErrDenied
+		}
+		binding, err := issuance.NewRegisteredStagingApplication(app, origin)
+		if err != nil {
+			return nil, err
+		}
+		bindings[app] = binding
+		seenOrigins[origin] = true
+	}
+	seenProofs := make(map[[32]byte]bool)
+	for app, credential := range credentials {
+		digest, valid := consumerDigest(credential)
+		_, registered := bindings[app]
+		if !valid || seenProofs[digest] || (!legacy[app] && !registered) {
+			return nil, issuance.ErrDenied
+		}
+		seenProofs[digest] = true
+	}
+	return bindings, nil
+}
+
+func ValidateStagingConsumers(credentials ConsumerCredentials, origins RegisteredOrigins) error {
+	_, err := registeredBindings(credentials, origins)
+	return err
+}
+
+func NewStagingServiceHandlerWithRegisteredOrigins(ctx context.Context, issuer *issuance.Issuer, seed []byte, credentials ConsumerCredentials, origins RegisteredOrigins) (*Service, error) {
+	bindings, err := registeredBindings(credentials, origins)
+	if err != nil {
+		return nil, err
 	}
 	s := &Service{checkers: make(map[[32]byte]*issuance.StagingAppFreshness)}
 	for app, credential := range credentials {
-		digest, valid := consumerDigest(credential)
-		if !valid || s.checkers[digest] != nil {
-			return nil, issuance.ErrDenied
+		digest, _ := consumerDigest(credential)
+		var checker *issuance.StagingAppFreshness
+		if registration, ok := bindings[app]; ok {
+			checker, err = issuance.NewRegisteredStagingAppFreshness(issuer, registration)
+		} else {
+			checker, err = issuance.NewStagingAppFreshness(issuer, app)
 		}
-		checker, err := issuance.NewStagingAppFreshness(issuer, app)
 		if err != nil {
 			return nil, issuance.ErrDenied
 		}
 		s.checkers[digest] = checker
 	}
-	var err error
 	s.browser, err = NewStagingBrowserHandler(ctx, issuer, seed)
 	if err != nil {
 		return nil, err
 	}
-	// Activate only explicitly registered consumers. Candidate origins and
-	// login return targets for other projects remain unavailable.
 	s.browser.enabled = make(map[issuance.Application]bool)
+	s.browser.registeredOrigins = make(map[string]issuance.Application)
 	for app := range credentials {
 		s.browser.enabled[app] = true
+	}
+	for app, registration := range bindings {
+		signer, err := issuance.NewRegisteredStagingAppSigner(issuer, seed, registration)
+		if err != nil {
+			return nil, issuance.ErrDenied
+		}
+		s.browser.signers[app] = signer
+		s.browser.registeredOrigins[origins[app]] = app
 	}
 	return s, nil
 }

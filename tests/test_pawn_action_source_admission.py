@@ -7,6 +7,8 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch, MagicMock
+import json
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -17,6 +19,7 @@ SHA = "a" * 40
 class Reader:
     def __init__(self):
         self.head = SHA
+        self.compare_status = "ahead"
         self.run = {"id": 42, "head_sha": SHA, "head_branch": "main",
                     "event": "push", "status": "completed", "conclusion": "success"}
         self.job = {"name": gate.JOB, "status": "completed", "conclusion": "success",
@@ -33,6 +36,9 @@ class Reader:
         self.calls.append(path)
         if path.endswith("/commits/main"):
             return {"sha": self.head}
+        if "/compare/" in path:
+            return {"status": self.compare_status, "ahead_by": 1, "behind_by": 0,
+                    "base_commit": {"sha": SHA}, "merge_base_commit": {"sha": SHA}}
         if "/actions/workflows/" in path and "/runs?" in path:
             return {"workflow_runs": [self.run]}
         if path.endswith("/jobs?per_page=100"):
@@ -72,6 +78,65 @@ class PawnAdmissionTests(unittest.TestCase):
         reader.head = "b" * 40
         with self.assertRaises(gate.AdmissionError):
             gate.admit(reader, SHA)
+
+    def test_real_reader_allows_only_exact_queued_compare_path(self):
+        reader = gate.GithubReader("fixture")
+        prefix = "/repos/" + gate.REPO + "/compare/"
+        path = prefix + SHA + "..." + "b" * 40 + "?per_page=1"
+        response = MagicMock()
+        response.status = 200
+        response.read.return_value = b'{"status":"ahead"}'
+        with patch.object(gate.urllib.request, "urlopen") as request:
+            request.return_value.__enter__.return_value = response
+            self.assertEqual(reader.get(path), {"status": "ahead"})
+            self.assertEqual(request.call_args.args[0].full_url, "https://api.github.com" + path)
+            request.reset_mock()
+            for bad in (prefix + "main..." + SHA + "?per_page=1",
+                        prefix + SHA + "..." + "b" * 40 + "?per_page=2",
+                        prefix + SHA + "..." + "b" * 40 + "/../x?per_page=1",
+                        "/repos/other/pawn-action/compare/" + SHA + "..." + "b" * 40 + "?per_page=1",
+                        "/repos/" + gate.REPO + "/commits/../main"):
+                with self.subTest(path=bad), self.assertRaises(gate.AdmissionError):
+                    reader.get(bad)
+            request.assert_not_called()
+
+    def test_queued_admission_through_real_reader_with_mocked_http(self):
+        fixture = Reader()
+        fixture.head = "b" * 40
+        requested = []
+        def http(req, timeout):
+            path = req.full_url.removeprefix("https://api.github.com")
+            requested.append(path)
+            response = MagicMock()
+            response.status = 200
+            response.read.return_value = json.dumps(fixture.get(path)).encode()
+            context = MagicMock()
+            context.__enter__.return_value = response
+            return context
+        with patch.object(gate.urllib.request, "urlopen", side_effect=http):
+            receipt = gate.admit(gate.GithubReader("fixture"), SHA, allow_ancestor=True)
+        self.assertEqual(receipt["source_sha"], SHA)
+        self.assertEqual(sum("/compare/" in p for p in requested), 2)
+
+    def test_queued_green_ancestor_survives_main_advance(self):
+        reader = Reader()
+        reader.head = "b" * 40
+        self.assertEqual(gate.admit(reader, SHA, allow_ancestor=True)["source_sha"], SHA)
+        self.assertEqual(sum("/compare/" in p for p in reader.calls), 2)
+        reader.compare_status = "diverged"
+        with self.assertRaises(gate.AdmissionError):
+            gate.admit(reader, SHA, allow_ancestor=True)
+
+    def test_queued_source_does_not_skip_green_ci_or_artifact_gates(self):
+        reader = Reader()
+        reader.head = "b" * 40
+        reader.run["conclusion"] = "failure"
+        with self.assertRaises(gate.AdmissionError):
+            gate.admit(reader, SHA, allow_ancestor=True)
+        reader.run["conclusion"] = "success"
+        reader.artifacts[0]["expired"] = True
+        with self.assertRaises(gate.AdmissionError):
+            gate.admit(reader, SHA, allow_ancestor=True)
 
     def test_wrong_event_or_incomplete_run_never_admitted(self):
         for fault in ("pr", "dispatch", "pending", "red", "branch", "head"):
@@ -120,6 +185,40 @@ class PawnAdmissionTests(unittest.TestCase):
                 artifact["id"] = 0
             else:
                 artifact["size_in_bytes"] = -1
+            with self.subTest(fault=fault), self.assertRaises(gate.AdmissionError):
+                gate.admit(reader, SHA)
+
+    def test_visual_evidence_has_independent_metadata_budget(self):
+        reader = Reader()
+        # Real green main run 50046417332 was rejected at the old common cap.
+        reader.artifacts[0]["size_in_bytes"] = 12670879
+        reader.artifacts[1]["size_in_bytes"] = 144370994
+        receipt = gate.admit(reader, SHA)
+        self.assertEqual(receipt["artifact_id"], 1)
+        self.assertEqual(receipt["visual_artifact_id"], 2)
+        reader.artifacts[0]["size_in_bytes"] = gate.MAX_ZIP + 1
+        with self.assertRaisesRegex(gate.AdmissionError, "size outside role budget"):
+            gate.admit(reader, SHA)
+        reader.artifacts[0]["size_in_bytes"] = gate.MAX_ZIP
+        reader.artifacts[1]["size_in_bytes"] = gate.MAX_VISUAL_EVIDENCE_ZIP
+        self.assertEqual(gate.admit(reader, SHA)["visual_artifact_id"], 2)
+        reader.artifacts[1]["size_in_bytes"] += 1
+        with self.assertRaisesRegex(gate.AdmissionError, "size outside role budget"):
+            gate.admit(reader, SHA)
+
+    def test_larger_visual_evidence_must_still_be_authenticated(self):
+        for fault in ("expired", "digest", "duplicate", "missing"):
+            reader = Reader()
+            artifact = reader.artifacts[1]
+            artifact["size_in_bytes"] = 144370994
+            if fault == "expired":
+                artifact["expired"] = True
+            elif fault == "digest":
+                artifact["digest"] = "invalid"
+            elif fault == "duplicate":
+                reader.artifacts.append(dict(artifact))
+            else:
+                reader.artifacts.remove(artifact)
             with self.subTest(fault=fault), self.assertRaises(gate.AdmissionError):
                 gate.admit(reader, SHA)
 

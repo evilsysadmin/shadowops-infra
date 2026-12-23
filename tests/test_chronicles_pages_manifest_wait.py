@@ -66,6 +66,40 @@ class ManifestConvergenceTest(unittest.TestCase):
         self.assertLess(browser, receipt)
         self.assertIn("EXPECTED_SHA: ${{ steps.source.outputs.sha }}", staging)
 
+    def test_production_waits_for_exact_sha_on_its_own_host(self):
+        from chronicles_pages_verified_receipt import read_production_manifest
+        urls = []
+        values = iter([{"build": OLD}, {"build": SHA}])
+        def read(url):
+            urls.append(url)
+            return next(values)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "release.json"
+            self.assertTrue(wait_for_public_manifest(
+                SHA, 42, path, environment="production", read=read,
+                sleep=lambda _: None, attempts=2))
+            self.assertEqual(json.loads(path.read_text()), {"build": SHA})
+            self.assertFalse(wait_for_public_manifest(
+                SHA, 42, path, environment="production", read=lambda _: {"build": OLD},
+                sleep=lambda _: None, attempts=2))
+            self.assertFalse(path.exists())
+        self.assertTrue(all(url.startswith(
+            "https://chronicles.shadowops.dpdns.org/release.json?receipt_check=") for url in urls))
+        self.assertEqual(len(set(urls)), 2)
+        with self.assertRaises(ValueError):
+            read_production_manifest("https://staging.chronicles.shadowops.dpdns.org/release.json?x=1",
+                                     opener=lambda *_args, **_kwargs: self.fail("cross environment HTTP"))
+
+    def test_production_wait_precedes_api_recheck_and_receipt(self):
+        workflow = (Path(__file__).resolve().parents[1] /
+                    ".github/workflows/chronicles-pages-release.yml").read_text()
+        production = workflow.split("\n  production:\n", 1)[1]
+        proof = production.index("python3 scripts/chronicles_pages_manifest_wait.py --production")
+        api = production.index("Recheck live API SHA before certifying production Pages")
+        receipt = production.index("Record verified production Pages evidence")
+        self.assertLess(proof, api)
+        self.assertLess(api, receipt)
+
     def test_invalid_inputs_never_request_public_host(self):
         for sha, run_id, attempts in (
             ("not-a-sha", "42", 2), (SHA, "0", 2),

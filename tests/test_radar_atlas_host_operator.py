@@ -13,6 +13,35 @@ import radar_atlas_host_operator as op
 
 
 class HostOperatorTests(unittest.TestCase):
+    def test_upgrade_explicit_vault_preserves_current_bundle_gate(self):
+        previous = pair(op.pawn.PAWN_CONFIG)
+        candidate = pair(op.pawn.PAWN_CONFIG, NEW, "d"*40)
+        locator = "ocid1.vault.oc1.eu-frankfurt-1.fixturevaultidentifier"
+        local, observer = Mock(), Mock()
+        observer.observe.return_value = previous
+        local.discover_staging_vault.side_effect = ValueError("discovery unavailable")
+        with patch.object(op, "HostObservation", return_value=observer), \
+             patch.object(op, "_update") as update, \
+             patch.object(op, "service_config", return_value={"environment": "staging"}) as derive:
+            kwargs = dict(prepare=Mock(), release_helper=Mock(), preflight=Mock(), backup=Mock(),
+                          local_reader=local)
+            args = (previous["source_sha"], previous["digest"], candidate["source_sha"], candidate["digest"])
+            with self.assertRaises(ValueError):
+                op.upgrade_active_image(*args, **kwargs)
+            update.assert_not_called()
+            local.discover_staging_vault.reset_mock()
+            op.upgrade_active_image(*args, vault=locator, **kwargs)
+            local.discover_staging_vault.assert_not_called()
+            local.read_bundle.assert_not_called()
+            self.assertEqual(update.call_args.args, (previous, candidate))
+            self.assertEqual(update.call_args.kwargs["vault_service"](), {"environment": "staging"})
+            local.read_bundle.assert_called_once_with(locator)
+            derive.assert_called_once_with(local.read_bundle.return_value)
+            update.reset_mock()
+            with self.assertRaises(op.ActivationBlocked):
+                op.upgrade_active_image(*args, vault="ocid1.vault.oc1.us-ashburn-1.fixturevaultidentifier", **kwargs)
+            update.assert_not_called()
+
     def test_fixed_compose_command_and_environment(self):
         r = pair(RADAR_CONFIG)
         executor = Mock(return_value=NS(returncode=0, stdout='{}'))
@@ -60,6 +89,9 @@ class HostOperatorTests(unittest.TestCase):
             self.assertEqual((old,new),(previous,candidate))
             self.assertIs(kw["image_admitted"],admitted)
             self.assertTrue(kw["restore_ready"]())
+            self.assertTrue(kw["custody_ready"]())
+            vault.return_value = {"environment":"staging","changed":True}
+            self.assertFalse(kw["custody_ready"]())
             self.assertTrue(kw["preflight"](candidate))
             kw["stage_config"](RADAR_CONFIG, {})
             kw["activate"](candidate)
@@ -82,6 +114,37 @@ class HostOperatorTests(unittest.TestCase):
                          ["config","activate","config","activate"])
         restore.assert_called_once_with(backup.private_config.return_value,op.STATE)
 
+    def test_restore_refresh_inside_lock_then_readonly_final_gate(self):
+        from contextlib import nullcontext
+        previous, candidate = pair(STARADVS_CONFIG), pair(RADAR_CONFIG, NEW, "d"*40)
+        backup = Mock()
+        backup.ensure_restore_locked.return_value = "refreshed"
+        journal = Mock()
+        journal.path.exists.return_value = False
+        journal.path.is_symlink.return_value = False
+        observer, custody = Mock(), Mock()
+        observer.observe.return_value = previous
+        restore = Mock(side_effect=[op.BackupError("expired"), {}, op.BackupError("changed")])
+        def orchestrate(old, new, **kw):
+            self.assertTrue(kw["restore_ready"]())
+            backup.ensure_restore_locked.assert_called_once_with()
+            with self.assertRaises(op.BackupError):
+                kw["restore_ready"]()
+            backup.ensure_restore_locked.assert_called_once_with()
+            return {"blocked": True}
+        compose = Mock()
+        with patch.object(op,"HostObservation",return_value=observer), \
+             patch.object(op,"PrivateConfig",return_value=custody), \
+             patch.object(op,"activate_radar",side_effect=orchestrate):
+            result = op.update(previous,candidate,prepare=Mock(),release_helper=Mock(),
+                               preflight=Mock(),backup=backup,vault_service=Mock(),
+                               image_admitted=Mock(),lock=lambda _:nullcontext(),
+                               check_shared=Mock(),restore=restore,compose=compose,
+                               checkpoint=lambda _:journal)
+        self.assertEqual(result, {"blocked": True})
+        compose.assert_not_called()
+        self.assertEqual(restore.call_count,3)
+
     def test_pending_journal_blocks_before_host_or_vault_access(self):
         @contextmanager
         def lock(_):
@@ -99,5 +162,63 @@ class HostOperatorTests(unittest.TestCase):
         shared.assert_not_called()
 
 
+    def test_existing_vault_reader_is_read_only_and_validates_bundle(self):
+        from test_cyberradar_identity_custody import fixture, key
+        bundle = fixture()
+        vault = "ocid1.vault.oc1.eu.fixtureidentifier"
+        local = Mock()
+        local.read_bundle.return_value = bundle
+        previous, candidate = pair(STARADVS_CONFIG), pair(RADAR_CONFIG)
+        def call(old, new, **kwargs):
+            with self.assertRaisesRegex(op.ActivationBlocked, "custody unavailable"):
+                kwargs["vault_service"]()
+            bundle["consumers"]["cyberradar"] = "soc1_" + key(5)
+            cfg = kwargs["vault_service"]()
+            self.assertEqual(cfg["consumers"]["cyberradar"], "soc1_" + key(5))
+            self.assertEqual(cfg["environment"], "staging")
+            return {"source_sha":new["source_sha"]}
+        with patch.object(op, "update", side_effect=call):
+            result = op.update_from_vault(previous,candidate,vault=vault,local_reader=local)
+        self.assertEqual(result, {"source_sha":candidate["source_sha"]})
+        self.assertEqual(local.read_bundle.call_count,2)
+        local.read_bundle.assert_called_with(vault)
+        with patch.object(op,"update") as update, self.assertRaises(op.ActivationBlocked):
+            op.update_from_vault(previous,candidate,vault="foreign",local_reader=local)
+        update.assert_not_called()
+
+
 if __name__=="__main__":
     unittest.main()
+
+class SharedHostAdapterTests(unittest.TestCase):
+    def test_tactical_selects_reviewed_policy_and_fixed_candidate(self):
+        from identity_staging_atlas_transition import TACTICAL_CONFIG
+        previous, candidate = pair(STARADVS_CONFIG), pair(TACTICAL_CONFIG, NEW, "d"*40)
+        helpers = dict(prepare=Mock(), release_helper=Mock(), preflight=Mock(),
+                       backup=Mock(), vault_service=Mock())
+        with patch.object(op, "_update", return_value={"source_sha":candidate["source_sha"]}) as update:
+            result = op.update_project("tactical-shadowops", previous, candidate, **helpers)
+            self.assertEqual(result["source_sha"], candidate["source_sha"])
+            kw = update.call_args.kwargs
+            self.assertIs(kw["pair_policy"], op.check_tactical_pair)
+            self.assertIs(kw["checkpoint"], op.TacticalReleaseCheckpoint)
+            self.assertIs(kw["activation"], op._activate_tactical)
+            self.assertEqual(kw["custody_factory"](helpers["prepare"]).candidate_source, TACTICAL_CONFIG)
+            self.assertEqual(kw["observation_factory"](Mock()).origins["tactical"], "tactical")
+            self.assertNotIn("tactical", op.HostObservation(Mock()).origins)
+        with self.assertRaises(op.ActivationBlocked):
+            op.update_project("unreviewed", previous, candidate, **helpers)
+        with self.assertRaises(AtlasTransitionBlocked):
+            op.update_tactical(previous, pair(RADAR_CONFIG), **helpers)
+
+    def test_tactical_private_candidate_scope_is_not_radar_scope(self):
+        from identity_staging_atlas_transition import TACTICAL_CONFIG
+        prepare = Mock()
+        custody = op.PrivateConfig(prepare, candidate_source=TACTICAL_CONFIG)
+        with self.assertRaises(op.ActivationBlocked):
+            custody.stage(RADAR_CONFIG, {"environment":"staging"})
+        with self.assertRaises(op.ActivationBlocked):
+            op.PrivateConfig(prepare).stage(TACTICAL_CONFIG, {"environment":"staging"})
+        prepare._write_new.assert_not_called()
+        with self.assertRaises(op.ActivationBlocked):
+            op.PrivateConfig(prepare, candidate_source="/tmp/unreviewed")

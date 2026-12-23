@@ -12,6 +12,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import project_pages_inventory as pages_inventory
 import bridgesquad_pages_readiness as readiness
 import bridgesquad_source_admission as source
 
@@ -92,15 +93,11 @@ def _canonical(project: dict, sha: str) -> None:
     deployment = project.get("canonical_deployment")
     if not isinstance(deployment, dict):
         raise BootstrapBlocked("Pages canonical deployment missing")
-    trigger = deployment.get("deployment_trigger")
-    meta = trigger.get("metadata") if isinstance(trigger, dict) else None
-    latest = deployment.get("latest_stage")
-    if (deployment.get("environment") != "production"
-            or deployment.get("is_skipped") is not False
-            or not isinstance(latest, dict) or latest.get("status") != "success"
-            or not isinstance(trigger, dict) or trigger.get("type") != "ad_hoc"
-            or not isinstance(meta, dict) or meta.get("branch") != "main"
-            or meta.get("commit_dirty") is not False or meta.get("commit_hash") != sha):
+    try:
+        actual = pages_inventory.canonical_source_sha(deployment)
+    except pages_inventory.InventoryError:
+        raise BootstrapBlocked("Canonical deployment is not exact audited game source") from None
+    if actual != sha:
         raise BootstrapBlocked("Canonical deployment is not exact audited game source")
 
 

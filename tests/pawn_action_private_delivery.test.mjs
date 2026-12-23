@@ -1,3 +1,5 @@
+import {runInNewContext} from 'node:vm';
+import {SESSION_SCRIPT} from '../workers/pawn-action-staging/browser-auth.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
@@ -65,10 +67,24 @@ test('every one of nine Godot files requires live authentication and streams onl
   const yes=await fetchPrivate(req(path,token),env(f),options(f));
   assert.equal(yes.status,200,file);
   assert.equal(await yes.text(),'private:'+file);
-  assert.equal(yes.headers.get('Cache-Control'),'private, no-store, max-age=0');
+  assert.equal(yes.headers.get('Cache-Control'),'private, no-store, max-age=0, no-transform');
   assert.equal(yes.headers.get('Cross-Origin-Embedder-Policy'),'require-corp');
   assert.equal(yes.headers.get('Cross-Origin-Resource-Policy'),'same-origin');
   assert.equal(yes.headers.get('Access-Control-Allow-Origin'),null);
+  const csp=yes.headers.get('Content-Security-Policy');
+  // Assert the complete policy, not URL substrings. Extra sources or
+  // directives (including script-src-elem overrides) must fail this contract.
+  assert.equal(csp, [
+   "default-src 'self'",
+   "object-src 'none'",
+   "base-uri 'none'",
+   "frame-ancestors 'none'",
+   "script-src 'self' blob: 'unsafe-inline' 'wasm-unsafe-eval'",
+   "connect-src 'self' https://assets.chess-studio.shadowops.dpdns.org"+(file==='index.html'?' https://id-staging.shadowops.dpdns.org':''),
+   "worker-src 'self' blob:",
+   "img-src 'self' data: blob:",
+   "style-src 'self' 'unsafe-inline'",
+  ].join('; '));
   assert.deepEqual(f.hits.at(-1),['get','pawn-action/releases/'+RELEASE+'/'+file]);
  }
  const home=await fetchPrivate(req(HOST+'/',token),env(f),options(f));
@@ -150,3 +166,135 @@ test('session exchange followed by private GET succeeds; unauthenticated holding
  assert.equal(legacy.status,503);
  assert.deepEqual(await legacy.json(),{error:'staging_locked'});
 });
+
+test('release identity belongs only to successful authenticated document GET and HEAD',async()=>{
+ const f=await fixture(),token=await f.sign();
+ for(const path of ['/', '/index.html']){
+  for(const method of ['GET','HEAD']){
+   const yes=await fetchPrivate(req(HOST+path,token,method),env(f),options(f));
+   assert.equal(yes.status,200);
+   assert.equal(yes.headers.get('X-Pawn-Action-Release'),RELEASE);
+   assert.equal(yes.headers.get('Server-Timing'),'pawn-release;desc="'+RELEASE+'"');
+   const no=await fetchPrivate(req(HOST+path,null,method),env(f),options(f));
+   assert.equal(no.status,401);
+   assert.equal(no.headers.get('X-Pawn-Action-Release'),null);
+   assert.equal(no.headers.get('Server-Timing'),null);
+  }
+ }
+ const asset=await fetchPrivate(req(HOST+'/index.pck',token),env(f),options(f));
+ assert.equal(asset.headers.get('X-Pawn-Action-Release'),null);
+ const other='1111111111111111';
+ f.objects.set('pawn-action/releases/'+other+'/index.html',Buffer.from('next release'));
+ const next=await fetchPrivate(req(HOST+'/',token,'HEAD'),
+  {...env(f),PAWN_ACTION_PRIVATE_RELEASE:other},options(f));
+ assert.equal(next.headers.get('X-Pawn-Action-Release'),other);
+ f.revoke();
+ const revoked=await fetchPrivate(req(HOST+'/',token,'HEAD'),env(f),options(f));
+ assert.equal(revoked.status,401);
+ assert.equal(revoked.headers.get('X-Pawn-Action-Release'),null);
+});
+
+test('browser session exchange can renew a running game without navigating', async()=>{
+ const requests=[], window={};
+ const fetch=async(url,init)=>{
+  requests.push({url,credentials:init.credentials,redirect:init.redirect});
+  return requests.length===1?{ok:true,json:async()=>({token:'synthetic-fixture'})}:{ok:true};
+ };
+ runInNewContext(SESSION_SCRIPT,{window,document:{querySelector:()=>null},location:{replace(){assert.fail('never navigate the game');}},fetch,AbortSignal});
+ assert.equal(requests.length,0);
+ assert.equal(await window.__pawnActionRefreshSession(),'ready');
+ assert.deepEqual(requests,[
+  {url:'https://id-staging.shadowops.dpdns.org/api/identity/token',credentials:'include',redirect:'error'},
+  {url:'/api/pawn-action/session',credentials:'same-origin',redirect:'error'},
+ ]);
+});
+test('central sign-in requirement stops before the host exchange', async()=>{
+ const window={}, requests=[];
+ runInNewContext(SESSION_SCRIPT,{window,document:{querySelector:()=>null},fetch:async(url)=>{requests.push(url);return {ok:false,status:401};},AbortSignal});
+ assert.equal(await window.__pawnActionRefreshSession(),'sign-in');
+ assert.equal(requests.length,1);
+});
+
+test('refresh helper has a separate route; it contains no session or release data',async()=>{
+ const res=await fetchPrivate(new Request(HOST+'/_shadowops/session-refresh.js'),{});
+ assert.equal(res.status,200);
+ assert.match(res.headers.get('Cache-Control'),/no-store/);
+ assert.equal(res.headers.get('X-Pawn-Action-Release'),null);
+ assert.match(await res.text(),/__pawnActionRefreshSession/);
+});
+
+test('only exact crouch art keys are served from the separate binding after live auth', async()=>{
+ const f=await fixture(),token=await f.sign();
+ const key='matthias/crouch-walk-v6/pistol.png';
+ const path=HOST+'/art/'+key;
+ const hits=[], bytes=new Uint8Array(103104);
+ const bucket={
+  async get(k){hits.push(['get',k]);return {size:bytes.length,body:new Response(bytes).body};},
+  async head(k){hits.push(['head',k]);return {size:bytes.length};}
+ };
+ const e={...env(f),PAWN_ACTION_ART_R2:bucket};
+ assert.equal((await fetchPrivate(req(path),e,options(f))).status,401);
+ assert.equal((await fetchPrivate(req(path,token,'PUT'),e,options(f))).status,405);
+ assert.equal((await fetchPrivate(req(path,token,'GET',{Range:'bytes=0-10'}),e,options(f))).status,416);
+ assert.equal((await fetchPrivate(req(path+'?x=1',token),e,options(f))).status,404);
+ assert.equal((await fetchPrivate(req(HOST+'/art/'+key.replace('pistol.png','unknown.png'),token),e,options(f))).status,404);
+ assert.equal((await fetchPrivate(req(path.replace(HOST,'https://pawn-action-staging.pages.dev'),token),e,options(f))).status,404);
+ assert.equal((await fetchPrivate(req(HOST+'/art/matthias/crouch-walk-v6/pistol/7c85504172956e1b6e5f4b1686c8b06f0acbdc089a0296166b2f121a3a9a2fcb.png',token),e,options(f))).status,404);
+ assert.equal((await fetchPrivate(req(HOST+'/art/matthias/pistol_diagonal_v2.webp',token),e,options(f))).status,404);
+ assert.equal(hits.length,0);
+ const yes=await fetchPrivate(req(path,token),e,options(f));
+ assert.equal(yes.status,200);assert.equal(yes.headers.get('Content-Type'),'image/png');
+ assert.equal(yes.headers.get('Cache-Control'),'private, no-store, max-age=0, no-transform');
+ assert.equal((await yes.arrayBuffer()).byteLength,bytes.length);
+ assert.equal((await fetchPrivate(req(path,token,'HEAD'),e,options(f))).status,200);
+ assert.deepEqual(hits,[['get',key],['head',key]]);
+ assert.equal(f.hits.length,0,'never read executable bucket for art');
+ const missing=await fetchPrivate(req(path,token),env(f),options(f));
+ assert.equal(missing.status,503);
+ const wrong=await fetchPrivate(req(path,token),{...e,PAWN_ACTION_ART_R2:{get:async()=>({size:1,body:new Response('x').body}),head:async()=>null}},options(f));
+ assert.equal(wrong.status,503);
+ f.revoke();
+ assert.equal((await fetchPrivate(req(path,token),e,options(f))).status,401);
+ assert.equal(hits.length,2);
+});
+
+for (const [name,size] of [['pistol_vertical_v1.webp',485482],['pistol_vertical_v2.webp',487510],['pistol_diagonal_v1.webp',509542]]) {
+test('only the exact '+name+' art key is served from the separate binding after live auth', async()=>{
+ const f=await fixture(),token=await f.sign();
+ const key='matthias/'+name;
+ const path=HOST+'/art/'+key;
+ const hits=[], bytes=new Uint8Array(size);
+ const bucket={
+  async get(k){hits.push(['get',k]);return {size:bytes.length,body:new Response(bytes).body};},
+  async head(k){hits.push(['head',k]);return {size:bytes.length};}
+ };
+ const e={...env(f),PAWN_ACTION_ART_R2:bucket};
+ assert.equal((await fetchPrivate(req(path),e,options(f))).status,401);
+ assert.equal((await fetchPrivate(req(path,token,'PUT'),e,options(f))).status,405);
+ assert.equal((await fetchPrivate(req(path,token,'GET',{Range:'bytes=0-10'}),e,options(f))).status,416);
+ assert.equal((await fetchPrivate(req(path+'?x=1',token),e,options(f))).status,404);
+ assert.equal((await fetchPrivate(req(HOST+'/art/'+key.replace('pistol','machinegun'),token),e,options(f))).status,404);
+ assert.equal((await fetchPrivate(req(path.replace(HOST,'https://pawn-action-staging.pages.dev'),token),e,options(f))).status,404);
+ assert.equal((await fetchPrivate(req(HOST+'/art/matthias/vertical-pistol-v1/pistol/7c85504172956e1b6e5f4b1686c8b06f0acbdc089a0296166b2f121a3a9a2fcb.png',token),e,options(f))).status,404);
+ assert.equal((await fetchPrivate(req(HOST+'/art/matthias/vertical-pistol-v1/pistol.png',token),e,options(f))).status,404);
+ assert.equal((await fetchPrivate(req(HOST+'/art/matthias/pistol_vertical_v3.webp',token),e,options(f))).status,404);
+ assert.equal((await fetchPrivate(req(HOST+'/art/matthias/pistol_vertical_v1.png',token),e,options(f))).status,404);
+ assert.equal((await fetchPrivate(req(HOST+'/art/matthias/pistol_diagonal_v2.webp',token),e,options(f))).status,404);
+ assert.equal(hits.length,0);
+ const yes=await fetchPrivate(req(path,token),e,options(f));
+ assert.equal(yes.status,200);assert.equal(yes.headers.get('Content-Type'),'image/webp');
+ assert.equal(yes.headers.get('Cache-Control'),'private, no-store, max-age=0, no-transform');
+ assert.equal((await yes.arrayBuffer()).byteLength,bytes.length);
+ const head=await fetchPrivate(req(path,token,'HEAD'),e,options(f));
+ assert.equal(head.status,200);assert.equal(head.headers.get('Content-Type'),'image/webp');
+ assert.deepEqual(hits,[['get',key],['head',key]]);
+ assert.equal(f.hits.length,0,'never read executable bucket for art');
+ const missing=await fetchPrivate(req(path,token),env(f),options(f));
+ assert.equal(missing.status,503);
+ const wrong=await fetchPrivate(req(path,token),{...e,PAWN_ACTION_ART_R2:{get:async()=>({size:1,body:new Response('x').body}),head:async()=>null}},options(f));
+ assert.equal(wrong.status,503);
+ f.revoke();
+ assert.equal((await fetchPrivate(req(path,token),e,options(f))).status,401);
+ assert.equal(hits.length,2);
+});
+}

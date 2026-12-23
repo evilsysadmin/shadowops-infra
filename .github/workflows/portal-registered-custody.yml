@@ -1,0 +1,75 @@
+name: Portal staging independent Identity custody (manual)
+on:
+  pull_request:
+    paths:
+      - 'scripts/portal_registered_custody.py'
+      - 'scripts/project_registered_custody.py'
+      - 'scripts/identity_staging_wrapper_fingerprint.py'
+      - 'scripts/identity_staging_registered_reader_policy.py'
+      - 'scripts/portal_identity_ready.py'
+      - 'tests/test_portal_registered_custody.py'
+      - '.github/workflows/portal-registered-custody.yml'
+  workflow_dispatch:
+    inputs:
+      reader_sha:
+        required: true
+        type: string
+        description: Exact reader_sha from root PORTAL_REGISTERED_READERS_LOCAL_VERIFIED
+      reader_files:
+        required: true
+        type: string
+        description: Exact files count from the same root receipt
+      identity_sha:
+        required: true
+        type: string
+        description: Exact source_sha from the same root receipt
+      confirm:
+        required: true
+        type: choice
+        options: [REVIEW_ONLY, CREATE_PORTAL_STAGING_PROOF]
+        default: REVIEW_ONLY
+        description: Create only the portal proof in existing staging Vault if absent
+permissions:
+  contents: read
+jobs:
+  contracts:
+    name: Portal single-consumer CAS and reader proof contracts (offline)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_portal_registered_custody.py -v
+      - run: python3 -m unittest discover -s tests -p test_identity_staging_wrapper_fingerprint.py -v
+  custody:
+    name: Reconcile only the staging universe-portal proof
+    needs: contracts
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && inputs.confirm == 'CREATE_PORTAL_STAGING_PROOF'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: staging
+    concurrency:
+      group: shadowops-oci-host-operations
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PORTAL_READER_SHA: ${{ inputs.reader_sha }}
+      PORTAL_READER_FILES: ${{ inputs.reader_files }}
+      PORTAL_IDENTITY_SHA: ${{ inputs.identity_sha }}
+      PORTAL_CUSTODY_CONFIRM: ${{ inputs.confirm }}
+      OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+      OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+      OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+      OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+      OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate explicit root proof before cloud tooling
+        run: PYTHONPATH=scripts python3 -c 'import os; from portal_registered_custody import admitted; admitted(os.environ)'
+      - uses: ./.github/actions/setup-oci-sdk
+      - name: Compare live identity and installed readers then CAS only portal proof
+        run: python3 scripts/portal_registered_custody.py

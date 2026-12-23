@@ -126,11 +126,12 @@ class ProvisionTests(unittest.TestCase):
   for token,expected_writes in [(self.original['tunnel_token'],0),('replacement-token-'+'b'*64,1)]:
    with self.subTest(rotated=bool(expected_writes)):
     cf=SimpleNamespace(account='fixture',call=lambda method,path,*args:token)
-    with patch.object(provision,'config_from_env',return_value={}),patch.object(provision,'resolve_existing_host',return_value=('compartment','instance')),patch.object(provision,'resolve_vault',return_value=('vault','key','compartment')),patch.object(provision,'load_existing',return_value=copy.deepcopy(self.original)),patch.object(provision,'ensure_tunnel',return_value='fixture'),patch.object(provision,'dns_plan',return_value=('zone','target',True)),patch.object(provision,'store') as store,patch.object(provision,'generate') as generate:
+    with patch.object(provision,'config_from_env',return_value={}),patch.object(provision,'resolve_existing_host',return_value=('compartment','instance')),patch.object(provision,'resolve_vault',return_value=('vault','key','compartment')),patch.object(provision,'load_existing',return_value=provision.ExistingCustody('fixture-id',copy.deepcopy(self.original),7,'7')),patch.object(provision,'ensure_tunnel',return_value='fixture'),patch.object(provision,'dns_plan',return_value=('zone','target',True)),patch.object(provision,'store') as store,patch.object(provision,'generate') as generate:
      provision.provision(SimpleNamespace(),{},cf)
      generate.assert_not_called()
      self.assertEqual(store.call_count,expected_writes)
      if expected_writes:
+      self.assertEqual(store.call_args.kwargs['existing'].version,7)
       updated=store.call_args.args[-1]
       self.assertEqual(updated['tunnel_token'],token)
       for key in bundle.KEYS-{'tunnel_token'}:self.assertEqual(updated[key],self.original[key])
@@ -143,12 +144,12 @@ class ProvisionTests(unittest.TestCase):
 
  def test_admin_opt_in_stores_once_without_rotating_existing_material(self):
   cf=SimpleNamespace(account='fixture',call=lambda method,path,*args:self.original['tunnel_token'])
-  with patch.object(provision,'config_from_env',return_value={}),patch.object(provision,'resolve_existing_host',return_value=('compartment','instance')),patch.object(provision,'resolve_vault',return_value=('vault','key','compartment')),patch.object(provision,'load_existing',return_value=copy.deepcopy(self.original)),patch.object(provision,'ensure_tunnel',return_value='fixture'),patch.object(provision,'dns_plan',return_value=('zone','target',True)),patch.object(provision,'store') as store:
+  with patch.object(provision,'config_from_env',return_value={}),patch.object(provision,'resolve_existing_host',return_value=('compartment','instance')),patch.object(provision,'resolve_vault',return_value=('vault','key','compartment')),patch.object(provision,'load_existing',return_value=provision.ExistingCustody('fixture-id',copy.deepcopy(self.original),7,'7')),patch.object(provision,'ensure_tunnel',return_value='fixture'),patch.object(provision,'dns_plan',return_value=('zone','target',True)),patch.object(provision,'store') as store:
    provision.provision(SimpleNamespace(),{'IDENTITY_STAGING_ADMIN_INVENTORY':'enable'},cf)
    self.assertEqual(store.call_count,1)
    enabled=store.call_args.args[-1]
    for key in bundle.KEYS:self.assertEqual(enabled[key],self.original[key])
-  with patch.object(provision,'config_from_env',return_value={}),patch.object(provision,'resolve_existing_host',return_value=('compartment','instance')),patch.object(provision,'resolve_vault',return_value=('vault','key','compartment')),patch.object(provision,'load_existing',return_value=copy.deepcopy(enabled)),patch.object(provision,'ensure_tunnel',return_value='fixture'),patch.object(provision,'dns_plan',return_value=('zone','target',True)),patch.object(provision,'store') as store:
+  with patch.object(provision,'config_from_env',return_value={}),patch.object(provision,'resolve_existing_host',return_value=('compartment','instance')),patch.object(provision,'resolve_vault',return_value=('vault','key','compartment')),patch.object(provision,'load_existing',return_value=provision.ExistingCustody('fixture-id',copy.deepcopy(enabled),7,'7')),patch.object(provision,'ensure_tunnel',return_value='fixture'),patch.object(provision,'dns_plan',return_value=('zone','target',True)),patch.object(provision,'store') as store:
    provision.provision(SimpleNamespace(),{'IDENTITY_STAGING_ADMIN_INVENTORY':'enable'},cf)
    store.assert_not_called()
 

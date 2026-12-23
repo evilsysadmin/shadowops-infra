@@ -203,5 +203,72 @@ class VerifyExactSourceCI(unittest.TestCase):
             ci.inspect(SHA, TOKEN, lambda sha, token: {"total_count": 101, "workflow_runs": self.rows})
 
 
+class GitHubRetryTests(unittest.TestCase):
+    def setUp(self):
+        import github_evidence_retry as retry
+        self.retry = retry
+        self.request = urllib.request.Request("https://api.github.com/repos/example/game/commits/main")
+
+    def error(self, code, headers=None):
+        return urllib.error.HTTPError(self.request.full_url, code, "test", headers or {}, None)
+
+    def test_transient_recovery(self):
+        from unittest.mock import Mock
+        response = object()
+        opener = Mock()
+        opener.open.side_effect = [self.error(code) for code in (503, 429, 502, 504)] + [response]
+        with patch.object(self.retry.time, "sleep") as sleep, patch.object(self.retry.random, "uniform", return_value=0):
+            self.assertIs(self.retry.open_github_get(opener, self.request), response)
+        self.assertEqual(opener.open.call_count, 5)
+        self.assertEqual([x.args[0] for x in sleep.call_args_list], [2, 4, 8, 16])
+
+    def test_exhaustion_and_permanent_errors(self):
+        from unittest.mock import Mock
+        for code in (503, 401, 403, 404, 422, 302):
+            with self.subTest(code=code):
+                opener = Mock()
+                opener.open.side_effect = [self.error(code) for _ in range(5)]
+                with patch.object(self.retry.time, "sleep") as sleep:
+                    expected = self.retry.GithubUpstreamUnavailable if code == 503 else urllib.error.HTTPError
+                    with self.assertRaises(expected):
+                        self.retry.open_github_get(opener, self.request)
+                self.assertEqual(opener.open.call_count, 5 if code == 503 else 1)
+                self.assertEqual(sleep.call_count, 4 if code == 503 else 0)
+
+    def test_retry_after_is_honored_or_deferred(self):
+        from unittest.mock import Mock
+        for seconds in (12, 120):
+            opener = Mock()
+            response = object()
+            opener.open.side_effect = [self.error(429, {"Retry-After": str(seconds)}), response]
+            with patch.object(self.retry.time, "sleep") as sleep:
+                if seconds == 12:
+                    self.assertIs(self.retry.open_github_get(opener, self.request), response)
+                    sleep.assert_called_once_with(12)
+                else:
+                    with self.assertRaises(self.retry.GithubUpstreamUnavailable):
+                        self.retry.open_github_get(opener, self.request)
+                    sleep.assert_not_called()
+                    self.assertEqual(opener.open.call_count, 1)
+
+    def test_rejects_mutation_and_wrong_origin_before_network(self):
+        from unittest.mock import Mock
+        opener = Mock()
+        for request in (urllib.request.Request(self.request.full_url, method="POST"),
+                        urllib.request.Request("https://attacker.invalid/"),
+                        urllib.request.Request("http://api.github.com/")):
+            with self.assertRaises(ValueError):
+                self.retry.open_github_get(opener, request)
+        opener.open.assert_not_called()
+
+    def test_chronicles_exhausted_transport_cannot_admit(self):
+        from unittest.mock import Mock
+        opener = Mock()
+        opener.open.side_effect = [self.error(503) for _ in range(5)]
+        with patch.object(ci.urllib.request, "build_opener", return_value=opener), patch.object(self.retry.time, "sleep"):
+            with self.assertRaisesRegex(ci.AdmissionError, "GITHUB_UPSTREAM_UNAVAILABLE"):
+                ci.github_runs(SHA, TOKEN)
+
+
 if __name__ == "__main__":
     unittest.main()

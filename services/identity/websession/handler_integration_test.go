@@ -221,7 +221,7 @@ func TestHTTPSNativeSignupLoginAndRecoveryUseCentralName(t *testing.T) {
 	var old []claims
 	var subject string
 	for origin, app := range consumers {
-		if app == issuance.CyberRadar {
+		if app == issuance.CyberRadar || app == issuance.Tactical {
 			f.request(t, f.web, "/api/identity/token", origin, "{}", 403)
 			continue
 		}
@@ -311,7 +311,7 @@ func TestHTTPSLoginAllAppsRefreshAndCentralLogout(t *testing.T) {
 	stale.Transport = &cookieTransport{base: stale.Transport, cookie: cookie}
 	var old []claims
 	for origin, app := range consumers {
-		if app == issuance.CyberRadar {
+		if app == issuance.CyberRadar || app == issuance.Tactical {
 			f.request(t, f.web, "/api/identity/token", origin, "{}", 403)
 			continue
 		}
@@ -319,7 +319,7 @@ func TestHTTPSLoginAllAppsRefreshAndCentralLogout(t *testing.T) {
 		f.fresh(t, c, true)
 		old = append(old, c)
 	}
-	for collection, want := range map[string]int64{"pending_accounts": 1, "sessions": 1, "staging_cka_tokens": int64(len(consumers) - 1)} {
+	for collection, want := range map[string]int64{"pending_accounts": 1, "sessions": 1, "staging_cka_tokens": int64(len(old))} {
 		got, err := f.db.Collection(collection).CountDocuments(context.Background(), bson.D{})
 		if err != nil || got != want {
 			t.Fatalf("%s count=%d want=%d: %v", collection, got, want, err)
@@ -348,7 +348,7 @@ func TestHTTPSLoginAllAppsRefreshAndCentralLogout(t *testing.T) {
 	}
 	var current []claims
 	for origin, app := range consumers {
-		if app == issuance.CyberRadar {
+		if app == issuance.CyberRadar || app == issuance.Tactical {
 			f.request(t, f.web, "/api/identity/token", origin, "{}", 403)
 			continue
 		}
@@ -370,7 +370,7 @@ func TestHTTPSLoginAllAppsRefreshAndCentralLogout(t *testing.T) {
 	}
 	for origin, app := range consumers {
 		want := 401
-		if app == issuance.CyberRadar {
+		if app == issuance.CyberRadar || app == issuance.Tactical {
 			want = 403
 		}
 		f.request(t, f.web, "/api/identity/token", origin, "{}", want)

@@ -10,6 +10,9 @@ import subprocess
 from radar_atlas_activation import ORIGINS, ActivationBlocked
 from radar_atlas_release_pair import SHA, observe_release
 from identity_staging_atlas_transition import PROJECT
+from identity_staging_atlas_bridgesquad_release import observe_release as observe_bridge
+
+from identity_staging_atlas_pawn_action_release import observe_release as observe_pawn
 
 HOST = "https://id-staging.shadowops.dpdns.org"
 CONTAINER = re.compile(r"[a-f0-9]{12,64}\Z")
@@ -49,8 +52,19 @@ def run(args, *, timeout):
 
 
 class HostObservation:
-    def __init__(self, runner=run):
+    def __init__(self, runner=run, *, include_tactical=False, include_bridgesquad=False, include_pawn_action=False,
+                 registered_policy=None):
+        if registered_policy is not None:
+            from project_registered_identity_transition import ReleasePolicy
+            if not isinstance(registered_policy, ReleasePolicy):
+                raise ActivationBlocked("Untrusted registered release policy")
         self.runner = runner
+        self.registered_policy = registered_policy
+        self.origins = dict(ORIGINS)
+        self.include_bridgesquad = include_bridgesquad
+        self.include_pawn_action = include_pawn_action
+        if include_tactical or include_bridgesquad or include_pawn_action:
+            self.origins["tactical"] = "tactical"
 
     def observe(self):
         ids = self.runner(["docker", "ps", "-aq", "--filter",
@@ -60,7 +74,9 @@ class HostObservation:
         if len(ids) != 1 or not CONTAINER.fullmatch(ids[0]):
             raise ActivationBlocked("Ambiguous Identity container")
         raw = self.runner(["docker", "inspect", ids[0]], timeout=20)
-        return observe_release(json.loads(raw))
+        observer = (self.registered_policy.observe_release if self.registered_policy is not None else
+                    observe_pawn if self.include_pawn_action else observe_bridge if self.include_bridgesquad else observe_release)
+        return observer(json.loads(raw))
 
     def _get(self, path):
         raw = self.runner(["curl", "-q", "--silent", "--show-error", "--fail",
@@ -81,10 +97,23 @@ class HostObservation:
         return data["source_sha"]
 
     def callbacks_ready(self, callbacks):
-        if not isinstance(callbacks, dict) or not callbacks or not set(callbacks) <= set(ORIGINS):
+        if self.registered_policy is not None:
+            if not isinstance(callbacks, dict) or not callbacks:
+                raise ActivationBlocked("Unknown consumer")
+            for app, expected in sorted(callbacks.items()):
+                try:
+                    pinned = self.registered_policy.consumer.callback_for(app)
+                except ValueError:
+                    raise ActivationBlocked("Unknown consumer") from None
+                if expected != pinned:
+                    raise ActivationBlocked("Untrusted callback")
+                if not exact_callback(self._get("/login?app=" + app), expected):
+                    return False
+            return True
+        if not isinstance(callbacks, dict) or not callbacks or not set(callbacks) <= set(self.origins):
             raise ActivationBlocked("Unknown consumer")
         for app, expected in sorted(callbacks.items()):
-            pinned = "https://staging." + ORIGINS[app] + ".shadowops.dpdns.org/?shadowops=central"
+            pinned = "https://staging." + self.origins[app] + ".shadowops.dpdns.org/?shadowops=central"
             if expected != pinned:
                 raise ActivationBlocked("Untrusted callback")
             if not exact_callback(self._get("/login?app=" + app), pinned):

@@ -7,6 +7,7 @@ No token transfer, DNS mutation, Pages deployment or Tunnel configuration.
 from __future__ import annotations
 
 import json
+from shadowops_tls_policy import ZONE, validate_tunnel_ingress
 import os
 import sys
 import urllib.error
@@ -15,7 +16,6 @@ import urllib.request
 from typing import Any, Mapping
 
 API = "https://api.cloudflare.com/client/v4"
-ZONE = "shadowops.dpdns.org"
 TUNNEL = "chess-studio-staging"
 HOSTS = (
     "chess-studio.shadowops.dpdns.org",
@@ -23,6 +23,8 @@ HOSTS = (
     "api-staging.chess-studio.shadowops.dpdns.org",
     "api.chess-studio.shadowops.dpdns.org",
     "ssh-chess-studio-staging.shadowops.dpdns.org",
+    "chess-studio-api.shadowops.dpdns.org",
+    "chess-studio-api-staging.shadowops.dpdns.org",
     "chronicles.shadowops.dpdns.org",
     "staging.chronicles.shadowops.dpdns.org",
 )
@@ -120,16 +122,26 @@ def inspect(client: Any) -> dict[str, str]:
         raise InventoryError("Tunnel configuration unavailable")
     config = configuration["config"]
     ingress = config.get("ingress")
+    try:
+        validate_tunnel_ingress(ingress, allow_legacy_chess=True)
+    except ValueError as exc:
+        raise InventoryError(str(exc)) from None
+    results["tunnel-config:tls-hostname-policy"] = "passed"
     expected = [
         {"hostname": "api-staging.chess-studio.shadowops.dpdns.org", "service": "http://127.0.0.1:4000", "originRequest": {}},
         {"hostname": "api.chess-studio.shadowops.dpdns.org", "service": "http://127.0.0.1:4100", "originRequest": {}},
         {"hostname": "ssh-chess-studio-staging.shadowops.dpdns.org", "service": "ssh://127.0.0.1:22", "originRequest": {}},
+        {"hostname": "chess-studio-api.shadowops.dpdns.org", "service": "http://127.0.0.1:4100", "originRequest": {}},
+        {"hostname": "chess-studio-api-staging.shadowops.dpdns.org", "service": "http://127.0.0.1:4000", "originRequest": {}},
         {"service": "http_status:404"},
     ]
     results["tunnel:" + TUNNEL] = "present"
-    results["tunnel-config:recovery-ingress"] = "exact-match" if ingress == expected else "different"
+    def normalized(rules):
+        return [{k: v for k, v in rule.items() if not (k == "originRequest" and v == {})} for rule in rules]
+    results["tunnel-config:recovery-ingress"] = "exact-match" if normalized(ingress) == normalized(expected) else "different"
     results["tunnel-config:other-options"] = "none" if set(config) <= {"ingress", "originRequest", "warp-routing"} and not config.get("originRequest") and config.get("warp-routing", {"enabled": False}) == {"enabled": False} else "present"
-    for host in ("api-staging.chess-studio.shadowops.dpdns.org", "ssh-chess-studio-staging.shadowops.dpdns.org"):
+    for host in ("api-staging.chess-studio.shadowops.dpdns.org", "ssh-chess-studio-staging.shadowops.dpdns.org",
+                 "chess-studio-api.shadowops.dpdns.org", "chess-studio-api-staging.shadowops.dpdns.org"):
         row = dns_rows.get(host, {})
         results["tunnel-dns:" + host] = "matches" if row.get("type") == "CNAME" and str(row.get("content", "")).rstrip(".") == tunnel_id + ".cfargotunnel.com" and row.get("proxied") is True else "different"
 

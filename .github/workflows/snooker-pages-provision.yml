@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - 'scripts/snooker_pages_provision.py'
+      - 'scripts/project_pages_provision.py'
+      - 'scripts/snooker_pages_readiness.py'
+      - 'scripts/project_pages_inventory.py'
+      - 'tests/test_snooker_pages_readiness.py'
       - 'tests/test_snooker_pages_provision.py'
       - '.github/workflows/snooker-pages-provision.yml'
       - 'docs/snooker-staging.md'
@@ -10,6 +14,10 @@ on:
     branches: [main]
     paths:
       - 'scripts/snooker_pages_provision.py'
+      - 'scripts/project_pages_provision.py'
+      - 'scripts/snooker_pages_readiness.py'
+      - 'scripts/project_pages_inventory.py'
+      - 'tests/test_snooker_pages_readiness.py'
       - 'tests/test_snooker_pages_provision.py'
       - '.github/workflows/snooker-pages-provision.yml'
       - 'docs/snooker-staging.md'

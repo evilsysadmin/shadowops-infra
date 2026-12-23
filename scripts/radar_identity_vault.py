@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Explicit staging Radar custody operator. No tunnel, DNS, host or service writes."""
 import base64
+from functools import partial
+from pathlib import Path
 import json
 import os
 import sys
@@ -21,7 +23,7 @@ def require(ok, message):
         raise CustodyBlocked(message)
 
 
-def snapshot(client, reader, secret_id, vault, compartment):
+def snapshot(client, reader, secret_id, vault, compartment, *, validator=validate):
     response = client.get_secret(secret_id)
     meta = response.data
     version = meta.current_version_number
@@ -40,14 +42,14 @@ def snapshot(client, reader, secret_id, vault, compartment):
     raw = base64.b64decode(encoded, validate=True)
     require(len(raw) <= 24000, "Invalid bundle size")
     bundle = json.loads(raw)
-    validate(bundle)
+    validator(bundle)
     final = client.get_secret(secret_id)
     require(final.headers.get("etag") == etag and final.data.current_version_number == version
             and final.data.lifecycle_state == "ACTIVE", "Concurrent custody change")
     return bundle, version, etag
 
 
-def operate(sdk, config, vault, compartment, mode="check", expected_version=None, sleep=time.sleep):
+def operate(sdk, config, vault, compartment, mode="check", expected_version=None, sleep=time.sleep, *, registered_root=None):
     require(mode in ("check", "enable"), "Invalid operation")
     require((mode == "check" and expected_version is None) or
             (mode == "enable" and type(expected_version) is int and expected_version > 0),
@@ -59,14 +61,30 @@ def operate(sdk, config, vault, compartment, mode="check", expected_version=None
     require(len(rows) == 1 and rows[0].lifecycle_state == "ACTIVE",
             "Unique existing active custody required")
     secret_id = rows[0].id
-    old, version, etag = snapshot(client, reader, secret_id, vault, compartment)
+    validator = partial(validate, registered_root=registered_root)
+    old, version, etag = snapshot(client, reader, secret_id, vault, compartment, validator=validator)
     if mode == "check":
         return {"status": "present" if AUDIENCE in old["consumers"] else "absent",
                 "version": version, "changed": False}
     require(version == expected_version, "Observed version is stale")
     if AUDIENCE in old["consumers"]:
         return {"status": "present", "version": version, "changed": False}
-    new = enable_cyberradar(old)
+    new = enable_cyberradar(old, registered_root=registered_root)
+    stored_version = commit_candidate(sdk, client, reader, secret_id, vault, compartment,
+                                      new, version=version, etag=etag, validator=validator, sleep=sleep)
+    return {"status": "present", "version": stored_version, "changed": True}
+
+
+def commit_candidate(sdk, client, reader, secret_id, vault, compartment, new, *,
+                     version, etag, validator=validate, sleep=time.sleep):
+    """Shared conditional custody write; caller holds authority and observed snapshot.
+
+    Validate before the single write. Never retry an uncertain mutation and
+    accept completion only after a stable, strictly newer exact readback.
+    """
+    require(type(version) is int and version > 0 and isinstance(etag, str) and bool(etag.strip()),
+            "Exact observed custody version required")
+    validator(new)
     content = sdk.vault.models.Base64SecretContentDetails(
         content_type="BASE64", stage="CURRENT",
         content=base64.b64encode(json.dumps(new).encode()).decode())
@@ -76,9 +94,9 @@ def operate(sdk, config, vault, compartment, mode="check", expected_version=None
     for _ in range(30):
         current = client.get_secret(secret_id).data
         if current.lifecycle_state == "ACTIVE" and current.current_version_number != version:
-            stored, stored_version, _ = snapshot(client, reader, secret_id, vault, compartment)
+            stored, stored_version, _ = snapshot(client, reader, secret_id, vault, compartment, validator=validator)
             require(stored == new and stored_version > version, "Custody readback mismatch")
-            return {"status": "present", "version": stored_version, "changed": True}
+            return stored_version
         if current.lifecycle_state not in ("ACTIVE", "UPDATING"):
             raise CustodyBlocked("Unexpected custody state; inspect before retry")
         sleep(2)
@@ -97,7 +115,8 @@ def main(argv):
         compartment, _ = resolve_existing_host(oci, config)
         vault, _, _ = resolve_vault(oci, config, compartment)
         print(json.dumps(operate(oci, config, vault, compartment, argv[0],
-                                 int(argv[1]) if len(argv) == 2 else None)))
+                                 int(argv[1]) if len(argv) == 2 else None,
+                                 registered_root=Path(__file__).resolve().parents[1])))
         return 0
     except Exception as exc:
         # Do not emit SDK responses, private identifiers or credential material.

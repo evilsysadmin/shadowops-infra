@@ -41,6 +41,21 @@ class CapabilityTests(unittest.TestCase):
             with self.assertRaises(cp.InventoryError):
                 capability.fixed_command(value)
 
+    def test_shared_sdk_is_only_used_by_the_manual_live_probe(self):
+        workflow = (ROOT / ".github/workflows/oci-chronicles-boot-capabilities.yml").read_text()
+        contracts, live = workflow.split("\n  capabilities:\n", 1)
+        for path in (".github/actions/setup-oci-sdk/**", "scripts/oci_control_plane.py",
+                     "tests/test_oci_host_probe.py"):
+            self.assertEqual(contracts.count("      - '" + path + "'"), 2)
+        self.assertNotIn("uses: ./.github/actions/setup-oci-sdk", contracts)
+        self.assertEqual(live.count("uses: ./.github/actions/setup-oci-sdk"), 1)
+        self.assertNotIn("pip install", live)
+        self.assertIn("if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'", live)
+        self.assertIn("group: shadowops-oci-host-operations", live)
+        self.assertIn("cancel-in-progress: false", live)
+        self.assertLess(live.index("uses: ./.github/actions/setup-oci-sdk"),
+                        live.index("python scripts/oci_chronicles_boot_capability.py run"))
+
     def test_trusted_main_workflow_only(self):
         wf = (ROOT / ".github/workflows/oci-chronicles-boot-capabilities.yml").read_text()
         self.assertIn("github.event_name == 'workflow_dispatch'", wf)

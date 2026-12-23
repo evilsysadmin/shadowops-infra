@@ -266,13 +266,13 @@ class State:
             )
 
 
-def serve(state, interval, token):
+def serve(state, interval, token, fleet=None):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path not in ("/metrics", "/healthz"):
                 self.send_error(404)
                 return
-            output = (state.metrics().encode("utf-8") if self.path == "/metrics"
+            output = ((state.metrics() + (fleet.metrics() if fleet else "")).encode("utf-8") if self.path == "/metrics"
                       else b"ok\n")
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
@@ -299,4 +299,16 @@ if __name__ == "__main__":
     if frequency < 300 or frequency > 3600:
         raise SystemExit("poll interval must be 300..3600 seconds")
     print("Chronicles deploy exporter listening on internal port 9108", flush=True)
-    serve(State(), frequency, os.environ.get("GITHUB_TOKEN", ""))
+    token = os.environ.get("GITHUB_TOKEN", "")
+    fleet = None
+    if os.environ.get("FLEET_OBSERVATION_ENABLED", "false") == "true":
+        from fleet_observation import FleetState, INTERVAL
+        if not token:
+            raise SystemExit("Fleet observation requires local GitHub Actions read token")
+        fleet = FleetState()
+        def fleet_worker():
+            while True:
+                fleet.poll(token)
+                time.sleep(INTERVAL)
+        threading.Thread(target=fleet_worker, name="fleet-observation-poll", daemon=True).start()
+    serve(State(), frequency, token, fleet)

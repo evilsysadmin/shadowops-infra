@@ -64,7 +64,7 @@ class StarAdventuresConsumerTests(unittest.TestCase):
                  patch.object(provision, 'config_from_env', return_value={}), \
                  patch.object(provision, 'resolve_existing_host', return_value=('compartment', 'instance')), \
                  patch.object(provision, 'resolve_vault', return_value=('vault', 'key', 'compartment')), \
-                 patch.object(provision, 'load_existing', return_value=copy.deepcopy(original)), \
+                 patch.object(provision, 'load_existing', return_value=provision.ExistingCustody('fixture-id', copy.deepcopy(original), 7, '7')), \
                  patch.object(provision, 'ensure_tunnel', return_value='fixture'), \
                  patch.object(provision, 'dns_plan', return_value=('zone', 'target', True)), \
                  patch.object(provision, 'store') as store, \

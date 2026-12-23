@@ -96,6 +96,19 @@ class RadarVaultTests(unittest.TestCase):
                 f.run("enable",7)
             self.assertEqual(len(f.writes),1)
 
+    def test_shared_commit_rejects_bad_candidate_or_missing_snapshot_before_write(self):
+        for version, etag, valid in ((7, "7", False), (True, "7", True),
+                                     (7, "", True), (7, None, True)):
+            with self.subTest(version=version, etag=etag, valid=valid):
+                f = Fake()
+                candidate = deepcopy(f.bundle)
+                if not valid:
+                    candidate["environment"] = "production"
+                with self.assertRaises(ValueError):
+                    op.commit_candidate(f.sdk, f, f, "fixture-id", "vault", "compartment",
+                                        candidate, version=version, etag=etag, sleep=lambda _: None)
+                self.assertEqual(f.writes, [])
+
     def test_invalid_mode_or_version_before_sdk_access(self):
         for mode,version in (("production",7),("enable",None),("enable",True),("check",7)):
             with self.assertRaises(op.CustodyBlocked):

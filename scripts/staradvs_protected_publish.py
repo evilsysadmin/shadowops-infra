@@ -89,7 +89,7 @@ def admit_candidate(reader, run_id, game_sha, infra_sha, *, game_reader):
         run.get("id") != int(run_id) or
         run.get("status") != "completed" or
         run.get("conclusion") != "success" or
-        run.get("event") not in ("push", "workflow_dispatch") or
+        run.get("event") not in ("push", "workflow_dispatch", "schedule") or
         run.get("head_branch") != "main" or
         not isinstance(run.get("head_sha"), str) or
         not SHA.fullmatch(run["head_sha"]) or

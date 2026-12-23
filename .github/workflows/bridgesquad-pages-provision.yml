@@ -3,7 +3,9 @@ on:
   pull_request:
     paths:
       - 'scripts/bridgesquad_pages_provision.py'
+      - 'scripts/project_pages_provision.py'
       - 'scripts/bridgesquad_pages_readiness.py'
+      - 'scripts/project_pages_inventory.py'
       - 'tests/test_bridgesquad_pages_provision.py'
       - '.github/workflows/bridgesquad-pages-provision.yml'
       - 'docs/bridgesquad-identity.md'
@@ -11,7 +13,9 @@ on:
     branches: [main]
     paths:
       - 'scripts/bridgesquad_pages_provision.py'
+      - 'scripts/project_pages_provision.py'
       - 'scripts/bridgesquad_pages_readiness.py'
+      - 'scripts/project_pages_inventory.py'
       - 'tests/test_bridgesquad_pages_provision.py'
       - '.github/workflows/bridgesquad-pages-provision.yml'
       - 'docs/bridgesquad-identity.md'
@@ -19,7 +23,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: shadowops-bridgesquad-empty-project
+  group: ${{ github.event_name == 'pull_request' && format('bridgesquad-pages-provision-pr-{0}', github.event.pull_request.number) || 'shadowops-bridgesquad-empty-project' }}
   cancel-in-progress: false
 jobs:
   contracts:
@@ -72,5 +76,5 @@ jobs:
               assert conf.get('fail_open') is False
               assert 'global_fetch_strictly_public' in conf.get('compatibility_flags',[])
           print('BRIDGESQUAD_PRIVATE_PAGES_VERIFIED project='+PROJECT+
-                ' fail_open=false custom_domain=not_assigned deployed=false')
+                ' fail_open=false dns_mutated=false deployment_performed=false')
           PY

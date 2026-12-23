@@ -84,7 +84,7 @@ test('ambiguous transport or invalid JSON never retries or leaks provider detail
   const env = { SCHEDULER_ENABLED: 'true', GH_ACTIONS_TOKEN: 'private-token' };
   const secret = 'private-token response https://private.invalid';
   for (const [failure, expected] of [
-    [async () => { throw new Error(secret); }, 'workflow dispatch acknowledgement unavailable'],
+    [async () => { throw new Error(secret); }, 'workflow dispatch acknowledgement unavailable (transport)'],
     [async () => ({ status: 200, json: async () => { throw new Error(secret); } }),
       'workflow dispatch acknowledgement invalid'],
   ]) {
@@ -96,6 +96,40 @@ test('ambiguous transport or invalid JSON never retries or leaks provider detail
     );
     assert.equal(calls, 1);
   }
+});
+
+test('attributable dispatch waits up to 90s and classifies an ambiguous timeout without a second POST', async (t) => {
+  const env = { SCHEDULER_ENABLED: 'true', GH_ACTIONS_TOKEN: 'private-token' };
+  const secret = 'private-token response https://private.invalid';
+  const timer = new AbortController();
+  const timeout = t.mock.method(AbortSignal, 'timeout', (ms) => {
+    assert.equal(ms, 90_000);
+    return timer.signal;
+  });
+  let calls = 0;
+  await assert.rejects(dispatchMadridTrain(summer, env, async (_url, options) => {
+    calls++;
+    assert.equal(options.signal, timer.signal);
+    timer.abort(new DOMException(secret, 'TimeoutError'));
+    throw new Error(secret);
+  }, () => summer.scheduledTime + 1000),
+  (error) => error.message === 'workflow dispatch acknowledgement timeout (90s)' &&
+    !String(error).includes(secret));
+  assert.equal(calls, 1);
+  assert.equal(timeout.mock.callCount(), 1);
+});
+
+test('timeout decoding an acknowledged response never causes a second POST', async () => {
+  let calls = 0;
+  await assert.rejects(dispatchMadridTrain(winter,
+    { SCHEDULER_ENABLED: 'true', GH_ACTIONS_TOKEN: 'private-token' },
+    async () => {
+      calls++;
+      return { status: 200, json: async () => { throw new DOMException('private-token', 'TimeoutError'); } };
+    }, () => winter.scheduledTime + 1000),
+  (error) => error.message === 'workflow dispatch acknowledgement timeout (90s)' &&
+    !String(error).includes('private-token'));
+  assert.equal(calls, 1);
 });
 
 test('delayed or clock-invalid cron event never dispatches production', async () => {

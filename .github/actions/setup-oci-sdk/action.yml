@@ -1,0 +1,21 @@
+name: Setup pinned OCI SDK
+description: Install the pinned OCI SDK using a Python download cache, without caching an installed environment.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.13'
+        cache: pip
+        cache-dependency-path: .github/actions/setup-oci-sdk/requirements.txt
+    - name: Install and verify exact OCI SDK
+      shell: bash
+      run: |
+        set -euo pipefail
+        requirements="$GITHUB_ACTION_PATH/requirements.txt"
+        python -m pip install --disable-pip-version-check -r "$requirements"
+        pin="$(cat "$requirements")"
+        [[ "$pin" =~ ^oci==[0-9]+\.[0-9]+\.[0-9]+$ ]]
+        installed="$(python -c 'import oci; print(oci.__version__)')"
+        [[ "oci==$installed" == "$pin" ]]
+        printf 'OCI SDK ready: %s\n' "$installed"

@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -207,6 +207,84 @@ class PrivatePublisherTests(unittest.TestCase):
                 pub.budget({ROOT + "0" * 16 + "/old.bin": pub.MAX_BYTES}, entries)
             self.assertEqual(pub.BUCKET, "pawn-action-staging-private")
 
+    def test_capacity_report_groups_exact_releases_without_authorizing_deletion(self):
+        with tempfile.TemporaryDirectory() as d:
+            path, manifest, _ = candidate(Path(d))
+            _, entries = pub.entries_for(path, SHA)
+            revision = "0" * 16
+            existing = {ROOT + revision + "/index.pck": pub.MAX_BYTES,
+                        ROOT + "1" * 16 + "/unknown.bin": 7}
+            report = pub.capacity_report(existing, entries)
+            self.assertEqual(report["existingBytes"], pub.MAX_BYTES + 7)
+            self.assertEqual(report["shortfallBytes"], report["newBytes"] + 7)
+            self.assertEqual(report["releases"], [
+                {"release": revision, "bytes": pub.MAX_BYTES, "objects": 1,
+                 "hasRequiredFiles": False}])
+            self.assertEqual(report["unclassifiedBytes"], 7)
+            self.assertFalse(report["deletionAuthorized"])
+            self.assertEqual(report["writes"], 0)
+            # Known candidate objects are counted once, not as new bytes.
+            complete = {key: data["bytes"] for key, (_, data) in entries.items()}
+            same = pub.capacity_report(complete, entries)
+            self.assertEqual(same["newBytes"], 0)
+            self.assertEqual(same["releases"][0]["release"], manifest["release"])
+            self.assertTrue(same["releases"][0]["hasRequiredFiles"])
+
+    def test_staging_budget_allows_current_release_and_warns_before_full(self):
+        # Reproduce the observed December 17 failure without allocating large blobs.
+        self.assertEqual(pub.MAX_BYTES, 1024**3)
+        entries = {ROOT + "a" * 16 + "/index.pck": (None, {"bytes": 42337936})}
+        existing = {ROOT + "b" * 16 + "/index.pck": 507107521}
+        report = pub.capacity_report(existing, entries)
+        self.assertEqual(report["projectedBytes"], 549445457)
+        self.assertEqual(report["shortfallBytes"], 0)
+        self.assertEqual(report["additionalFullReleaseSlotsEstimate"], 12)
+        self.assertFalse(report["headroomWarning"])
+        self.assertEqual(pub.budget(existing, entries)["projectedBytes"], 549445457)
+        near_limit = {ROOT + "b" * 16 + "/index.pck": pub.MAX_BYTES - 2 * 42337936}
+        with patch("builtins.print") as output:
+            pub.budget(near_limit, entries)
+            output.assert_called_once()
+            line = output.call_args.args[0]
+            self.assertTrue(line.startswith("PAWN_ACTION_PRIVATE_R2_HEADROOM "))
+            warning = json.loads(line.split(" ", 1)[1])
+            self.assertEqual(warning["additionalFullReleaseSlotsEstimate"], 1)
+            self.assertTrue(warning["headroomWarning"])
+            self.assertFalse(warning["deletionAuthorized"])
+            self.assertEqual(warning["writes"], 0)
+        with self.assertRaises(AdmissionError):
+            pub.budget({ROOT + "b" * 16 + "/index.pck": pub.MAX_BYTES}, entries)
+
+    def test_capacity_action_is_read_only_even_over_budget(self):
+        with tempfile.TemporaryDirectory() as d:
+            path, _, receipt = candidate(Path(d))
+            env = {"GH_TOKEN": "fixture",
+                   "CLOUDFLARE_ACCOUNT_ID": "a" * 32,
+                   pub.WRITE_TOKEN: "provision-fixture"}
+            store = FakeS3()
+            with patch.object(pub, "GithubReader"), \
+                 patch.object(pub, "admit", return_value=receipt), \
+                 patch.object(pub, "private") as privacy, \
+                 patch.object(pub, "create_client", return_value=store), \
+                 patch.object(pub, "inventory", return_value={
+                     ROOT + "0" * 16 + "/index.pck": pub.MAX_BYTES}), \
+                 patch.object(pub, "publish") as publish, \
+                 patch("builtins.print") as output:
+                self.assertEqual(pub.main(["capacity", "--candidate", str(path),
+                    "--source-sha", SHA], env), 0)
+                publish.assert_not_called()
+                self.assertEqual(privacy.call_count, 2)
+                self.assertEqual(store.puts, [])
+                self.assertEqual(store.reads, [])
+                report = json.loads(output.call_args.args[0].split(" ", 1)[1])
+                self.assertGreater(report["shortfallBytes"], 0)
+                self.assertFalse(report["deletionAuthorized"])
+            with patch.object(pub, "admit", side_effect=AdmissionError("not main")), \
+                 patch.object(pub, "create_client") as client:
+                self.assertEqual(pub.main(["capacity", "--candidate", str(path),
+                    "--source-sha", SHA], env), 1)
+                client.assert_not_called()
+
     def test_conditional_collision_same_bytes_is_allowed_only_after_SHA_readback(self):
         with tempfile.TemporaryDirectory() as d:
             path, _, receipt = candidate(Path(d))
@@ -240,6 +318,31 @@ class PrivatePublisherTests(unittest.TestCase):
             self.assertNotIn("credential", str(ctx.exception))
             self.assertEqual(len(store.puts), 1)
 
+    def test_inventory_failure_reports_only_fixed_diagnostics(self):
+        for code, status, expected in (
+                ("AccessDenied", 403, "access-denied"),
+                ("InvalidAccessKeyId", 403, "invalid-access-key"),
+                ("SignatureDoesNotMatch", 403, "signature-mismatch"),
+                ("NoSuchBucket", 404, "bucket-or-jurisdiction-mismatch"),
+                ("unknown-sensitive-value", 403, "http-403"),
+                ("unknown-sensitive-value", 418, "unclassified-provider-error"),
+                (["malformed"], 503, "http-503")):
+            class Failed(FakeS3):
+                def list_objects_v2(self, **opts):
+                    self.lists.append(opts)
+                    exc = RuntimeError("private-provider-details")
+                    exc.response = {"Error": {"Code": code, "Message": "private-provider-details"},
+                                    "ResponseMetadata": {"HTTPStatusCode": status}}
+                    raise exc
+            store = Failed()
+            with self.assertRaises(AdmissionError) as ctx:
+                pub.inventory(store)
+            self.assertEqual(str(ctx.exception), "Private R2 inventory unavailable: " + expected)
+            self.assertEqual(len(store.lists), 1)
+            self.assertEqual(store.puts, [])
+        self.assertEqual(pub.inventory_failure(RuntimeError("private-provider-details")),
+                         "transport-or-client-error")
+
     def test_inventory_pagination_bad_cursor_fails_before_put(self):
         with tempfile.TemporaryDirectory() as d:
             path, _, receipt = candidate(Path(d))
@@ -253,7 +356,7 @@ class PrivatePublisherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path, manifest, receipt = candidate(Path(d))
             with patch.object(pub, "GithubReader") as github, \
-                 patch.object(pub, "CloudflareReadClient") as reader, \
+                 patch.object(pub, "BucketInventory") as reader, \
                  patch.object(pub, "create_client") as client, \
                  patch.object(pub, "admit") as admission:
                 self.assertEqual(pub.main(["plan", "--candidate", str(path),
@@ -267,11 +370,38 @@ class PrivatePublisherTests(unittest.TestCase):
             # Wrong or stale current-main source must not open Cloudflare.
             with patch.object(pub, "GithubReader"), \
                  patch.object(pub, "admit", side_effect=AdmissionError("not main")), \
-                 patch.object(pub, "CloudflareReadClient") as reader:
+                 patch.object(pub, "BucketInventory") as reader:
                 self.assertEqual(pub.main(["apply", "--candidate", str(path),
                     "--source-sha", SHA, "--confirm-immutable-upload",
                     ROOT + manifest["release"]], {"GH_TOKEN": "synthetic"}), 1)
                 reader.assert_not_called()
+
+    def test_apply_reuses_provisioning_token_only_after_source_admission(self):
+        with tempfile.TemporaryDirectory() as d:
+            path, manifest, receipt = candidate(Path(d))
+            env = {"GH_TOKEN": "fixture",
+                   "CLOUDFLARE_ACCOUNT_ID": "a" * 32,
+                   pub.WRITE_TOKEN: "provision-fixture"}
+            with patch.object(pub, "GithubReader"), \
+                 patch.object(pub, "admit", return_value=receipt), \
+                 patch.object(pub, "private") as privacy, \
+                 patch.object(pub, "create_client", return_value=FakeS3()), \
+                 patch.object(pub, "publish", return_value={"created": 5}) as publish:
+                self.assertEqual(pub.main(["apply", "--candidate", str(path),
+                    "--source-sha", SHA, "--confirm-immutable-upload",
+                    ROOT + manifest["release"]], env), 0)
+                reader = privacy.call_args.args[0]
+                self.assertIsInstance(reader, pub.BucketInventory)
+                self.assertEqual(reader.token, env[pub.WRITE_TOKEN])
+                self.assertIs(publish.call_args.args[1], reader)
+
+    def test_provisioning_token_cannot_double_as_s3_credential(self):
+        env = {"CLOUDFLARE_ACCOUNT_ID": "a" * 32,
+               pub.WRITE_TOKEN: "same-token",
+               pub.S3_KEYS[0]: "same-token",
+               pub.S3_KEYS[1]: "s3-secret"}
+        with self.assertRaisesRegex(AdmissionError, "distinct"):
+            pub.create_client(env)
 
     def test_missing_private_s3_credentials_fail_before_boto3(self):
         for env in (
@@ -281,6 +411,24 @@ class PrivatePublisherTests(unittest.TestCase):
         ):
             with self.assertRaises(AdmissionError):
                 pub.create_client(env)
+
+    def test_cloudflare_token_derivation_uses_only_verified_active_token(self):
+        token = 'fixture-token'
+        def response(status='active', token_id='a' * 32):
+            return io.BytesIO(json.dumps({'success': True, 'result': {
+                'id': token_id, 'status': status}}).encode())
+        opener = Mock()
+        opener.open.return_value = response()
+        key_id, secret = pub.derived_credentials(token, opener=opener)
+        self.assertEqual(key_id, 'a' * 32)
+        self.assertEqual(secret, hashlib.sha256(token.encode()).hexdigest())
+        request = opener.open.call_args.args[0]
+        self.assertEqual(request.full_url, 'https://api.cloudflare.com/client/v4/user/tokens/verify')
+        self.assertEqual(request.get_header('Authorization'), 'Bearer ' + token)
+        for data in (response(status='expired'), response(token_id='not-an-id'), io.BytesIO(b'invalid')):
+            opener.open.return_value = data
+            with self.assertRaisesRegex(AdmissionError, 'verification unavailable'):
+                pub.derived_credentials(token, opener=opener)
 
 
 if __name__ == "__main__":

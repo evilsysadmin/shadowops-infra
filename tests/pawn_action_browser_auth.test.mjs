@@ -15,7 +15,7 @@ test('anonymous homepage and exact central callback display sign-in, never strea
  for(const pathname of ['/', '/index.html', '/?shadowops=central']){
   const r=await call(HOST+pathname,{},fake);
   assert.equal(r.status,401,pathname);
-  assert.equal(r.headers.get('Cache-Control'),'no-store, max-age=0');
+  assert.equal(r.headers.get('Cache-Control'),'no-store, max-age=0, no-transform');
   assert.equal(r.headers.get('Cross-Origin-Embedder-Policy'),null,
     'IdP cross-origin cookie fetch must not be blocked by Godot COEP');
   const csp=r.headers.get('Content-Security-Policy');
@@ -44,7 +44,7 @@ test('public script is exact canonical GET/HEAD, without cookie, ID proof or R2 
  const response=await call(HOST+SCRIPT_PATH);
  assert.equal(response.status,200);
  assert.equal(response.headers.get('Content-Type'),'text/javascript; charset=utf-8');
- assert.equal(response.headers.get('Cache-Control'),'no-store, max-age=0');
+ assert.equal(response.headers.get('Cache-Control'),'no-store, max-age=0, no-transform');
  const source=await response.text();
  assert.equal(source,SESSION_SCRIPT);
  assert.ok(source.includes(ID+'/api/identity/token'));
@@ -71,7 +71,8 @@ test('public script is exact canonical GET/HEAD, without cookie, ID proof or R2 
 async function simulate(tokenResponse,exchangeResponse){
  const calls=[],message={textContent:'Comprobando tu sesión…'},visits=[];
  const context={
-  document:{querySelector(selector){assert.equal(selector,'[role="status"]');return message;}},
+  window:{},
+  document:{querySelector(selector){assert.equal(selector,'[data-pawn-login-status]');return message;}},
   location:{replace(url){visits.push(url);}},
   AbortSignal:{timeout(ms){assert.equal(ms,8000);return {deadline:true};}},
   fetch:async(url,init)=>{

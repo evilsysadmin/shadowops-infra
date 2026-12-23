@@ -9,6 +9,7 @@ import sys
 import time
 import urllib.parse
 
+from chronicles_api_provision import validate_tunnel_plan, validate_tunnel_dns
 from chronicles_api_provision import Cloudflare, ProvisionError, resolve_vault
 from oci_control_plane import config_from_env, resolve_existing_host, verified_run_command_host
 from cka_lab_private_api import ApiError, HOST, decode, release
@@ -84,6 +85,8 @@ def desired_ingress():
 
 
 def provision(sdk, env, cf, pin):
+    validate_tunnel_plan(desired_ingress())
+    validate_tunnel_dns(HOST)
     release(pin)
     if not re.fullmatch(r'[a-f0-9]{32}', cf.account):
         raise ProvisionError('Fixed Cloudflare account required')

@@ -81,13 +81,109 @@ def verdict(output, expected):
     return "IDENTITY_WRAPPER_FINGERPRINT_OUTDATED_BUNDLE"
 
 
+# The registered-reader check covers active shared readers and their catalog
+# dependencies. This is read-only code evidence, not proof of Vault contents
+# or authorization to add a consumer.
+from identity_staging_registered_reader_policy import REGISTERED_SOURCES, CATALOG
+
+
+def registered_observation():
+    # No arbitrary caller-controlled path or remote command. Collect hashes
+    # only after root ownership, exact modes and nonwritable parents pass.
+    header = r"""set -eu
+hashes=
+missing() { printf '%s\n' PORTAL_REGISTERED_READERS_MISSING; exit 0; }
+unsafe() { printf '%s\n' PORTAL_REGISTERED_READERS_UNSAFE; exit 0; }
+check_file() {
+  f="$1"; mode="$2"
+  [ -e "$f" ] || missing
+  [ -f "$f" ] && [ ! -L "$f" ] || unsafe
+  [ "$(stat -c %u -- "$f")" = 0 ] && [ "$(stat -c %a -- "$f")" = "$mode" ] || unsafe
+  p="$(dirname -- "$f")"
+  while [ "$p" != / ]; do
+    [ -d "$p" ] && [ ! -L "$p" ] || unsafe
+    [ "$(stat -c %u -- "$p")" = 0 ] || unsafe
+    bits="$(stat -c %a -- "$p")"
+    [ "$((0$bits & 022))" -eq 0 ] || unsafe
+    p="$(dirname -- "$p")"
+  done
+  h="$(sha256sum -- "$f")"
+  hashes="$hashes ${h%% *}"
+}
+"""
+    calls = "".join("check_file '" + path + "' '" + mode + "'\n"
+                    for _, path, mode in REGISTERED_SOURCES)
+    catalog = "\n".join(CATALOG)
+    tail = ("actual=\"$(find /opt/shadowops-infra/config/projects -maxdepth 1 -name '*.json' -printf '%f\\n' | LC_ALL=C sort)\"\n"
+            "[ \"$actual\" = '" + catalog + "' ] || unsafe\n"
+            "digest=\"$(printf '%s' \"$hashes\" | sha256sum)\"\n"
+            "printf 'PORTAL_REGISTERED_READERS_DIGEST %s\\n' \"${digest%% *}\"\n")
+    return header + calls + tail
+
+
+REGISTERED_OBSERVATION = registered_observation()
+
+
+def trusted_registered_digests(root=None):
+    root = Path(root) if root is not None else Path(__file__).resolve().parents[1]
+    if sorted(p.name for p in (root / "config/projects").glob("*.json")) != list(CATALOG):
+        raise InventoryError("Registered reader catalog inventory differs")
+    values = []
+    for source, _, _ in REGISTERED_SOURCES:
+        path = root / source
+        if not path.is_file() or path.is_symlink() or not 0 < path.stat().st_size <= 1024 * 1024:
+            raise InventoryError("Registered reader comparison source missing or unsafe")
+        values.append(hashlib.sha256(path.read_bytes()).hexdigest())
+    return tuple(values)
+
+
+def registered_digest(values):
+    # Fixed order and fixed-width individual hashes; one small receipt rather
+    # than exporting a list that may exceed agent text-output limits.
+    return hashlib.sha256((" " + " ".join(values)).encode("ascii")).hexdigest()
+
+
+def registered_verdict(output, expected):
+    if (not isinstance(expected, tuple) or len(expected) != len(REGISTERED_SOURCES)
+            or any(not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value)
+                   for value in expected)):
+        raise InventoryError("Invalid registered reader digests")
+    lines = output.strip().splitlines()
+    if len(lines) != 1:
+        raise InventoryError("Unexpected registered host diagnostic output")
+    if lines[0] in ("PORTAL_REGISTERED_READERS_MISSING", "PORTAL_REGISTERED_READERS_UNSAFE"):
+        return lines[0]
+    found = re.fullmatch(r"PORTAL_REGISTERED_READERS_DIGEST ([a-f0-9]{64})", lines[0])
+    if not found:
+        raise InventoryError("Malformed registered reader diagnostic")
+    if found.group(1) != registered_digest(expected):
+        return "PORTAL_REGISTERED_READERS_OUTDATED"
+    return "PORTAL_REGISTERED_READERS_CURRENT"
+
+
+def diagnose_registered(sdk, config, expected, *, pause=time.sleep, clock=time.monotonic):
+    return _diagnose(sdk, config, expected, mode="registered", pause=pause, clock=clock)
+
+
 def diagnose(sdk, config, expected, *, pause=time.sleep, clock=time.monotonic):
-    if "sudo " in OBSERVATION or "docker " in OBSERVATION or "ssh " in OBSERVATION or len(OBSERVATION) > 3000:
+    return _diagnose(sdk, config, expected, mode="wrapper", pause=pause, clock=clock)
+
+
+def _diagnose(sdk, config, expected, *, mode, pause, clock):
+    profiles = {
+        "wrapper": (OBSERVATION, verdict, "shadowops-identity-read-only-wrapper-fingerprint", 3000),
+        "registered": (REGISTERED_OBSERVATION, registered_verdict,
+                       "shadowops-identity-read-only-registered-readers", 8000),
+    }
+    if mode not in profiles:
+        raise InventoryError("Unknown fixed fingerprint profile")
+    observation, interpret, name, maximum = profiles[mode]
+    if any(token in observation for token in ("sudo ", "docker ", "ssh ")) or len(observation) > maximum:
         raise InventoryError("Unsafe fixed host fingerprint request")
     compartment, instance = verified_run_command_host(sdk, config)
     models = sdk.compute_instance_agent.models
     content = models.InstanceAgentCommandContent(
-        source=models.InstanceAgentCommandSourceViaTextDetails(text=OBSERVATION),
+        source=models.InstanceAgentCommandSourceViaTextDetails(text=observation),
         output=models.InstanceAgentCommandOutputViaTextDetails(output_type="TEXT"),
     )
     details = models.CreateInstanceAgentCommandDetails(
@@ -95,7 +191,7 @@ def diagnose(sdk, config, expected, *, pause=time.sleep, clock=time.monotonic):
         execution_time_out_in_seconds=90,
         target=models.InstanceAgentCommandTarget(instance_id=instance),
         content=content,
-        display_name="shadowops-identity-read-only-wrapper-fingerprint",
+        display_name=name,
     )
     client = sdk.compute_instance_agent.ComputeInstanceAgentClient(config)
     command = client.create_instance_agent_command(create_instance_agent_command_details=details).data
@@ -112,8 +208,9 @@ def diagnose(sdk, config, expected, *, pause=time.sleep, clock=time.monotonic):
         if state in TERMINAL:
             response = getattr(result, "content", None)
             if state != "SUCCEEDED" or type(getattr(response, "exit_code", None)) is not int or response.exit_code != 0:
-                raise InventoryError("Host fingerprint execution unsuccessful")
-            return verdict(str(getattr(response, "text", "") or ""), expected)
+                # Never print provider output; finite terminal state only.
+                raise InventoryError("Host fingerprint " + (state if state != "SUCCEEDED" else "BAD_EXIT"))
+            return interpret(str(getattr(response, "text", "") or ""), expected)
         pause(2)
     raise InventoryError("Host fingerprint execution timed out")
 
@@ -126,6 +223,11 @@ def main():
                 raise InventoryError("Host fingerprint self-test failed")
             print("IDENTITY_WRAPPER_FINGERPRINT_SELF_TEST_OK")
             return 0
+        if sys.argv[1:] == ["registered-readers"]:
+            import oci
+            result = diagnose_registered(oci, config_from_env(oci, os.environ), trusted_registered_digests())
+            print(result + " files=" + str(len(REGISTERED_SOURCES)))
+            return 0 if result == "PORTAL_REGISTERED_READERS_CURRENT" else 2
         if sys.argv[1:] != ["run"]:
             raise InventoryError("Usage: self-test or run")
         import oci
@@ -134,7 +236,19 @@ def main():
         print(result)
         return 0
     except Exception as exc:
-        print("IDENTITY_WRAPPER_FINGERPRINT_BLOCKED type=" + type(exc).__name__, file=sys.stderr)
+        reasons = {
+            "Host fingerprint FAILED": "agent-failed",
+            "Host fingerprint TIMED_OUT": "agent-timeout",
+            "Host fingerprint CANCELED": "agent-canceled",
+            "Host fingerprint BAD_EXIT": "agent-exit",
+            "Host fingerprint execution timed out": "poll-timeout",
+            "Malformed registered reader diagnostic": "invalid-agent-receipt",
+            "Unexpected registered host diagnostic output": "invalid-agent-receipt",
+            "OCI Run Command plugin not healthy": "agent-unhealthy",
+        }
+        reason = reasons.get(str(exc), "unclassified") if isinstance(exc, InventoryError) else "unclassified"
+        print("IDENTITY_WRAPPER_FINGERPRINT_BLOCKED type=" + type(exc).__name__
+              + " reason=" + reason, file=sys.stderr)
         return 1
 
 

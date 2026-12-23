@@ -39,7 +39,7 @@ func setupBrowser()(*ProductionBrowserHandler,*fakeBrowserAccount,*fakeBrowserTo
  a:=&fakeBrowserAccount{handle:"so1_"+base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x37},32))}
  tok:=&fakeBrowserToken{token:strings.Repeat("a",90)}
  f:=&fakeFreshnessHTTP{}
- return &ProductionBrowserHandler{accounts:a,tokens:tok,freshness:f,kdf:make(chan struct{},2)},a,tok,f
+ return &ProductionBrowserHandler{accounts:a,scope:bridgeBrowserScope(),tokens:tok,freshness:f,kdf:make(chan struct{},2)},a,tok,f
 }
 func requestBrowser(path,method,origin,body string)*http.Request{
  r:=httptest.NewRequest(method,"https://"+Host+path,strings.NewReader(body))
@@ -242,4 +242,83 @@ func TestProductionLogoutPageIsExplicitUserActionAndNeverGetSideEffect(t *testin
  if account.logouts!=0 {
   t.Fatal("GET or static asset unexpectedly revoked a session")
  }
+}
+
+func TestChroniclesBrowserScopePinsOriginAndReturn(t *testing.T){
+ h,account,tokens,fresh:=setupBrowser()
+ h.scope=chroniclesBrowserScope()
+ for _,page:=range []string{"/login","/logout"}{
+  response:=browserCall(h,requestBrowser(page+"?app=chronicles","GET","",""))
+  html:=response.Body.String()
+  if response.Code!=200 || !strings.Contains(html,"data-return-url=\""+chroniclesOrigin+"/") || strings.Contains(html,Origin) || strings.Contains(html,"Bridge Squad"){
+   t.Fatal("wrong Chronicles return page")
+  }
+  for _,query:=range []string{"?app=bridgesquad","?app=chronicles&return=https://example.invalid","?app=chronicles&app=chronicles"}{
+   if w:=browserCall(h,requestBrowser(page+query,"GET","",""));w.Code==200{t.Fatal("unapproved return route accepted")}
+  }
+ }
+ for _,origin:=range []string{Origin,"https://staging.chronicles.shadowops.dpdns.org","https://example.invalid"}{
+  req:=requestBrowser(browserTokenPath,"POST",origin,"{}")
+  req.AddCookie(&http.Cookie{Name:ProductionCookieName,Value:account.handle})
+  if w:=browserCall(h,req);w.Code!=403 || tokens.calls!=0{t.Fatal("foreign origin got token")}
+ }
+ preflight:=requestBrowser(browserTokenPath,"OPTIONS",chroniclesOrigin,"")
+ preflight.Header.Set("Access-Control-Request-Method","POST")
+ preflight.Header.Set("Access-Control-Request-Headers","content-type")
+ if w:=browserCall(h,preflight);w.Code!=204 || w.Header().Get("Access-Control-Allow-Origin")!=chroniclesOrigin{t.Fatal("Chronicles preflight failed")}
+ req:=requestBrowser(browserTokenPath,"POST",chroniclesOrigin,"{}")
+ req.AddCookie(&http.Cookie{Name:ProductionCookieName,Value:account.handle})
+ if w:=browserCall(h,req);w.Code!=200 || tokens.calls!=1 || w.Header().Get("Access-Control-Allow-Origin")!=chroniclesOrigin{t.Fatal("Chronicles token exchange failed")}
+ if w:=browserCall(h,requestBrowser(ProductionFreshnessPath,"POST","","{}"));w.Code==204||fresh.calls!=0{t.Fatal("Bridge Squad freshness dispatched")}
+ if w:=browserCall(h,requestBrowser(chroniclesFreshnessPath,"POST","","{}"));w.Code!=204||fresh.calls!=1{t.Fatal("Chronicles freshness not dispatched")}
+ h.scope.origin="https://example.invalid"
+ if w:=browserCall(h,requestBrowser("/login?app=chronicles","GET","",""));w.Code!=503{t.Fatal("untrusted scope accepted")}
+}
+
+func TestProductionConsumerRouterPinsSelectorsAndSharesLimits(t *testing.T){
+ b,account,bt,bf:=setupBrowser()
+ c,_,ct,cf:=setupBrowser()
+ c.scope=chroniclesBrowserScope()
+ c.accounts=account
+ h,err:=composeProductionConsumers(b,c)
+ if err!=nil{t.Fatal(err)}
+ if b.kdf!=c.kdf||b.sharedLimits!=c.sharedLimits{t.Fatal("product-specific login budgets")}
+ call:=func(r *http.Request)*httptest.ResponseRecorder{
+  w:=httptest.NewRecorder();h.ServeHTTP(w,r);return w
+ }
+ for _,app:=range []string{"bridgesquad","chronicles"}{
+  for _,path:=range []string{"/login","/logout"}{
+   w:=call(requestBrowser(path+"?app="+app,"GET","",""))
+   if w.Code!=200{t.Fatal("approved app page failed")}
+  }
+ }
+ for _,query:=range []string{"?app=unknown","?app=chronicles&app=bridgesquad","?app=chronicles&next=https://evil.invalid"}{
+  if w:=call(requestBrowser("/login"+query,"GET","",""));w.Code!=400{t.Fatal("unapproved selector")}
+ }
+ for _,origin:=range []string{Origin,chroniclesOrigin}{
+  r:=requestBrowser(browserTokenPath,"POST",origin,"{}")
+  r.AddCookie(&http.Cookie{Name:ProductionCookieName,Value:account.handle})
+  if w:=call(r);w.Code!=200||w.Header().Get("Access-Control-Allow-Origin")!=origin{t.Fatal("exact token origin failed")}
+ }
+ if bt.calls!=1||ct.calls!=1{t.Fatal("wrong token scope")}
+ r:=requestBrowser(browserTokenPath,"POST",chroniclesOrigin,"{}")
+ r.Header.Add("Origin",Origin)
+ if w:=call(r);w.Code!=403||bt.calls!=1||ct.calls!=1{t.Fatal("multiple origins authorized")}
+ if w:=call(requestBrowser(ProductionFreshnessPath,"POST","","{}"));w.Code!=204||bf.calls!=1||cf.calls!=0{t.Fatal("wrong bridge freshness")}
+ if w:=call(requestBrowser(chroniclesFreshnessPath,"POST","","{}"));w.Code!=204||cf.calls!=1||bf.calls!=1{t.Fatal("wrong Chronicles freshness")}
+ // The two token exchanges consumed two requests from the same IP budget.
+ // Alternating product origins must not double the 120/minute limit.
+ for i:=0;i<118;i++{
+  origin:=Origin
+  if i%2==0{origin=chroniclesOrigin}
+  r:=requestBrowser(browserTokenPath,"POST",origin,"{}")
+  r.AddCookie(&http.Cookie{Name:ProductionCookieName,Value:account.handle})
+  if w:=call(r);w.Code!=200{t.Fatalf("shared limit prematurely exhausted at %d: %d",i,w.Code)}
+ }
+ for _,origin:=range []string{Origin,chroniclesOrigin}{
+  r:=requestBrowser(browserTokenPath,"POST",origin,"{}")
+  r.AddCookie(&http.Cookie{Name:ProductionCookieName,Value:account.handle})
+  if w:=call(r);w.Code!=429{t.Fatal("per-product throttle bypass")}
+ }
+ if _,err:=composeProductionConsumers(c,b);!errors.Is(err,ErrAccountDenied){t.Fatal("swapped scopes admitted")}
 }

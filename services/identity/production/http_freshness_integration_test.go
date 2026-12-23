@@ -109,3 +109,35 @@ func TestProductionFreshnessCannotReuseSigningSeedAsServiceProof(t *testing.T) {
  actual,ok:=credentialHash(syntheticProof())
  if !ok || actual!=wanted{t.Fatal("production service secret not domain-separated")}
 }
+
+func TestChroniclesProductionFreshnessHTTPUsesDistinctProofAndLiveLedger(t *testing.T){
+ accounts,bridge,subject,handle:=productionTokenFixture(t)
+ ctx:=context.Background()
+ chron,err:=newProductionAppTokensForAudience(ctx,accounts,bytes.Repeat([]byte{0x55},32),chroniclesAudience)
+ if err!=nil{t.Fatal(err)}
+ bridgeProof:=syntheticProof()
+ proof:="soc1_"+base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x66},32))
+ if _,err:=newChroniclesProductionFreshnessHandler(chron,proof,proof);!errors.Is(err,ErrAccountDenied){t.Fatal("reused proof accepted")}
+ if _,err:=newChroniclesProductionFreshnessHandler(bridge,proof,bridgeProof);!errors.Is(err,ErrAccountDenied){t.Fatal("wrong signer accepted")}
+ server,err:=newChroniclesProductionFreshnessHandler(chron,proof,bridgeProof)
+ if err!=nil{t.Fatal(err)}
+ token,err:=chron.Issue(ctx,handle)
+ if err!=nil{t.Fatal(err)}
+ claims,err:=chron.VerifySignature(token,time.Now())
+ if err!=nil{t.Fatal(err)}
+ bridgeToken,err:=bridge.Issue(ctx,handle)
+ if err!=nil{t.Fatal(err)}
+ bc,err:=bridge.VerifySignature(bridgeToken,time.Now())
+ if err!=nil{t.Fatal(err)}
+ call:=func(credential,jti string)int{
+  raw,_:=json.Marshal(map[string]any{"subject":subject,"session_version":claims.Sv,"token_jti":jti})
+  req:=httptest.NewRequest("POST","https://"+Host+chroniclesFreshnessPath,bytes.NewReader(raw))
+  req.Header.Set("Content-Type","application/json")
+  req.Header.Set("Authorization","Bearer "+credential)
+  return invoke(server,req).Code
+ }
+ if call(bridgeProof,claims.Jti)!=401||call(proof,bc.Jti)!=401{t.Fatal("cross-scope freshness passed")}
+ if call(proof,claims.Jti)!=200{t.Fatal("valid Chronicles freshness failed")}
+ if err:=accounts.SuspendAndRevoke(ctx,subject);err!=nil{t.Fatal(err)}
+ if call(proof,claims.Jti)!=401{t.Fatal("revoked session accepted")}
+}

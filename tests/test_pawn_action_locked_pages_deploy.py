@@ -110,6 +110,8 @@ class TestLockedPagesDeployment(unittest.TestCase):
                 self_request = request
                 assert self_request.full_url == "https://pawn-action-staging.pages.dev/index.wasm"
                 assert self_request.get_method() == "GET"
+                assert self_request.get_header("User-agent") == "ShadowOps-Healthcheck/1.0"
+                assert self_request.get_header("Accept") == "*/*"
                 assert timeout == 8
                 return self.reply
 
@@ -142,6 +144,36 @@ class TestLockedPagesDeployment(unittest.TestCase):
         self.assertIn("inputs.confirm == 'pawn-action-staging:locked'", workflow)
         self.assertIn("github.event_name == 'workflow_dispatch'", workflow)
         self.assertIn("secrets.PAWN_ACTION_PAGES_DEPLOY_TOKEN", workflow)
+
+    def test_workflow_reserves_project_after_shell_and_main_admission(self):
+        workflow=(Path(__file__).resolve().parents[1] /
+                  ".github/workflows/pawn-action-locked-pages-deploy.yml").read_text()
+        build = workflow.index("- name: Build and verify exactly three fail-closed shell files")
+        reserve = workflow.index("- name: Reconcile only the dedicated empty Pages project")
+        preflight = workflow.index("- name: Recheck Infra main, empty Pages inventory")
+        deploy = workflow.index("- name: Deploy the verified deny-all Worker")
+        self.assertLess(build, reserve)
+        self.assertLess(reserve, preflight)
+        self.assertLess(preflight, deploy)
+        admission = workflow[reserve:preflight]
+        self.assertIn('test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"', admission)
+        self.assertIn("pawn_action_pages_shell.py verify", admission)
+        self.assertIn("pawn_action_pages_create.py reserve --confirm-project pawn-action-staging", admission)
+        self.assertIn("secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN", admission)
+
+    def test_bootstrap_attaches_domain_only_after_verified_shell(self):
+        workflow=(Path(__file__).resolve().parents[1] /
+                  ".github/workflows/pawn-action-locked-pages-deploy.yml").read_text()
+        verify=workflow.index("- name: Verify live pages.dev alias denies ALL protected paths")
+        attach=workflow.index("- name: Attach exact staging domain to newly deployed locked shell")
+        audit=workflow.index("- name: Verify canonical locked HTTPS after DNS and TLS propagation")
+        self.assertLess(verify, attach)
+        self.assertLess(attach, audit)
+        self.assertIn("inputs.confirm == 'pawn-action-staging:bootstrap'", workflow)
+        self.assertIn("if: inputs.operation == 'bootstrap'", workflow[attach:audit])
+        self.assertIn("pawn_action_domain_reconcile.py attach-fresh", workflow[attach:audit])
+        self.assertIn("pawn_action_domain_reconcile.py audit-fresh", workflow[audit:])
+        self.assertIn("group: pawn-action-canonical-domain", workflow)
 
     def test_main_preflight_never_calls_cloud_without_exact_confirmation(self):
         with patch.object(target,"CloudflareReadClient") as reader:

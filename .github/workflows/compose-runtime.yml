@@ -5,6 +5,10 @@ on:
     branches: [main]
 permissions:
   contents: read
+# Cancel obsolete PR validation only; keep every main SHA's evidence.
+concurrency:
+  group: compose-runtime-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   compose:
     runs-on: ubuntu-latest
@@ -16,6 +20,8 @@ jobs:
       CHRONICLES_STAGING_JWT_SECRET_FILE: /tmp/chronicles-ci-stage-jwt
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Create fake mounted-secret fixture
         run: |
           printf '%s' 'mongodb://127.0.0.1:27017' > "$CHRONICLES_MONGO_SECRET_FILE"
@@ -96,3 +102,8 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Validate optional fleet monitoring network without starting services
+        run: |
+          set -euo pipefail
+          python3 tests/test_fleet_monitoring_compose.py

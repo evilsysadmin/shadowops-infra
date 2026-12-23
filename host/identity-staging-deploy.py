@@ -12,12 +12,14 @@ import stat
 import subprocess
 import sys
 import tempfile
+import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 
 sys.path.insert(0, '/usr/local/lib/shadowops')
 from identity_staging_bundle import BundleError, DATABASE, service_config, validate
+from identity_staging_host_catalog import trusted_catalog_root
 from identity_staging_backup import BackupError, MAX_BYTES, decrypt_snapshot
 from shared_a1_host_guard import verify_shared_a1_containers
 
@@ -97,17 +99,99 @@ def run(args, *, env=None, data=None, timeout=240, runner=subprocess.run):
     return result.stdout
 
 
-def read_bundle(vault, runner=subprocess.run):
+STAGING_VAULT_NAME = "chess-studio-staging"
+STAGING_REGION = "eu-frankfurt-1"
+IMDS_INSTANCE = "http://169.254.169.254/opc/v2/instance/"
+
+
+def staging_instance_metadata():
+    # IMDSv2 on the adopted A1 only, no proxy, redirects or user input.
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    req = urllib.request.Request(IMDS_INSTANCE, headers={"Authorization": "Bearer Oracle"})
+    with opener.open(req, timeout=5) as response:
+        raw = response.read(65537)
+        if response.status != 200 or response.geturl() != IMDS_INSTANCE or len(raw) > 65536:
+            raise DeployError("Staging Vault discovery blocked")
+    return json.loads(raw)
+
+
+def discover_staging_vault(*, sdk=None, metadata=staging_instance_metadata):
+    """Read-only scoped discovery; existing instance principal, no new IAM."""
+    if os.geteuid() != 0:
+        raise DeployError("Root operator only")
+    try:
+        if sdk is None:
+            import oci as sdk
+        instance = metadata()
+        compartment = instance.get("compartmentId", "")
+        if (instance.get("displayName") != STAGING_VAULT_NAME
+                or instance.get("shape") != "VM.Standard.A1.Flex"
+                or not isinstance(compartment, str)
+                or not re.fullmatch(r"ocid1\.compartment\.[A-Za-z0-9._-]{10,200}", compartment)):
+            raise DeployError("Staging Vault discovery blocked")
+        signer = sdk.auth.signers.InstancePrincipalsSecurityTokenSigner()
+        if signer.region != STAGING_REGION:
+            raise DeployError("Staging Vault discovery blocked")
+        client = sdk.key_management.KmsVaultClient(
+            config={"region": STAGING_REGION}, signer=signer, timeout=(5, 15),
+            retry_strategy=sdk.retry.NoneRetryStrategy())
+        matches = []
+        page = None
+        seen = set()
+        for _ in range(10):
+            fields = {"limit": 100}
+            if page is not None:
+                fields["page"] = page
+            response = client.list_vaults(compartment, **fields)
+            if not isinstance(response.data, list) or len(response.data) > 100:
+                raise DeployError("Staging Vault discovery blocked")
+            for row in response.data:
+                if (getattr(row, "display_name", None) == STAGING_VAULT_NAME
+                        and getattr(row, "lifecycle_state", None) == "ACTIVE"):
+                    matches.append(row)
+            page = response.headers.get("opc-next-page")
+            if not page:
+                break
+            if not isinstance(page, str) or len(page) > 2048 or page in seen:
+                raise DeployError("Staging Vault discovery blocked")
+            seen.add(page)
+        else:
+            raise DeployError("Staging Vault discovery blocked")
+        if len(matches) != 1:
+            raise DeployError("Staging Vault discovery blocked")
+        vault = matches[0]
+        if (getattr(vault, "compartment_id", None) != compartment
+                or not isinstance(vault.id, str)
+                or not VAULT.fullmatch(vault.id)
+                or not vault.id.startswith("ocid1.vault.oc1." + STAGING_REGION + ".")):
+            raise DeployError("Staging Vault discovery blocked")
+        return vault.id
+    except Exception:
+        # No raw OCI/metadata exception, identifiers or secret material.
+        raise DeployError("Staging Vault discovery blocked") from None
+
+
+def read_bundle(vault, runner=subprocess.run, *, registered_root=None):
     encoded = run([SDK, '-I', '-c', VAULT_READER], env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'VAULT_ID': vault}, timeout=60, runner=runner)
     try:
         raw = base64.b64decode(encoded.strip(), validate=True)
         if len(raw) > 24000:
             raise ValueError('oversize')
         value = json.loads(raw)
-        validate(value)
+        validate(value, registered_root=registered_root)
         return value
     except (ValueError, TypeError, KeyError):
         raise DeployError('Invalid private Identity Vault bundle') from None
+
+
+def registered_service_config(vault, runner=subprocess.run):
+    """Read registered custody in memory; do not activate or write config."""
+    root = trusted_catalog_root()
+    return service_config(read_bundle(vault, runner=runner, registered_root=root),
+                          registered_root=root)
 
 
 def require_admin_backup(bundle, state=STATE, now=None, expected_uid=0):

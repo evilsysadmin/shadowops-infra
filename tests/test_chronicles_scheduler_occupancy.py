@@ -69,6 +69,33 @@ class WorkerOccupancyTests(unittest.TestCase):
                 ACCOUNT, TOKEN,
                 opener=lambda req, timeout: Response("https://untrusted.example/worker"))
 
+    def test_http_diagnostics_are_actionable_and_redacted(self):
+        env = {"CLOUDFLARE_ACCOUNT_ID": ACCOUNT, "CLOUDFLARE_API_TOKEN": TOKEN}
+        for status, reason in ((400, "bad-request"), (401, "authentication-or-scope"),
+                               (403, "authentication-or-scope"), (429, "rate-limited"),
+                               (503, "provider-unavailable"), (302, "redirect-rejected")):
+            for operation, target in ((["--inspect"], "worker_occupancy"),
+                                      (["--inspect-deployment"], "active_deployment")):
+                with self.subTest(status=status, operation=operation):
+                    secret_body = io.BytesIO(("provider body " + TOKEN).encode())
+                    err = urllib.error.HTTPError(self.url(), status,
+                                                 TOKEN, {}, secret_body)
+                    if target == "worker_occupancy":
+                        with self.assertRaises(guard.OccupancyError) as raised:
+                            guard.worker_occupancy(ACCOUNT, TOKEN,
+                                opener=lambda *_args, **_kwargs: (_ for _ in ()).throw(err))
+                        failure = raised.exception
+                    else:
+                        failure = err
+                    with patch.dict(os.environ, env), \
+                            patch.object(guard, target, side_effect=failure), \
+                            patch("sys.stderr", new_callable=io.StringIO) as output:
+                        self.assertEqual(guard.main(operation), 1)
+                    self.assertIn(f"http_status={status} reason={reason}", output.getvalue())
+                    self.assertNotIn(TOKEN, output.getvalue())
+                    self.assertNotIn(ACCOUNT, output.getvalue())
+                    self.assertEqual(secret_body.tell(), 0)
+
     def test_bad_id_or_absent_token_never_calls_provider(self):
         def forbidden(*_args, **_kwargs):
             raise AssertionError("should not call API")

@@ -99,6 +99,32 @@ class TrainScheduleWatchTests(unittest.TestCase):
         self.assertEqual(watch.scheduled_today(
             [scheduled("2026-10-22T07:00:16Z", status="queued")], summer), 12345)
 
+    def test_delayed_watchdog_uses_latest_elapsed_madrid_deadline(self):
+        for day, expected, timely, late in (
+            (22, 21, "2026-10-21T06:00:00Z", "2026-10-21T21:44:00Z"),
+            (26, 25, "2026-10-25T07:00:00Z", "2026-10-25T22:44:00Z"),
+        ):
+            for hour, minute in ((0, 44), (8, 15), (9, 14)):
+                with self.subTest(day=day, hour=hour, minute=minute):
+                    now = datetime(2026, 10, day, hour, minute, tzinfo=MADRID)
+                    cutoff = watch.latest_due_observation(now.astimezone(timezone.utc))
+                    self.assertEqual(cutoff.date(), date(2026, 10, expected))
+                    good = scheduled(timely, status="completed", conclusion="success")
+                    delayed = scheduled(late, status="completed", conclusion="success")
+                    self.assertEqual(watch.completed_train_today([good], cutoff), 12345)
+                    with self.assertRaisesRegex(watch.ScheduleError, "^LATE$"):
+                        watch.completed_train_today([delayed], cutoff)
+                    with self.assertRaisesRegex(watch.ScheduleError, "^NOT_OBSERVED$"):
+                        watch.completed_train_today([], cutoff)
+                    with self.assertRaisesRegex(watch.ScheduleError, "^FAILED$"):
+                        watch.completed_train_today([{**good, "conclusion": "failure"}], cutoff)
+            deadline = datetime(2026, 10, day, 9, 15, tzinfo=MADRID)
+            self.assertEqual(watch.latest_due_observation(deadline), deadline)
+            with self.assertRaisesRegex(watch.ScheduleError, "^NOT_OBSERVED$"):
+                watch.completed_train_today([good], deadline)
+        with self.assertRaises(watch.ScheduleError):
+            watch.latest_due_observation(datetime(2026, 10, 26, 9, 15))
+
     def test_daily_job_requires_completed_green_train_not_only_a_run_id(self):
         now = datetime(2026, 10, 22, 9, 15, tzinfo=MADRID)
         base = scheduled("2026-10-22T06:00:16Z", status="completed",
@@ -332,13 +358,13 @@ class TrainScheduleWatchTests(unittest.TestCase):
                                           headers={"Authorization": "Bearer private"})
         def http(code):
             return urllib.error.HTTPError(watch.URL, code, "secret", {}, None)
-        good = Response(watch.URL, b'{"workflow_runs":[]}')
+        good = Response(watch.URL, b'{"total_count":0,"workflow_runs":[]}')
         for error in (http(429), http(502), TimeoutError("secret"),
                       urllib.error.URLError("secret")):
             opener = Mock(side_effect=[error, error, good])
             sleep = Mock()
             self.assertEqual(watch._read_evidence(req, opener, 256000, sleep=sleep),
-                             {"workflow_runs": []})
+                             {"total_count": 0, "workflow_runs": []})
             self.assertEqual(opener.call_count, 3)
             self.assertEqual([c.args for c in sleep.call_args_list], [(1,), (2,)])
             self.assertTrue(all(c.args[0] is req for c in opener.call_args_list))
@@ -397,20 +423,30 @@ class TrainScheduleWatchTests(unittest.TestCase):
                 with self.assertRaises((watch.ScheduleError, ValueError)):
                     watch.fetch_runs("fake-read-token", opener=open_bad)
 
-    def test_partial_history_must_cover_entire_madrid_window(self):
-        now = datetime(2026, 10, 26, 9, 15, tzinfo=MADRID)
-        latest = scheduled("2026-10-26T07:00:00Z", id=100)
-        older = [scheduled("2026-10-25T07:00:00Z", id=i) for i in range(1, 10)]
-        def read(total, rows):
-            payload = json.dumps({"total_count": total, "workflow_runs": rows}).encode()
-            return watch._fetch_event_runs("token", watch.URL,
-                lambda *_args, **_kwargs: Response(watch.URL, payload), now=now)
+    def test_truncated_history_uses_the_previous_local_day_before_the_deadline(self):
+        observation = watch.latest_due_observation(
+            datetime(2026, 10, 26, 1, 0, tzinfo=MADRID))
+        latest = scheduled("2026-10-25T07:00:00Z", id=100)
+        older = [scheduled("2026-10-24T06:00:00Z", id=i) for i in range(1, 10)]
+        same_day = [scheduled("2026-10-25T07:00:00Z", id=i) for i in range(1, 10)]
+
+        def read(total, runs):
+            payload = json.dumps({"total_count": total, "workflow_runs": runs}).encode()
+            return watch.fetch_runs(
+                "test-token", opener=lambda *_args, **_kwargs: Response(watch.URL, payload),
+                observation=observation)
+
+        self.assertIn("branch=main", watch.EXTERNAL_URL)
         self.assertEqual(read(11, [latest] + older), [latest] + older)
-        for total, rows in ((2, [latest]), (True, [latest]), (None, [latest]),
-                            (11, older + [latest]), (2, [latest, latest]),
-                            (11, [{**latest, "id": i} for i in range(1, 11)])):
+        for total, runs in (
+            (11, [latest] + same_day),
+            (11, older + [latest]),
+            (2, [latest, latest]),
+            (2, [latest]),
+            (True, [latest]),
+        ):
             with self.subTest(total=total), self.assertRaises(watch.ScheduleError):
-                read(total, rows)
+                read(total, runs)
 
     def test_schedule_watcher_is_separate_read_only_job(self):
         src = (Path(__file__).resolve().parents[1] /
@@ -434,7 +470,8 @@ class TrainScheduleWatchTests(unittest.TestCase):
         with patch.dict(os.environ, context, clear=True):
             with patch.object(watch, "fetch_runs", return_value=[]) as fetch:
                 self.assertEqual(watch.main(), 1)
-                fetch.assert_called_once_with("test-private-token")
+                fetch.assert_called_once_with("test-private-token", observation=unittest.mock.ANY)
+                self.assertEqual(fetch.call_args.kwargs["observation"].tzinfo, MADRID)
         with patch.dict(os.environ, {**context, "GITHUB_EVENT_NAME": "push"}, clear=True):
             with patch.object(watch, "fetch_runs") as fetch:
                 self.assertEqual(watch.main(), 1)

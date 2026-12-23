@@ -1,0 +1,572 @@
+name: Pawn Action · private immutable release
+run-name: Pawn Action ${{ inputs.operation || github.event_name }} ${{ inputs.request_id || (inputs.operation == 'release' && inputs.source_sha) || github.run_id }}
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/pawn-action-private-release.yml'
+      - 'scripts/pawn_action*.py'
+      - 'scripts/cloudflare_control_plane.py'
+      - 'tests/test_pawn_action*.py'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/pawn-action-private-release.yml'
+      - 'scripts/pawn_action*.py'
+      - 'scripts/cloudflare_control_plane.py'
+      - 'tests/test_pawn_action*.py'
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [prepare, publish, activate, audit, reconcile, verify, update, refresh-worker, release, capacity, receipt-preview, receipt-cleanup-preview, retention-plan, retention-apply, cleanup-plan, cleanup-apply]
+        default: prepare
+      source_sha:
+        description: 'Exact green game SHA on main history for release; other operations retain their existing admission contract'
+        type: string
+        required: true
+      recovery_attempt:
+        description: 'Internal: one bounded fresh-run recovery after pre-binding Infra drift'
+        type: boolean
+        default: false
+        required: false
+      request_id:
+        description: 'Optional local reconciler correlation ID (32 lowercase hex characters)'
+        type: string
+        required: false
+      confirm_release:
+        description: 'Publish/activate/audit: exact confirmation from prepare receipt'
+        type: string
+        required: false
+
+      previous_source_sha:
+        description: 'Update only: exact deployed predecessor source SHA'
+        type: string
+        required: false
+      previous_release:
+        description: 'Update only: exact deployed predecessor 16-character release'
+        type: string
+        required: false
+
+      previous_deployment_id:
+        description: 'Refresh-worker only: exact currently deployed canonical Pages ID'
+        type: string
+        required: false
+
+      retain_releases:
+        description: 'Retention: one verified rollback release ID (or two, comma-separated)'
+        type: string
+        required: false
+      retire_releases:
+        description: 'Retention: exact approved obsolete release IDs, comma-separated'
+        type: string
+        required: false
+      retention_confirmation:
+        description: 'Retention apply only: exact sha256 confirmation from plan'
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  # Delivery is serialized independently from offline PR/push contracts.
+  group: ${{ github.event_name == 'workflow_dispatch' && 'pawn-action-private-immutable-release' || format('pawn-action-contracts-{0}', github.run_id) }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_source_admission.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_infra_revision.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_prebind_recovery.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_web_package.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_private_r2_create.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_private_r2_publish.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_private_r2_retention.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_release_receipt.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_retention_selection.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_receipt_provenance.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_retention_preview.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_auto_retention.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_private_release_prepare.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_protected_pages.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_first_cutover.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_bootstrap_evidence.py' -v
+
+  release:
+    needs: contracts
+    outputs:
+      recoverable_prebinding: ${{ steps.bind_release.outcome == 'skipped' && (steps.review_before_upload.outcome == 'failure' || steps.review_before_binding.outcome == 'failure') }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.operation == 'prepare' || inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || inputs.operation == 'reconcile' || inputs.operation == 'release' || inputs.operation == 'capacity' || inputs.operation == 'receipt-preview' || inputs.operation == 'receipt-cleanup-preview' || inputs.operation == 'retention-plan' || inputs.operation == 'retention-apply' || inputs.operation == 'cleanup-plan' || inputs.operation == 'cleanup-apply')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: staging
+    env:
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      CONFIRM_RELEASE: ${{ inputs.confirm_release }}
+      PREVIOUS_SOURCE_SHA: ${{ inputs.previous_source_sha }}
+      PREVIOUS_RELEASE: ${{ inputs.previous_release }}
+      OPERATION: ${{ inputs.operation }}
+      PAWN_ACTION_QUEUED_RELEASE: ${{ inputs.operation == 'release' && '1' || '0' }}
+      RETAIN_RELEASES: ${{ inputs.retain_releases }}
+      RETIRE_RELEASES: ${{ inputs.retire_releases }}
+      RETENTION_CONFIRMATION: ${{ inputs.retention_confirmation }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate optional operator correlation ID
+        env:
+          REQUEST_ID: ${{ inputs.request_id }}
+        run: |
+          set -euo pipefail
+          [[ -z "$REQUEST_ID" || "$REQUEST_ID" =~ ^[a-f0-9]{32}$ ]]
+          if [[ "$OPERATION" == capacity || "$OPERATION" == receipt-preview || "$OPERATION" == receipt-cleanup-preview || "$OPERATION" == retention-plan || "$OPERATION" == retention-apply || "$OPERATION" == cleanup-plan || "$OPERATION" == cleanup-apply ]]; then
+            [[ -z "$CONFIRM_RELEASE" && -z "$PREVIOUS_SOURCE_SHA" && -z "$PREVIOUS_RELEASE" ]]
+          fi
+          if [[ "$OPERATION" == retention-plan || "$OPERATION" == retention-apply || "$OPERATION" == cleanup-plan || "$OPERATION" == cleanup-apply ]]; then
+            [[ "$RETAIN_RELEASES" =~ ^[a-f0-9]{16}(,[a-f0-9]{16})?$ ]]
+            [[ "$RETIRE_RELEASES" =~ ^[a-f0-9]{16}(,[a-f0-9]{16}){0,31}$ ]]
+            if [[ "$OPERATION" == retention-apply || "$OPERATION" == cleanup-apply ]]; then
+              [[ "$RETENTION_CONFIRMATION" =~ ^sha256:[a-f0-9]{64}$ ]]
+            else
+              [[ -z "$RETENTION_CONFIRMATION" ]]
+            fi
+          else
+            [[ -z "$RETAIN_RELEASES" && -z "$RETIRE_RELEASES" && -z "$RETENTION_CONFIRMATION" ]]
+          fi
+          if [[ "$OPERATION" == update ]]; then
+            [[ "$PREVIOUS_SOURCE_SHA" =~ ^[a-f0-9]{40}$ && "$PREVIOUS_RELEASE" =~ ^[a-f0-9]{16}$ ]]
+            [[ -z "$CONFIRM_RELEASE" ]]
+          else
+            [[ -z "$PREVIOUS_SOURCE_SHA" && -z "$PREVIOUS_RELEASE" ]]
+          fi
+      - name: Admit exact source main and download its authenticated CI ZIP
+        if: inputs.operation != 'cleanup-plan' && inputs.operation != 'cleanup-apply' && inputs.operation != 'receipt-cleanup-preview'
+        env:
+          GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/pawn_action_private_release_prepare.py --source-sha "$SOURCE_SHA" --out "$RUNNER_TEMP/pawn-action-release"
+          python3 scripts/pawn_action_private_r2_publish.py plan --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/pawn-action-release/candidate"
+      - name: Classify live release and derive confirmation from admitted artifact
+        id: reconcile
+        if: inputs.operation == 'reconcile' || inputs.operation == 'update' || inputs.operation == 'release'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+          INFRA_ACTIONS_READ_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          revision="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["release"])' "$RUNNER_TEMP/pawn-action-release/candidate/release.json")"
+          [[ "$revision" =~ ^[0-9a-f]{16}$ ]]
+          confirmation="pawn-action/releases/$revision"
+          if [[ "$OPERATION" == update ]]; then
+            result="$(python3 scripts/pawn_action_first_cutover.py update-plan --source-sha "$SOURCE_SHA" --confirm-release "$confirmation" --previous-sha "$PREVIOUS_SOURCE_SHA" --previous-release "$PREVIOUS_RELEASE")"
+          elif [[ "$OPERATION" == release ]]; then
+            result="$(python3 scripts/pawn_action_first_cutover.py release-plan --source-sha "$SOURCE_SHA" --confirm-release "$confirmation")"
+          else
+            result="$(python3 scripts/pawn_action_first_cutover.py reconcile-plan --source-sha "$SOURCE_SHA" --confirm-release "$confirmation")"
+          fi
+          printf '%s\n' "$result"
+          action="$(printf '%s\n' "$result" | python3 -c 'import json,sys; s=sys.stdin.read().strip(); p="PAWN_ACTION_CUTOVER_RECONCILE_PLAN "; assert s.startswith(p); print(json.loads(s[len(p):])["action"])')"
+          if [[ "$OPERATION" == release && "$action" == update ]]; then
+            previous_sha="$(printf '%s\n' "$result" | python3 -c 'import json,sys; print(json.loads(sys.stdin.read().split(" ",1)[1])["previousSourceSha"])')"
+            previous_release="$(printf '%s\n' "$result" | python3 -c 'import json,sys; print(json.loads(sys.stdin.read().split(" ",1)[1])["previousRelease"])')"
+            [[ "$previous_sha" =~ ^[a-f0-9]{40}$ && "$previous_release" =~ ^[a-f0-9]{16}$ ]]
+            test "$(gh api "repos/evilsysadmin/pawn-action/compare/$previous_sha...$SOURCE_SHA" --jq .status)" = ahead
+            printf 'PREVIOUS_SOURCE_SHA=%s\nPREVIOUS_RELEASE=%s\n' "$previous_sha" "$previous_release" >> "$GITHUB_ENV"
+          elif [[ "$OPERATION" == release ]]; then
+            [[ "$action" == noop ]]
+          elif [[ "$OPERATION" == update ]]; then
+            [[ "$action" == update ]]
+          else
+            [[ "$action" == activate || "$action" == noop ]]
+          fi
+          printf 'action=%s\n' "$action" >> "$GITHUB_OUTPUT"
+          printf 'CONFIRM_RELEASE=%s\n' "$confirmation" >> "$GITHUB_ENV"
+      - name: Verify explicit immutable release confirmation before exposing upload credentials
+        if: inputs.operation == 'publish' || inputs.operation == 'activate'
+        run: |
+          set -euo pipefail
+          revision="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["release"])' "$RUNNER_TEMP/pawn-action-release/candidate/release.json")"
+          [[ "$revision" =~ ^[0-9a-f]{16}$ ]]
+          test "$CONFIRM_RELEASE" = "pawn-action/releases/$revision"
+      - name: Verify live Identity and build protected Worker before any release write
+        if: inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
+        run: |
+          set -euo pipefail
+          python3 scripts/pawn_action_protected_pages.py identity
+          python3 scripts/pawn_action_protected_pages.py package --out "$RUNNER_TEMP/pawn-action-protected"
+      - name: Install pinned S3 client
+        if: inputs.operation == 'cleanup-plan' || inputs.operation == 'cleanup-apply' || inputs.operation == 'retention-plan' || inputs.operation == 'retention-apply' || inputs.operation == 'capacity' || inputs.operation == 'receipt-preview' || inputs.operation == 'receipt-cleanup-preview' || inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
+        run: python3 -m pip install --disable-pip-version-check 'boto3==1.40.45'
+      - name: Inspect private R2 capacity without writes
+        if: inputs.operation == 'capacity'
+        env:
+          GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PAWN_ACTION_R2_USE_CF_TOKEN: '1'
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/pawn_action_private_r2_publish.py capacity --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/pawn-action-release/candidate"
+      - name: Preview authenticated receipt retention without writes
+        if: inputs.operation == 'receipt-preview' || inputs.operation == 'receipt-cleanup-preview'
+        env:
+          GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+          INFRA_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+          PAWN_ACTION_R2_USE_CF_TOKEN: '1'
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(GH_TOKEN="$INFRA_ACTIONS_READ_TOKEN" gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          if [[ "$OPERATION" == receipt-cleanup-preview ]]; then
+            python3 scripts/pawn_action_retention_preview.py --source-sha "$SOURCE_SHA" --cleanup-only
+          else
+            python3 scripts/pawn_action_retention_preview.py --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/pawn-action-release/candidate"
+          fi
+      - name: Plan or apply exact private R2 retirement
+        if: inputs.operation == 'retention-plan' || inputs.operation == 'retention-apply' || inputs.operation == 'cleanup-plan' || inputs.operation == 'cleanup-apply'
+        env:
+          GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+          INFRA_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+          PAWN_ACTION_R2_USE_CF_TOKEN: '1'
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(GH_TOKEN="$INFRA_ACTIONS_READ_TOKEN" gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          if [[ "$OPERATION" == cleanup-plan || "$OPERATION" == cleanup-apply ]]; then
+            python3 scripts/pawn_action_private_r2_retention.py "${OPERATION#cleanup-}" --cleanup-only --source-sha "$SOURCE_SHA" --retain-releases "$RETAIN_RELEASES" --retire-releases "$RETIRE_RELEASES" --confirm-plan "$RETENTION_CONFIRMATION"
+          else
+            python3 scripts/pawn_action_private_r2_retention.py "${OPERATION#retention-}" --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/pawn-action-release/candidate" --retain-releases "$RETAIN_RELEASES" --retire-releases "$RETIRE_RELEASES" --confirm-plan "$RETENTION_CONFIRMATION"
+          fi
+      - name: Require current reviewed infra main
+        id: review_before_upload
+        if: inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$OPERATION" == release ]]; then
+            python3 scripts/pawn_action_infra_revision.py "$GITHUB_SHA"
+          else
+            test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          fi
+      - name: Reconcile dedicated private R2 bucket
+        if: inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+        run: python3 scripts/pawn_action_private_r2_create.py create --confirm-bucket pawn-action-staging-private
+      - name: Verify dedicated R2 bucket privacy
+        if: inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || inputs.operation == 'reconcile' || inputs.operation == 'release'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+        run: python3 scripts/pawn_action_private_r2.py require-private
+      - name: Upload only exact private immutable objects and verify SHA256 readback
+        if: inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
+        env:
+          GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PAWN_ACTION_R2_USE_CF_TOKEN: '1'
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/pawn_action_private_r2_publish.py apply --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/pawn-action-release/candidate" --confirm-immutable-upload "$CONFIRM_RELEASE"
+
+      - uses: actions/setup-node@v4
+        if: inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
+        with:
+          node-version: '22'
+      - name: Install OCI Vault client
+        if: inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
+        run: python3 -m pip install --disable-pip-version-check 'oci==2.185.2'
+      - name: Recheck reviewed Infra main before binding
+        id: review_before_binding
+        if: inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$OPERATION" == release ]]; then
+            python3 scripts/pawn_action_infra_revision.py "$GITHUB_SHA"
+          else
+            test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          fi
+      - name: Verify all private release bytes and bind only Pawn Action staging
+        id: bind_release
+        if: inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
+        env:
+          GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+          INFRA_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PAWN_ACTION_R2_USE_CF_TOKEN: '1'
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/pawn_action_first_cutover.py bind --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/pawn-action-release/candidate" --confirm-release "$CONFIRM_RELEASE" --previous-sha "$PREVIOUS_SOURCE_SHA" --previous-release "$PREVIOUS_RELEASE"
+      - name: Deploy only the protected Worker, never Godot assets
+        if: inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_DEPLOY_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "$OPERATION" == release ]]; then
+            python3 scripts/pawn_action_infra_revision.py "$GITHUB_SHA"
+          else
+            test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          fi
+          test ! -e "$RUNNER_TEMP/pawn-action-protected/index.wasm"
+          test ! -e "$RUNNER_TEMP/pawn-action-protected/index.pck"
+          npx --yes wrangler@4.127.1 pages deploy "$RUNNER_TEMP/pawn-action-protected" --project-name pawn-action-staging --branch main --commit-hash "$SOURCE_SHA" --commit-dirty=false
+      - name: Audit live canonical HTTPS, login shell and immutable aliases
+        id: cutover_audit
+        if: inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/pawn_action_first_cutover.py audit --source-sha "$SOURCE_SHA" --confirm-release "$CONFIRM_RELEASE" | tee "$RUNNER_TEMP/pawn-action-cutover-audit.txt"
+      - name: Create exact cutover receipt for future retention
+        id: cutover_receipt
+        if: steps.cutover_audit.outcome == 'success'
+        run: |
+          set -euo pipefail
+          python3 scripts/pawn_action_release_receipt.py --candidate "$RUNNER_TEMP/pawn-action-release/candidate" --audit "$RUNNER_TEMP/pawn-action-cutover-audit.txt" --source-sha "$SOURCE_SHA" --previous-sha "$PREVIOUS_SOURCE_SHA" --previous-release "$PREVIOUS_RELEASE" --out "$RUNNER_TEMP/pawn-action-release-receipt.json"
+      - name: Preserve exact cutover receipt
+        id: preserve_receipt
+        if: steps.cutover_receipt.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pawn-action-release-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pawn-action-release-receipt.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Record verified reconciliation outcome
+        if: inputs.operation == 'reconcile' || inputs.operation == 'update' || inputs.operation == 'release'
+        env:
+          RECONCILE_ACTION: ${{ steps.reconcile.outputs.action }}
+        run: |
+          set -euo pipefail
+          [[ "$RECONCILE_ACTION" == activate || "$RECONCILE_ACTION" == noop || "$RECONCILE_ACTION" == update ]]
+          printf 'PAWN_ACTION_RECONCILE_VERIFIED action=%s source_sha=%s\n' "$RECONCILE_ACTION" "$SOURCE_SHA"
+
+      - name: Retain active and one verified rollback after successful cutover
+        id: auto_retention
+        if: inputs.operation == 'release' && steps.reconcile.outputs.action == 'update' && steps.cutover_audit.outcome == 'success' && steps.preserve_receipt.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+          INFRA_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+          PAWN_ACTION_R2_USE_CF_TOKEN: '1'
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+          RECONCILE_ACTION: ${{ steps.reconcile.outputs.action }}
+        run: |
+          set -euo pipefail
+          python3 scripts/pawn_action_auto_retention.py --candidate "$RUNNER_TEMP/pawn-action-release/candidate" --audit "$RUNNER_TEMP/pawn-action-cutover-audit.txt" --receipt "$RUNNER_TEMP/pawn-action-release-receipt.json"
+      - name: Surface deferred or uncertain automatic retirement
+        if: steps.auto_retention.outcome == 'failure'
+        run: echo "::warning::Pawn Action cutover succeeded; retention blocked or uncertain. Inspect inventory before retrying. No deployment retry required solely for retention."
+
+  recover-prebinding:
+    needs: [contracts, release]
+    if: >-
+      ${{ !cancelled() &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.operation == 'release' &&
+      inputs.recovery_attempt == false &&
+      inputs.request_id == '' &&
+      github.run_attempt == 1 &&
+      needs.contracts.result == 'success' &&
+      needs.release.result == 'failure' &&
+      needs.release.outputs.recoverable_prebinding == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    environment: staging
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_READ_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Re-admit original SHA and enqueue one fresh reviewed release
+        run: |
+          set -euo pipefail
+          reviewed="$(python3 scripts/pawn_action_prebind_recovery.py)"
+          if [[ "$reviewed" == noop ]]; then
+            echo "PAWN_ACTION_PREBIND_RECOVERY_NOOP same-infra-revision"
+            exit 0
+          fi
+          [[ "$reviewed" =~ ^[a-f0-9]{40}$ && "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" == "$reviewed" ]]
+          # The workflow-level lock remains held until this job exits. The fresh
+          # run joins the existing queue; it independently re-admits everything.
+          # Never rerun the old workflow or wait while holding the release lock.
+          gh workflow run pawn-action-private-release.yml --repo evilsysadmin/shadowops-infra --ref main \
+            -f operation=release -f "source_sha=$SOURCE_SHA" -F recovery_attempt=true
+          echo "PAWN_ACTION_PREBIND_RECOVERY_REQUESTED source=$SOURCE_SHA infra=$reviewed"
+
+  refresh-worker:
+    needs: contracts
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && inputs.operation == 'refresh-worker'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: staging
+    env:
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      CONFIRM_RELEASE: ${{ inputs.confirm_release }}
+      PREVIOUS_DEPLOYMENT_ID: ${{ inputs.previous_deployment_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Admit exact unchanged source and release
+        env:
+          GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+          PREVIOUS_SOURCE_SHA: ${{ inputs.previous_source_sha }}
+          PREVIOUS_RELEASE: ${{ inputs.previous_release }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ && "$CONFIRM_RELEASE" =~ ^pawn-action/releases/[a-f0-9]{16}$ ]]
+          [[ "$PREVIOUS_DEPLOYMENT_ID" =~ ^[a-zA-Z0-9-]{1,128}$ ]]
+          [[ -z "$PREVIOUS_SOURCE_SHA" && -z "$PREVIOUS_RELEASE" ]]
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          python3 scripts/pawn_action_private_release_prepare.py --source-sha "$SOURCE_SHA" --out "$RUNNER_TEMP/pawn-action-refresh"
+          revision="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["release"])' "$RUNNER_TEMP/pawn-action-refresh/candidate/release.json")"
+          test "$CONFIRM_RELEASE" = "pawn-action/releases/$revision"
+      - name: Prepare reviewed Worker without game assets
+        run: |
+          set -euo pipefail
+          python3 scripts/pawn_action_protected_pages.py identity
+          python3 scripts/pawn_action_protected_pages.py package --out "$RUNNER_TEMP/pawn-action-protected"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify private bucket and exact unchanged live predecessor
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/pawn_action_private_r2.py require-private
+          python3 scripts/pawn_action_first_cutover.py audit --source-sha "$SOURCE_SHA" --confirm-release "$CONFIRM_RELEASE" --expect-deployment-id "$PREVIOUS_DEPLOYMENT_ID"
+      - name: Require current reviewed source main
+        env:
+          GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/evilsysadmin/pawn-action/commits/main --jq .sha)" = "$SOURCE_SHA"
+      - name: Deploy only the reviewed replacement Worker
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_DEPLOY_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          test ! -e "$RUNNER_TEMP/pawn-action-protected/index.wasm"
+          test ! -e "$RUNNER_TEMP/pawn-action-protected/index.pck"
+          npx --yes wrangler@4.127.1 pages deploy "$RUNNER_TEMP/pawn-action-protected" --project-name pawn-action-staging --branch main --commit-hash "$SOURCE_SHA" --commit-dirty=false
+      - name: Audit new canonical deployment and unchanged private release
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/pawn_action_private_r2.py require-private
+          python3 scripts/pawn_action_first_cutover.py audit --source-sha "$SOURCE_SHA" --confirm-release "$CONFIRM_RELEASE" --replaced-deployment-id "$PREVIOUS_DEPLOYMENT_ID"
+
+  audit:
+    needs: contracts
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.operation == 'audit' || inputs.operation == 'verify')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Admit source and derive immutable verification target
+        if: inputs.operation == 'verify'
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ "$REQUEST_ID" =~ ^[a-f0-9]{32}$ ]]
+          python3 scripts/pawn_action_private_release_prepare.py --source-sha "$SOURCE_SHA" --out "$RUNNER_TEMP/pawn-action-verify"
+          revision="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["release"])' "$RUNNER_TEMP/pawn-action-verify/candidate/release.json")"
+          [[ "$revision" =~ ^[0-9a-f]{16}$ ]]
+          printf 'CONFIRM_RELEASE=pawn-action/releases/%s\n' "$revision" >> "$GITHUB_ENV"
+      - name: Verify private R2 bucket without writes
+        if: inputs.operation == 'verify'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+        run: python3 scripts/pawn_action_private_r2.py require-private
+      - name: Verify shared token can read private R2 without writes
+        if: inputs.operation == 'verify'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PAWN_ACTION_R2_USE_CF_TOKEN: '1'
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check 'boto3==1.40.45'
+          PYTHONPATH=scripts python3 -c 'import os, pawn_action_private_r2_publish as p; p.inventory(p.create_client(os.environ)); print("PAWN_ACTION_SHARED_R2_READ_OK")'
+      - name: Verify canonical protected release without writes
+        if: inputs.operation == 'verify'
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+        run: python3 scripts/pawn_action_first_cutover.py audit --source-sha "$SOURCE_SHA" --confirm-release "$CONFIRM_RELEASE"
+      - name: Recheck deployed release without writes or upload credentials
+        if: inputs.operation == 'audit'
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          CONFIRM_RELEASE: ${{ inputs.confirm_release }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/pawn_action_first_cutover.py audit --source-sha "$SOURCE_SHA" --confirm-release "$CONFIRM_RELEASE"

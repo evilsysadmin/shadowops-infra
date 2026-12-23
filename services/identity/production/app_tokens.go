@@ -31,10 +31,12 @@ const (
  productionTokenLifetime = 2*time.Minute
  productionFreshnessDeadline = 2*time.Second
  productionIssuer = "https://id.shadowops.dpdns.org"
+ chroniclesAudience = "chronicles"
 )
 
 type ProductionAppTokens struct {
  accounts *AccountAuthority
+ audience string
  tokens *mongo.Collection
  identity *core.Core
  private ed25519.PrivateKey
@@ -87,7 +89,13 @@ type FreshnessEvidence struct {
 // independent signing seed. This is NOT equivalent to a validated Vault binding;
 // production TLS, Mongo RBAC and secret custody remain deployment prerequisites.
 func NewProductionAppTokens(ctx context.Context, accounts *AccountAuthority, seed []byte) (*ProductionAppTokens,error) {
- if accounts==nil || !accounts.ready(ctx) || len(seed)!=ed25519.SeedSize {
+ return newProductionAppTokensForAudience(ctx,accounts,seed,Audience)
+}
+
+// Internal only: adding a token scope does not admit a browser origin, service
+// proof or production consumer. The existing public runtime remains Bridge Squad.
+func newProductionAppTokensForAudience(ctx context.Context, accounts *AccountAuthority, seed []byte, audience string) (*ProductionAppTokens,error) {
+ if !validProductionTokenAudience(audience) || accounts==nil || !accounts.ready(ctx) || len(seed)!=ed25519.SeedSize {
   return nil,ErrAccountDenied
  }
  identity,err:=core.New("production",seed)
@@ -105,12 +113,21 @@ func NewProductionAppTokens(ctx context.Context, accounts *AccountAuthority, see
  })
  if err!=nil{return nil,ErrAccountStore}
  key:=ed25519.NewKeyFromSeed(seed)
- return &ProductionAppTokens{accounts:accounts,tokens:col,identity:identity,private:key,
+ return &ProductionAppTokens{accounts:accounts,audience:audience,tokens:col,identity:identity,private:key,
   public:key.Public().(ed25519.PublicKey),kid:jwks.Keys[0].Kid},nil
 }
 
+func validProductionTokenAudience(audience string) bool {
+ return audience==Audience || audience==chroniclesAudience
+}
+
 func tokenID(jti string) string {
- digest:=sha256.Sum256([]byte("shadowops-app-token-v1:production:bridgesquad:"+jti))
+ return scopedTokenID(Audience,jti)
+}
+
+func scopedTokenID(audience,jti string) string {
+ if !validProductionTokenAudience(audience){return ""}
+ digest:=sha256.Sum256([]byte("shadowops-app-token-v1:production:"+audience+":"+jti))
  return hex.EncodeToString(digest[:])
 }
 
@@ -132,7 +149,7 @@ func productionHandleDigest(handle string) ([32]byte,bool) {
 // exact active account and persists a token->session digest binding in the
 // same snapshot/majority transaction before signing the two-minute JWT.
 func (p *ProductionAppTokens) Issue(ctx context.Context,handle string) (string,error) {
- if p==nil || p.accounts==nil || !p.accounts.ready(ctx) || p.tokens==nil ||
+ if p==nil || !validProductionTokenAudience(p.audience) || p.accounts==nil || !p.accounts.ready(ctx) || p.tokens==nil ||
   len(p.private)!=ed25519.PrivateKeySize || ctx==nil || ctx.Err()!=nil{return "",ErrAccountDenied}
  digest,ok:=productionHandleDigest(handle)
  if !ok{return "",ErrAccountDenied}
@@ -165,10 +182,10 @@ func (p *ProductionAppTokens) Issue(ctx context.Context,handle string) (string,e
   expires:=now.Add(productionTokenLifetime)
   if rec.ExpiresAt.Before(expires){expires=rec.ExpiresAt}
   if expires.Unix()<=now.Unix(){return nil,ErrAccountDenied}
-  claims=AppClaims{Iss:productionIssuer,Aud:Audience,Sub:rec.Subject,
+  claims=AppClaims{Iss:productionIssuer,Aud:p.audience,Sub:rec.Subject,
    Iat:now.Unix(),Nbf:now.Unix(),Exp:expires.Unix(),Sv:rec.SessionVersion,Jti:jti}
   _,err=p.tokens.InsertOne(tctx,tokenBinding{
-   ID:tokenID(jti),Issuer:claims.Iss,Audience:claims.Aud,
+   ID:scopedTokenID(p.audience,jti),Issuer:claims.Iss,Audience:claims.Aud,
    Subject:claims.Sub,SessionVersion:claims.Sv,
    SessionDigest:hex.EncodeToString(digest[:]),
    IssuedAt:time.Unix(claims.Iat,0).UTC(),ExpiresAt:time.Unix(claims.Exp,0).UTC(),
@@ -195,7 +212,7 @@ func (p *ProductionAppTokens) JWKS() ([]byte,error) {
 // Every protected operation must additionally perform an authoritative check.
 func (p *ProductionAppTokens) VerifySignature(raw string,now time.Time)(AppClaims,error){
  var zero AppClaims
- if p==nil || len(p.public)!=ed25519.PublicKeySize || p.kid=="" ||
+ if p==nil || !validProductionTokenAudience(p.audience) || len(p.public)!=ed25519.PublicKeySize || p.kid=="" ||
   len(raw)>8192 || now.IsZero(){return zero,ErrAccountDenied}
  parts:=strings.Split(raw,".")
  if len(parts)!=3{return zero,ErrAccountDenied}
@@ -212,7 +229,7 @@ func (p *ProductionAppTokens) VerifySignature(raw string,now time.Time)(AppClaim
  decoder=json.NewDecoder(bytes.NewReader(cb));decoder.DisallowUnknownFields()
  if decoder.Decode(&claims)!=nil || decoder.Decode(new(any))!=io.EOF{return zero,ErrAccountDenied}
  stamp:=now.UTC().Unix()
- if claims.Iss!=productionIssuer || claims.Aud!=Audience ||
+ if claims.Iss!=productionIssuer || claims.Aud!=p.audience ||
   !sessionSubjectPattern.MatchString(claims.Sub) || claims.Sv<1 ||
   claims.Iat<=0 || claims.Iat>stamp+5 || claims.Nbf>stamp+5 ||
   claims.Nbf<claims.Iat-5 || claims.Exp<=stamp || claims.Exp<=claims.Iat ||
@@ -235,7 +252,7 @@ func (p *ProductionAppTokens) Check(ctx context.Context,jwt string)(FreshnessEvi
 // and independently VERIFIED JWT claims. Never expose this as a public query.
 func (p *ProductionAppTokens) CheckBound(ctx context.Context,subject string,version int64,jti string)(FreshnessEvidence,error){
  var denied FreshnessEvidence
- if p==nil || p.accounts==nil || !p.accounts.ready(ctx) || p.tokens==nil ||
+ if p==nil || !validProductionTokenAudience(p.audience) || p.accounts==nil || !p.accounts.ready(ctx) || p.tokens==nil ||
   ctx==nil || ctx.Err()!=nil || !sessionSubjectPattern.MatchString(subject) || version<1 {
   return denied,ErrAccountDenied
  }
@@ -252,9 +269,9 @@ func (p *ProductionAppTokens) CheckBound(ctx context.Context,subject string,vers
  _,err=tx.WithTransaction(ctx,func(tctx context.Context)(any,error){
   checked=time.Now().UTC()
   var binding tokenBinding
-  if err:=p.tokens.FindOne(tctx,bson.D{{Key:"_id",Value:tokenID(jti)}}).Decode(&binding);err!=nil{return nil,err}
-  if binding.ID!=tokenID(jti) || binding.Issuer!=productionIssuer ||
-   binding.Audience!=Audience || binding.Subject!=subject || binding.SessionVersion!=version ||
+  if err:=p.tokens.FindOne(tctx,bson.D{{Key:"_id",Value:scopedTokenID(p.audience,jti)}}).Decode(&binding);err!=nil{return nil,err}
+  if binding.ID!=scopedTokenID(p.audience,jti) || binding.Issuer!=productionIssuer ||
+   binding.Audience!=p.audience || binding.Subject!=subject || binding.SessionVersion!=version ||
    !binding.Active || binding.IssuedAt.After(checked) || !checked.Before(binding.ExpiresAt) ||
    !binding.IssuedAt.Before(binding.ExpiresAt) ||
    binding.ExpiresAt.Sub(binding.IssuedAt)>productionTokenLifetime{return nil,ErrAccountDenied}
@@ -294,7 +311,7 @@ func (p *ProductionAppTokens) CheckBound(ctx context.Context,subject string,vers
  end:=time.Now().UTC()
  if ctx.Err()!=nil || end.Before(checked) || end.Sub(checked)>productionFreshnessDeadline ||
   !end.Before(expiration){return denied,ErrAccountStore}
- return FreshnessEvidence{Issuer:productionIssuer,Audience:Audience,Subject:subject,
+ return FreshnessEvidence{Issuer:productionIssuer,Audience:p.audience,Subject:subject,
   SessionVersion:version,TokenJTI:jti,CheckedAt:checked.Unix(),
   AccountActive:true,SessionActive:true,TokenActive:true},nil
 }

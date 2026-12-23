@@ -108,9 +108,9 @@ Para activar `bridgesquad` realmente hay que construir y desplegar Identity prod
 
 Por petición explícita de adelantar **la accesibilidad del DNS**, se permite una excepción controlada al orden del *release train* original: registrar `bridgesquad.shadowops.dpdns.org` en el Pages **ya desplegado y sellado**, sin utilizar Identity de staging y **sin instalar todavía la credencial de Identity de producción**. Esto NO es un despliegue funcional de Bridge Squad.
 
-El workflow `Bridge Squad · activate DNS quarantine (auth required, game locked)` solo se ejecuta con credenciales desde `evilsysadmin/shadowops-infra/main`, bajo el entorno GitHub protegido que custodia las credenciales existentes de la cuenta Cloudflare. Los PR ejecutan pruebas offline. Comprueba primero el Worker ya desplegado, el SHA inmutable del juego, `fail_open=false` en producción y previews, **ninguna variable de entorno/secret de Identity**, los dos aliases `*.pages.dev` devolviendo HTTP 404, y propiedad exacta de proyecto/zona. Solo permite dos escrituras, con comprobación de lectura tras cada una: asociar **este** hostname a `bridgesquad-production` y crear **este** CNAME con `proxied=true` hacia `bridgesquad-production.pages.dev`. Los DNS de terceros, las colisiones y los proyectos extraños bloquean toda operación.
+Histórico (19-11-2026): el workflow `Bridge Squad · activate DNS quarantine (auth required, game locked)` completó el cutover inicial con credenciales protegidas. Su job `attach`, anteriormente desactivado de forma permanente, se ha retirado. El fichero `.github/workflows/bridgesquad-dns-quarantine.yml` conserva únicamente los contratos offline bajo el nombre `Bridge Squad · DNS quarantine security contracts (offline)`, sin entorno ni secretos. La lógica Python y sus pruebas se conservan porque el watchdog y los controles de propiedad siguen dependiendo de ellas. El procedimiento histórico verificaba el Worker, el SHA, la política privada y la propiedad de proyecto/zona antes de asociar el hostname y CNAME. No se repite el cutover ni se cambia DNS por este workflow.
 
-La prueba final exige resolución DNS, HTTPS/TLS válido, `GET /` y `GET /index.html` devolviendo **401 con la pantalla de ShadowOps ID** (nunca el HTML Canvas), y `GET /release.json`, `GET /_worker.js` y `GET /api/bridgesquad/session` devolviendo `401 authentication_required`. `HEAD` debe estar protegido y todos los aliases Pages deben seguir respondiendo 404 del Worker. Si Cloudflare demora el certificado o existe una fuga de archivos, el job **falla** y no se anuncia el dominio como listo. El watchdog diario ahora comprueba el mismo contrato cuando el DNS ya existe.
+La prueba final del cutover exigía resolución DNS, HTTPS/TLS válido, `GET /` y `GET /index.html` devolviendo **401 con la pantalla de ShadowOps ID** (nunca el HTML Canvas), y `GET /release.json`, `GET /_worker.js` y `GET /api/bridgesquad/session` devolviendo `401 authentication_required`. `HEAD` debe estar protegido y todos los aliases Pages deben seguir respondiendo 404 del Worker. Si Cloudflare demora el certificado o existe una fuga de archivos, el job histórico **fallaba** y no se anuncia el dominio como listo. El watchdog diario conserva la vigilancia del contrato aplicable a la fase actual, incluido el rechazo de invitados; este cambio no modifica su lógica.
 
 **Límite estricto:** tener el dominio accesible no significa poder iniciar sesión ni jugar. El emisor `id.shadowops.dpdns.org` permanece sin provisionar; el enlace de login puede fallar hasta disponer de Identity productivo, cuentas, tokens, comprobación de frescura y revocación. **Prohibido** convertir el enlace a staging, desactivar el Worker o servir el juego anónimamente para resolverlo. La siguiente fase activará la credencial productiva y sustituirá el contrato de cuarentena por pruebas completas de usuario autenticado antes de anunciar un lanzamiento jugable. Seguimiento #287 y #611.
 
@@ -228,3 +228,40 @@ Siguientes iteraciones:
    `main` verde del juego, binding `SHADOWOPS_BRIDGESQUAD_SERVICE_CREDENTIAL`
    y CNAME proxied tras verificar invitado denegado.
 4. E2E real: login, partida en móvil/escritorio, renovación, logout/revocación.
+
+## Staging Pages + DNS en un clic (`bridgesquad-staging.yml`)
+
+Workflow **Bridge Squad · staging behind ShadowOps ID (one-click)**, solo por
+dispatch manual desde `main`, en el entorno protegido `staging`:
+
+```sh
+gh workflow run bridgesquad-staging.yml -R evilsysadmin/shadowops-infra --ref main -f action=activate
+```
+
+`activate` es idempotente y sirve también para publicar un SHA nuevo del juego:
+
+1. Admite el `main` verde actual del juego (o `game_sha`) y sella `index.html`
+   de ese commit exacto con el Worker auditado
+   `edge/bridgesquad-staging-identity-gate.mjs` (`iss=id-staging`,
+   `aud=bridgesquad`, host exacto, aliases `*.pages.dev` → 404).
+2. Crea o verifica el proyecto Pages **dedicado** `bridgesquad-staging`, con
+   `fail_open=false` en producción y en previews. Nunca adopta recursos ajenos ni DNS huérfano.
+3. Despliega solo el paquete sellado, comprueba el SHA canónico y que **todos**
+   los aliases devuelven el 404 del Worker.
+4. Vincula `SHADOWOPS_BRIDGESQUAD_SERVICE_CREDENTIAL` (secret_text, solo en
+   producción) desde el bundle de Vault del operador. Si aún no existe
+   (`bridgesquad-activate` de Identity no se ha ejecutado), informa
+   `PROOF_PENDING` y sigue cerrado.
+5. Solo después asigna `staging.bridgesquad.shadowops.dpdns.org` (dominio +
+   CNAME proxied a `bridgesquad-staging.pages.dev`).
+6. Audita HTTPS real: `/` y `/index.html` → 401 con el shell de login de
+   `id-staging`, assets/API → 401 JSON, HEAD → 401, aliases → 404.
+
+`inspect` y `audit` son de solo lectura. El host de producción
+`bridgesquad.shadowops.dpdns.org` y su proyecto no se tocan.
+
+Orden recomendado: `identity-staging-operations.yml action=bridgesquad-activate`
+(audiencia y proof) → `bridgesquad-staging.yml action=activate`. En el orden
+inverso también es seguro: el juego queda cerrado hasta que se vincule el proof
+(volver a lanzar `activate`). Falta el E2E real con cuenta: login, partida,
+renovación y logout.

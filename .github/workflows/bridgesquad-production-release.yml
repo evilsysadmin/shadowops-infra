@@ -2,6 +2,17 @@ name: Bridge Squad · controlled ShadowOps ID production release
 on:
   pull_request:
     paths:
+      - 'scripts/project_onboarding.py'
+      - 'scripts/project_release_admission.py'
+      - 'scripts/project_release_manifest.py'
+      - 'scripts/project_pages_publish.py'
+      - 'tests/test_project_pages_publish.py'
+      - 'scripts/project_pages_inventory.py'
+      - 'config/projects/**'
+      - 'config/release-sources/**'
+      - 'config/identity/platform-contract.json'
+      - 'scripts/bridgesquad_source_admission.py'
+      - 'tests/test_bridgesquad_source_admission.py'
       - '.github/workflows/bridgesquad-production-release.yml'
       - 'scripts/bridgesquad_production_release.py'
       - 'scripts/bridgesquad_source_snapshot.py'
@@ -47,6 +58,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m unittest discover -s tests -p test_bridgesquad_production_release.py -v
+          python3 -m unittest discover -s tests -p test_project_pages_publish.py -v
           python3 -m unittest discover -s tests -p test_bridgesquad_source_snapshot.py -v
           python3 -m unittest discover -s tests -p test_bridgesquad_production_proof_bind.py -v
           python3 -m unittest discover -s tests -p test_bridgesquad_dns_quarantine.py -v
@@ -194,23 +206,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Recheck provider state and immutable SHAs immediately before one Pages upload
+      - name: Recheck immutable SHAs and pinned canonical deployment immediately before one Pages upload
+        env:
+          PRIOR_DEPLOYMENT_ID: ${{ steps.before.outputs.prior_deployment_id }}
         shell: bash
         run: |
           set -euo pipefail
-          python3 scripts/bridgesquad_production_release.py preflight "$LIVE_SHA" "$TARGET_SHA" > /dev/null
           python3 scripts/bridgesquad_source_admission.py check "$TARGET_SHA"
           test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          python3 scripts/bridgesquad_production_release.py fence "$LIVE_SHA" "$TARGET_SHA" "$PRIOR_DEPLOYMENT_ID"
       - name: Upload only reviewed protected bundle to existing canonical Pages production
+        env:
+          BRIDGESQUAD_RELEASE_CONFIRM: ${{ inputs.confirm }}
         shell: bash
         run: |
           set -euo pipefail
-          npx --yes wrangler@4.127.1 pages deploy \
-            "$RUNNER_TEMP/bridgesquad-protected" \
-            --project-name bridgesquad-production \
-            --branch main \
-            --commit-hash "$TARGET_SHA" \
-            --commit-dirty=false
+          unset GH_TOKEN
+          python3 scripts/project_pages_publish.py bridgesquad-production "$RUNNER_TEMP/bridgesquad-protected" "$TARGET_SHA" "$ARTIFACT_DIGEST"
       - name: Verify live new canonical deployment ID/SHA, HTTPS guest denial and immutable aliases
         env:
           PRIOR_DEPLOYMENT_ID: ${{ steps.before.outputs.prior_deployment_id }}

@@ -21,6 +21,56 @@ TOKEN = "mock-read-write-actions-token"
 
 
 class ReleaseTrainTests(unittest.TestCase):
+    def test_automatic_window_checks_madrid_trigger_and_start_in_both_seasons(self):
+        for day, utc in (("2026-10-22", "06"), ("2026-10-26", "07")):
+            def instant(hour, minute):
+                return train.datetime.fromisoformat(f"{day}T{hour}:{minute}:00+00:00")
+            def record(created, **changes):
+                return {"id": 20, "created_at": created.isoformat(),
+                        "path": ".github/workflows/chronicles-production-train.yml",
+                        "head_branch": "main", "repository": {"full_name": train.INFRA},
+                        "event": "schedule", **changes}
+            good = record(instant(utc, "00"))
+            for changes in ({}, {"event": "workflow_dispatch",
+                                "display_title": train.DAILY_EXTERNAL_TITLE}):
+                calls = []
+                def read(*args):
+                    calls.append(args)
+                    return {**good, **changes}
+                train.admit_automatic_window(TOKEN, 20, now=instant(utc, "15"), call=read)
+                self.assertEqual(calls, [("GET", f"repos/{train.INFRA}/actions/runs/20", TOKEN)])
+            for when in (instant("00", "44"), instant("22", "44")):
+                with self.assertRaisesRegex(admission.CandidateEvidenceError, "outside-start-window"):
+                    train.admit_automatic_window(TOKEN, 20, now=when,
+                        call=lambda *_: self.fail("no evidence read outside start window"))
+            for bad in (record(instant(utc, "16")), record(instant("00", "44")),
+                        {**good, "created_at": "2026-10-20T07:00:00Z"}):
+                with self.assertRaisesRegex(admission.CandidateEvidenceError, "outside-trigger-window"):
+                    train.admit_automatic_window(TOKEN, 20, now=instant(utc, "30"),
+                                                 call=lambda *_: bad)
+            with self.assertRaisesRegex(admission.CandidateEvidenceError, "invalid-run-identity"):
+                train.admit_automatic_window(TOKEN, 20, now=instant(utc, "15"),
+                                             call=lambda *_: {**good, "id": 21})
+
+    def test_late_automatic_main_blocks_before_dedupe_or_promotion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"GITHUB_REPOSITORY": train.INFRA, "GITHUB_REF": "refs/heads/main",
+                   "GITHUB_EVENT_NAME": "schedule", "GITHUB_RUN_ID": "20",
+                   "GH_TOKEN": TOKEN, "RUNNER_TEMP": tmp,
+                   "CHRONICLES_TRAIN_DEDUPE_ENABLED": "true"}
+            with patch.dict(os.environ, env, clear=True), \
+                 patch.object(train, "admit_automatic_window", side_effect=
+                              admission.CandidateEvidenceError("automatic-window", "outside-start-window")), \
+                 patch.object(train, "previous_daily_train") as dedupe, \
+                 patch.object(train, "run") as promote:
+                self.assertEqual(train.main(), 1)
+            dedupe.assert_not_called()
+            promote.assert_not_called()
+            state = json.loads((Path(tmp) / "chronicles-production-train.json").read_text())
+            self.assertEqual(state["evidence_reason"], "outside-start-window")
+            self.assertIsNone(state["api_run"])
+            self.assertIsNone(state["pages_run"])
+
     def test_schedule_is_eight_am_madrid_with_dst_and_no_push_trigger(self):
         path = ROOT / ".github/workflows/chronicles-production-train.yml"
         data = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
@@ -40,7 +90,8 @@ class ReleaseTrainTests(unittest.TestCase):
         self.assertIn("environment", data["jobs"]["train"])
         self.assertEqual(data["jobs"]["train"]["environment"]["name"], "production")
 
-    def test_external_scheduler_keeps_automatic_production_readiness_gate(self):
+    @patch.object(train, "admit_automatic_window", return_value=None)
+    def test_external_scheduler_keeps_automatic_production_readiness_gate(self, _window):
         workflow = yaml.load(
             (ROOT / ".github/workflows/chronicles-production-train.yml").read_text(),
             Loader=yaml.BaseLoader,
@@ -106,7 +157,8 @@ class ReleaseTrainTests(unittest.TestCase):
                 self.assertIsNone(state["api_run"])
                 self.assertIsNone(state["pages_run"])
 
-    def test_daily_dedup_is_opt_in_and_preserves_manual_hotfix(self):
+    @patch.object(train, "admit_automatic_window", return_value=None)
+    def test_daily_dedup_is_opt_in_and_preserves_manual_hotfix(self, _window):
         workflow = yaml.load(
             (ROOT / ".github/workflows/chronicles-production-train.yml").read_text(),
             Loader=yaml.BaseLoader)
@@ -133,7 +185,8 @@ class ReleaseTrainTests(unittest.TestCase):
                  patch.object(train, "run", return_value={"result": "unchanged"}):
                 self.assertEqual(train.main(), 0)
 
-    def test_auto_daily_duplicate_succeeds_without_dispatching_any_child(self):
+    @patch.object(train, "admit_automatic_window", return_value=None)
+    def test_auto_daily_duplicate_succeeds_without_dispatching_any_child(self, _window):
         context = {
             "GITHUB_REPOSITORY": train.INFRA, "GITHUB_REF": "refs/heads/main",
             "GITHUB_EVENT_NAME": "workflow_dispatch",
@@ -455,7 +508,8 @@ class ReleaseTrainTests(unittest.TestCase):
         self.assertEqual([c.args for c in sleep.call_args_list], [(1,), (2,)])
         gate.assert_called_once_with(SHA, TOKEN)
 
-    def test_candidate_http_403_is_not_retried_and_journal_is_redacted(self):
+    @patch.object(train, "admit_automatic_window", return_value=None)
+    def test_candidate_http_403_is_not_retried_and_journal_is_redacted(self, _window):
         from unittest.mock import Mock
         secret = "secret-provider-url-and-body"
         live = Mock(side_effect=urllib.error.HTTPError(
@@ -468,7 +522,7 @@ class ReleaseTrainTests(unittest.TestCase):
             environ = {
                 "GITHUB_REPOSITORY": train.INFRA,
                 "GITHUB_REF": "refs/heads/main",
-                "GITHUB_EVENT_NAME": "schedule",
+                "GITHUB_EVENT_NAME": "schedule", "GITHUB_RUN_ID": "20",
                 "GH_TOKEN": TOKEN,
                 "RUNNER_TEMP": tmp,
                 "CHRONICLES_TRAIN_DEDUPE_ENABLED": "false",
@@ -525,6 +579,46 @@ class ReleaseTrainTests(unittest.TestCase):
                 admission.admit(SHA, TOKEN, read=read, source_ci=lambda *_: "ready")
         sleep.assert_not_called()
         self.assertEqual(read.call_count, 2)
+
+    @patch.object(train, "admit_automatic_window", return_value=None)
+    def test_negative_candidate_verdicts_are_attributed_in_train_journal(self, _window):
+        import contextlib
+        import io
+        for phase, reason in (
+            ("source-ancestry", "not-on-main"),
+            ("source-ci", "not-ready"),
+            ("staging-receipt-api", "missing-receipt"),
+            ("staging-receipt-pages", "missing-receipt"),
+        ):
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as tmp:
+                def read(path, token):
+                    return {"status": "diverged" if phase == "source-ancestry" else "ahead"}
+                def receipt(sha, kind, token, read):
+                    return phase != "staging-receipt-" + kind
+                def run(token, pinned, *, progress, scheduled):
+                    train.progress_stage(progress, "candidate-admission")
+                    admission.admit(SHA, token, read=read,
+                                    source_ci=lambda *_: "blocked" if phase == "source-ci" else "ready")
+                environ = {
+                    "GITHUB_REPOSITORY": train.INFRA,
+                    "GITHUB_REF": "refs/heads/main",
+                    "GITHUB_EVENT_NAME": "schedule", "GITHUB_RUN_ID": "20",
+                    "GH_TOKEN": TOKEN, "RUNNER_TEMP": tmp,
+                }
+                stderr = io.StringIO()
+                with patch.dict(os.environ, environ, clear=True), \
+                        patch.object(train, "run", side_effect=run), \
+                        patch.object(admission, "verified_receipt", side_effect=receipt), \
+                        patch.object(admission.time, "sleep") as sleep, contextlib.redirect_stderr(stderr):
+                    self.assertEqual(train.main(), 1)
+                sleep.assert_not_called()
+                state = json.loads((Path(tmp) / "chronicles-production-train.json").read_text())
+                self.assertEqual(state["evidence_phase"], phase)
+                self.assertEqual(state["evidence_reason"], reason)
+                self.assertIsNone(state["api_run"])
+                self.assertIsNone(state["pages_run"])
+                self.assertIn(f"phase={phase} reason={reason}", stderr.getvalue())
+                self.assertNotIn(TOKEN, stderr.getvalue())
 
     def test_unchanged_prod_only_skipped_if_receipts_and_api_are_healthy(self):
         self.assertFalse(train.deployed_sha(
@@ -1098,6 +1192,41 @@ class ReleaseTrainTests(unittest.TestCase):
                 train.persist_progress({"stage": "pages-running", "pages_run": 102})
             self.assertEqual(json.loads(out.read_text()),
                              {"stage": "api-running", "api_run": 101})
+
+    def test_main_attributes_provider_errors_without_leaking_details(self):
+        import contextlib
+        import io
+        for exc, reason, phase in (
+            (urllib.error.HTTPError("https://secret.invalid", 503, "secret-body", {}, None),
+             "http-503", "production-inspection"),
+            (train.AuditError("sso_jwks"), "audit-rejected", "sso_jwks"),
+            (train.AuditError("secret-body"), "audit-rejected", "internal"),
+        ):
+            with self.subTest(reason=reason, phase=phase), tempfile.TemporaryDirectory() as tmp:
+                environ = {
+                    "GITHUB_REPOSITORY": train.INFRA,
+                    "GITHUB_REF": "refs/heads/main",
+                    "GITHUB_EVENT_NAME": "workflow_dispatch",
+                    "GH_TOKEN": TOKEN,
+                    "RUNNER_TEMP": tmp,
+                    "CHRONICLES_TRAIN_DRY_RUN": "false",
+                    "CHRONICLES_TRAIN_AUTOMATED": "false",
+                    "CHRONICLES_TRAIN_PAGES_ONLY": "false",
+                    "CHRONICLES_TRAIN_DEDUPE_ENABLED": "false",
+                }
+                def fail(token, pinned, *, progress, scheduled):
+                    train.progress_stage(progress, "production-inspection", source_sha=SHA)
+                    raise exc
+                stderr = io.StringIO()
+                with patch.dict(os.environ, environ), patch.object(train, "run", side_effect=fail), contextlib.redirect_stderr(stderr):
+                    self.assertEqual(train.main(), 1)
+                state = json.loads((Path(tmp) / "chronicles-production-train.json").read_text())
+                self.assertEqual(state["evidence_reason"], reason)
+                self.assertEqual(state["stage"], "production-inspection")
+                self.assertIn("phase=" + phase, stderr.getvalue())
+                self.assertNotIn("secret", stderr.getvalue())
+                self.assertIsNone(state["api_run"])
+                self.assertIsNone(state["pages_run"])
 
     def test_main_persists_failed_journal_without_any_secrets(self):
         with tempfile.TemporaryDirectory() as tmp:

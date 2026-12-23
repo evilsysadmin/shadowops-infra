@@ -249,3 +249,34 @@ func TestProductionJWTConstructorsAndMalformedHandlesFailClosed(t *testing.T){
  h:=sha256.Sum256([]byte("shadowops-app-token-v1:production:bridgesquad:test"))
  if hex.EncodeToString(h[:])!=tokenID("test"){t.Fatal("missing isolated production digest domain")}
 }
+
+func TestProductionChroniclesTokenScopeIsInternalAndIsolated(t *testing.T) {
+ accounts,bridge,subject,handle:=productionTokenFixture(t)
+ ctx:=context.Background()
+ chronicles,err:=newProductionAppTokensForAudience(ctx,accounts,bytes.Repeat([]byte{0x55},32),chroniclesAudience)
+ if err!=nil{t.Fatal(err)}
+ proof:="soc1_"+base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x66},32))
+ if _,err:=NewProductionFreshnessHandler(chronicles,proof);!errors.Is(err,ErrAccountDenied){t.Fatal("Chronicles scope wired to Bridge Squad proof")}
+ if _,err:=NewProductionBrowserHandler(accounts,chronicles,proof);!errors.Is(err,ErrAccountDenied){t.Fatal("Chronicles scope wired to Bridge Squad browser")}
+ if _,err:=newProductionAppTokensForAudience(ctx,accounts,bytes.Repeat([]byte{0x55},32),"unknown");!errors.Is(err,ErrAccountDenied){
+  t.Fatal("unknown production audience admitted")
+ }
+ bridgeJWT,err:=bridge.Issue(ctx,handle)
+ if err!=nil{t.Fatal(err)}
+ chronJWT,err:=chronicles.Issue(ctx,handle)
+ if err!=nil{t.Fatal(err)}
+ bc,err:=bridge.VerifySignature(bridgeJWT,time.Now())
+ if err!=nil{t.Fatal(err)}
+ cc,err:=chronicles.VerifySignature(chronJWT,time.Now())
+ if err!=nil||cc.Aud!=chroniclesAudience||cc.Sub!=subject{t.Fatal("wrong Chronicles scope")}
+ if _,err:=bridge.VerifySignature(chronJWT,time.Now());!errors.Is(err,ErrAccountDenied){t.Fatal("Chronicles JWT accepted by Bridge Squad")}
+ if _,err:=chronicles.VerifySignature(bridgeJWT,time.Now());!errors.Is(err,ErrAccountDenied){t.Fatal("Bridge Squad JWT accepted by Chronicles")}
+ if scopedTokenID(chroniclesAudience,bc.Jti)==tokenID(bc.Jti){t.Fatal("JTI digest scope collision")}
+ if _,err:=bridge.CheckBound(ctx,subject,cc.Sv,cc.Jti);!errors.Is(err,ErrAccountDenied){t.Fatal("cross-audience freshness")}
+ if _,err:=chronicles.CheckBound(ctx,subject,bc.Sv,bc.Jti);!errors.Is(err,ErrAccountDenied){t.Fatal("cross-audience freshness")}
+ evidence,err:=chronicles.Check(ctx,chronJWT)
+ if err!=nil||evidence.Audience!=chroniclesAudience{t.Fatal("Chronicles freshness failed")}
+ if err:=accounts.SuspendAndRevoke(ctx,subject);err!=nil{t.Fatal(err)}
+ if _,err:=chronicles.Check(ctx,chronJWT);!errors.Is(err,ErrAccountDenied){t.Fatal("revoked Chronicles token accepted")}
+ if _,err:=bridge.Check(ctx,bridgeJWT);!errors.Is(err,ErrAccountDenied){t.Fatal("revoked Bridge token accepted")}
+}

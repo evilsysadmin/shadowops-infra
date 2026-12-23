@@ -45,7 +45,7 @@ func testFreshnessHandler()(*ProductionFreshnessHandler,*fakeFreshness){
   SessionVersion:4,TokenJTI:syntheticJTI(),CheckedAt:time.Now().Unix(),
   AccountActive:true,SessionActive:true,TokenActive:true}
  fake:=&fakeFreshness{evidence:evidence,keys:[]byte(`{"keys":[]}`)}
- return &ProductionFreshnessHandler{authority:fake,secretHash:hash},fake
+ return &ProductionFreshnessHandler{authority:fake,audience:Audience,path:ProductionFreshnessPath,secretHash:hash},fake
 }
 func validFreshnessRequest() *http.Request {
  raw,_:=json.Marshal(map[string]any{
@@ -183,3 +183,31 @@ func TestProductionFreshnessConstructorAndSecretAreIndependent(t *testing.T){
  }
 }
 func hashString(value string)[32]byte{return sha256.Sum256([]byte(value))}
+
+func TestChroniclesFreshnessTransportRejectsCrossAudienceAndCredential(t *testing.T){
+ bridge,f:=testFreshnessHandler()
+ proof:="soc1_"+base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x66},32))
+ hash,ok:=scopedCredentialHash(chroniclesAudience,proof)
+ if !ok{t.Fatal("valid Chronicles proof rejected")}
+ same,_:=credentialHash(proof)
+ if same==hash{t.Fatal("credential digest scope collision")}
+ f.evidence.Audience=chroniclesAudience
+ chron:=&ProductionFreshnessHandler{authority:f,audience:chroniclesAudience,path:chroniclesFreshnessPath,secretHash:hash}
+ req:=func(path,secret string)*http.Request{
+  r:=validFreshnessRequest()
+  r.URL.Path=path
+  r.Header.Set("Authorization","Bearer "+secret)
+  return r
+ }
+ for _,tc:=range []struct{h *ProductionFreshnessHandler;path,secret string}{
+  {chron,chroniclesFreshnessPath,syntheticProof()},
+  {chron,ProductionFreshnessPath,proof},
+  {bridge,chroniclesFreshnessPath,proof},
+  {bridge,ProductionFreshnessPath,proof},
+ }{
+  if rec:=invoke(tc.h,req(tc.path,tc.secret));rec.Code==200||f.called!=0{t.Fatal("cross-scope request reached ledger")}
+ }
+ if rec:=invoke(chron,req(chroniclesFreshnessPath,proof));rec.Code!=200||f.called!=1{t.Fatal("valid Chronicles evidence rejected")}
+ f.evidence.Audience=Audience
+ if rec:=invoke(chron,req(chroniclesFreshnessPath,proof));rec.Code!=503{t.Fatal("cross-audience evidence accepted")}
+}

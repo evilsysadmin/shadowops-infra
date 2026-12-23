@@ -397,7 +397,9 @@ class ParallelReactPagesTest(unittest.TestCase):
         artifact_script = (pathlib.Path(__file__).resolve().parents[1]
                            / "scripts/chronicles_frontend_artifacts.sh").read_text()
         for required in [
-            "dist/audio/orchestra/violin-fs3.mp3",
+            "chronicles.music.firstVerse", "chronicles.music.secondVerse",
+            "chronicles/music/Chronicles of matthias - First verse.mp3",
+            "chronicles/music/Chronicles of matthias - Second verse.mp3",
             "dist/models/matthias-home-canonical.glb",
             "test -s dist/release.json", "m.build!==process.env.VITE_BUILD_SHA",
             "ChroniclesOfMatthias-*.js", "ChroniclesOfMatthiasTactics-*.js",
@@ -413,7 +415,9 @@ class ParallelReactPagesTest(unittest.TestCase):
                   / "scripts/chronicles_pages_manifest_wait.py").read_text()
         for guard in ("CHRONICLES_PUBLIC_RELEASE_MANIFEST_OK",
                       'manifest.get("build") == sha',
-                      "from chronicles_pages_verified_receipt import ORIGIN, read_manifest"):
+                      "from chronicles_pages_verified_receipt import (ORIGIN, PRODUCTION_ORIGIN,",
+                      "read_manifest, read_production_manifest",
+                      'environment="staging"', 'environment="production" if production else "staging"'):
             self.assertIn(guard, helper)
         gate = (pathlib.Path(__file__).resolve().parents[1]
                 / "scripts/chronicles_pages_api_gate.sh").read_text(encoding="utf-8")

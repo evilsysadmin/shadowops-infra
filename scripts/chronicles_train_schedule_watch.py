@@ -6,7 +6,7 @@ production release still serves traffic when today's train never started.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 import json
 import os
 import sys
@@ -60,7 +60,7 @@ def _read_evidence(request, opener, limit: int, *, sleep=timing.sleep):
             sleep(2 ** attempt)
 
 
-def _fetch_event_runs(token: str, url: str, opener, *, now=None) -> list:
+def _fetch_event_runs(token: str, url: str, opener, *, observation=None) -> list:
     if not token:
         raise ScheduleError("missing read-only GitHub token")
     request = urllib.request.Request(url, headers={
@@ -81,12 +81,14 @@ def _fetch_event_runs(token: str, url: str, opener, *, now=None) -> list:
     if len({run["id"] for run in runs}) != len(runs):
         raise ScheduleError("duplicate scheduled workflow evidence")
     if total > len(runs):
-        local = (now if now is not None else datetime.now(timezone.utc)).astimezone(ZONE)
-        earliest = datetime.combine(local.date(), time(7, 45), tzinfo=ZONE)
+        if observation is None or observation.utcoffset() is None:
+            raise ScheduleError("missing timezone-aware observation cutoff")
+        earliest = datetime.combine(observation.astimezone(ZONE).date(),
+                                    time(7, 45), tzinfo=ZONE)
         try:
-            timestamps = [datetime.fromisoformat(r["created_at"].replace("Z", "+00:00"))
-                          for r in runs]
-            if (any(v.tzinfo is None for v in timestamps)
+            timestamps = [datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
+                          for run in runs]
+            if (any(timestamp.utcoffset() is None for timestamp in timestamps)
                     or timestamps != sorted(timestamps, reverse=True)
                     or timestamps[-1] >= earliest):
                 raise ValueError()
@@ -95,12 +97,12 @@ def _fetch_event_runs(token: str, url: str, opener, *, now=None) -> list:
     return runs
 
 
-def fetch_runs(token: str, *, opener=_open_no_redirect) -> list:
-    return _fetch_event_runs(token, URL, opener)
+def fetch_runs(token: str, *, opener=_open_no_redirect, observation=None) -> list:
+    return _fetch_event_runs(token, URL, opener, observation=observation)
 
 
-def fetch_external_runs(token: str, *, opener=_open_no_redirect) -> list:
-    return _fetch_event_runs(token, EXTERNAL_URL, opener)
+def fetch_external_runs(token: str, *, opener=_open_no_redirect, observation=None) -> list:
+    return _fetch_event_runs(token, EXTERNAL_URL, opener, observation=observation)
 
 TRAIN_JOB = "Admit staging, promote API, promote Pages, verify public release"
 TRAIN_STEP = "Promote only admitted source, stop if API/Pages fail"
@@ -187,6 +189,23 @@ def scheduled_today(runs: list, now: datetime) -> int | None:
     """Backward-compatible existence check for contract consumers."""
     run = latest_scheduled_run(runs, now)
     return run["id"] if run is not None else None
+
+
+def latest_due_observation(now: datetime) -> datetime:
+    """Observe the most recent elapsed Madrid audit deadline, not a future train.
+
+    A delayed native watchdog can arrive after midnight but before 09:15.
+    Use the previous local day's end in that case. Do not forgive late or
+    missing trains, or let an early audit credit a future scheduled run.
+    """
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ScheduleError("timezone-aware clock required")
+    local = now.astimezone(ZONE)
+    deadline = datetime.combine(local.date(), time(9, 15), tzinfo=ZONE)
+    if local < deadline:
+        previous_day = local.date() - timedelta(days=1)
+        return datetime.combine(previous_day, time.max, tzinfo=ZONE)
+    return local
 
 
 def completed_train_today(runs: list, now: datetime) -> int:
@@ -285,8 +304,11 @@ def main() -> int:
                 or os.environ.get("GITHUB_REF") != "refs/heads/main"):
             raise ScheduleError("scheduled audit main only")
         token = os.environ.get("GH_TOKEN", "")
-        run_id = completed_train_today(fetch_runs(token) + fetch_external_runs(token),
-                                       datetime.now(timezone.utc))
+        observation = latest_due_observation(datetime.now(timezone.utc))
+        print(f"CHRONICLES_TRAIN_SCHEDULE_OBSERVATION madrid_day={observation.date().isoformat()}", flush=True)
+        native = fetch_runs(token, observation=observation)
+        external = fetch_external_runs(token, observation=observation)
+        run_id = completed_train_today(native + external, observation)
         if not train_job_succeeded(fetch_train_jobs(run_id, token)):
             raise ScheduleError("JOB_NOT_SUCCESSFUL")
     except (ScheduleError, urllib.error.URLError, ValueError, TypeError,

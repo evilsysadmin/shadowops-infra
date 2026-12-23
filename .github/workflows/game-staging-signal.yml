@@ -1,0 +1,184 @@
+name: ShadowOps · shared game staging notification
+on:
+  workflow_call:
+    secrets:
+      infra_actions_token:
+        description: Existing credential restricted to Actions write on shadowops-infra
+        required: false
+permissions:
+  contents: read
+  actions: read
+jobs:
+  signal:
+    # Inherits caller event. Never check out source or consume artifacts here.
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.repository.full_name == github.repository &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      vars.SHADOWOPS_STAGING_AUTO_RELEASE == 'enabled'
+    runs-on: ubuntu-24.04
+    # A confirmed Pawn rate-limit rejection may need one primary-window reset.
+    # Other games retain the original short notification budget.
+    timeout-minutes: ${{ github.repository == 'evilsysadmin/pawn-action' && 65 || 3 }}
+    steps:
+      - name: Route the trusted current-main signal to the registered staging publisher
+        env:
+          SOURCE_REPO: ${{ github.repository }}
+          CI_PATH: ${{ github.event.workflow_run.path }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          SOURCE_READ_TOKEN: ${{ github.token }}
+          INFRA_ACTIONS_TOKEN: ${{ secrets.infra_actions_token }}
+        run: |
+          set -euo pipefail
+          # Expand this registry only through reviewed Infra changes.
+          dispatch_args=()
+          sibling_ci=''
+          case "$SOURCE_REPO:$CI_PATH" in
+            evilsysadmin/pawn-action:.github/workflows/godot-web.yml)
+              publisher=pawn-action-private-release.yml
+              dispatch_args=(-f operation=release -f "source_sha=$SOURCE_SHA")
+              ;;
+            evilsysadmin/football-of-matthias:.github/workflows/chess-football-godot-poc.yml)
+              publisher=football-pages-staging.yml
+              sibling_ci=football-xi-endurance.yml
+              ;;
+            evilsysadmin/football-of-matthias:.github/workflows/football-xi-endurance.yml)
+              publisher=football-pages-staging.yml
+              sibling_ci=chess-football-godot-poc.yml
+              ;;
+            evilsysadmin/matthias-bridge-squad:.github/workflows/pages.yml)
+              # Private sealed candidate only. Never dispatch activation or production.
+              publisher=bridgesquad-source-admission.yml
+              ;;
+            evilsysadmin/snooker-of-matthias:.github/workflows/ci.yml)
+              publisher=snooker-pages-release.yml
+              ;;
+            evilsysadmin/tactical-shadowops:.github/workflows/ci.yml)
+              publisher=tactical-staging.yml
+              dispatch_args=(-f mode=release)
+              ;;
+            *)
+              echo "::error::Unregistered game or source CI workflow"
+              exit 1
+              ;;
+          esac
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          current="$(GH_TOKEN="$SOURCE_READ_TOKEN" gh api "repos/$SOURCE_REPO/commits/main" --jq .sha)"
+          [[ "$current" =~ ^[a-f0-9]{40}$ ]]
+          if [[ "$current" != "$SOURCE_SHA" ]]; then
+            if [[ "$publisher" != pawn-action-private-release.yml ]]; then
+              # Legacy publishers are still current-main only until their own
+              # exact SHA input and ancestry-safe admission are migrated.
+              echo "SHADOWOPS_STAGING_SIGNAL_SUPERSEDED source=$SOURCE_SHA"
+              exit 0
+            fi
+            # A green older Pawn candidate stays eligible; never dispatch
+            # divergent history. The publisher independently re-admits it.
+            ancestor="$(GH_TOKEN="$SOURCE_READ_TOKEN" gh api "repos/$SOURCE_REPO/compare/$SOURCE_SHA...$current?per_page=1" --jq ".status == \"ahead\" and .ahead_by > 0 and .behind_by == 0 and .base_commit.sha == \"$SOURCE_SHA\" and .merge_base_commit.sha == \"$SOURCE_SHA\"")"
+            [[ "$ancestor" == true ]]
+          fi
+          # Advisory coalescing only: both completion events remain eligible.
+          # No polling, durable lock or exactly-once claim. Infra still verifies
+          # both required job sets and the artifact independently.
+          if [[ -n "$sibling_ci" ]]; then
+            ready="$(GH_TOKEN="$SOURCE_READ_TOKEN" gh api \
+              "repos/$SOURCE_REPO/actions/workflows/$sibling_ci/runs?head_sha=$SOURCE_SHA&branch=main&event=push&per_page=20" \
+              --jq '[.workflow_runs[] | select(.head_sha == "'"$SOURCE_SHA"'" and .head_branch == "main" and .event == "push" and .status == "completed" and .conclusion == "success")] | length')"
+            [[ "$ready" =~ ^[0-9]+$ ]]
+            if (( ready == 0 )); then
+              echo "SHADOWOPS_STAGING_SIGNAL_WAITING_FOR_SIBLING source=$SOURCE_SHA"
+              exit 0
+            fi
+          fi
+          if [[ -z "$INFRA_ACTIONS_TOKEN" ]]; then
+            echo "::error::Missing approved Infra Actions dispatch credential"
+            exit 1
+          fi
+          # No automatic retry after ambiguous dispatch. Publisher re-admits
+          # source and predecessor and serializes protected release operations.
+          if [[ "$publisher" == pawn-action-private-release.yml ]]; then
+            python3 - <<'PAWN_DISPATCH_PY'
+          import json
+          import os
+          import re
+          import sys
+          import time
+          import urllib.error
+          import urllib.request
+          
+          # Known immutable route; no extra workflow metadata GET. Never follow
+          # a redirect with the cross-repo Actions credential.
+          URL = "https://api.github.com/repos/evilsysadmin/shadowops-infra/actions/workflows/pawn-action-private-release.yml/dispatches"
+          MAX_WAIT_SECONDS = 3660
+          
+          
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          
+          
+          def rate_delay(status, headers, now):
+              if status not in (403, 429):
+                  return None
+              retry = headers.get("Retry-After", "")
+              remaining = headers.get("X-RateLimit-Remaining", "")
+              reset = headers.get("X-RateLimit-Reset", "")
+              if re.fullmatch(r"[0-9]{1,10}", retry):
+                  delay = int(retry) + 2
+              elif remaining == "0" and re.fullmatch(r"[0-9]{1,12}", reset):
+                  delay = max(2, int(reset) - int(now) + 2)
+              else:
+                  return None
+              return delay if 2 <= delay <= MAX_WAIT_SECONDS else None
+          
+          
+          def dispatch(sha, token, *, opener, now, sleep):
+              if not re.fullmatch(r"[a-f0-9]{40}", sha) or not token:
+                  raise ValueError("Invalid exact staging dispatch context")
+              payload = json.dumps({"ref": "main", "inputs": {
+                  "operation": "release", "source_sha": sha}}).encode("utf-8")
+              request = urllib.request.Request(URL, data=payload, method="POST", headers={
+                  "Authorization": "Bearer " + token,
+                  "Accept": "application/vnd.github+json",
+                  "Content-Type": "application/json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+              })
+              for attempt in range(2):
+                  try:
+                      with opener.open(request, timeout=30) as response:
+                          if response.status != 204:
+                              raise RuntimeError("Unexpected dispatch response; do not retry")
+                          return
+                  except urllib.error.HTTPError as error:
+                      # Retry ONLY an explicit rejection with authoritative limit timing.
+                      # Never retry permission errors, 5xx, redirects or transport failures.
+                      delay = rate_delay(error.code, error.headers, now())
+                      error.close()
+                      if attempt != 0 or delay is None:
+                          raise RuntimeError("Dispatch rejected; no further retry") from None
+                      print(f"PAWN_ACTION_SIGNAL_RATE_LIMIT_RETRY delay_seconds={delay}", flush=True)
+                      sleep(delay)
+                  except (OSError, TimeoutError):
+                      raise RuntimeError("Dispatch outcome uncertain; inspect before retry") from None
+              raise RuntimeError("Dispatch did not complete")
+          
+          
+          if __name__ == "__main__":
+              try:
+                  dispatch(os.environ["SOURCE_SHA"], os.environ["INFRA_ACTIONS_TOKEN"],
+                           opener=urllib.request.build_opener(NoRedirect()),
+                           now=time.time, sleep=time.sleep)
+              except Exception:
+                  print("PAWN_ACTION_SIGNAL_BLOCKED: dispatch rejected or uncertain; inspect before retry", file=sys.stderr)
+                  sys.exit(1)
+          PAWN_DISPATCH_PY
+          else
+            GH_TOKEN="$INFRA_ACTIONS_TOKEN" gh workflow run "$publisher" \
+              --repo evilsysadmin/shadowops-infra --ref main \
+              "${dispatch_args[@]}"
+          fi
+          echo "SHADOWOPS_STAGING_SIGNAL_REQUESTED source=$SOURCE_SHA (not a deployment receipt)"

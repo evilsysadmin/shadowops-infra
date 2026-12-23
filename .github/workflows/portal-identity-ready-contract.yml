@@ -1,0 +1,25 @@
+name: Portal exact Identity public readiness contracts (offline)
+on:
+  pull_request:
+    paths:
+      - 'scripts/portal_identity_ready.py'
+      - 'tests/test_portal_identity_ready.py'
+      - '.github/workflows/portal-identity-ready-contract.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/portal_identity_ready.py'
+      - 'tests/test_portal_identity_ready.py'
+      - '.github/workflows/portal-identity-ready-contract.yml'
+permissions:
+  contents: read
+jobs:
+  contracts:
+    name: Exact live issuer, callback and public key readiness (offline)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_portal_identity_ready.py -v

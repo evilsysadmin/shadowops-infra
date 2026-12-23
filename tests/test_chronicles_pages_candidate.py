@@ -135,6 +135,56 @@ class PagesCandidateContract(unittest.TestCase):
         self.assertIn("test_chronicles_pages_candidate.py", workflow)
         self.assertIn("scripts/chronicles_pages_candidate.sh", workflow.split("  pull_request:", 1)[1].split("  push:", 1)[0])
 
+    
+class GithubReadRetryContract(unittest.TestCase):
+    def invoke(self, statuses):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "statuses").write_text("\n".join(map(str, statuses)) + "\n")
+            gh = folder / "gh"
+            gh.write_text("""#!/bin/bash
+set -eu
+[[ "$1 $2 $3" == "api --method GET" ]] || exit 99
+n=$(cat "$MOCK_DIR/count" 2>/dev/null || echo 0)
+n=$((n+1))
+echo "$n" > "$MOCK_DIR/count"
+status=$(sed -n "${n}p" "$MOCK_DIR/statuses")
+if [[ "$status" == 200 ]]; then echo valid-sha; exit 0; fi
+echo partial-output
+echo "gh: simulated error (HTTP $status)" >&2
+exit 1
+""")
+            gh.chmod(0o755)
+            sleep = folder / "sleep"
+            sleep.write_text("#!/bin/sh\nexit 0\n")
+            sleep.chmod(0o755)
+            env = {**os.environ, "MOCK_DIR": tmp,
+                   "PATH": tmp + os.pathsep + os.environ["PATH"]}
+            result = subprocess.run(
+                ["bash", "-ec", 'source scripts/github_read_retry.sh; shadowops_github_read repos/example/repo/commits/main'],
+                cwd=ROOT, env=env, capture_output=True, text=True, timeout=5)
+            return result, int((folder / "count").read_text())
+
+    def test_transient_failures_recover_without_leaking_partial_stdout(self):
+        result, calls = self.invoke([503, 429, 502, 504, 200])
+        self.assertEqual((result.returncode, calls), (0, 5))
+        self.assertEqual(result.stdout, "valid-sha\n")
+        self.assertEqual(result.stderr.count("GITHUB_UPSTREAM_RETRY"), 4)
+
+    def test_exhaustion_fails_closed(self):
+        result, calls = self.invoke([503] * 5)
+        self.assertEqual((result.returncode, calls), (1, 5))
+        self.assertEqual(result.stdout, "")
+        self.assertIn("GITHUB_UPSTREAM_UNAVAILABLE", result.stderr)
+
+    def test_permanent_failures_not_retried(self):
+        for status in (401, 403, 404, 422):
+            with self.subTest(status=status):
+                result, calls = self.invoke([status, 200])
+                self.assertEqual((result.returncode, calls), (1, 1))
+                self.assertEqual(result.stdout, "")
+                self.assertNotIn("GITHUB_UPSTREAM_RETRY", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

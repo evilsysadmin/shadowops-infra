@@ -11,6 +11,10 @@ on:
       - '.github/workflows/identity-replica.yml'
 permissions:
   contents: read
+concurrency:
+  # Cancel only obsolete PR revisions; keep every main SHA's validation.
+  group: identity-replica-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   revocation:
     name: Replica-set atomic suspension and session revocation
@@ -18,9 +22,11 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.27.3'
+          go-version: '1.27.5'
           cache: false
       - name: Start ephemeral localhost MongoDB replica set
         run: |

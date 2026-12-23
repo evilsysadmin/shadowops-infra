@@ -2,6 +2,7 @@ package websession
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -62,7 +63,7 @@ func TestTrustedFreshnessTransportBindsCallerToAudienceAndChecksLogout(t *testin
 	defer server.Close()
 	tokens := make(map[issuance.Application]claims)
 	for origin, app := range consumers {
-		if app == issuance.CyberRadar {
+		if app == issuance.CyberRadar || app == issuance.Tactical {
 			f.request(t, f.web, "/api/identity/token", origin, "{}", 403)
 			continue
 		}
@@ -230,4 +231,114 @@ func TestCyberRadarRealServiceCredentialAndFreshness(t *testing.T) {
 		t.Fatal(err)
 	}
 	evidenceRequest(t, server, radarKey, token, nil, 401)
+}
+
+func TestTacticalRealServiceCredentialAndFreshness(t *testing.T) {
+	f := setup(t)
+	cookie := f.login(t, f.web)
+	const origin = "https://staging.tactical.shadowops.dpdns.org"
+	f.request(t, f.web, "/api/identity/token", origin, "{}", 403)
+	chronicles := f.appClaims(t, f.web, "https://staging.chronicles.shadowops.dpdns.org")
+	tacticalKey := "soc1_" + base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x92}, 32))
+	chroniclesKey := testCredentials()[issuance.Chronicles]
+	service, err := NewStagingServiceHandler(t.Context(), f.issuer, testSeedForService(), ConsumerCredentials{
+		issuance.Tactical: tacticalKey, issuance.Chronicles: chroniclesKey,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewTLSServer(service)
+	defer server.Close()
+	web := *server.Client()
+	web.Transport = &cookieTransport{base: web.Transport, cookie: cookie}
+	explicit := *f
+	explicit.h, explicit.server, explicit.web = service.browser, server, &web
+	token := explicit.appClaims(t, &web, origin)
+	if token.Aud != "tactical" || token.Subject != chronicles.Subject {
+		t.Fatal("Tactical token must be audience-bound and preserve central subject")
+	}
+	evidenceRequest(t, server, tacticalKey, token, nil, 200)
+	evidenceRequest(t, server, chroniclesKey, token, nil, 401)
+	evidenceRequest(t, server, tacticalKey, chronicles, nil, 401)
+	if err := f.issuer.Logout(t.Context(), cookie.Value); err != nil {
+		t.Fatal(err)
+	}
+	evidenceRequest(t, server, tacticalKey, token, nil, 401)
+}
+
+func TestRegisteredStagingConsumerTokenAndFreshness(t *testing.T) {
+	f := setup(t)
+	cookie := f.login(t, f.web)
+	const app issuance.Application = "example-game"
+	const origin = "https://staging.example-game.shadowops.dpdns.org"
+	seed := testSeedForService()
+	key := "soc1_" + base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x99}, 32))
+	legacyKey := testCredentials()[issuance.Chronicles]
+	service, err := NewStagingServiceHandlerWithRegisteredOrigins(t.Context(), f.issuer, seed,
+		ConsumerCredentials{app: key, issuance.Chronicles: legacyKey}, RegisteredOrigins{app: origin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewTLSServer(service)
+	defer server.Close()
+	login := httptest.NewRequest("GET", StagingOrigin+"/login?app="+string(app), nil)
+	page := httptest.NewRecorder()
+	service.ServeHTTP(page, login)
+	if page.Code != 200 || !strings.Contains(page.Body.String(), origin+"/?shadowops=central") {
+		t.Fatal("registered callback not pinned")
+	}
+	for _, candidate := range []string{origin + ".evil.test", "https://staging.unregistered-game.shadowops.dpdns.org", origin} {
+		request, err := http.NewRequest("POST", server.URL+"/api/identity/token", strings.NewReader("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Host = stagingHost
+		request.Header.Set("Origin", candidate)
+		request.Header.Set("Content-Type", "application/json")
+		request.AddCookie(cookie)
+		response, err := server.Client().Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if candidate != origin {
+			if response.StatusCode != 403 || response.Header.Get("Access-Control-Allow-Origin") != "" {
+				t.Fatal("unregistered origin admitted")
+			}
+			continue
+		}
+		var payload struct {
+			Token string `json:"token"`
+		}
+		if response.StatusCode != 200 || response.Header.Get("Access-Control-Allow-Origin") != origin || json.Unmarshal(body, &payload) != nil {
+			t.Fatal("registered token exchange failed")
+		}
+		parts := strings.Split(payload.Token, ".")
+		if len(parts) != 3 {
+			t.Fatal("invalid JWT")
+		}
+		signature, err := base64.RawURLEncoding.DecodeString(parts[2])
+		if err != nil || !ed25519.Verify(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey), []byte(parts[0]+"."+parts[1]), signature) {
+			t.Fatal("invalid registered token signature")
+		}
+		raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+		var token claims
+		if err != nil || json.Unmarshal(raw, &token) != nil || token.Aud != string(app) || token.Issuer != StagingOrigin || token.Subject != testSubject {
+			t.Fatal("registered token not bound to exact audience")
+		}
+		evidenceRequest(t, server, legacyKey, token, nil, 401)
+		data := evidenceRequest(t, server, key, token, nil, 200)
+		var evidence issuance.ApplicationFreshnessEvidence
+		if json.Unmarshal(data, &evidence) != nil || evidence.Audience != app || !evidence.TokenActive {
+			t.Fatal("registered freshness not bound to audience")
+		}
+		if err := f.issuer.Logout(t.Context(), cookie.Value); err != nil {
+			t.Fatal(err)
+		}
+		evidenceRequest(t, server, key, token, nil, 401)
+	}
 }

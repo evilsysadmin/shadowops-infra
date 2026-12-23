@@ -1,0 +1,77 @@
+name: ShadowOps · fleet release observation (read-only)
+on:
+  workflow_dispatch:
+  schedule:
+    # Four advisory reports per day; offset from common hourly deploy triggers.
+    - cron: '41 2,8,14,20 * * *'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/project-release-observation.yml'
+      - 'scripts/project_release_reconcile.py'
+      - 'scripts/project_release_summary.py'
+      - 'scripts/project_release_admission.py'
+      - 'scripts/github_evidence_retry.py'
+      - 'scripts/project_pages_inventory.py'
+      - 'scripts/project_staging_protection.py'
+      - 'scripts/project_source_read_report.py'
+      - 'scripts/project_onboarding.py'
+      - 'config/release-sources/**'
+      - 'config/projects/**'
+      - 'observability/chronicles-deploys/fleet_observation.py'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: shadowops-fleet-release-observation
+  cancel-in-progress: false
+jobs:
+  observe:
+    if: (github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - id: contracts
+        name: Validate observer contracts without credentials
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests -p test_project_release_reconcile.py -v
+          python3 -m unittest discover -s tests -p test_project_staging_protection.py -v
+          python3 -m unittest discover -s tests -p test_project_pages_inventory.py -v
+          python3 -m unittest discover -s tests -p test_project_release_observation_workflow.py -v
+      - id: tactical-app-token
+        name: Mint Tactical-only read installation token (opt-in)
+        if: vars.SHADOWOPS_SOURCE_READ_AUTH == 'github-app'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          client-id: ${{ vars.SHADOWOPS_SOURCE_READ_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SHADOWOPS_SOURCE_READ_APP_PRIVATE_KEY }}
+          owner: evilsysadmin
+          repositories: tactical-shadowops
+          permission-contents: read
+          permission-actions: read
+      - id: observe
+        name: Observe registered sources and protected staging
+        if: ${{ !cancelled() && steps.contracts.outcome == 'success' }}
+        env:
+          TACTICAL_SOURCE_READ_TOKEN: ${{ (vars.SHADOWOPS_SOURCE_READ_AUTH == 'github-app' && steps.tactical-app-token.outputs.token) || ((vars.SHADOWOPS_SOURCE_READ_AUTH == '' || vars.SHADOWOPS_SOURCE_READ_AUTH == 'legacy') && secrets.TACTICAL_SOURCE_READ_TOKEN) || '' }}
+          MATTHIAS_BRIDGE_SQUAD_SOURCE_READ_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/project_release_reconcile.py --observe-staging --observe-protection --plan > "$RUNNER_TEMP/fleet-release-report.json"
+      - name: Summarize read-only observations, including blocked projects
+        if: always() && (steps.observe.outcome == 'success' || steps.observe.outcome == 'failure')
+        run: python3 scripts/project_release_summary.py "$RUNNER_TEMP/fleet-release-report.json"
+      - name: Retain observation report
+        if: always() && (steps.observe.outcome == 'success' || steps.observe.outcome == 'failure')
+        uses: actions/upload-artifact@v4
+        with:
+          name: fleet-release-observation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fleet-release-report.json
+          if-no-files-found: error
+          retention-days: 3

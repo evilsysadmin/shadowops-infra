@@ -18,6 +18,15 @@ jobs:
           node-version: '22'
       - run: node scripts/validate-compose.mjs
 
+      - name: GapForge isolated runner bootstrap contracts (offline)
+        run: python3 -B -m unittest discover -s tests -p 'test_gapforge_runner.py' -v
+
+      - name: ShadowOps private CI source admission and canary contracts (offline)
+        run: python3 -B -m unittest discover -s tests -p 'test_private_ci_source.py' -v
+
+      - name: ShadowOps private CI Chess recipe contracts (offline)
+        run: python3 -B -m unittest discover -s tests -p 'test_private_ci_chess.py' -v
+
       - name: Reject generated Python bytecode checked into source
         run: python3 -m unittest discover -s tests -p 'test_python_artifact_hygiene.py' -v
 
@@ -28,6 +37,9 @@ jobs:
       - name: CKA public Pages/DNS owner contracts
         run: python3 -m unittest discover -s tests -p 'test_cka_pages.py' -v
 
+      - name: A1 Atlas inventory, private config doctor and canonical plan (offline)
+        run: python3 -B -m unittest discover -s tests -p 'test_a1_atlas_*.py' -v
+
       - name: ShadowOps Identity P0 isolation contracts (no secrets/network)
         run: python3 -m unittest discover -s tests -p 'test_identity_platform_contract.py' -v
 
@@ -36,11 +48,17 @@ jobs:
 
       - name: ShadowOps Identity signed-token cross-environment contract (offline)
         run: node --test tests/identity-token-contract.test.mjs
+      - name: Portal staging Identity edge contracts (offline, no Cloudflare write)
+        run: node --test tests/portal-identity-gate.test.mjs
 
       - name: ShadowOps Identity explicit account-link migration preflight (synthetic)
         run: python3 -m unittest discover -s tests -p 'test_identity_link_preflight.py' -v
       - name: Chronicles deploy telemetry exporter (offline, no GitHub API secrets)
-        run: python3 -m unittest discover -s tests -p 'test_chronicles_deploy_exporter.py' -v
+        run: |
+          python3 -m unittest discover -s tests -p 'test_chronicles_deploy_exporter.py' -v
+          python3 -m unittest discover -s tests -p 'test_fleet_observation_exporter.py' -v
+          python3 -m unittest discover -s tests -p 'test_project_release_observation_workflow.py' -v
+          python3 -m unittest discover -s tests -p 'test_fleet_observer_doctor.py' -v
 
       - name: Chronicles R2 public edge handoff (offline, no Cloudflare secrets)
         run: python3 -S -m unittest discover -s tests -p 'test_chronicles_r2_edge_probe.py' -v
@@ -94,14 +112,8 @@ jobs:
       - name: Protect consolidated Chronicles CI coverage
         run: python3 -m unittest discover -s tests -p 'test_chronicles_ci_consolidation.py' -v
 
-      - name: Snooker Atlas historical request and active Identity handoff contracts (offline)
+      - name: Active Identity Atlas release handoff contract (offline)
         run: |
-          python3 -m unittest discover -s tests -p test_snooker_atlas_canary_request.py -v
-          python3 -m unittest discover -s tests -p test_snooker_atlas_journey_request.py -v
-          python3 -m unittest discover -s tests -p test_snooker_atlas_preflight_request.py -v
-          python3 -m unittest discover -s tests -p test_snooker_atlas_restore_request.py -v
-          python3 -m unittest discover -s tests -p test_snooker_atlas_release_request.py -v
-          python3 -m unittest discover -s tests -p test_snooker_atlas_release_retry_request.py -v
           python3 -m unittest discover -s tests -p test_identity_staging_atlas_release_handoff.py -v
 
       - name: Cyber Radar source, package and identity edge contracts (offline)
@@ -118,3 +130,15 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_radar_atlas_private_config.py' -v
           python3 -m unittest discover -s tests -p 'test_radar_atlas_host_operator.py' -v
           python3 -m unittest discover -s tests -p 'test_radar_identity_image_admission.py' -v
+          python3 -m unittest discover -s tests -p 'test_radar_atlas_entrypoint.py' -v
+
+      - name: Shared event-driven game staging signal (offline)
+        run: |
+          python3 -m unittest discover -s tests -p test_game_staging_signal.py -v
+          python3 -m unittest discover -s tests -p test_project_staging_events.py -v
+
+      - name: Shared game release admission parity (offline)
+        run: |
+          python3 -m unittest discover -s tests -p test_tactical_delivery.py -v
+          python3 -m unittest discover -s tests -p test_bridgesquad_source_admission.py -v
+          python3 -m unittest discover -s tests -p test_project_release_admission.py -v

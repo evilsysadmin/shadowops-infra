@@ -31,6 +31,27 @@ class Fake:
       self.domain=True;return 201,{"name":r.root.ROOT,"status":"pending"}
     raise AssertionError(str((op,path,data)))
 class ProductionTests(unittest.TestCase):
+  def test_portal_mutations_require_explicit_manual_dispatch(self):
+    root_path=pathlib.Path(__file__).resolve().parents[1]
+    root_workflow=(root_path/".github/workflows/portal-root-release.yml").read_text()
+    staging_workflow=(root_path/".github/workflows/portal-pages-staging.yml").read_text()
+    # Only root promotion is privileged. The staging candidate is now an
+    # offline, read-only build; allow exact main push without adding publication.
+    gate=root_workflow.split("  promote:\n",1)[1].split("    runs-on:",1)[0]
+    self.assertIn("github.event_name == 'workflow_dispatch'",gate)
+    self.assertIn("github.ref == 'refs/heads/main'",gate)
+    self.assertIn("github.repository == 'evilsysadmin/shadowops-infra'",gate)
+    self.assertNotIn("github.event_name != 'pull_request'",gate)
+    candidate=staging_workflow.split("  candidate:\n",1)[1]
+    self.assertIn("github.event_name == 'push' || github.event_name == 'workflow_dispatch'",candidate)
+    self.assertIn("github.ref == 'refs/heads/main'",candidate)
+    self.assertIn("github.repository == 'evilsysadmin/shadowops-infra'",candidate)
+    for forbidden in ("wrangler", "CLOUDFLARE_API_TOKEN", "environment:", "upload-artifact",
+                      "SHADOWOPS_UNIVERSE_STAGING_PUBLIC_READY"):
+      self.assertNotIn(forbidden,candidate)
+    self.assertIn('head_sha=$GITHUB_SHA&per_page=100',root_workflow)
+    self.assertIn('(.event == "push" or .event == "workflow_dispatch")',root_workflow)
+    self.assertIn('.head_branch == "main"',root_workflow)
   def test_always_refuse_foreign_apex_before_writes(self):
     for row in [
       {"name":r.root.ROOT,"type":"A","content":"192.0.2.7"},

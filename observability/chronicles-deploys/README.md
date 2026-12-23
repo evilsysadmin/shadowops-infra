@@ -20,17 +20,14 @@ No inbound public connectivity or GitHub secrets are required: the repo is publi
 and the three 5-minute GitHub API polls use approximately 36 calls/hour (below
 GitHub's usual unauthenticated 60/hour/IP limit). Other consumers of the same
 public IP can exhaust that shared rate quota. For higher limits, set an optional
-read-only fine-grained GitHub token as `GITHUB_TOKEN` in a local non-committed
-`.env` file with permissions 0600 (never in GitHub Actions logs or dashboards).
+read-only fine-grained GitHub token as `GITHUB_TOKEN` in a file outside the
+checkout and Docker build context, with permissions 0600 (never in GitHub
+Actions logs or dashboards). Pass it via Compose's `--env-file`.
 It needs Actions **read**, not write. Do not expose the exporter to the Internet.
 
 In an existing native Grafana add a Prometheus data source at
-`http://127.0.0.1:9098`; if Grafana is in a different container, join a
-private Docker network or configure `host.docker.internal:host-gateway` and
-use `http://host.docker.internal:9098` **only after moving the Prometheus
-host bind to a private/LAN-reachable interface**. The default loopback binding
-does *not* allow access from other containers through the host gateway. Prefer a
-shared private Docker network for Grafana and Prometheus.
+`http://127.0.0.1:9098`. For containerized ShadowOps Grafana, use the reviewed
+optional monitoring overlay below. Do not widen the host port binding.
 
 Import `dashboard.json` into Grafana and choose that Prometheus data source.
 Alerts are already defined as Prometheus rules; configure the intended
@@ -90,3 +87,129 @@ rule there instead of sending duplicate notifications from both systems.
 ```sh
 python3 -m unittest discover -s tests -p test_chronicles_deploy_exporter.py -v
 ```
+
+## Optional fleet release transport dashboard
+
+Reuse the existing exporter and Prometheus scrape; no inbound endpoint or
+GitHub Actions write credentials are added. On the mini-PC, set
+`FLEET_OBSERVATION_ENABLED=true` and an Actions-read-only `GITHUB_TOKEN` for
+`evilsysadmin/shadowops-infra` in the private external configuration file (mode 0600). Rebuild the exporter
+and import `fleet-dashboard.json` into the existing Grafana data source.
+
+The collector polls the trusted main fleet observation workflow every 15
+minutes, only downloads a new exact run/attempt artifact, and never forwards
+the API token to signed artifact storage. It includes completed failed runs
+because they can carry valuable diagnostics. It does not dispatch observation runs. The existing read-only workflow now
+refreshes reports after protected-main changes to the observer, release
+catalog, evidence transport or fleet collector. Unrelated game/Infra pushes
+do not trigger it. A read-only scheduled observation runs every six hours
+(02:41, 08:41, 14:41 and 20:41 UTC), providing four refresh opportunities
+per day within the 24-hour freshness window. GitHub schedules can be delayed
+or dropped; use the existing **fleet release observation (read-only)** manual
+trigger if needed. No deployment reconciler is triggered by this observer.
+
+Counts are **gauges for the latest observation**, not cumulative counters or
+a complete history of every deployment; do not apply rate() or increase().
+Missing/old (>24h) or unavailable reports suppress per-project gauges rather
+than showing stale zeroes; the collector and freshness gauges remain visible.
+An upstream outage while fetching the report is distinct from an outage
+observed inside a report. No claim is made about live deployment health.
+The pull is disabled by default; the Chronicles collector is unchanged.
+
+### Verify the local fleet dashboard
+
+After the first trusted-main observation has completed (a failed observation
+may still retain a diagnostic artifact), rebuild the exporter:
+
+```sh
+docker compose up -d --build exporter
+docker compose exec -T exporter python -c 'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:9108/metrics", timeout=5).read().decode())' | grep '^shadowops_fleet_'
+curl -fsSG http://127.0.0.1:9098/api/v1/query --data-urlencode 'query=shadowops_fleet_observation_fresh'
+```
+
+With fleet collection enabled and the initial pull complete, both
+`shadowops_fleet_collector_up` and `shadowops_fleet_observation_fresh` should
+equal 1. A blocked source can still appear in a valid report: this is
+diagnostic data, not a publication receipt. Do not copy the local token into
+the repository, the dashboard or a chat. If there are no new observer runs,
+the report expires after 24 hours even if the collector is healthy.
+
+## Connect the existing ShadowOps LGTM stack (optional)
+
+For an existing running monitoring stack on the same host, use the
+versioned `compose.monitoring.yaml` overlay. It joins **only Prometheus**
+to the external `shadowops-monitoring_default` Docker network with a
+stable DNS alias `fleet-prometheus`. The exporter keeps its original
+private network, the existing Prometheus volume is reused, and the host
+port remains bound to 127.0.0.1:9098. The baseline Compose is unchanged.
+
+From the same directory and with the same Compose project name as the
+existing deployment:
+
+```sh
+docker network inspect shadowops-monitoring_default >/dev/null
+docker-compose --env-file "$HOME/.config/shadowops/fleet-exporter/config.env" \
+  -f compose.yaml -f compose.monitoring.yaml up -d --no-deps prometheus
+```
+
+Use `docker compose` instead if using the CLI plugin. If the monitoring
+network has a different name, set `SHADOWOPS_MONITORING_NETWORK` in the
+external env file. Do not create a replacement network if the expected
+monitoring network is missing. This overlay assumes the existing
+monitoring containers are trusted: Prometheus has no HTTP authentication.
+It must not be joined to a public or untrusted network.
+
+For subsequent updates, retain both Compose files and the same env file:
+
+```sh
+docker-compose --env-file "$HOME/.config/shadowops/fleet-exporter/config.env" \
+  -f compose.yaml -f compose.monitoring.yaml up -d --build
+```
+
+In the existing Grafana, use a Prometheus datasource named ShadowOps Fleet
+with URL `http://fleet-prometheus:9090` and import `fleet-dashboard.json`
+using that datasource. This is a private container-to-container path;
+no additional published ports or Grafana instance are needed.
+
+Verify the Prometheus query locally:
+
+```sh
+curl -fsSG http://127.0.0.1:9098/api/v1/query \
+  --data-urlencode 'query=shadowops_fleet_observation_fresh'
+```
+
+To detach from the monitoring network, run the same command with only
+`-f compose.yaml` and `up -d --no-deps prometheus`. Do not use
+`down -v`: that would remove the existing metrics volume.
+
+This is an incremental integration for the already-running stack.
+Migration to Alloy/Mimir and declarative Grafana provisioning belong in
+the monitoring repository after reviewing its existing scrape, tenant
+and dashboard configuration.
+
+## Parallel direct Fleet scrape (optional; do not retire Prometheus yet)
+
+After the monitoring stack has created its dedicated internal Docker
+network `shadowops-fleet-scrape`, verify the network is internal and use
+the reviewed `compose.fleet-direct.yaml` overlay. This attaches only the
+exporter to that specific network, while preserving its original private
+network for GitHub API access. Never attach it to the general LGTM network.
+
+```sh
+test "$(docker network inspect -f '{{.Internal}}' shadowops-fleet-scrape)" = true &&
+docker-compose --env-file "$HOME/.config/shadowops/fleet-exporter/config.env" \
+  -f compose.yaml -f compose.monitoring.yaml -f compose.fleet-direct.yaml \
+  up -d --build --no-deps exporter
+```
+
+Alloy may now use `fleet-exporter:9108` on its dedicated network.
+Keep the existing federation and Prometheus running while comparing
+the direct and federated samples in Mimir. This overlay neither changes
+the published localhost port nor exposes the exporter on the host.
+Retain all three Compose files on subsequent reconciliations while
+direct scraping is enabled.
+
+To roll back, first disable the direct target in Alloy, then recreate
+the exporter with only `compose.yaml` and `compose.monitoring.yaml`.
+No volumes are removed. Stopping Prometheus requires a separate
+decision after checking Chronicles metrics and alert coverage.

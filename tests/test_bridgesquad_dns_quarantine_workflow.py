@@ -1,4 +1,4 @@
-"""CI guard: the DNS step may never publish game assets or expose secrets to PRs."""
+"""CI guard: the retired DNS mutator must never return as a workflow job."""
 import unittest
 from pathlib import Path
 
@@ -12,43 +12,37 @@ class BridgeSquadDNSQuarantineWorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.code = YAML.read_text(encoding="utf-8")
-        cls.testjob, cls.job = cls.code.split("\n  attach:\n", 1)
         cls.script = MODULE.read_text(encoding="utf-8")
         cls.watchdog = WATCHDOG.read_text(encoding="utf-8")
 
-    def test_identity_safety_contract_precedes_production_writes(self):
-        self.assertIn("needs: contracts", self.job)
-        self.assertIn("node --test tests/bridgesquad-identity-gate.test.mjs", self.testjob)
-        self.assertIn("test_bridgesquad_dns_quarantine.py", self.testjob)
-        self.assertIn("test_bridgesquad_alias_bootstrap.py", self.testjob)
-        self.assertIn("github.repository == 'evilsysadmin/shadowops-infra'", self.job)
-        self.assertIn("github.ref == 'refs/heads/main'", self.job)
-        self.assertNotIn("github.event_name == 'pull_request'", self.job)
-        # DNS was bound on 2026-11-19. This one-time mutator must not run
-        # again after Pages production receives the Identity proof.
-        self.assertIn("if: >-\n      false &&", self.job)
+    def test_offline_security_contracts_are_retained(self):
+        for command in (
+            "node --test tests/bridgesquad-identity-gate.test.mjs",
+            "test_bridgesquad_dns_quarantine.py",
+            "test_bridgesquad_alias_bootstrap.py",
+            "test_bridgesquad_alias_watchdog.py",
+            "test_bridgesquad_alias_watchdog_workflow.py",
+            "test_bridgesquad_production_proof_bind.py",
+            "test_bridgesquad_dns_quarantine_workflow.py",
+        ):
+            self.assertIn(command, self.code)
+        self.assertIn("permissions:\n  contents: read", self.code)
+        self.assertIn("format('bridgesquad-dns-contracts-pr-{0}', github.event.pull_request.number)", self.code)
 
-    def test_credentials_only_in_main_protected_job(self):
-        self.assertNotIn("secrets.CLOUDFLARE", self.testjob)
-        self.assertIn("environment:\n      name: staging", self.job)
-        self.assertIn("CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}", self.job)
-        self.assertIn("CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}", self.job)
-        self.assertNotIn("\\${{", self.job)
-        self.assertIn("permissions:\n      contents: read", self.job)
-        self.assertNotIn("continue-on-error", self.code)
-
-    def test_preflight_before_owner_writes_and_dns_http_proof_last(self):
-        ordered = [
-            "scripts/bridgesquad_dns_quarantine.py preflight",
-            "scripts/bridgesquad_dns_quarantine.py attach",
-            "scripts/bridgesquad_dns_quarantine.py audit",
-            "BRIDGESQUAD_QUARANTINE_DNS_READY",
-        ]
-        offsets = [self.job.index(x) for x in ordered]
-        self.assertEqual(offsets, sorted(offsets))
-        self.assertIn("https=401-login-shell game=locked", self.job)
-        self.assertIn("exit 1", self.job)
-        self.assertNotIn("CLOUDFLARE_API_TOKEN: ", self.testjob)
+    def test_historical_dns_mutation_job_and_credentials_are_absent(self):
+        # The one-time cutover completed on 2026-11-19. No disabled
+        # credential-bearing job remains to be accidentally re-enabled.
+        self.assertEqual(["contracts"], [
+            line.strip().removesuffix(":")
+            for line in self.code.split("jobs:\n", 1)[1].splitlines()
+            if line.startswith("  ") and not line.startswith("   ") and line.endswith(":")
+        ])
+        for forbidden in ("secrets.", "environment:", "CLOUDFLARE_API_TOKEN",
+                          "CLOUDFLARE_ACCOUNT_ID", "continue-on-error",
+                          "scripts/bridgesquad_dns_quarantine.py attach",
+                          "scripts/bridgesquad_dns_quarantine.py preflight",
+                          "scripts/bridgesquad_dns_quarantine.py audit"):
+            self.assertNotIn(forbidden, self.code)
 
     def test_source_has_only_scoped_cloudflare_writes(self):
         self.assertIn('is_domain = method == "POST"', self.script)

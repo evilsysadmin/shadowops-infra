@@ -23,6 +23,9 @@ REQUIRED = {"index.html", "index.js", "index.wasm", "index.pck"}
 SHA = re.compile(r"[a-f0-9]{40}\Z")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
 MAX_ZIP = 128 * 1024**2
+# Visual evidence is inspected as Actions metadata only, never downloaded or
+# unpacked by the executable admission/publishing pipeline.
+MAX_VISUAL_EVIDENCE_ZIP = 256 * 1024**2
 MAX_EXPANDED = 256 * 1024**2
 
 class AdmissionError(ValueError):
@@ -35,7 +38,17 @@ class GithubReader:
         self.token = token
 
     def get(self, path):
-        if not path.startswith("/repos/" + REPO + "/") or ".." in path or "//" in path:
+        # The queued-release comparison endpoint has a literal triple-dot
+        # separator. Allow only the exact, fixed-repository two-SHA form;
+        # retain the existing traversal rejection everywhere else.
+        compare_prefix = "/repos/" + REPO + "/compare/"
+        exact_compare = re.fullmatch(
+            re.escape(compare_prefix) + r"[a-f0-9]{40}\.\.\.[a-f0-9]{40}\?per_page=1",
+            path,
+        )
+        if (not path.startswith("/repos/" + REPO + "/") or "//" in path
+                or (".." in path and exact_compare is None)
+                or (path.startswith(compare_prefix) and exact_compare is None)):
             raise AdmissionError("GitHub API path outside Pawn Action allowlist")
         request = urllib.request.Request(
             "https://api.github.com" + path,
@@ -61,20 +74,44 @@ def _select_artifact(artifacts, name):
     if len(matching) != 1:
         raise AdmissionError("Exactly one source artifact required: " + name)
     item = matching[0]
+    if name not in ARTIFACTS:
+        raise AdmissionError("Unknown source artifact role")
+    limit = MAX_VISUAL_EVIDENCE_ZIP if name == ARTIFACTS[1] else MAX_ZIP
+    size = item.get("size_in_bytes")
+    if type(size) is not int or not 0 < size <= limit:
+        raise AdmissionError("Source artifact size outside role budget: " + name)
     if (item.get("expired") is not False
             or type(item.get("id")) is not int or item["id"] <= 0
-            or type(item.get("size_in_bytes")) is not int
-            or not 0 < item["size_in_bytes"] <= MAX_ZIP
             or not isinstance(item.get("digest"), str)
             or not DIGEST.fullmatch(item["digest"])):
         raise AdmissionError("Source artifact is expired or lacks an authenticated digest: " + name)
     return item
 
-def admit(reader, sha):
+def require_main_history(reader, sha, *, allow_ancestor=False):
+    current = _main(reader)
+    if not SHA.fullmatch(current):
+        raise AdmissionError("Cannot verify current Pawn Action main")
+    if current == sha:
+        return
+    if not allow_ancestor:
+        raise AdmissionError("Candidate is not current Pawn Action main")
+    evidence = reader.get(f"/repos/{REPO}/compare/{sha}...{current}?per_page=1")
+    if not isinstance(evidence, dict):
+        raise AdmissionError("Source ancestry evidence unavailable")
+    base = evidence.get("base_commit")
+    merge = evidence.get("merge_base_commit")
+    if not (evidence.get("status") == "ahead"
+            and type(evidence.get("ahead_by")) is int and evidence["ahead_by"] > 0
+            and type(evidence.get("behind_by")) is int and evidence["behind_by"] == 0
+            and isinstance(base, dict) and base.get("sha") == sha
+            and isinstance(merge, dict) and merge.get("sha") == sha):
+        raise AdmissionError("Queued source is not an ancestor of Pawn Action main")
+
+
+def admit(reader, sha, *, allow_ancestor=False):
     if not isinstance(sha, str) or not SHA.fullmatch(sha):
         raise AdmissionError("Exact lowercase 40-hex source SHA required")
-    if _main(reader) != sha:
-        raise AdmissionError("Candidate is not current Pawn Action main")
+    require_main_history(reader, sha, allow_ancestor=allow_ancestor)
     query = urllib.parse.urlencode({"head_sha": sha, "branch": "main", "event": "push", "per_page": 50})
     result = reader.get(f"/repos/{REPO}/actions/workflows/{WORKFLOW}/runs?" + query)
     runs = result.get("workflow_runs") if isinstance(result, dict) else None
@@ -108,8 +145,7 @@ def admit(reader, sha):
         if not isinstance(artifacts, list):
             raise AdmissionError("Source artifacts unavailable")
         web, visual = (_select_artifact(artifacts, name) for name in ARTIFACTS)
-        if _main(reader) != sha:
-            raise AdmissionError("Pawn Action main advanced during source admission")
+        require_main_history(reader, sha, allow_ancestor=allow_ancestor)
         return {"source_sha": sha, "run_id": rid, "artifact_id": web["id"],
                 "artifact_digest": web["digest"],
                 "visual_artifact_id": visual["id"],

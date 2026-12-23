@@ -15,6 +15,28 @@ class IdentityPlatformContractTests(unittest.TestCase):
         cls.stage = cls.data["environments"]["staging"]
         cls.prod = cls.data["environments"]["production"]
 
+    def test_rbac_ci_keeps_real_mongo_gate_and_isolated_checkout(self):
+        flow = (ROOT / ".github/workflows/identity-rbac.yml").read_text()
+        self.assertIn("group: identity-rbac-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}", flow)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", flow)
+        self.assertIn("persist-credentials: false", flow)
+        self.assertIn("sparse-checkout: |\n            /services/identity/rbac/\n          sparse-checkout-cone-mode: false", flow)
+        self.assertIn("run: bash services/identity/rbac/ci.sh", flow)
+        self.assertEqual(flow.count("'services/identity/revocation/**'"), 2)
+        self.assertEqual(flow.count("'services/identity/rbac/**'"), 2)
+        self.assertNotIn("secrets.", flow)
+
+    def test_identity_go_workflows_cancel_only_obsolete_pr_revisions(self):
+        for name in ("identity-core", "identity-mongo", "identity-replica"):
+            with self.subTest(workflow=name):
+                flow = (ROOT / ".github/workflows" / (name + ".yml")).read_text()
+                self.assertIn("group: " + name + "-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}", flow)
+                self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", flow)
+                self.assertIn("persist-credentials: false", flow)
+                self.assertEqual(flow.count("'services/identity/**'"), 2)
+                self.assertIn("go test -race -count=1", flow)
+                self.assertNotIn("secrets.", flow)
+
     def test_explicitly_target_not_current_operational_state(self):
         self.assertEqual(self.data["status"], "design-only-not-deployed")
         self.assertEqual(set(self.data["environments"]), {"staging", "production"})
@@ -23,8 +45,8 @@ class IdentityPlatformContractTests(unittest.TestCase):
     def test_explicit_staging_only_consumers_and_distinct_environment_origins(self):
         stage = {a["audience"]: a["origin"] for a in self.stage["consumers"]}
         prod = {a["audience"]: a["origin"] for a in self.prod["consumers"]}
-        self.assertEqual(set(stage), {"chess-studio", "chronicles", "cka-simulator", "football", "pawn-action", "snooker", "staradvs", "bridgesquad", "cyberradar"})
-        self.assertEqual(set(stage) - set(prod), {"football", "pawn-action", "snooker", "staradvs", "cyberradar"})
+        self.assertEqual(set(stage), {"chess-studio", "chronicles", "cka-simulator", "football", "pawn-action", "snooker", "staradvs", "bridgesquad", "cyberradar", "tactical", "blackprotocol", "universe-portal"})
+        self.assertEqual(set(stage) - set(prod), {"football", "pawn-action", "snooker", "staradvs", "cyberradar", "tactical", "blackprotocol", "universe-portal"})
         self.assertEqual(set(prod), {"chess-studio", "chronicles", "cka-simulator", "bridgesquad"})
         self.assertEqual(stage['pawn-action'], 'https://staging.pawnaction.shadowops.dpdns.org')
         self.assertEqual(next(c for c in self.stage['consumers'] if c['audience'] == 'pawn-action')['status'], 'explicit-opt-in-required-not-activated')
@@ -34,6 +56,12 @@ class IdentityPlatformContractTests(unittest.TestCase):
         self.assertEqual(stage["cyberradar"], "https://staging.cyberradar.shadowops.dpdns.org")
         self.assertEqual(next(c for c in self.stage["consumers"] if c["audience"] == "cyberradar")["status"], "explicit-opt-in-required-not-activated")
         self.assertNotIn("cyberradar", prod)
+        self.assertEqual(stage["blackprotocol"], "https://staging.blackprotocol.shadowops.dpdns.org")
+        self.assertEqual(next(c for c in self.stage["consumers"] if c["audience"] == "blackprotocol")["status"], "explicit-opt-in-required-not-activated")
+        self.assertNotIn("blackprotocol", prod)
+        self.assertEqual(stage["universe-portal"], "https://staging.shadowops.dpdns.org")
+        self.assertNotIn("universe-portal", prod)
+        self.assertEqual(next(c for c in self.stage["consumers"] if c["audience"] == "universe-portal")["status"], "explicit-opt-in-required-not-activated")
         self.assertNotIn('pawn-action', prod)
         self.assertEqual(prod["bridgesquad"], "https://bridgesquad.shadowops.dpdns.org")
         # Same audience name, isolated per environment: distinct issuer, origin, proof and keys.
