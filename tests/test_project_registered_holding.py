@@ -117,6 +117,23 @@ class HoldingTests(unittest.TestCase):
             holding.postflight("example-game", "b"*40, self.client, root=self.root, check=Mock(),
                                allow_routing=True, require_owned=True)
 
+    def test_blocked_reason_is_fixed_contract_text_only(self):
+        self.assertEqual(holding.blocked_reason(holding.HoldingBlocked("Guest denial not verified")),
+                         "reason=Guest-denial-not-verified")
+        self.assertEqual(holding.blocked_reason(onboarding.pages.InventoryError("Invalid canonical deployment metadata")),
+                         "reason=Invalid-canonical-deployment-metadata")
+        self.assertEqual(holding.blocked_reason(OSError("https://user:secret@example\nraw provider body")),
+                         "reason=OSError")
+        self.assertEqual(holding.blocked_reason(holding.HoldingBlocked("multi\nline")), "reason=HoldingBlocked")
+        self.assertEqual(holding.blocked_reason(KeyError("token")), "reason=KeyError")
+
+    def test_postflight_waits_like_the_domain_audit(self):
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/project-onboarding.yml").read_text()
+        job = text.split("  registered-holding-shell:", 1)[1].split("\n  registered-domain:", 1)[0]
+        self.assertIn("timeout-minutes: 15", job)
+        self.assertIn("for attempt in $(seq 1 20); do", job)
+        self.assertIn("sleep 15", job)
+
     def test_workflow_uses_fixed_fences_and_project_scoped_secret_name(self):
         text = (onboarding.ROOT / ".github/workflows/project-onboarding.yml").read_text()
         job = text.split("  registered-holding-shell:", 1)[1]

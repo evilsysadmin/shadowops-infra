@@ -268,3 +268,43 @@ test('temporary edge outage is not presented as a fresh login and cannot loop re
  assert.doesNotMatch(html,/<script src=/);
  assert.doesNotMatch(html,/Entrar con ShadowOps ID/);
 });
+
+test('form POST navigation: authenticated same-origin forms get a 303 back to a clean URL with a one-shot handoff cookie',async()=>{
+ const {FORM_COOKIE,formHandoff}=await import('../edge/tactical-identity-gate.mjs');
+ const f=await signed();let assets=0;const appEnv=env(()=>assets++);
+ const handshake=await handle(url('/api/tactical/session',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},body:JSON.stringify({token:f.jwt})}),appEnv,f.options);
+ const cookie=handshake.headers.get('Set-Cookie').split(';')[0];
+ const form=(path,body,headers={})=>url(path,{method:'POST',headers:{Origin:base,Cookie:cookie,'Content-Type':'application/x-www-form-urlencoded',...headers},body});
+ const posted=await handle(form('/','scenario=docks-v1&sidejob=rook-docks'),appEnv,f.options);
+ assert.equal(posted.status,303);
+ assert.equal(posted.headers.get('Location'),'/');
+ assert.equal(posted.headers.get('Cache-Control'),'no-store');
+ const handoff=posted.headers.get('Set-Cookie');
+ assert.match(handoff,new RegExp('^'+FORM_COOKIE+'='));
+ for(const flag of ['Path=/','Secure','SameSite=Strict','Max-Age=30'])assert.ok(handoff.includes(flag),flag);
+ assert.doesNotMatch(handoff,/HttpOnly/,'the page reads its own form once');
+ const value=handoff.split(';')[0].slice(FORM_COOKIE.length+1);
+ assert.equal(Buffer.from(value,'base64url').toString(),'scenario=docks-v1&sidejob=rook-docks');
+ assert.equal(value,formHandoff('scenario=docks-v1&sidejob=rook-docks'));
+ assert.equal((await handle(form('/index.html','a=1'),appEnv,f.options)).headers.get('Location'),'/index.html');
+ assert.equal(assets,0,'a form post never reaches static assets');
+
+ // Cross-origin, wrong content type, query strings and oversized forms are refused.
+ assert.equal((await handle(form('/','a=1',{Origin:'https://evil.test'}),appEnv,f.options)).status,403);
+ assert.equal((await handle(url('/',{method:'POST',headers:{Cookie:cookie,'Content-Type':'application/x-www-form-urlencoded'},body:'a=1'}),appEnv,f.options)).status,403,'missing Origin');
+ assert.equal((await handle(form('/?x=1','a=1'),appEnv,f.options)).status,403);
+ assert.equal((await handle(form('/','{"a":1}',{'Content-Type':'application/json'}),appEnv,f.options)).status,415);
+ assert.equal((await handle(form('/','a='+'x'.repeat(3000)),appEnv,f.options)).status,413);
+ for(const bad of ['A=1','a=1&a=2','a='+'x'.repeat(129),'a=%0A',Array.from({length:25},(_,i)=>'k'+i+'=1').join('&')])
+  assert.equal((await handle(form('/',bad),appEnv,f.options)).status,400,bad);
+
+ // API and gate paths keep their own contracts.
+ assert.equal((await handle(form('/api/tactical/other','a=1'),appEnv,f.options)).status,405);
+
+ // Signed out: back to the page by GET (the login), never a resubmittable POST result.
+ const guest=await handle(url('/',{method:'POST',headers:{Origin:base,'Content-Type':'application/x-www-form-urlencoded'},body:'a=1'}),appEnv,f.options);
+ assert.equal(guest.status,303);assert.equal(guest.headers.get('Location'),'/');assert.equal(guest.headers.get('Set-Cookie'),null);
+ f.revoke();
+ assert.equal((await handle(form('/','a=1'),appEnv,f.options)).status,303,'revoked sessions get no handoff');
+ assert.equal((await handle(form('/','a=1'),appEnv,f.options)).headers.get('Set-Cookie'),null);
+});

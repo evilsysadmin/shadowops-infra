@@ -64,7 +64,7 @@ class PagesHistoryTests(unittest.TestCase):
                     for g in audit.exposure.GAMES if g.pages_project}
         self.assertEqual({(g.slug, g.environment, g.pages_project)
                           for g in audit.projects()}, expected)
-        self.assertEqual(len(audit.projects()), 7)
+        self.assertEqual(len(audit.projects()), 9)
 
     def test_bounded_history_returns_main_current_and_old_aliases(self):
         cf = FakeCloudflare(history_count=2)

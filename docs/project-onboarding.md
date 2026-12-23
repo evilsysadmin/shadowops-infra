@@ -56,6 +56,26 @@ strict defaults. This is not a shared publisher or a credential migration.
 
 The optional descriptor `release` field now supports `{"profile": "protected-web-v1", "max_zip": 31457280}`. The profile fixes the source workflow (`ci.yml`), job (`validate`), six required steps (simulation, build, distribution validation, browser smoke, source revision and artifact upload), and derives the artifact prefix from the registered Pages project. Descriptors cannot disable repository or artifact-run provenance checks or remove required jobs/steps. The exact-main metadata admission function is read-only and does not attest ZIP bytes or live delivery. Tactical is the first descriptor; its existing publisher is unchanged until strict live parity is verified. No credentials or new permissions are introduced.
 
+### Form POST navigation (protected-web-v1 Worker)
+
+The shared Worker template (`edge/protected-web-identity-gate.template.mjs`)
+accepts `POST` on page paths, not only `GET`/`HEAD`, so static games can
+navigate with forms and keep URLs free of query strings. It follows
+Post/Redirect/Get:
+
+- Admitted only same-origin (`Origin` = exact host), with a live session,
+  `application/x-www-form-urlencoded`, no query string, body ≤ 2 KiB,
+  ≤ 24 unique fields, keys `^[a-z][a-z0-9_]{0,31}$`, values ≤ 128 characters
+  without control characters. Rejections keep their status (400/403/413/415).
+- Success answers `303 See Other` to the same path and sets
+  `__Host-shadowops_form` (base64url of the urlencoded form; `Path=/; Secure;
+  SameSite=Strict; Max-Age=30`, readable by the page). The page reads it once,
+  clears it and keeps the values in `history.state` for reloads.
+- A signed-out post gets a plain `303` to the same path, so the login page is
+  reached by `GET` and the browser never offers to resubmit.
+- `/api/*` and `/_shadowops/*` keep their own contracts; the form never reaches
+  static assets. Fields are navigation state chosen by the user, never secrets.
+
 ### Read-only live metadata admission
 
 With an already-authorized repository-scoped read token in `GH_TOKEN` (required
@@ -617,6 +637,37 @@ retrying an unknown result.
 For a new project, use MODE=scaffold (optionally SOURCE_ACCESS=public), then
 review and register the proposed descriptor and Identity audience before
 calling plan/inspect. Generic publication is not granted by registration.
+
+
+### Locked staging domain without a release profile: Black Protocol
+
+`"staging_domain": "locked-holding-v1"` is an explicit descriptor opt-in for
+a project that has no reviewed release profile yet. It may only reuse the
+shared phases empty Pages project, deny-all holding Worker (503) and staging
+domain. It cannot be combined with `release`, and publication keeps requiring
+`protected-web-v1`: `project_registered_pages_provision._target` and first
+publish still refuse it. Source is observed as the exact current main SHA
+only (`main-observed-not-admitted`); no CI or artifact admission is claimed.
+
+Black Protocol (Godot web, repository `evilsysadmin/ShadowOps-black-protocol`,
+registered with the lowercase slug `shadowops-black-protocol`) is the first
+such project: Pages `blackprotocol-staging`, hostname
+`staging.blackprotocol.shadowops.dpdns.org` and the inert staging Identity
+audience `blackprotocol`. Like Pawn Action, its WASM/PCK will need a private
+R2 delivery profile before any game is published; until then the game stays
+unpublished in `scripts/game_identity_exposure.py`.
+
+```sh
+make onboard-game PROJECT=shadowops-black-protocol
+make onboard-game PROJECT=shadowops-black-protocol MODE=apply
+make onboard-game PROJECT=shadowops-black-protocol MODE=verify
+```
+
+Apply stops as blocked until the project-scoped
+`SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_DEPLOY_TOKEN` and
+`SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN` exist in the
+staging environment. A 503 holding response proves the locked domain, not
+Identity, a release or gameplay.
 
 
 ### Pawn Action: from DNS to protected gameplay

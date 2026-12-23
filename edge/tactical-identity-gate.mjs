@@ -91,6 +91,22 @@ function login(status=401){
  return new Response(body,{status,headers:{...headers,'Content-Type':'text/html; charset=utf-8',
   'Content-Security-Policy':`default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self' ${ISSUER}; base-uri 'none'; frame-ancestors 'none'; form-action ${ISSUER}`}});
 }
+// Form POST navigation for static games (PRG): an authenticated same-origin
+// form posted to a page path gets a 303 back to that path, with its fields in
+// a short-lived cookie the page reads once. URLs stay clean and a reload never
+// resubmits. Fields are user-chosen navigation state, never credentials.
+export const FORM_COOKIE='__Host-shadowops_form';
+const FORM_KEY=/^[a-z][a-z0-9_]{0,31}$/,FORM_MAX_FIELDS=24,FORM_MAX_VALUE=128;
+const formPath=pathname=>!pathname.startsWith('/api/')&&!pathname.startsWith('/_shadowops/');
+export function formHandoff(raw){
+ const form=new URLSearchParams(raw),keys=[...form.keys()];
+ if(keys.length>FORM_MAX_FIELDS||new Set(keys).size!==keys.length)throw new Denied(400);
+ for(const [key,value] of form)if(!FORM_KEY.test(key)||value.length>FORM_MAX_VALUE||/[\u0000-\u001f\u007f]/.test(value))throw new Denied(400);
+ return btoa(String.fromCharCode(...new TextEncoder().encode(form.toString()))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+function seeOther(pathname,cookie){
+ return new Response(null,{status:303,headers:{...headers,'Location':pathname,...(cookie===undefined?{}:{'Set-Cookie':`${FORM_COOKIE}=${cookie}; Path=/; Secure; SameSite=Strict; Max-Age=30`})}});
+}
 export async function handle(request,env,options={}){
  const url=new URL(request.url);
  if(url.hostname!==HOST)return new Response('Not found',{status:404,headers});
@@ -108,6 +124,12 @@ export async function handle(request,env,options={}){
    if(url.search||request.headers.get('Origin')!=='https://'+HOST)throw new Denied(403);
    return json({signed_out:true},200,{'Set-Cookie':`${COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`});
   }
+  if(request.method==='POST'&&formPath(url.pathname)){
+   if(url.search||request.headers.get('Origin')!=='https://'+HOST)throw new Denied(403);
+   if((request.headers.get('Content-Type')||'').split(';')[0].trim().toLowerCase()!=='application/x-www-form-urlencoded')throw new Denied(415);
+   await authorize(cookie(request),env,options);
+   return seeOther(url.pathname,formHandoff(await limitedBody(request.body,2048,413)));
+  }
   if(!['GET','HEAD'].includes(request.method))throw new Denied(405);
   const claims=await authorize(cookie(request),env,options);
   if(url.pathname==='/api/tactical/session')return json({subject:claims.sub,expires_at:claims.exp,identity:'tactical'});
@@ -119,6 +141,12 @@ export async function handle(request,env,options={}){
   next.headers.set('Cache-Control','no-store');return next;
  }catch(error){
   const status=error instanceof Denied?error.status:503;
+  // A signed-out form post lands on the login page by GET, never as a POST
+  // result the browser would offer to resubmit.
+  if(request.method==='POST'&&formPath(url.pathname)){
+   if(status===401)return seeOther(url.pathname);
+   if(error instanceof Denied&&[400,403,413,415].includes(status))return json({error:'form_rejected'},status);
+  }
   if(url.pathname==='/'||url.pathname==='/index.html')return login(status===401?401:503);
   return json({error:status===401?'authentication_required':'access_unavailable'},status,status===503?{'X-Tactical-Identity-Error':error instanceof Denied?error.stage:'edge_runtime'}:{});
  }

@@ -706,6 +706,25 @@ def registered_source(project, *, root, runner):
         raise onboarding.OnboardingError("Registered source CI and artifact evidence unavailable") from None
 
 
+def locked_source(item, *, runner):
+    """Exact source main only, for a locked domain with no release profile.
+
+    No CI or artifact admission is claimed: nothing is published from it.
+    """
+    onboarding.require("release" not in item, "Release profile requires source admission")
+    sha = runner(["gh", "api", "--hostname", "github.com",
+                  "repos/" + item["source"]["repository"] + "/commits/main", "--jq", ".sha"],
+                 capture_output=True, text=True, timeout=30, check=True).stdout.strip()
+    onboarding.require(re.fullmatch(r"[a-f0-9]{40}", sha) is not None, "Exact source main unavailable")
+    return sha
+
+
+def admitted_or_locked_source(project, item, *, root, runner):
+    if "release" in item:
+        return registered_source(project, root=root, runner=runner), "metadata-admitted"
+    return locked_source(item, runner=runner), "main-observed-not-admitted"
+
+
 def project_credential_present(project, purpose, *, runner):
     """Read only credential metadata; never retrieve or print secret values."""
     onboarding.require(onboarding.matches(onboarding.SLUG, project) and len(project) <= 45,
@@ -734,7 +753,7 @@ def registered_project(project, *, root):
     item = onboarding.catalog(root).get(project)
     onboarding.require(item is not None and project not in ("pawn-action", "tactical-shadowops")
                        and len(project) <= 45
-                       and item.get("release", {}).get("profile") == "protected-web-v1",
+                       and onboarding.locked_domain_eligible(item),
                        "No reviewed registered adapter for this project")
     return item
 
@@ -755,10 +774,10 @@ def verify_registered(project, env, *, root=onboarding.ROOT, runner=subprocess.r
     account = runner(["gh", "api", "--hostname", "github.com", "user", "--jq", ".login"],
                      capture_output=True, text=True, timeout=30, check=True)
     onboarding.require(account.stdout.strip() == OWNER, "Select the evilsysadmin GitHub account")
-    source = registered_source(project, root=root, runner=runner)
+    source, admission = admitted_or_locked_source(project, item, root=root, runner=runner)
     pending = journal.observe(project)
     report = {"project": project, "environment": "staging", "status": "blocked",
-              "mode": "read-only", "source_sha": source, "source": "metadata-admitted",
+              "mode": "read-only", "source_sha": source, "source": admission,
               "local_onboarding": pending if pending is not None else {"status": "no-pending-journal-observed"},
               "provider_ownership": "not-verified", "identity": "not-verified",
               "deployment": "not-verified", "authenticated_gameplay": "not-verified"}
@@ -823,7 +842,7 @@ def apply_registered(project, env, *, root=onboarding.ROOT, runner=subprocess.ru
                          capture_output=True, text=True, timeout=30, check=True)
         onboarding.require(account.stdout.strip() == OWNER, "Select the evilsysadmin GitHub account")
         if entry is None:
-            source = registered_source(project, root=root, runner=runner)
+            source, _ = admitted_or_locked_source(project, item, root=root, runner=runner)
             infra = runner(["gh", "api", "--hostname", "github.com",
                             "repos/evilsysadmin/shadowops-infra/commits/main", "--jq", ".sha"],
                            capture_output=True, text=True, timeout=30, check=True).stdout.strip()
@@ -1074,7 +1093,8 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
             for phase in report["phases"]:
                 if phase["id"] == "publish-frontend":
                     phase["status"] = "existing-football-reconciler"
-        elif report.get("release", {}).get("profile") == "protected-web-v1" and len(project) <= 45:
+        elif (report.get("release", {}).get("profile") == "protected-web-v1"
+              or report.get("staging_domain") == onboarding.LOCKED_DOMAIN) and len(project) <= 45:
             report["operator_commands"].update({
                 "apply": "make onboard-game PROJECT=" + project + " MODE=apply",
                 "verify": "make onboard-game PROJECT=" + project + " MODE=verify",

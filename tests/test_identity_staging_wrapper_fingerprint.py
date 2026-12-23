@@ -147,6 +147,71 @@ class FingerprintTests(unittest.TestCase):
                 probe.diagnose(sdk, {}, (A, B))
             self.assertNotIn("secret-output", str(err.exception))
 
+    def test_registered_readers_fixed_inventory_and_redacted_verdict(self):
+        expected = tuple(A for _ in probe.REGISTERED_SOURCES)
+        prefix = "PORTAL_REGISTERED_READERS_DIGEST "
+        digest = probe.registered_digest(expected)
+        self.assertEqual(probe.registered_verdict(prefix+digest,expected),
+                         "PORTAL_REGISTERED_READERS_CURRENT")
+        self.assertEqual(probe.registered_verdict(prefix+probe.registered_digest((B,*expected[1:])),expected),
+                         "PORTAL_REGISTERED_READERS_OUTDATED")
+        for text in ("",prefix+digest[:-1],prefix+digest+"\nsecret",
+                     prefix+digest+" "+A, "PORTAL_REGISTERED_READERS_SHA256 "+" ".join(expected)):
+            with self.assertRaises(InventoryError):
+                probe.registered_verdict(text,expected)
+        for label in ("PORTAL_REGISTERED_READERS_MISSING","PORTAL_REGISTERED_READERS_UNSAFE"):
+            self.assertEqual(probe.registered_verdict(label,expected),label)
+        for unwanted in ("sudo ","docker ","ssh ","/etc/shadowops","/var/lib/shadowops"):
+            self.assertNotIn(unwanted,probe.REGISTERED_OBSERVATION)
+        for wanted in ("identity_staging_backup.py","identity_staging_host_catalog.py",
+                       "platform-contract.json","shadowops-identity-atlas-backup"):
+            self.assertIn(wanted,probe.REGISTERED_OBSERVATION)
+        self.assertLessEqual(len(probe.REGISTERED_OBSERVATION),8000)
+        import subprocess
+        fixture = " ".join(expected)
+        shell = subprocess.run(["bash","-c", 'printf "%s" " $1" | sha256sum', "bash", fixture],
+                               capture_output=True,text=True,check=True)
+        self.assertEqual(shell.stdout.split()[0],digest)
+        self.assertLess(len(prefix+digest),128)
+        syntax = subprocess.run(["bash","-n"],input=probe.REGISTERED_OBSERVATION,
+                                text=True,capture_output=True)
+        self.assertEqual(syntax.returncode,0,syntax.stderr)
+
+    def test_registered_sources_require_exact_catalog_inventory(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            for i,(source,_,_) in enumerate(probe.REGISTERED_SOURCES):
+                p=root/source;p.parent.mkdir(parents=True,exist_ok=True)
+                p.write_text("reader-"+str(i))
+            expected=tuple(hashlib.sha256(("reader-"+str(i)).encode()).hexdigest()
+                           for i in range(len(probe.REGISTERED_SOURCES)))
+            self.assertEqual(probe.trusted_registered_digests(root),expected)
+            (root/"config/projects/unknown.json").write_text("{}")
+            with self.assertRaises(InventoryError):
+                probe.trusted_registered_digests(root)
+
+    def test_registered_profile_reuses_pinned_nonprivileged_oci_transport(self):
+        expected=tuple(A for _ in probe.REGISTERED_SOURCES)
+        captured=[]
+        def model(**kw): return SimpleNamespace(**kw)
+        client=SimpleNamespace(
+            create_instance_agent_command=lambda **kw: captured.append(kw) or SimpleNamespace(
+                data=SimpleNamespace(id="command-1")),
+            get_instance_agent_command_execution=lambda **kw: SimpleNamespace(
+                data=result("PORTAL_REGISTERED_READERS_DIGEST "+probe.registered_digest(expected))))
+        models=SimpleNamespace(**{name:model for name in (
+            "InstanceAgentCommandContent","InstanceAgentCommandSourceViaTextDetails",
+            "InstanceAgentCommandOutputViaTextDetails","CreateInstanceAgentCommandDetails",
+            "InstanceAgentCommandTarget")})
+        sdk=SimpleNamespace(compute_instance_agent=SimpleNamespace(
+            models=models,ComputeInstanceAgentClient=lambda _:client))
+        with patch.object(probe,"verified_run_command_host",return_value=("compartment","host")):
+            self.assertEqual(probe.diagnose_registered(sdk,{},expected),"PORTAL_REGISTERED_READERS_CURRENT")
+        details=captured[0]["create_instance_agent_command_details"]
+        self.assertEqual(details.target.instance_id,"host")
+        self.assertEqual(details.content.source.text,probe.REGISTERED_OBSERVATION)
+
 
 if __name__ == "__main__":
     unittest.main()

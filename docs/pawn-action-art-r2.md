@@ -89,3 +89,19 @@ No object mutation, release deployment or runtime activation. Dedicated-S3
 mode remains explicit; no automatic credential fallback. A missing or
 changed object fails the check. A successful receipt establishes custody,
 not authenticated Web rendering or visual approval.
+
+## Reversible pistol vertical staging preview
+
+The game review loader in pawn-action PR #96 only requests the exact same-origin `/art/matthias/pistol_vertical_v1.webp` on protected staging. The owner may upload the immutable object to private bucket `pawn-action`, key `matthias/pistol_vertical_v1.webp` (never overwrite). Expected lossless WebP: 2048 × 512 pixels, 485482 bytes, SHA-256 `667071a578515a922df745f03806d939ae6975d20d5a2df756b1029f94cb24f9`. The game checks the digest and exact base bank identity before admission. This route retains existing auth, size, method, no-store and separate binding controls. The crouch-only read verifier and credential scope remain unchanged. No production route or publication is authorized by this change; require reviewed exact-head CI, protected staging reconciliation and authenticated visual verification.
+
+New vertical atlas objects use the flat convention `matthias/<weapon>_vertical_v<N>.webp`. Version changes use a new immutable filename, not a new directory; existing atlas paths are not migrated by this preview.
+
+The original PNG candidate is superseded; no R2 deletion or overwrite is performed. New WebP bytes decode to identical RGBA pixels.
+
+### Pistol vertical v2 color and silhouette review
+
+Owner-uploaded key `matthias/pistol_vertical_v2.webp` (487510 bytes, 2048 × 512, SHA-256 `e4f63a01920be062900e290a868061193a3cc24f5fe510eab9995ce62b1e8fac`). Exact protected route only; v1 remains allowed for rollback. V2 uses a warmer palette, darker armor and a fixed 2% placement-scale adjustment with the same boot pivot. Godot pins matching per-frame muzzle sockets. This is staging-only and does not alter production or the original base bank.
+
+### Pistol diagonal v1 staging preview
+
+Independent immutable owner-uploaded key `matthias/pistol_diagonal_v1.webp` (509542 bytes, 2048 × 512, SHA-256 `425c047ba2f7e98e1d4e5f4903aff2b69c95c1fc7b0ad3ab1809c350d6d31d85`). Exact authenticated route only. Two 8-frame diagonal rows share the horizontal/vertical bank's boot pivot and use pinned per-frame muzzle sockets. Existing vertical v1/v2 keys remain allowed. No production route or scope changes; protected staging visual acceptance remains pending.

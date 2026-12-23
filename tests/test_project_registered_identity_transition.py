@@ -129,6 +129,116 @@ class RegisteredTransitionTests(unittest.TestCase):
             with self.assertRaises(AtlasTransitionBlocked):
                 self.policy.check_pair(f.candidate, f.previous)
 
+    def test_portal_config_path_requires_exact_reviewed_registration(self):
+        portal = transition.ReleasePolicy("universe-portal", root=self.root)
+        expected = "/etc/shadowops/identity-staging/atlas-registered-universe-portal-service.json"
+        self.assertEqual(portal.candidate_config, expected)
+        self.assertEqual(portal.config_path(pair(expected)), Path(expected))
+        self.assertEqual(self.policy.config_path(pair(expected)), Path(expected))
+        for foreign in (expected + ".bak", "/tmp/atlas-registered-universe-portal-service.json"):
+            with self.assertRaises(AtlasTransitionBlocked):
+                portal.config_path(pair(foreign))
+        registry_path = self.root / "config/identity/platform-contract.json"
+        identity = onboarding.load_json(registry_path)
+        identity["environments"]["staging"]["consumers"] = [
+            c for c in identity["environments"]["staging"]["consumers"]
+            if c["audience"] != "universe-portal"]
+        registry_path.write_text(json.dumps(identity))
+        from project_registered_identity import RegisteredIdentityBlocked
+        with self.assertRaises(RegisteredIdentityBlocked):
+            transition.ReleasePolicy("universe-portal", root=self.root)
+        refreshed = transition.ReleasePolicy("example-game", root=self.root)
+        with self.assertRaises(AtlasTransitionBlocked):
+            refreshed.config_path(pair(expected))
+
+    def test_portal_transition_preserves_existing_image_and_consumers(self):
+        self.policy = transition.ReleasePolicy("universe-portal", root=self.root)
+        with tempfile.TemporaryDirectory() as directory:
+            f = self.fixture(directory)
+            # Fixture carries dormant example-game plus the reviewed portal proof.
+            f.vault["consumers"]["universe-portal"] = "soc1_" + key(7)
+            self.policy.check_pair(f.previous, f.candidate)
+            with self.assertRaises(AtlasTransitionBlocked):
+                self.policy.check_pair(f.previous, {**f.candidate, "digest": NEW})
+            result = self.run_transition(f)
+            self.assertEqual(result["digest"], f.previous["digest"])
+            self.assertEqual(result["source_sha"], f.previous["source_sha"])
+            self.assertEqual(f.configs[f.candidate["config"]]["registered_origins"],
+                             {"universe-portal": "https://staging.shadowops.dpdns.org"})
+            for name in f.active["consumers"]:
+                self.assertEqual(f.configs[f.candidate["config"]]["consumers"][name],
+                                 f.active["consumers"][name])
+            self.assertNotIn("example-game", f.configs[f.candidate["config"]]["consumers"])
+            self.assertEqual(f.callbacks[-1]["universe-portal"],
+                             "https://staging.shadowops.dpdns.org/?shadowops=central")
+            self.assertFalse(f.journal.path.exists())
+
+
+    def portal_image_fixture(self, directory):
+        self.policy = transition.ReleasePolicy("universe-portal", root=self.root)
+        f = self.fixture(directory)
+        path = self.policy.candidate_config
+        f.previous = pair(path)
+        f.candidate = pair(path, NEW, "d"*40)
+        f.current = f.previous
+        f.active["consumers"]["universe-portal"] = "soc1_" + key(7)
+        f.active["registered_origins"] = {"universe-portal": "https://staging.shadowops.dpdns.org"}
+        f.vault["consumers"]["universe-portal"] = f.active["consumers"]["universe-portal"]
+        f.configs = {path: deepcopy(f.active)}
+        f.journal = self.policy.image_checkpoint(directory, expected_uid=os.getuid())
+        return f
+
+    def run_portal_image(self, f):
+        with patch.object(self.policy, "validate_compose"):
+            return self.policy.activate_image(
+                f.previous, f.candidate, active=f.active, vault_service=f.vault,
+                journal=f.journal, restore_ready=lambda: f.restore,
+                custody_ready=lambda: f.vault_stable, image_admitted=lambda _: f.admitted,
+                observe=lambda: f.current, public_sha=lambda: f.current["source_sha"],
+                load_config=lambda path: deepcopy(f.configs[path]),
+                stage_config=lambda *_: self.fail("image upgrade wrote registered config"),
+                compose_config=lambda _: {}, preflight=f.probe, callbacks_ready=f.ready,
+                activate=f.activate)
+
+    def test_registered_portal_image_only_upgrade_preserves_entire_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            f=self.portal_image_fixture(directory)
+            before=deepcopy(f.configs)
+            result=self.run_portal_image(f)
+            self.assertEqual(f.configs,before)
+            self.assertEqual(f.changes,[f.candidate])
+            self.assertEqual(result["source_sha"],f.candidate["source_sha"])
+            self.assertEqual(f.callbacks[-1]["universe-portal"],
+                             "https://staging.shadowops.dpdns.org/?shadowops=central")
+            self.assertEqual(set(f.callbacks[-1]),set(f.active["consumers"]))
+            self.assertFalse(f.journal.path.exists())
+
+    def test_registered_portal_image_only_rollback_keeps_old_config_and_callbacks(self):
+        for rollback_bad in (False,True):
+            with tempfile.TemporaryDirectory() as directory:
+                f=self.portal_image_fixture(directory)
+                before=deepcopy(f.configs)
+                f.bad_candidate,f.bad_rollback=True,rollback_bad
+                with self.assertRaises(AtlasTransitionBlocked):
+                    self.run_portal_image(f)
+                self.assertEqual(f.configs,before)
+                self.assertEqual(f.changes,[f.candidate,f.previous])
+                self.assertEqual(f.journal.path.exists(),rollback_bad)
+
+    def test_registered_image_only_rejects_changed_custody_or_mount(self):
+        for mode in ("proof","origin","vault-field","path","same-image"):
+            with tempfile.TemporaryDirectory() as directory:
+                f=self.portal_image_fixture(directory)
+                if mode=="proof":f.vault["consumers"]["universe-portal"]="soc1_"+key(9)
+                elif mode=="origin":f.active["registered_origins"]["universe-portal"]="https://staging.universe-portal.shadowops.dpdns.org"
+                elif mode=="vault-field":f.vault["signing_seed"]=key(11)
+                elif mode=="path":f.candidate["config"]=transition.predecessor.PAWN_CONFIG
+                else:f.candidate["digest"]=f.previous["digest"]
+                with self.subTest(mode=mode),self.assertRaises(ValueError):
+                    self.run_portal_image(f)
+                self.assertFalse(f.changes)
+                self.assertFalse(f.journal.path.exists())
+
     def test_registered_consumer_preserves_existing_pawn_action_and_image(self):
         with tempfile.TemporaryDirectory() as directory:
             f = self.fixture(directory)

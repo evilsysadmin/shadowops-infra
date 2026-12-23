@@ -40,6 +40,7 @@ class Coverage(unittest.TestCase):
             "chess-studio", "chronicles-of-matthias", "star-adventures",
             "tactics-of-matthias", "football-of-matthias", "pawn-action",
             "snooker-of-matthias", "matthias-bridge-squad",
+            "tactical-shadowops", "ShadowOps-black-protocol",
         }
         self.assertEqual({g.slug for g in e.GAMES} | set(e.UNPUBLISHED), expected)
         self.assertFalse({g.slug for g in e.GAMES} & set(e.UNPUBLISHED))
@@ -51,6 +52,15 @@ class Coverage(unittest.TestCase):
             self.assertNotIn("/", host)
             self.assertNotIn(":", host)
             self.assertIn(game.environment, ("staging", "production"))
+
+    def test_new_staging_targets_are_exact_and_unpublished_games_not_probed(self):
+        targets = {(g.slug, g.environment): (g.hostname, g.pages_project) for g in e.GAMES}
+        self.assertEqual(targets[("tactical-shadowops", "staging")],
+                         ("staging.tactical.shadowops.dpdns.org", "tactical-staging"))
+        self.assertEqual(targets[("matthias-bridge-squad", "staging")],
+                         ("staging.bridgesquad.shadowops.dpdns.org", "bridgesquad-staging"))
+        self.assertIn("ShadowOps-black-protocol", e.UNPUBLISHED)
+        self.assertNotIn(("ShadowOps-black-protocol", "staging"), targets)
 
     def test_anonymous_200_including_pages_dev_is_never_accepted(self):
         for surface in ("canonical", "pages-dev-main"):

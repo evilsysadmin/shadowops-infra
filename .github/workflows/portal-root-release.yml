@@ -43,7 +43,7 @@ jobs:
   promote:
     name: Promote verified staging bytes to the DNS apex
     needs: admission
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.repository == 'evilsysadmin/shadowops-infra'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.repository == 'evilsysadmin/shadowops-infra'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -70,13 +70,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # The production release is triggered by this same protected main
-          # commit as staging. Never select some unrelated "latest successful"
-          # build, which could silently promote different code.
+          # Production is operator-triggered only. Admit the same exact
+          # trusted staging run, whether triggered by main push or manually.
+          # Never select an unrelated latest successful build.
           [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
           for attempt in $(seq 1 42); do
-            verdict="$(gh api "repos/evilsysadmin/shadowops-infra/actions/runs?head_sha=$GITHUB_SHA&event=push&per_page=100" --jq \
-              '[.workflow_runs[] | select(.name == "ShadowOps Universe · staging Pages release")] | sort_by(.created_at) | reverse | .[0] | [.id, .status, (.conclusion // "pending")] | @tsv')"
+            verdict="$(gh api "repos/evilsysadmin/shadowops-infra/actions/runs?head_sha=$GITHUB_SHA&per_page=100" --jq \
+              '[.workflow_runs[] | select(.name == "ShadowOps Universe · staging Pages release" and .head_branch == "main" and (.event == "push" or .event == "workflow_dispatch"))] | sort_by(.created_at) | reverse | .[0] | [.id, .status, (.conclusion // "pending")] | @tsv')"
             read -r run state result <<< "$verdict"
             if [[ "$run" =~ ^[0-9]+$ && "$state" == "completed" && "$result" == "success" ]]; then
               echo "run_id=$run" >> "$GITHUB_OUTPUT"

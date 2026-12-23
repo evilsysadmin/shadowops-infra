@@ -17,8 +17,18 @@ grep -q '/assets/' dist/index.html
 ls dist/assets/ChroniclesOfMatthias-*.js
 ls dist/assets/ChroniclesOfMatthiasTactics-*.js
 ls dist/assets/chroniclesOfMatthiasThree-*.js
-# Runtime assets served from public/ (not the SPA fallback).
-test -s dist/audio/orchestra/violin-fs3.mp3
+# Standalone Chronicles uses recorded R2 music, not the retired Chess Studio
+# orchestral sampler. Check both soundtrack IDs and object keys in the built JS.
+# Network/media playback checks belong to the public browser smoke.
+for marker in 'chronicles.music.firstVerse' 'chronicles.music.secondVerse' \
+              'chronicles/music/Chronicles of matthias - First verse.mp3' \
+              'chronicles/music/Chronicles of matthias - Second verse.mp3'; do
+  if ! grep -lFq "$marker" dist/assets/*.js; then
+    echo "CHRONICLES_ARTIFACTS_MISSING_SOUNDTRACK $marker" >&2
+    exit 1
+  fi
+done
+# Runtime model still served from public/ (not the SPA fallback).
 test -s dist/models/matthias-home-canonical.glb
 grep -lFq '/chronicles/runs' dist/assets/*.js
 if [[ "$target" == staging ]]; then
