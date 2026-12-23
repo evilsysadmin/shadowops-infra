@@ -28,7 +28,7 @@ class PromotionPublisherTests(unittest.TestCase):
         with patch.object(adapter.promotion, "select_pinned_candidate",
                           return_value={"plan": PLAN}) as select:
             result = adapter.select("reader", POLICY, observe, pin)
-            select.assert_called_once_with("reader", POLICY, observe, pin)
+            select.assert_called_once_with("reader", POLICY, observe, pin, candidate=None)
             self.assertEqual(result, {"admitted": "true", "promotion": "true",
                                      "source_sha": B, "run_id": 12,
                                      "artifact_id": 34, "artifact_digest": DIGEST})

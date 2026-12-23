@@ -134,8 +134,9 @@ expected Infra revision and the same Tactical source SHA, performs independent a
 cannot request another recovery. Manual publish, verify, onboarding and
 reruns do not enter this path. If Tactical main has advanced before recovery,
 the recovery stops instead of silently publishing a different source. This is
-not the queued exact-candidate delivery migration: its source notifier can
-still coalesce releases and further Infra movement can still require manual
+not the complete queued exact-candidate delivery migration: the publisher can
+accept an exact `source_sha` in `release` mode, but the existing source notifier
+must be migrated separately before normal signals preserve it. Further Infra movement can still require manual
 recovery. If the dispatch result is uncertain, inspect
 the run rather than retrying. This is not a rollback or a login check.
 

@@ -34,8 +34,8 @@ def canonical_identity(client):
     return observed
 
 
-def select(reader, policy, observe, pin):
-    pinned = promotion.select_pinned_candidate(reader, policy, observe, pin)
+def select(reader, policy, observe, pin, candidate=None):
+    pinned = promotion.select_pinned_candidate(reader, policy, observe, pin, candidate=candidate)
     if pinned is None:
         return {"admitted": "false"}
     proof = pinned["plan"]["proof"]
@@ -55,7 +55,7 @@ def main():
         observe = lambda: canonical_identity(client)
         pin = Path(os.environ["RUNNER_TEMP"]) / "tactical-promotion-pin.json"
         if sys.argv[1:] == ["select"]:
-            outputs = select(reader, policy, observe, pin)
+            outputs = select(reader, policy, observe, pin, os.environ.get("QUEUED_SOURCE_SHA") or None)
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
                 for key, value in outputs.items():
                     out.write(f"{key}={value}\n")

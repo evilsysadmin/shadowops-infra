@@ -19,6 +19,10 @@ on:
         description: Optional deployed SHA for verify only (defaults to current Tactical main)
         type: string
         required: false
+      source_sha:
+        description: Exact queued Tactical source SHA for normal release
+        type: string
+        required: false
       request_id:
         description: Optional correlation ID for the local onboarding operator
         type: string
@@ -94,10 +98,12 @@ jobs:
           RECOVERY_FROM: ${{ inputs.recovery_from }}
           RECOVERY_INFRA_SHA: ${{ inputs.recovery_infra_sha }}
           RECOVERY_SOURCE_SHA: ${{ inputs.recovery_source_sha }}
+          QUEUED_SOURCE_SHA: ${{ inputs.source_sha }}
           MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
           [[ -z "$REQUEST_ID" || "$REQUEST_ID" =~ ^[a-f0-9]{32}$ ]]
+          [[ -z "$QUEUED_SOURCE_SHA" || ( "$MODE" == release && "$QUEUED_SOURCE_SHA" =~ ^[a-f0-9]{40}$ ) ]]
           if [[ -n "$RECOVERY_FROM" || -n "$RECOVERY_INFRA_SHA" || -n "$RECOVERY_SOURCE_SHA" ]]; then
             [[ "$MODE" == release && -z "$REQUEST_ID" && "$RECOVERY_FROM" =~ ^[1-9][0-9]*$ && "$RECOVERY_INFRA_SHA" =~ ^[a-f0-9]{40}$ && "$RECOVERY_SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
             [[ "$GITHUB_SHA" == "$RECOVERY_INFRA_SHA" ]] || {
@@ -110,15 +116,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
           RECOVERY_SOURCE_SHA: ${{ inputs.recovery_source_sha }}
+          QUEUED_SOURCE_SHA: ${{ inputs.source_sha }}
         run: |
           set -euo pipefail
           test -n "$GH_TOKEN" || { echo "TACTICAL_SOURCE_READ_TOKEN missing (private repository)"; exit 1; }
           sha="$(gh api repos/evilsysadmin/tactical-shadowops/commits/main --jq .sha)"
           [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
-          [[ -z "$RECOVERY_SOURCE_SHA" || "$sha" == "$RECOVERY_SOURCE_SHA" ]] || {
+          [[ -z "$RECOVERY_SOURCE_SHA" || ( -n "$QUEUED_SOURCE_SHA" && "$QUEUED_SOURCE_SHA" == "$RECOVERY_SOURCE_SHA" ) || ( -z "$QUEUED_SOURCE_SHA" && "$sha" == "$RECOVERY_SOURCE_SHA" ) ]] || {
             echo 'TACTICAL_REVISION_RECOVERY_SOURCE_SUPERSEDED' >&2
             exit 1
           }
+          if [[ -n "$QUEUED_SOURCE_SHA" ]]; then sha="$QUEUED_SOURCE_SHA"; fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - id: decide
         name: Reconcile current staging or dedicated first activation
@@ -184,6 +192,7 @@ jobs:
           PLAN_REASON: ${{ steps.decide.outputs.reason }}
           MODE: ${{ inputs.mode }}
           INFRA_GH_TOKEN: ${{ github.token }}
+          QUEUED_SOURCE_SHA: ${{ inputs.source_sha }}
         run: |
           set -euo pipefail
           if [[ "$PLAN_REASON" == "current" ]]; then
@@ -403,6 +412,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FRESH_SHA: ${{ needs.publish.outputs.recovery_candidate }}
           SOURCE_SHA: ${{ needs.publish.outputs.recovery_source }}
+          QUEUED_SOURCE_SHA: ${{ inputs.source_sha }}
         run: |
           set -euo pipefail
           [[ "$FRESH_SHA" =~ ^[a-f0-9]{40}$ && "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ && "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
@@ -413,6 +423,10 @@ jobs:
             echo 'TACTICAL_REVISION_RECOVERY_SUPERSEDED: Infra moved after the fence'
             exit 0
           fi
-          gh workflow run tactical-staging.yml --repo evilsysadmin/shadowops-infra --ref main \
-            -f mode=release -f "recovery_from=$GITHUB_RUN_ID" -f "recovery_infra_sha=$FRESH_SHA" -f "recovery_source_sha=$SOURCE_SHA"
+          args=(-f mode=release -f "recovery_from=$GITHUB_RUN_ID" -f "recovery_infra_sha=$FRESH_SHA" -f "recovery_source_sha=$SOURCE_SHA")
+          if [[ -n "$QUEUED_SOURCE_SHA" ]]; then
+            [[ "$QUEUED_SOURCE_SHA" == "$SOURCE_SHA" ]]
+            args+=(-f "source_sha=$SOURCE_SHA")
+          fi
+          gh workflow run tactical-staging.yml --repo evilsysadmin/shadowops-infra --ref main "${args[@]}"
           echo "TACTICAL_REVISION_RECOVERY_REQUESTED parent=$GITHUB_RUN_ID infra=$FRESH_SHA"
