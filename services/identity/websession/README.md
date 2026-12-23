@@ -1,7 +1,8 @@
 # Staging central account and browser session
 
-`NewStagingBrowserHandler(ctx, issuer, seed)` provides the central login page
-and new-account enrollment over the real transactional Mongo issuer. The
+`NewStagingBrowserHandler(ctx, issuer, seed)` provides the central login page.
+New-account enrollment is closed unless an explicit staging invitation policy
+is supplied; it still uses the real transactional Mongo issuer. The
 existing `cmd/staging` bootstrap does **not** instantiate it. The handler needs
 an independent staging signing seed and direct TLS for Host
 `id-staging.shadowops.dpdns.org`. Forwarded headers cannot assert HTTPS, host,
@@ -16,7 +17,7 @@ URL carries only `?shadowops=central`, never a token, code or handle.
 
 | POST route | Origin | JSON body | Success |
 | --- | --- | --- | --- |
-| `/api/identity/register` | Central Identity | username,password | 201 + one-time recoveryCode; no session |
+| `/api/identity/register` | Central Identity | username,password,inviteCode | 201 + one-time recoveryCode; no session |
 | `/api/identity/login` | Central Identity | username,password | 204 + new central cookie |
 | `/api/identity/recover` | Central Identity | username,password,recoveryCode | 200 + rotated code; all old sessions revoked |
 | `/api/identity/token` | A pinned staging product | {} | 200 with audience-bound token |
@@ -64,3 +65,16 @@ handlers and old bootstrap keep `/readyz=503`; the explicitly configured
 [TLS runtime](../runtime/README.md) adds readiness after authenticated startup.
 Chronicles has its own opt-in adapter, still disabled in deployment. The actual
 staging login is not switched by adding this page.
+
+### Staging invitation-only enrollment
+
+The optional private staging runtime field `registration_invite_sha256` is the
+lowercase SHA-256 digest of an independently generated high-entropy invite code
+(recommend 32 random bytes, base64url encoded). Missing configuration closes
+the registration endpoint; it does not disable login, recovery, existing
+sessions or app token issuance. Wrong or missing codes receive the same generic
+401 before account lookup or writes. The UI requires the masked field only in
+registration and clears it after submission or mode switch. Do not put codes
+in URLs, logs, fixtures used against live systems, Git or browser storage.
+This is not an account role or a production registration mechanism.
+

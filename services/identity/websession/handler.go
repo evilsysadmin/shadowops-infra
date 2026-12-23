@@ -39,14 +39,15 @@ var consumers = map[string]issuance.Application{
 }
 
 type Handler struct {
-	issuer            *issuance.Issuer
-	native            *issuance.NativeAccounts
-	signers           map[issuance.Application]*issuance.StagingAppSigner
-	enabled           map[issuance.Application]bool
-	registeredOrigins map[string]issuance.Application
-	public            []byte
-	limits            limiter
-	kdf               chan struct{}
+	issuer             *issuance.Issuer
+	native             *issuance.NativeAccounts
+	registrationInvite RegistrationInvite
+	signers            map[issuance.Application]*issuance.StagingAppSigner
+	enabled            map[issuance.Application]bool
+	registeredOrigins  map[string]issuance.Application
+	public             []byte
+	limits             limiter
+	kdf                chan struct{}
 }
 
 // NewStagingHandler requires a real staging issuer, an independent staging
@@ -75,10 +76,16 @@ func NewStagingHandler(issuer *issuance.Issuer, seed []byte) (*Handler, error) {
 
 // NewStagingBrowserHandler enables NEW central account enrollment and the
 // user-facing login page. It never activates or resolves legacy reservations.
-func NewStagingBrowserHandler(ctx context.Context, issuer *issuance.Issuer, seed []byte) (*Handler, error) {
+func NewStagingBrowserHandler(ctx context.Context, issuer *issuance.Issuer, seed []byte, invitation ...RegistrationInvite) (*Handler, error) {
+	if len(invitation) > 1 {
+		return nil, issuance.ErrDenied
+	}
 	h, err := NewStagingHandler(issuer, seed)
 	if err != nil {
 		return nil, err
+	}
+	if len(invitation) == 1 {
+		h.registrationInvite = invitation[0]
 	}
 	h.native, err = issuance.NewStagingNativeAccounts(ctx, issuer)
 	if err != nil {
@@ -176,8 +183,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Username     string `json:"username"`
 			Password     string `json:"password"`
 			RecoveryCode string `json:"recoveryCode"`
+			InviteCode   string `json:"inviteCode"`
 		}
 		if !decode(w, r, &body) {
+			return
+		}
+		// Check the invitation after the transport and abuse limits but before
+		// touching account lookup, password hashing or Mongo writes.
+		registering := r.URL.Path == "/api/identity/register"
+		if (registering && !h.registrationInvite.permits(body.InviteCode)) ||
+			(!registering && body.InviteCode != "") {
+			failure(w, issuance.ErrDenied)
 			return
 		}
 		select {

@@ -38,6 +38,7 @@ var ErrServiceUnavailable = errors.New("staging Identity service unavailable")
 // No private value is accepted from an HTTP request or emitted by diagnostics.
 type ServiceConfig struct {
 	Environment                 string                         `json:"environment"`
+	RegistrationInviteSHA256    string                         `json:"registration_invite_sha256,omitempty"`
 	MongoPrivilegeMode          string                         `json:"mongo_privilege_mode,omitempty"`
 	MongoURI                    string                         `json:"mongo_uri"`
 	MongoCA                     string                         `json:"mongo_ca_pem"`
@@ -86,6 +87,9 @@ func (cfg ServiceConfig) validate(now time.Time) ([]byte, tls.Certificate, *tls.
 		return nil, tls.Certificate{}, nil, ErrUnsafeConfiguration
 	}
 	if cfg.Environment != "staging" || len(cfg.Consumers)-len(cfg.RegisteredOrigins) > 9 || websession.ValidateStagingConsumers(cfg.Consumers, cfg.RegisteredOrigins) != nil {
+		return bad()
+	}
+	if _, err := websession.ParseRegistrationInvite(cfg.RegistrationInviteSHA256); err != nil {
 		return bad()
 	}
 	if cfg.MongoPrivilegeMode != "" && cfg.MongoPrivilegeMode != "database-scoped" {
@@ -215,7 +219,11 @@ func NewStagingService(ctx context.Context, cfg ServiceConfig) (*RunningService,
 	if err != nil {
 		return nil, ErrServiceUnavailable
 	}
-	h, err := websession.NewStagingServiceHandlerWithRegisteredOrigins(ctx, issuer, seed, cfg.Consumers, cfg.RegisteredOrigins)
+	invitation, err := websession.ParseRegistrationInvite(cfg.RegistrationInviteSHA256)
+	if err != nil {
+		return nil, ErrUnsafeConfiguration
+	}
+	h, err := websession.NewStagingServiceHandlerWithRegisteredOrigins(ctx, issuer, seed, cfg.Consumers, cfg.RegisteredOrigins, invitation)
 	if err != nil {
 		return nil, ErrUnsafeConfiguration
 	}

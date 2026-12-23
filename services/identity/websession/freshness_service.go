@@ -81,7 +81,7 @@ func ValidateStagingConsumers(credentials ConsumerCredentials, origins Registere
 	return err
 }
 
-func NewStagingServiceHandlerWithRegisteredOrigins(ctx context.Context, issuer *issuance.Issuer, seed []byte, credentials ConsumerCredentials, origins RegisteredOrigins) (*Service, error) {
+func NewStagingServiceHandlerWithRegisteredOrigins(ctx context.Context, issuer *issuance.Issuer, seed []byte, credentials ConsumerCredentials, origins RegisteredOrigins, invitation ...RegistrationInvite) (*Service, error) {
 	bindings, err := registeredBindings(credentials, origins)
 	if err != nil {
 		return nil, err
@@ -100,7 +100,7 @@ func NewStagingServiceHandlerWithRegisteredOrigins(ctx context.Context, issuer *
 		}
 		s.checkers[digest] = checker
 	}
-	s.browser, err = NewStagingBrowserHandler(ctx, issuer, seed)
+	s.browser, err = NewStagingBrowserHandler(ctx, issuer, seed, invitation...)
 	if err != nil {
 		return nil, err
 	}

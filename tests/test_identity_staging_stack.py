@@ -1,5 +1,6 @@
 """Real disposable Docker service/Mongo stack, zero public ports and no real secrets."""
 from __future__ import annotations
+import hashlib
 import copy
 import importlib.util
 import json
@@ -135,7 +136,8 @@ class StackTests(unittest.TestCase):
    for volume in (database,config_volume):docker('volume','create',volume);volumes.append(volume)
    with tempfile.TemporaryDirectory(prefix='identity-stack-material-') as temp:
     path=Path(temp)
-    material={'ca.pem':bundle['ca_certificate_pem'],'mongo.pem':bundle['mongo_certificate_key_pem'],'replica.key':bundle['mongo_replica_key'],'service.json':json.dumps(service_config(bundle))}
+    fixture_config=service_config(bundle);fixture_config['registration_invite_sha256']=hashlib.sha256(b'synthetic-stack-invite-2026').hexdigest()
+    material={'ca.pem':bundle['ca_certificate_pem'],'mongo.pem':bundle['mongo_certificate_key_pem'],'replica.key':bundle['mongo_replica_key'],'service.json':json.dumps(fixture_config)}
     for name,value in material.items():(path/name).write_text(value)
     docker('run','--rm','--network','none','--mount','type=volume,src='+config_volume+',dst=/out','--mount','type=bind,src='+temp+',dst=/fixture,readonly','--entrypoint','bash',host.MONGO_IMAGE,'-c','cp /fixture/service.json /out/service.json && chown 65532:65532 /out/service.json && chmod 400 /out/service.json')
     docker('run','-d','--name',mongo,'--network',network,'--network-alias','identity-mongo','--mount','type=volume,src='+database+',dst=/data/db','--mount','type=bind,src='+temp+',dst=/fixture,readonly','--entrypoint','bash',host.MONGO_IMAGE,'-c','cp /fixture/ca.pem /tmp/ca.pem && cp /fixture/mongo.pem /tmp/mongo.pem && cp /fixture/replica.key /tmp/replica.key && chown mongodb:mongodb /tmp/mongo.pem /tmp/replica.key /data/db && chmod 400 /tmp/mongo.pem /tmp/replica.key && exec gosu mongodb mongod --replSet identity-staging-rs --bind_ip_all --wiredTigerCacheSizeGB 0.25 --keyFile /tmp/replica.key --tlsMode requireTLS --tlsCertificateKeyFile /tmp/mongo.pem --tlsCAFile /tmp/ca.pem --tlsAllowConnectionsWithoutCertificates');containers.append(mongo)
@@ -212,7 +214,10 @@ async function call(path,body,requestOrigin,cookie,serverCredential,expected) {
  assert.equal(result.status,expected,'real Identity status for '+path);
  return result;
 }
-if (REGISTER) await call('/api/identity/register',credentials,central,null,null,201);
+if (REGISTER) {
+ await call('/api/identity/register',credentials,central,null,null,401);
+ await call('/api/identity/register',{...credentials,inviteCode:'synthetic-stack-invite-2026'},central,null,null,201);
+}
 const login=await call('/api/identity/login',credentials,central,null,null,204);
 assert(login.headers['set-cookie'][0].includes('HttpOnly'));
 const cookie=login.headers['set-cookie'][0].split(';')[0];

@@ -37,7 +37,11 @@ try{
  if(process.env.FOOTBALL_REAL_IDENTITY_SMOKE==='true'){
   const username='football_smoke_'+randomBytes(5).toString('hex'),password=randomBytes(32).toString('base64url');
   assert.match(username,/^[a-z][a-z0-9_]{2,31}$/);
-  const registered=await native('/api/identity/register',{username,password});
+  // The explicitly enabled live enrollment smoke now requires an operator
+  // invitation. Never log the input or use a default value.
+  const inviteCode=process.env.SHADOWOPS_STAGING_INVITE_CODE;
+  assert.ok(typeof inviteCode==='string'&&inviteCode.length>=16&&inviteCode.length<=128,'staging invitation required for enrollment smoke');
+  const registered=await native('/api/identity/register',{username,password,inviteCode});
   assert.equal(registered.status,201,'native ordinary staging registration');await registered.body?.cancel();
   const signed=await native('/api/identity/login',{username,password});assert.equal(signed.status,204,'native staging login');
   const cookie=signed.headers.getSetCookie().find(value=>value.startsWith('__Host-shadowops_sso_staging='));assert.ok(cookie);

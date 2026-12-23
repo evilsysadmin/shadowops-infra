@@ -92,7 +92,7 @@ func setupMode(t *testing.T, browser bool) *fixture {
 	}
 	h, err := NewStagingHandler(issuer, bytes.Repeat([]byte{0x66}, ed25519.SeedSize))
 	if browser {
-		h, err = NewStagingBrowserHandler(ctx, issuer, bytes.Repeat([]byte{0x66}, ed25519.SeedSize))
+		h, err = NewStagingBrowserHandler(ctx, issuer, bytes.Repeat([]byte{0x66}, ed25519.SeedSize), syntheticInvitation(t))
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -202,20 +202,36 @@ func (f *fixture) appClaims(t *testing.T, web *http.Client, origin string) claim
 	return c
 }
 
+func TestHTTPSRegistrationRequiresInvitationBeforeAccountLookup(t *testing.T) {
+	f := setupMode(t, true)
+	const login = `{"username":"guest_player","password":"correct-synthetic-password-2026"}`
+	registration := strings.TrimSuffix(login, "}") + `,"inviteCode":"` + testInvitation + `"}`
+	f.request(t, f.web, "/api/identity/register", StagingOrigin, login, 401)
+	f.request(t, f.web, "/api/identity/register", StagingOrigin, strings.Replace(registration, testInvitation, "incorrect-invite-2026", 1), 401)
+	if count, err := f.db.Collection("pending_accounts").CountDocuments(context.Background(), bson.D{}); err != nil || count != 1 {
+		t.Fatal("denied invitation changed account collection", err)
+	}
+	f.request(t, f.web, "/api/identity/register", StagingOrigin, registration, 201)
+	// Wrong/missing invitations do not even reveal an existing username.
+	f.request(t, f.web, "/api/identity/register", StagingOrigin, login, 401)
+	f.request(t, f.web, "/api/identity/login", StagingOrigin, login, 204)
+}
+
 func TestHTTPSNativeSignupLoginAndRecoveryUseCentralName(t *testing.T) {
 	f := setupMode(t, true)
 	const login = `{"username":"central_player","password":"correct-synthetic-password-2026"}`
+	registration := strings.TrimSuffix(login, "}") + `,"inviteCode":"` + testInvitation + `"}`
 	product := "https://staging.chronicles.shadowops.dpdns.org"
 	f.request(t, f.web, "/api/identity/register", product, login, 403)
-	f.request(t, f.web, "/api/identity/register", StagingOrigin, `{"username":"central_player","password":"short"}`, 401)
-	headers, body := f.request(t, f.web, "/api/identity/register", StagingOrigin, login, 201)
+	f.request(t, f.web, "/api/identity/register", StagingOrigin, `{"username":"central_player","password":"short","inviteCode":"`+testInvitation+`"}`, 401)
+	headers, body := f.request(t, f.web, "/api/identity/register", StagingOrigin, registration, 201)
 	var recovery struct {
 		Code string `json:"recoveryCode"`
 	}
 	if json.Unmarshal(body, &recovery) != nil || len(recovery.Code) != 48 || headers.Get("Set-Cookie") != "" {
 		t.Fatal("registration did not return a single backup code without a session")
 	}
-	f.request(t, f.web, "/api/identity/register", StagingOrigin, login, 409)
+	f.request(t, f.web, "/api/identity/register", StagingOrigin, registration, 409)
 	f.request(t, f.web, "/api/identity/login", StagingOrigin, `{"subject":"`+testSubject+`","password":"`+testPassword+`"}`, 401)
 	f.request(t, f.web, "/api/identity/login", StagingOrigin, login, 204)
 	var old []claims
