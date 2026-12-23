@@ -173,12 +173,12 @@ def _diagnose(sdk, config, expected, *, mode, pause, clock):
     profiles = {
         "wrapper": (OBSERVATION, verdict, "shadowops-identity-read-only-wrapper-fingerprint", 3000),
         "registered": (REGISTERED_OBSERVATION, registered_verdict,
-                       "shadowops-identity-read-only-registered-readers", 8000),
+                       "shadowops-identity-read-only-registered-readers", 4096),
     }
     if mode not in profiles:
         raise InventoryError("Unknown fixed fingerprint profile")
     observation, interpret, name, maximum = profiles[mode]
-    if any(token in observation for token in ("sudo ", "docker ", "ssh ")) or len(observation) > maximum:
+    if any(token in observation for token in ("sudo ", "docker ", "ssh ")) or len(observation.encode("utf-8")) > maximum:
         raise InventoryError("Unsafe fixed host fingerprint request")
     compartment, instance = verified_run_command_host(sdk, config)
     models = sdk.compute_instance_agent.models

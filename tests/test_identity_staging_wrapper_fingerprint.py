@@ -166,7 +166,7 @@ class FingerprintTests(unittest.TestCase):
         for wanted in ("identity_staging_backup.py","identity_staging_host_catalog.py",
                        "platform-contract.json","shadowops-identity-atlas-backup"):
             self.assertIn(wanted,probe.REGISTERED_OBSERVATION)
-        self.assertLessEqual(len(probe.REGISTERED_OBSERVATION),8000)
+        self.assertLessEqual(len(probe.REGISTERED_OBSERVATION.encode("utf-8")),4096)
         import subprocess
         fixture = " ".join(expected)
         shell = subprocess.run(["bash","-c", 'printf "%s" " $1" | sha256sum', "bash", fixture],
