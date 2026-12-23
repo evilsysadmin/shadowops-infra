@@ -93,13 +93,22 @@ def verify(env, *, request=None):
         wrong=secrets.token_urlsafe(32)
         if hashlib.sha256(wrong.encode()).digest()==hashlib.sha256(code.encode()).digest():
             raise VerifyBlocked("random-fixture-collision")
-        require("invite-missing","/api/identity/register",credentials,401)
-        require("invite-wrong","/api/identity/register",{**credentials,"inviteCode":wrong},401)
-        require("invite-correct-existing","/api/identity/register",{**credentials,"inviteCode":code},409)
+        # Existing login passwords may predate the current enrollment
+        # policy. Use a separate ephemeral valid eight-character candidate
+        # for registration of the already-proven duplicate username only.
+        letters = "".join(secrets.choice("abcdefghijklmnopqrstuvwxyz") for _ in range(7))
+        registration = {"username": username, "password": letters + "!"}
+        require("invite-missing","/api/identity/register",registration,401)
+        require("invite-wrong","/api/identity/register",{**registration,"inviteCode":wrong},401)
+        require("invite-correct-existing","/api/identity/register",{**registration,"inviteCode":code},409)
+        # With a valid invite and duplicate username, rejected passwords must
+        # fail before the duplicate-name boundary. Never create an account.
+        require("password-too-short","/api/identity/register",{**registration,"password":letters[:6]+"!","inviteCode":code},401)
+        require("password-no-symbol","/api/identity/register",{**registration,"password":letters+"a","inviteCode":code},401)
     finally:
         require("logout","/api/identity/logout",{},204)
     release("release-after")
-    return "STAGING_INVITATION_VERIFIED source_sha="+expected+" absent=401 wrong=401 correct_existing=409 existing_login=204 logout=204"
+    return "STAGING_INVITATION_VERIFIED source_sha="+expected+" absent=401 wrong=401 correct_existing=409 existing_login=204 logout=204 min8_symbol=409 short=401 no_symbol=401"
 
 
 def main():
@@ -114,9 +123,9 @@ def main():
         # Never pass exception text or arbitrary provider values to logs.
         phases={"context","dispatch-context","configuration","random-fixture-collision",
                 "release-before","release-after","release-before-receipt","release-after-receipt",
-                "existing-login","invite-missing","invite-wrong","invite-correct-existing","logout"}
+                "existing-login","invite-missing","invite-wrong","invite-correct-existing","logout","password-too-short","password-no-symbol"}
         phases |= {phase+"-transport" for phase in ("release-before","release-after",
-                    "existing-login","invite-missing","invite-wrong","invite-correct-existing","logout")}
+                    "existing-login","invite-missing","invite-wrong","invite-correct-existing","logout","password-too-short","password-no-symbol")}
         phase=error.phase if error.phase in phases else "unknown"
         status=f" http={error.status}" if error.status is not None else ""
         print(f"STAGING_INVITATION_VERIFY_BLOCKED phase={phase}{status}",file=sys.stderr)
