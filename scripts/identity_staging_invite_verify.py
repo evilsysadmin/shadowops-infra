@@ -14,7 +14,11 @@ HOST = "https://id-staging.shadowops.dpdns.org"
 SHA = re.compile(r"[a-f0-9]{40}\Z")
 
 class VerifyBlocked(ValueError):
-    pass
+    def __init__(self, phase, status=None):
+        # Only constant phase names and numeric HTTP statuses; never response data.
+        self.phase = phase
+        self.status = status if type(status) is int and 100 <= status <= 599 else None
+        super().__init__(phase)
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
@@ -26,7 +30,8 @@ def make_requester():
     opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPCookieProcessor(jar))
     def request(path, body=None):
         data = None if body is None else json.dumps(body).encode()
-        headers = {"Cache-Control":"no-cache"}
+        headers = {"Cache-Control":"no-cache", "Accept":"application/json",
+                   "User-Agent":"ShadowOps-Portal-Synthetic-Receipt/1"}
         if data is not None:
             headers.update({"Origin":HOST,"Content-Type":"application/json"})
         req = urllib.request.Request(HOST+path, data=data, headers=headers,
@@ -51,28 +56,40 @@ def verify(env, *, request=None):
     if not SHA.fullmatch(expected) or username != "portal_e2e" or not 15 <= len(pwd) <= 1024 or not re.fullmatch(r"[!-~]{16,128}",code):
         raise VerifyBlocked("configuration")
     request = request or make_requester()
-    def release():
-        status,body=request("/api/identity/release")
-        if status != 200 or len(body)>4096 or json.loads(body) != {"service":"shadowops-identity","environment":"staging","source_sha":expected}:
-            raise VerifyBlocked("release")
-    def require(path,body,status):
-        if request(path,body)[0] != status:
-            raise VerifyBlocked(path.rsplit("/",1)[-1]+"-unexpected-status")
-    release()
+    def observed(phase, path, body=None):
+        try:
+            return request(path, body)
+        except (OSError, TimeoutError, urllib.error.URLError):
+            raise VerifyBlocked(phase+"-transport") from None
+    def release(phase):
+        status,body=observed(phase,"/api/identity/release")
+        if status != 200:
+            raise VerifyBlocked(phase,status)
+        try:
+            exact=len(body)<=4096 and json.loads(body) == {"service":"shadowops-identity","environment":"staging","source_sha":expected}
+        except (ValueError,UnicodeError):
+            exact=False
+        if not exact:
+            raise VerifyBlocked(phase+"-receipt")
+    def require(phase,path,body,status):
+        actual=observed(phase,path,body)[0]
+        if actual != status:
+            raise VerifyBlocked(phase,actual)
+    release("release-before")
     credentials={"username":username,"password":pwd}
     # Prove the synthetic account exists before any duplicate-registration
     # probe. Never intentionally create a new live account.
-    require("/api/identity/login",credentials,204)
+    require("existing-login","/api/identity/login",credentials,204)
     try:
         wrong=secrets.token_urlsafe(32)
         if hashlib.sha256(wrong.encode()).digest()==hashlib.sha256(code.encode()).digest():
             raise VerifyBlocked("random-fixture-collision")
-        require("/api/identity/register",credentials,401)
-        require("/api/identity/register",{**credentials,"inviteCode":wrong},401)
-        require("/api/identity/register",{**credentials,"inviteCode":code},409)
+        require("invite-missing","/api/identity/register",credentials,401)
+        require("invite-wrong","/api/identity/register",{**credentials,"inviteCode":wrong},401)
+        require("invite-correct-existing","/api/identity/register",{**credentials,"inviteCode":code},409)
     finally:
-        require("/api/identity/logout",{},204)
-    release()
+        require("logout","/api/identity/logout",{},204)
+    release("release-after")
     return "STAGING_INVITATION_VERIFIED source_sha="+expected+" absent=401 wrong=401 correct_existing=409 existing_login=204 logout=204"
 
 
@@ -80,8 +97,19 @@ def main():
     try:
         print(verify(os.environ))
         return 0
+    except VerifyBlocked as error:
+        # Never pass exception text or arbitrary provider values to logs.
+        phases={"context","configuration","random-fixture-collision",
+                "release-before","release-after","release-before-receipt","release-after-receipt",
+                "existing-login","invite-missing","invite-wrong","invite-correct-existing","logout"}
+        phases |= {phase+"-transport" for phase in ("release-before","release-after",
+                    "existing-login","invite-missing","invite-wrong","invite-correct-existing","logout")}
+        phase=error.phase if error.phase in phases else "unknown"
+        status=f" http={error.status}" if error.status is not None else ""
+        print(f"STAGING_INVITATION_VERIFY_BLOCKED phase={phase}{status}",file=sys.stderr)
+        return 1
     except Exception:
-        print("STAGING_INVITATION_VERIFY_BLOCKED",file=sys.stderr)
+        print("STAGING_INVITATION_VERIFY_BLOCKED phase=unexpected",file=sys.stderr)
         return 1
 
 
