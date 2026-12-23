@@ -317,13 +317,13 @@ def registered_custody_reader(*, project, audience, vault, local_reader, root, p
 
 
 def installed_registered_operation(project, *, vault, local_reader, prepare, release_helper,
-                                   preflight, backup):
+                                   preflight, backup, image_pair=None):
     prepare_imports()
     from identity_staging_host_catalog import trusted_catalog_root
     from identity_staging_registered_reader_policy import verify_installation
     from portal_registered_host_readiness import verify_registered_host_readers
     from project_registered_identity import ConsumerPolicy
-    from radar_atlas_host_operator import reconcile_registered
+    from radar_atlas_host_operator import reconcile_registered, upgrade_registered_image
 
     root = trusted_catalog_root()
     audience = ConsumerPolicy(project, root=root).audience
@@ -332,8 +332,13 @@ def installed_registered_operation(project, *, vault, local_reader, prepare, rel
     current = registered_custody_reader(
         project=project, audience=audience, vault=vault, local_reader=local_reader, root=root,
         proof=proof, verify_code=verify_installation, catalog_root=trusted_catalog_root)
-    return reconcile_registered(project, root=root, prepare=prepare, release_helper=release_helper,
-                                preflight=preflight, backup=backup, vault_service=current)
+    helpers = dict(root=root, prepare=prepare, release_helper=release_helper,
+                   preflight=preflight, backup=backup, vault_service=current)
+    if image_pair is not None:
+        if proof.get("active") is not True:
+            raise ValueError("Registered active custody required")
+        return upgrade_registered_image(project, *image_pair, **helpers)
+    return reconcile_registered(project, **helpers)
 
 
 def execute_registered_operation(argv, *, uid=os.geteuid, load=load_helper,
@@ -345,6 +350,25 @@ def execute_registered_operation(argv, *, uid=os.geteuid, load=load_helper,
     project, vault, _ = registered_project(argv, "reconcile-registered", policy_for)
     helpers = {name: load(name, SBIN / filename) for name, filename in HELPERS.items()}
     return operate(project, vault=vault, **helpers)
+
+
+def execute_registered_image_upgrade(argv, *, uid=os.geteuid, load=load_helper,
+                                     policy_for=registered_policy,
+                                     operate=installed_registered_operation):
+    """Root-only exact image pair, same reviewed active registered mount."""
+    if uid() != 0:
+        raise ValueError("Root operator only")
+    if len(argv) != 7:
+        raise ValueError("Distinct immutable image pair required")
+    project, vault, _ = registered_project(argv[:3], "upgrade-registered-image", policy_for)
+    old_sha, old_digest, new_sha, new_digest = argv[3:]
+    if (not SHA.fullmatch(old_sha) or not SHA.fullmatch(new_sha)
+            or not DIGEST.fullmatch(old_digest) or not DIGEST.fullmatch(new_digest)
+            or old_sha == new_sha or old_digest == new_digest):
+        raise ValueError("Distinct immutable image pair required")
+    helpers = {name: load(name, SBIN / filename) for name, filename in HELPERS.items()}
+    return operate(project, vault=vault,
+                   image_pair=(old_sha, old_digest, new_sha, new_digest), **helpers)
 
 
 def installed_image_upgrade(*args, **helpers):
@@ -380,6 +404,7 @@ BLOCK_REASONS = {
     "Root operator only": "root-required",
     "Portal custody and compatible readers required": "portal-custody-or-readers-unverified",
     "Registered custody and compatible readers required": "registered-custody-or-readers-unverified",
+    "Registered active custody required": "registered-active-custody-unverified",
     "Invalid registered project request": "invalid-registered-project-request",
     "Invalid portal operation": "invalid-portal-operation",
     "Distinct image and unchanged registered config required": "invalid-release-pair",
@@ -492,6 +517,11 @@ def main():
             if result.get("status") not in ("activated", "already-configured-callbacks-verified"):
                 raise ValueError("Unknown reconciliation result")
             print("REGISTERED_RECONCILE_OK project=" + sys.argv[2] + " status=" + result["status"]
+                  + " source_sha=" + result["source_sha"] + " digest=" + result["digest"])
+            return 0
+        if sys.argv[1:2] == ["upgrade-registered-image"]:
+            result = execute_registered_image_upgrade(sys.argv[1:])
+            print("REGISTERED_IMAGE_UPGRADE_OK project=" + sys.argv[2]
                   + " source_sha=" + result["source_sha"] + " digest=" + result["digest"])
             return 0
         if sys.argv[1:2] in (["reconcile-project"], ["verify-project"]):

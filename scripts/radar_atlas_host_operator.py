@@ -400,13 +400,23 @@ def upgrade_active_image(old_sha, old_digest, new_sha, new_digest, *, prepare, r
                    include_pawn_action=True)
 
 
-def upgrade_registered_portal_image(old_sha, old_digest, new_sha, new_digest, *, root,
-                                    prepare, release_helper, preflight, backup, vault_service,
-                                    lock=exclusive, check_shared=verify_shared_a1_containers,
-                                    restore=require_atlas_restore_evidence, runner=observe_run):
-    """Explicit image-only upgrade on the exact active portal registered mount."""
+def upgrade_registered_portal_image(old_sha, old_digest, new_sha, new_digest, **helpers):
+    """Retain the existing portal-only entrypoint."""
+    return upgrade_registered_image("universe-portal", old_sha, old_digest, new_sha, new_digest, **helpers)
+
+
+def upgrade_registered_image(project, old_sha, old_digest, new_sha, new_digest, *, root,
+                             prepare, release_helper, preflight, backup, vault_service,
+                             lock=exclusive, check_shared=verify_shared_a1_containers,
+                             restore=require_atlas_restore_evidence, runner=observe_run):
+    """Image-only upgrade on the exact active mount of a reviewed project.
+
+    The guarded update compares the observed live release with this exact
+    registered path before any mutation; an older active audience alone is
+    insufficient. No config, consumer, database or production changes.
+    """
     from project_registered_identity_transition import ReleasePolicy
-    policy = ReleasePolicy("universe-portal", root=root)
+    policy = ReleasePolicy(project, root=root)
     previous = {"config": policy.candidate_config, "source_sha": old_sha, "digest": old_digest}
     candidate = {**previous, "source_sha": new_sha, "digest": new_digest}
     policy.check_image_pair(previous, candidate)
