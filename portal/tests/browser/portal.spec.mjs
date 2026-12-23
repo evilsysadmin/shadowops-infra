@@ -599,3 +599,48 @@ for (const width of [360,390,430,1440]) {
     await expect(page).toHaveURL('https://staging.pawnaction.shadowops.dpdns.org/');
   });
 }
+
+test('staging catalogue detects a new protected release without navigation and reloads only on demand',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await page.clock.install();
+  let published=null,documents=0,probes=0;
+  await page.route('https://staging.shadowops.dpdns.org/**',async route=>{
+    const u=new URL(route.request().url());
+    if(u.pathname==='/')documents++;
+    if(u.pathname==='/release.json'){
+      probes++;
+      return route.fulfill({status:published?200:503,contentType:'application/json',
+        body:JSON.stringify({build:published,environment:'staging',authentication:{provider:'shadowops-id',audience:'universe-portal',required:true}})});
+    }
+    await route.fulfill({response:await route.fetch({url:'http://127.0.0.1:4173'+u.pathname+u.search})});
+  });
+  await page.goto('https://staging.shadowops.dpdns.org/');
+  await expect(page.getByRole('heading',{name:'Todos los juegos'})).toBeVisible();
+  const running=await page.locator('html').getAttribute('data-source-sha');
+  expect(running).toMatch(/^[a-f0-9]{40}$/);
+  const notice=page.locator('.portal-release-notice');
+  await expect.poll(()=>probes).toBe(1);
+  await expect(page.locator("html")).toHaveAttribute("data-release-check","unavailable");
+  await expect(notice).toBeHidden();
+  published=running==='b'.repeat(40)?'c'.repeat(40):'b'.repeat(40);
+  await page.clock.fastForward(120001);
+  await expect(notice).toBeVisible();
+  await expect(notice.getByText('Nueva versión disponible')).toBeVisible();
+  expect(documents).toBe(1);
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth)).toBeLessThanOrEqual(1);
+  await notice.getByRole('button',{name:'Más tarde'}).click();
+  await expect(notice).toBeHidden();
+  await page.clock.fastForward(120001);
+  await expect.poll(()=>probes).toBe(3);
+  await expect(page.locator("html")).toHaveAttribute("data-release-check","newer");
+  await expect(notice).toBeHidden();
+  published=published==='d'.repeat(40)?'e'.repeat(40):'d'.repeat(40);
+  await page.clock.fastForward(120001);
+  await expect(notice).toBeVisible();
+  expect(documents).toBe(1);
+  published=running;
+  await Promise.all([page.waitForNavigation(),notice.getByRole('button',{name:'Actualizar'}).click()]);
+  await expect(page.getByRole('heading',{name:'Todos los juegos'})).toBeVisible();
+  await expect(notice).toBeHidden();
+  expect(documents).toBe(2);
+});
