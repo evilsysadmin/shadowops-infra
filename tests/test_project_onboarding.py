@@ -1443,8 +1443,7 @@ class OnboardingTests(unittest.TestCase):
                           "audience": "example", "entry": {"mode": "unclassified"}})
         self.assertFalse(proposal["publication_authorized"])
         self.assertEqual(proposal["required_project_credentials"],
-                         {"deploy": "SHADOWOPS_EXAMPLE_GAME_PAGES_DEPLOY_TOKEN",
-                          "provision": "SHADOWOPS_EXAMPLE_GAME_PAGES_PROVISION_TOKEN"})
+                         {"onboarding": "SHADOWOPS_STAGING_ONBOARDING_TOKEN"})
         self.assertEqual(proposal["operator_commands"]["credentials"],
                          "make onboard-game PROJECT=example-game MODE=credentials")
         runner.assert_not_called()
@@ -1453,6 +1452,43 @@ class OnboardingTests(unittest.TestCase):
                 onboarding.scaffold("example-game", profile=onboarding.LOCKED_DOMAIN, host_slug=host)
         with self.assertRaises(onboarding.OnboardingError):
             onboarding.scaffold("example-game", profile="invented")
+
+    def test_locked_projects_use_only_common_onboarding_secret(self):
+        root = self.registered_root()
+        path = root / "config/projects/example-game.json"
+        descriptor = json.loads(path.read_text())
+        self.assertEqual(onboarding.onboarding_credential_name("example-game", "deploy", root=root),
+                         "SHADOWOPS_EXAMPLE_GAME_PAGES_DEPLOY_TOKEN")
+        descriptor.pop("release")
+        descriptor["staging_domain"] = onboarding.LOCKED_DOMAIN
+        path.write_text(json.dumps(descriptor))
+        for phase in ("create", "deploy", "provision"):
+            self.assertEqual(onboarding.onboarding_credential_name("example-game", phase, root=root),
+                             onboarding.SHARED_ONBOARDING_SECRET)
+        for project, phase in (("bad-game", "deploy"), ("example-game", "publish")):
+            with self.assertRaises(onboarding.OnboardingError):
+                onboarding.onboarding_credential_name(project, phase, root=root)
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
+                                       SimpleNamespace(returncode=1, stderr="HTTP 404")])
+        with patch.object(operator, "dispatch") as dispatch:
+            report = operator.run({"PROJECT": "example-game", "MODE": "credentials"}, root=root, runner=runner)
+        self.assertEqual(report["missing"], [onboarding.SHARED_ONBOARDING_SECRET])
+        self.assertEqual(runner.call_count, 2)
+        self.assertIn("/environments/staging/secrets/" + onboarding.SHARED_ONBOARDING_SECRET,
+                      runner.call_args.args[0][-1])
+        dispatch.assert_not_called()
+        runner.reset_mock(side_effect=True)
+        runner.return_value = SimpleNamespace(stdout="evilsysadmin")
+        with patch.object(operator.os, "geteuid", return_value=1000), \
+             patch.object(operator.sys.stdin, "isatty", return_value=True), \
+             patch.object(operator, "credential_present", return_value=False) as metadata, \
+             patch.object(operator, "dispatch") as dispatch:
+            blocked = operator.run({"PROJECT": "example-game", "MODE": "apply"}, root=root, runner=runner)
+        self.assertEqual(blocked["reason"], "shared-onboarding-credential-not-provisioned")
+        metadata.assert_called_once_with(onboarding.SHARED_ONBOARDING_SECRET, runner=runner)
+        dispatch.assert_not_called()
+        with operator.journal.session("example-game") as state:
+            self.assertIsNone(state.read())
 
     def test_registered_credentials_reports_both_names_without_mutation(self):
         root = self.registered_root()

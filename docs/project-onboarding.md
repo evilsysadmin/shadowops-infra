@@ -751,14 +751,25 @@ make onboard-game PROJECT=example-game MODE=scaffold SOURCE_ACCESS=public PROFIL
 
 The proposal includes the exact descriptor, inert Identity registration,
 unclassified persistence registry entry (no storage provisioning),
-unique host and Pages namespace, required project-scoped token names and
+unique host and Pages namespace, required onboarding token name and
 the operator commands. Review and merge those declarative changes first.
-Then `MODE=credentials` checks both token names in one read-only operation
-using the authenticated ShadowOps GitHub CLI account. It reports names and
-presence only; no token values or scope claims. After the empty Pages project
-exists, prepare both missing project credentials together and re-run
-`MODE=apply`; the same durable journal resumes, without replaying unknown
-writes. `MODE=verify` reports the locked HTTPS surface, not gameplay.
+Then `MODE=credentials` checks the required token metadata using the
+authenticated ShadowOps GitHub CLI account. It reports names and presence
+only; no token values or scope claims. For new locked-domain projects, use
+one common `SHADOWOPS_STAGING_ONBOARDING_TOKEN` in the protected Infra
+`staging` environment only, with Pages Write for the ShadowOps Cloudflare
+account and DNS Write for the ShadowOps zone (and only necessary read
+permissions). Keep the existing separate inventory-read secret. Pages
+and DNS grants are account/zone-wide, not hostname-scoped: never expose the
+writer to application repos, PR jobs, Identity activation or release
+publication. The reviewed registered target, exact-main fence, empty-project
+checks, fixed deny-only Worker bytes and domain ownership checks remain
+mandatory. There is no fallback to another token. Existing release profiles
+keep their previous credential selection; no forced migration or revocation.
+
+Once the common token exists, `MODE=apply` orchestrates all three locked
+phases from one command; the durable journal resumes without replaying
+unknown writes. `MODE=verify` reports the locked HTTPS surface, not gameplay.
 The published CI and Identity gates remain independent.
 
 

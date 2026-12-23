@@ -305,7 +305,9 @@ class RegisteredProvisionTests(unittest.TestCase):
                          "vars.SHADOWOPS_REGISTERED_PAGES_APPLY == 'enabled'",
                          "inputs.confirm == 'RECONCILE_REGISTERED_STAGING_PAGES'",
                          "environment:\n      name: staging", "CLOUDFLARE_INVENTORY_READ_TOKEN",
-                         "project_registered_pages_provision.py reconcile-empty"):
+                         "project_registered_pages_provision.py reconcile-empty",
+                         'onboarding_credential_name(sys.argv[1],"create")',
+                         "secrets[steps.target.outputs.secret]"):
             self.assertIn(expected, job)
         self.assertLess(job.index("commits/main --jq .sha"), job.index("reconcile-empty \"$PROJECT\""))
         self.assertNotIn("wrangler", job)

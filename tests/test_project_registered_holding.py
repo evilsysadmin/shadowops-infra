@@ -139,11 +139,15 @@ class HoldingTests(unittest.TestCase):
         job = text.split("  registered-holding-shell:", 1)[1]
         for value in ("inputs.mode == 'holding-shell'", "vars.SHADOWOPS_REGISTERED_PAGES_APPLY == 'enabled'",
                       "inputs.confirm == 'RECONCILE_REGISTERED_STAGING_PAGES'", "name: staging",
-                      "SHADOWOPS_%s_PAGES_DEPLOY_TOKEN", "secrets[steps.target.outputs.secret]",
+                      'onboarding_credential_name(sys.argv[1],"deploy")', "secrets[steps.target.outputs.secret]",
                       "project_registered_holding.py preflight", "project_registered_holding.py postflight"):
             self.assertIn(value, job)
         self.assertNotIn("secrets.CLOUDFLARE_API_TOKEN", job)
         self.assertLess(job.index("project_registered_holding.py preflight"), job.index("wrangler@"))
+        release = text.split("\n  registered-package:", 1)[1]
+        self.assertNotIn("onboarding_credential_name", release)
+        self.assertNotIn("SHADOWOPS_STAGING_ONBOARDING_TOKEN", release)
+
 
 
 if __name__ == "__main__":

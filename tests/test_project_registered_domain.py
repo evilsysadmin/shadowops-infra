@@ -156,7 +156,7 @@ class DomainTests(unittest.TestCase):
         workflow = (onboarding.ROOT / ".github/workflows/project-onboarding.yml").read_text()
         job = workflow.split("  registered-domain:", 1)[1].split("\n  registered-package:", 1)[0]
         for value in ("inputs.mode == 'domain'", "github.ref == 'refs/heads/main'", "name: staging",
-                      "SHADOWOPS_%s_PAGES_PROVISION_TOKEN", "project_registered_domain.py reconcile",
+                      'onboarding_credential_name(sys.argv[1],"provision")', "project_registered_domain.py reconcile",
                       "project_registered_domain.py audit", "CLOUDFLARE_INVENTORY_READ_TOKEN"):
             self.assertIn(value, job)
         self.assertNotIn("PAGES_DEPLOY_TOKEN", job)

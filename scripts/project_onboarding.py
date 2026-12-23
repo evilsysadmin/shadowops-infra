@@ -263,10 +263,28 @@ def _plan(project, item):
     }
 
  
-def project_pages_credentials(project):
+SHARED_ONBOARDING_SECRET = "SHADOWOPS_STAGING_ONBOARDING_TOKEN"
+
+def project_pages_credentials(project, *, shared=False):
     require(matches(SLUG, project) and len(project) <= 45, "Invalid project credential identity")
+    if shared:
+        return {"onboarding": SHARED_ONBOARDING_SECRET}
     prefix = "SHADOWOPS_" + project.upper().replace("-", "_") + "_PAGES_"
     return {purpose.lower(): prefix + purpose + "_TOKEN" for purpose in ("DEPLOY", "PROVISION")}
+
+
+def onboarding_credential_name(project, phase, *, root=ROOT):
+    """Only registered locked-domain projects use the common onboarding writer.
+
+    No fallback, no use by gameplay publication or Identity activation.
+    """
+    require(phase in ("create", "deploy", "provision"), "Invalid onboarding credential phase")
+    item = catalog(root).get(project)
+    require(item is not None and project not in ("pawn-action", "tactical-shadowops")
+            and locked_domain_eligible(item), "No reviewed registered adapter for this project")
+    if item.get("staging_domain") == LOCKED_DOMAIN:
+        return SHARED_ONBOARDING_SECRET
+    return "CLOUDFLARE_API_TOKEN" if phase == "create" else project_pages_credentials(project)[phase]
 
 
 def locked_operator_commands(project):
@@ -334,11 +352,11 @@ def scaffold(project, *, access="private", profile="protected-web-v1", host_slug
                                          "audience": host_slug, "entry": {"mode": "unclassified"}},
                 "source_contract": {"repository": descriptor["source"]["repository"],
                                     "admission": "main-observed-not-admitted"},
-                "required_project_credentials": project_pages_credentials(project),
+                "required_project_credentials": project_pages_credentials(project, shared=True),
                 "operator_commands": locked_operator_commands(project),
                 "remaining": ["review-and-register-descriptor", "review-and-register-identity-consumer",
                               "review-and-register-unclassified-persistence",
-                              "reconcile-empty-pages-and-credentials", "verify-deny-only-holding-and-dns"],
+                              "verify-common-onboarding-credential", "verify-deny-only-holding-and-dns"],
                 "publication_authorized": False, "deployment": "not-executed"}
     policy = _release_policy(descriptor)
     require(all(existing.artifact_prefix != policy.artifact_prefix
