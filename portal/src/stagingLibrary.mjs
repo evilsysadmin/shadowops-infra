@@ -82,8 +82,7 @@ const GAMES = Object.freeze([
     "ACCIÓN · 3D",
     "Intriga, decisiones y espionaje en un mundo de sombras.",
     "#a0a9ba",
-    null,
-    "En desarrollo"
+    "blackprotocol"
   ]
 ].map(([id,title,genre,description,tone,subdomain,availability]) =>
   Object.freeze({id,title,genre,description,tone,
