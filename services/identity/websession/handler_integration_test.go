@@ -204,13 +204,14 @@ func (f *fixture) appClaims(t *testing.T, web *http.Client, origin string) claim
 
 func TestHTTPSRegistrationRequiresInvitationBeforeAccountLookup(t *testing.T) {
 	f := setupMode(t, true)
-	const login = `{"username":"guest_player","password":"correct-synthetic-password-2026"}`
+	const login = `{"username":"guest_player","password":"stage!ab"}`
 	registration := strings.TrimSuffix(login, "}") + `,"inviteCode":"` + testInvitation + `"}`
 	f.request(t, f.web, "/api/identity/register", StagingOrigin, login, 401)
 	f.request(t, f.web, "/api/identity/register", StagingOrigin, strings.Replace(registration, testInvitation, "incorrect-invite-2026", 1), 401)
 	if count, err := f.db.Collection("pending_accounts").CountDocuments(context.Background(), bson.D{}); err != nil || count != 1 {
 		t.Fatal("denied invitation changed account collection", err)
 	}
+	f.request(t, f.web, "/api/identity/register", StagingOrigin, strings.Replace(registration, "stage!ab", "abcdefgh", 1), 401)
 	f.request(t, f.web, "/api/identity/register", StagingOrigin, registration, 201)
 	// Wrong/missing invitations do not even reveal an existing username.
 	f.request(t, f.web, "/api/identity/register", StagingOrigin, login, 401)

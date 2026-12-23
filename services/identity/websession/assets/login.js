@@ -28,10 +28,10 @@ function choose(next) {
   document.querySelector('#recovery-field').hidden = next !== 'recover';
   document.querySelector('#password-label').textContent = next === 'login' ? 'Contraseña' : 'Contraseña nueva';
   password.autocomplete = next === 'login' ? 'current-password' : 'new-password';
-  password.minLength = next === 'login' ? 1 : 15;
+  password.minLength = next === 'login' ? 1 : 8;
   document.querySelector('#mode-hint').textContent = next === 'login' ? '' : next === 'register'
-    ? 'Necesitas una invitación. Usa al menos 15 caracteres de contraseña. Crear una cuenta no vincula cuentas anteriores.'
-    : 'Usa al menos 15 caracteres. Recuperar el acceso cerrará tus sesiones abiertas.';
+    ? 'Necesitas una invitación. Usa al menos 8 caracteres y un símbolo. Crear una cuenta no vincula cuentas anteriores.'
+    : 'Usa al menos 8 caracteres y un símbolo. Recuperar el acceso cerrará tus sesiones abiertas.';
   submit.textContent = next === 'login' ? 'Entrar y continuar' : next === 'register' ? 'Crear mi cuenta ShadowOps' : 'Recuperar mi cuenta';
   document.querySelectorAll('[data-mode]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.mode === next)));
   status.textContent = '';
@@ -42,7 +42,8 @@ document.querySelector('#backup-done').addEventListener('click', () => { choose(
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
-  password.setCustomValidity(mode !== 'login' && [...password.value].length < 15 ? 'Usa al menos 15 caracteres.' : '');
+  const invalidPassword = mode !== 'login' && ([...password.value].length < 8 || !/[\p{P}\p{S}]/u.test(password.value));
+  password.setCustomValidity(invalidPassword ? 'Usa al menos 8 caracteres y un símbolo.' : '');
   if (busy || !form.reportValidity()) return;
   busy = true;
   submit.disabled = true;
