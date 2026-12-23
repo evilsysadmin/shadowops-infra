@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/evilsysadmin/shadowops-infra/services/identity/issuance"
+	"github.com/evilsysadmin/shadowops-infra/services/identity/presence"
 )
 
 const FreshnessPath = "/api/identity/freshness"
@@ -25,6 +26,7 @@ type Service struct {
 	browser  *Handler
 	checkers map[[32]byte]*issuance.StagingAppFreshness
 	limits   limiter
+	presence *presenceIngress
 }
 
 // NewStagingServiceHandler enables the browser flow and an authenticated
@@ -99,6 +101,13 @@ func NewStagingServiceHandlerWithRegisteredOrigins(ctx context.Context, issuer *
 			return nil, issuance.ErrDenied
 		}
 		s.checkers[digest] = checker
+		if app == issuance.PawnAction {
+			tracker, err := presence.New()
+			if err != nil {
+				return nil, issuance.ErrStore
+			}
+			s.presence = &presenceIngress{digest: digest, check: checker.Check, tracker: tracker}
+		}
 	}
 	s.browser, err = NewStagingBrowserHandler(ctx, issuer, seed, invitation...)
 	if err != nil {
@@ -132,6 +141,14 @@ func consumerDigest(credential string) ([32]byte, bool) {
 }
 
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == PresencePath {
+		if s.presence == nil {
+			http.NotFound(w, r)
+			return
+		}
+		s.presence.ServeHTTP(w, r)
+		return
+	}
 	if r.URL.Path != FreshnessPath {
 		s.browser.ServeHTTP(w, r)
 		return

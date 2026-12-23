@@ -10,6 +10,7 @@ import (
 
 	"github.com/evilsysadmin/shadowops-infra/services/identity/admininventory"
 	"github.com/evilsysadmin/shadowops-infra/services/identity/issuance"
+	"github.com/evilsysadmin/shadowops-infra/services/identity/presence"
 )
 
 // AdminInventoryPath is a same-origin-only staging API. The runtime mounts it
@@ -18,8 +19,9 @@ const AdminInventoryPath = "/api/identity/admin/accounts"
 
 type adminInventoryReader func(context.Context, string, string, int) (admininventory.Page, error)
 type adminInventoryHandler struct {
-	read   adminInventoryReader
-	limits limiter
+	read    adminInventoryReader
+	limits  limiter
+	tracker *presence.Tracker
 }
 
 // NewStagingAdminInventoryHandler binds authentication and auditing to the
@@ -29,6 +31,19 @@ func NewStagingAdminInventoryHandler(reader *issuance.StagingAdminInventoryReade
 		return nil, issuance.ErrDenied
 	}
 	return &adminInventoryHandler{read: reader.StagingAdminInventory}, nil
+}
+
+// NewStagingAdminObservatoryHandler reuses the already provisioned audited
+// admin inventory authority; there is no separate secret or role override.
+func (s *Service) NewStagingAdminObservatoryHandler(reader *issuance.StagingAdminInventoryReader) (http.Handler, error) {
+	if s == nil || reader == nil {
+		return nil, issuance.ErrDenied
+	}
+	h := &adminInventoryHandler{read: reader.StagingAdminInventory}
+	if s.presence != nil {
+		h.tracker = s.presence.tracker
+	}
+	return h, nil
 }
 
 func (h *adminInventoryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -79,5 +94,23 @@ func (h *adminInventoryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	_ = json.NewEncoder(w).Encode(page)
+	// Only after the live, audited role/session transaction succeeds. Disabled
+	// accounts are not joined, even if a recent heartbeat awaits expiry.
+	var snapshot *presence.Snapshot
+	var activity []presence.AccountPhases
+	if h.tracker != nil {
+		subjects := make([]string, len(page.Accounts))
+		for n, account := range page.Accounts {
+			if account.State == "active" && !account.CredentialsDisabled && account.CurrentSessions > 0 {
+				subjects[n] = account.Subject
+			}
+		}
+		result, rows := h.tracker.AdminSnapshot(subjects)
+		snapshot, activity = &result, rows
+	}
+	_ = json.NewEncoder(w).Encode(struct {
+		admininventory.Page
+		Presence        *presence.Snapshot       `json:"presence,omitempty"`
+		AccountActivity []presence.AccountPhases `json:"accountActivity,omitempty"`
+	}{page, snapshot, activity})
 }

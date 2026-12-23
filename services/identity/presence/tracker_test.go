@@ -116,3 +116,30 @@ func TestConcurrentRefreshAndSnapshot(t *testing.T) {
 		t.Fatal("duplicate concurrent users")
 	}
 }
+
+func TestAdminJoinIsBoundedAndUsesSameExpiry(t *testing.T) {
+	tr, now := fixture(8)
+	if tr.Snapshot().Games["pawn-action"].Observed {
+		t.Fatal("unobserved pilot marked ready")
+	}
+	if err := tr.Touch(userA, "pawn-action", "playing"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Touch(userB, "tactical", "mission"); err != nil {
+		t.Fatal(err)
+	}
+	aggregate, rows := tr.AdminSnapshot([]string{userA, ""})
+	if aggregate.ActiveUsers != 2 || !aggregate.Games["pawn-action"].Observed || len(rows) != 2 || rows[0]["pawn-action"] != "playing" || len(rows[1]) != 0 {
+		t.Fatal("incorrect private join", aggregate, rows)
+	}
+	rows[0]["pawn-action"] = "fake"
+	*now = now.Add(TTL)
+	aggregate, rows = tr.AdminSnapshot([]string{userA, userB})
+	if aggregate.ActiveUsers != 0 || !aggregate.Games["pawn-action"].Observed || len(rows[0]) != 0 || len(rows[1]) != 0 {
+		t.Fatal("expired user still visible")
+	}
+	_, rows = tr.AdminSnapshot(make([]string, 51))
+	if rows != nil {
+		t.Fatal("unbounded join")
+	}
+}

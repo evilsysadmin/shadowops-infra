@@ -13,7 +13,7 @@ free-text labels. Maximum 1024 active account/game pairs; additional pairs
 are refused rather than evicting valid users. Expired entries are removed
 on heartbeat and scrape (private scrapes must continue when idle). Restart
 resets presence; telemetry recovers within the next heartbeat interval.
-No public endpoint or runtime activation is added by this contract.
+The staged service adds a POST-only ingress with the existing Pawn Action service credential and a live, audience-bound freshness check. It returns 204, never any telemetry or user data. No browser CORS, cookies, client timestamps, or free-text labels is admitted. No game sends heartbeats until the publisher adaptation is reviewed and deployed.
 
 ## Integration sequence (staging only)
 
@@ -25,17 +25,29 @@ No public endpoint or runtime activation is added by this contract.
    The server-to-server Identity ingress reuses the already provisioned
    application consumer credential and exact live JTI/session/account check.
    Dedicated bounded limits must not starve login or freshness traffic.
-3. Private aggregate-only scrape through existing monitoring trust boundary.
+3. First delivery surface: the existing Identity staging /admin page
+   (Observatorio ShadowOps). The inventory API already checks a live native
+   admin session and audits each read in a majority transaction, using the
+   separately provisioned inventory principal. Extend its successful response
+   with global observed presence, per-game phases, exact native registration
+   count, last-seven-days registrations and the existing per-account createdAt.
+   A bounded join with the already-authorized account page gives current
+   game/phase by account, without persisting identifiers or exposing them via
+   metrics. Non-eligible or sessionless accounts are not joined. No new
+   admin secret or username-based role bypass: use the existing audited role
+   operator for the verified owner account. Do not silently grant roles.
+   The HTML shell itself contains no private data; guest/user API reads stay
+   denied. Hide private data after logout or a failed read; no false zero
+   prior to the first admitted observation since service restart.
+4. Optional later private aggregate-only scrape through existing monitoring trust boundary.
    Gauge names: shadowops_active_users globally, shadowops_game_active_users
    by game, shadowops_game_active_players by game/phase. No account or per-mission
    label. Expose scrape health to distinguish no players from no data.
    Grafana on the existing miniPC shows concurrent users and game/phase counts.
    First prove the private export path before opening any listener.
-4. Verify duplicates, multiple games, expired sessions, hidden tabs, stale
+5. Verify duplicates, multiple games, expired sessions, hidden tabs, stale
    observations, cardinality and unavailable telemetry in synthetic staging.
-   Require actual pilot proof before rollout. Individual progress, if later
-   needed, belongs in a separate admin-authorized minimal-retention view,
-   never Prometheus labels.
+   Require actual pilot proof before rollout. Individual phases appear only in the existing authorized account roster, never Prometheus labels. Presence expires after 90s, even if a game session ends earlier; this is observed activity, not authorization or authoritative save state.
 
 This contract does not alter production, move DNS, provision credentials or
 migrate game deployment workflows. Tactical phase vocabulary is reserved for

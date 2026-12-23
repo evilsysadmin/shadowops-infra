@@ -77,14 +77,14 @@ func TestInventoryStagingPaginationAndIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(first.Accounts) != 1 || first.Accounts[0].Subject != ids[0] || first.Accounts[0].CurrentSessions != 1 || first.Next != ids[0] {
+	if len(first.Accounts) != 1 || first.Accounts[0].Subject != ids[0] || first.Accounts[0].CurrentSessions != 1 || first.Next != ids[0] || first.RegisteredTotal != 2 || first.RegisteredLast7Days != 2 {
 		t.Fatalf("unexpected first page: %+v", first)
 	}
 	next, err := inventory.List(ctx, first.Next, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(next.Accounts) != 1 || next.Accounts[0].Subject != ids[1] || next.Accounts[0].CurrentSessions != 0 || next.Next != "" {
+	if len(next.Accounts) != 1 || next.Accounts[0].Subject != ids[1] || next.Accounts[0].CurrentSessions != 0 || next.Next != "" || next.RegisteredTotal != 2 || next.RegisteredLast7Days != 2 {
 		t.Fatalf("unexpected second page: %+v", next)
 	}
 	encoded, _ := json.Marshal(first)

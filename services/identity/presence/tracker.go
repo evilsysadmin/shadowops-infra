@@ -39,19 +39,21 @@ type record struct {
 
 // Snapshot contains only bounded aggregate gauges, not a public API.
 type Snapshot struct {
-	ActiveUsers int
-	Games       map[string]GameSnapshot
+	ActiveUsers int                     `json:"activeUsers"`
+	Games       map[string]GameSnapshot `json:"games"`
 }
 type GameSnapshot struct {
-	ActiveUsers int
-	Phases      map[string]int
+	ActiveUsers int            `json:"activeUsers"`
+	Phases      map[string]int `json:"phases"`
+	Observed    bool           `json:"observed"`
 }
 type Tracker struct {
-	mu      sync.Mutex
-	salt    [32]byte
-	entries map[key]record
-	now     func() time.Time
-	max     int
+	mu       sync.Mutex
+	salt     [32]byte
+	entries  map[key]record
+	observed map[string]bool
+	now      func() time.Time
+	max      int
 }
 
 // New uses a per-process ephemeral HMAC key; raw subjects and stable
@@ -64,7 +66,7 @@ func New() (*Tracker, error) {
 	return newTracker(salt, time.Now, MaxEntries), nil
 }
 func newTracker(salt [32]byte, now func() time.Time, max int) *Tracker {
-	return &Tracker{salt: salt, entries: make(map[key]record), now: now, max: max}
+	return &Tracker{salt: salt, entries: make(map[key]record), observed: make(map[string]bool), now: now, max: max}
 }
 func validPhase(game, phase string) bool {
 	for _, allowed := range phases[game] {
@@ -106,6 +108,7 @@ func (t *Tracker) Touch(subject, game, phase string) error {
 		return ErrFull
 	}
 	t.entries[k] = record{phase: phase, expires: now.Add(TTL)}
+	t.observed[game] = true
 	return nil
 }
 
@@ -115,9 +118,43 @@ func (t *Tracker) Snapshot() Snapshot {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.expire(t.now())
+	return t.snapshotLocked()
+}
+
+// AccountPhases joins only subjects already authorized by the admin inventory.
+// The result is aligned with the supplied page, never a global identity list.
+type AccountPhases map[string]string
+
+// AdminSnapshot returns a consistent aggregate and a bounded per-page join.
+// The caller must enforce live platform-admin authorization first.
+func (t *Tracker) AdminSnapshot(subjects []string) (Snapshot, []AccountPhases) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.expire(t.now())
+	result := t.snapshotLocked()
+	if len(subjects) > 50 {
+		return result, nil
+	}
+	rows := make([]AccountPhases, len(subjects))
+	for n, subject := range subjects {
+		rows[n] = AccountPhases{}
+		if !subjectPattern.MatchString(subject) {
+			continue
+		}
+		id := t.subjectKey(subject)
+		for game := range phases {
+			if rec, ok := t.entries[key{subject: id, game: game}]; ok {
+				rows[n][game] = rec.phase
+			}
+		}
+	}
+	return result, rows
+}
+
+func (t *Tracker) snapshotLocked() Snapshot {
 	result := Snapshot{Games: map[string]GameSnapshot{}}
 	for game, allowed := range phases {
-		g := GameSnapshot{Phases: map[string]int{}}
+		g := GameSnapshot{Phases: map[string]int{}, Observed: t.observed[game]}
 		for _, phase := range allowed {
 			g.Phases[phase] = 0
 		}
