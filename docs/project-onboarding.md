@@ -859,7 +859,15 @@ verified deny-all shell, and the shared staging onboarding writer
 before attaching DNS. `MODE=credentials` checks its staging metadata once;
 no per-game onboarding token is required. Verify the canonical HTTPS 404 holding marker and
 provider receipt; no game launch link until independent authenticated
-gameplay is verified. Production remains unchanged.
+gameplay is verified. Production remains unchanged. For the explicit locked-only profile,
+a completed apply returns `locked-domain-ready` (exit 0) only after
+the historical domain receipt and fresh HTTPS denial observation.
+Read-only verify returns `locked-domain-observed` (exit 0) on fresh
+deny-only HTTPS; it does not prove live provider ownership. Both
+report `game_ready: false`, `publication_authorized: false` and
+the remaining Identity, game-publication and authenticated-gameplay steps.
+Missing evidence still returns blocked (exit 1). Existing release profiles
+are unchanged and cannot equate a holding page with gameplay readiness.
 
 ### Pawn Action: from DNS to protected gameplay
 
