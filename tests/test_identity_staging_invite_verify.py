@@ -78,3 +78,23 @@ class VerifyTests(unittest.TestCase):
             op.verify(ENV,request=req)
         self.assertEqual(cm.exception.phase,"release-before-transport")
         self.assertIsNone(cm.exception.status)
+
+    def test_correlated_dispatch_requires_exact_bot_context_before_network(self):
+        from unittest.mock import Mock
+        env={**ENV,"INVITE_DISPATCH_REQUEST":"456","INVITE_DISPATCH_INFRA_SHA":"b"*40,
+             "GITHUB_SHA":"b"*40,"GITHUB_ACTOR":"github-actions[bot]","GITHUB_RUN_ATTEMPT":"1"}
+        for change in ({"INVITE_DISPATCH_REQUEST":"x"}, {"GITHUB_SHA":"c"*40},
+                       {"GITHUB_ACTOR":"evilsysadmin"}, {"GITHUB_RUN_ATTEMPT":"2"},
+                       {"INVITE_DISPATCH_INFRA_SHA":""}):
+            read=Mock()
+            with self.assertRaises(op.VerifyBlocked) as cm:
+                op.verify({**env,**change},request=read)
+            self.assertEqual(cm.exception.phase,"dispatch-context")
+            read.assert_not_called()
+        def req(path,body=None):
+            if path.endswith('/release'):
+                return 200,json.dumps({"service":"shadowops-identity","environment":"staging","source_sha":"a"*40}).encode()
+            if path.endswith(('/login','/logout')):
+                return 204,b''
+            return (409 if body.get('inviteCode') == ENV['SHADOWOPS_STAGING_INVITE_CODE'] else 401),b''
+        self.assertIn("STAGING_INVITATION_VERIFIED", op.verify(env,request=req))
