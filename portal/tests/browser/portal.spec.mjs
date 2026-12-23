@@ -185,7 +185,7 @@ test('both deployed hosts link only to their own world environments, even withou
     }
     if (starLaunchable) {
       await expect(page.locator('.library-card')).toHaveCount(10);
-      await expect(page.locator('a.library-play')).toHaveCount(8);
+      await expect(page.locator('a.library-play')).toHaveCount(9);
       for (const [id,destination] of Object.entries(expected)) {
         await expect(page.locator(`.library-card[data-game="${id}"] a.library-play`)).toHaveAttribute('href',destination);
       }
@@ -535,7 +535,7 @@ test('normal catalog does not enable render timing instrumentation',async({page}
 });
 
 for (const width of [360,390,430,1440]) {
-  test(`staging library ${width}: eight direct links, no scroll overflow or WebGL`, async ({page},testInfo)=>{
+  test(`staging library ${width}: nine direct links, no scroll overflow or WebGL`, async ({page},testInfo)=>{
     await page.setViewportSize({width,height:900});
     await page.emulateMedia({reducedMotion:'reduce'});
     await page.route('https://staging.shadowops.dpdns.org/**',async route=>{
@@ -545,9 +545,9 @@ for (const width of [360,390,430,1440]) {
     await page.goto('https://staging.shadowops.dpdns.org/');
     await expect(page.getByRole('heading',{name:'Todos los juegos'})).toBeVisible();
     await expect(page.locator('.library-card')).toHaveCount(10);
-    await expect(page.locator('a.library-play')).toHaveCount(8);
+    await expect(page.locator('a.library-play')).toHaveCount(9);
     await expect(page.locator('.library-card[data-game="tactics"] a')).toHaveCount(0);
-    await expect(page.locator('.library-card[data-game="black-protocol"] a')).toHaveCount(0);
+    await expect(page.locator('.library-card[data-game="black-protocol"] a')).toHaveAttribute('href','https://staging.blackprotocol.shadowops.dpdns.org/');
     await expect(page.locator('canvas')).toHaveCount(0);
     await expect(page.locator('.library-cover')).toHaveCount(10);
     for (const id of ['chess','chronicles','star','tactical','football','pawn','billiards','bridge','tactics','black-protocol']) {
@@ -580,6 +580,7 @@ for (const width of [360,390,430,1440]) {
       'https://staging.pawnaction.shadowops.dpdns.org/',
       'https://staging.snooker.shadowops.dpdns.org/',
       'https://staging.bridgesquad.shadowops.dpdns.org/',
+      'https://staging.blackprotocol.shadowops.dpdns.org/',
     ]);
     await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth)).toBeLessThanOrEqual(1);
     await testInfo.attach('staging-library-'+width,{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
