@@ -580,6 +580,7 @@ for (const width of [360,390,430,1440]) {
       'https://staging.pawnaction.shadowops.dpdns.org/',
       'https://staging.snooker.shadowops.dpdns.org/',
       'https://staging.bridgesquad.shadowops.dpdns.org/',
+      'https://staging.blackprotocol.shadowops.dpdns.org/',
     ]);
     await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth)).toBeLessThanOrEqual(1);
     await testInfo.attach('staging-library-'+width,{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
