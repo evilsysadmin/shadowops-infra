@@ -12,8 +12,10 @@ export const COVERS = Object.freeze([
   ['football',144218,'ec337e3cf18c0135f4c75c49dbf015de1122966aac5d7385b0d6c96bfdafda3a'],
   ['pawn',141318,'f5e73c4380635361924a01643c4da9ac2eec35e48b58a244c11dbaefe638b5ae'],
   ['billiards',103656,'be910f41a08ff0bb4b4f6127cd95ace8fc6e45bb21b09bb3c26b0f3b83c1fb5a'],
-  ['bridge',83970,'f5b66edd95f3748f509ba8159b9178810c690df239d5ec3ae0e3c18c88edf10f'],
-].map(([id,size,sha256])=>Object.freeze({name:id+'-cover.webp',size,sha256})));
+  ['bridge',231302,'591c391cbd336f7bba196e0b38e27e9a5416992b94dd08c5a5be74dce4d89cb8','bridge-cover-v2.webp'],
+  ['tactics',219228,'2398de7b3587850b95249a922802f5dff78e8a2cb53bf3ee06f1e0a3d27fb941'],
+  ['black-protocol',191674,'58f3c8393a1962ebec61b5d173ca9cade75baba61501b86242c9fd86eaeb7a7e'],
+].map(([id,size,sha256,remoteName])=>Object.freeze({name:id+'-cover.webp',remoteName:remoteName??id+'-cover.webp',size,sha256})));
 
 export function verifiedCover(body,cover) {
   return body.length===cover.size && body.subarray(0,4).toString()==='RIFF' &&
@@ -22,7 +24,7 @@ export function verifiedCover(body,cover) {
 }
 
 export async function fetchCover(cover,fetcher=fetch) {
-  const response=await fetcher(COVER_BASE+cover.name,{
+  const response=await fetcher(COVER_BASE+cover.remoteName,{
     redirect:'error',signal:AbortSignal.timeout(20000),credentials:'omit',
   });
   if (!response.ok || response.headers.get('content-type')?.split(';')[0].trim()!=='image/webp' || !response.body) {

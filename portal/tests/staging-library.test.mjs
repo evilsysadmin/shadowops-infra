@@ -18,8 +18,10 @@ test('staging has ten unique games and eight distinct exact launch destinations'
     'https://staging.bridgesquad.shadowops.dpdns.org/',
   ]);
   assert.deepEqual(games.filter(game=>!game.destination).map(game=>[game.id,game.availability]),[
-    ['tactics','Dentro de Chronicles'],['black-protocol','En desarrollo'],
+    ['tactics','Juego independiente en desarrollo'],['black-protocol','En desarrollo'],
   ]);
+  assert.equal(games.find(game=>game.id==='bridge').genre,'ACCIÓN · ARCADE');
+  assert.match(games.find(game=>game.id==='bridge').description,/escuadrón/);
   assert.ok(Object.isFrozen(games));
   assert.ok(games.every(Object.isFrozen));
 });
@@ -37,16 +39,16 @@ test('only Chronicles selects the transitional central Identity provider',()=>{
     assert.equal(destination.hash,'');
   }
 });
-test('eight local key art files are valid WebP and fit their byte budgets',()=>{
+test('ten local key art files are valid WebP and fit their byte budgets',()=>{
   let total=0;
-  for (const id of stagingGamesForHost('staging.shadowops.dpdns.org').filter(game=>game.destination).map(game=>game.id)) {
+  for (const id of stagingGamesForHost('staging.shadowops.dpdns.org').map(game=>game.id)) {
     const body=readFileSync(new URL('../src/covers/'+id+'-cover.webp',import.meta.url));
     assert.equal(body.subarray(0,4).toString(),'RIFF');
     assert.equal(body.subarray(8,12).toString(),'WEBP');
     assert.ok(body.length>1024 && body.length<250000,id);
     total+=body.length;
   }
-  assert.ok(total<1000000);
+  assert.ok(total<1500000);
 });
 
 test('illustrated cards stay in one filtered grid, preserve direct links, and avoid blank results', async()=>{
@@ -68,7 +70,7 @@ test('illustrated cards stay in one filtered grid, preserve direct links, and av
   const cards=byClass('library-card');
   assert.equal(cards.length,10);
   assert.equal(byClass('library-grid').length,1);
-  assert.equal(byClass('library-cover').length,8);
+  assert.equal(byClass('library-cover').length,10);
   assert.equal(byClass('library-play').length,8);
   for(const image of byClass('library-cover')){
     assert.equal(image.alt,'');assert.equal(image.width,960);
