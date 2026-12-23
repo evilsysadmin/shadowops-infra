@@ -16,7 +16,8 @@ import sys
 import urllib.error
 import urllib.request
 
-from cloudflare_control_plane import API
+from cloudflare_control_plane import API, InventoryError
+from pawn_action_art_r2 import require_private as require_private_art, AdmissionError as ArtAdmissionError
 from pawn_action_pages import HOST, PROJECT
 from pawn_action_pages_shell import FALLBACK, HEADERS
 from pawn_action_domain_reconcile import inventory, safe_write_error
@@ -30,6 +31,8 @@ PROOF_KEY = "SHADOWOPS_PAWN_ACTION_SERVICE_CREDENTIAL"
 REVISION_KEY = "PAWN_ACTION_PRIVATE_RELEASE"
 BUCKET_KEY = "PAWN_ACTION_PRIVATE_R2"
 BUCKET = "pawn-action-staging-private"
+ART_BUCKET_KEY = "PAWN_ACTION_ART_R2"
+ART_BUCKET = "pawn-action"
 STRICT = "global_fetch_strictly_public"
 PROOF = re.compile(r"soc1_[A-Za-z0-9_-]{43}\Z")
 REVISION = re.compile(r"[a-f0-9]{16}\Z")
@@ -88,7 +91,14 @@ def vault_proof(sdk, env):
     return value
 
 
-def configs(project, revision, proof):
+def expected_buckets(art_enabled=False):
+    result = {BUCKET_KEY: {"name": BUCKET}}
+    if art_enabled:
+        result[ART_BUCKET_KEY] = {"name": ART_BUCKET}
+    return result
+
+
+def configs(project, revision, proof, *, art_enabled=False):
     if (not isinstance(project, dict) or project.get("name") != PROJECT
             or project.get("source") or project.get("production_branch") != "main"):
         raise ActivationError("Foreign Pages project")
@@ -113,7 +123,7 @@ def configs(project, revision, proof):
             raise ActivationError("Malformed binding inventory")
         if mode == "preview" and (env or buckets):
             raise ActivationError("Preview carries unexpected bindings")
-        if set(env) - {PROOF_KEY, REVISION_KEY} or set(buckets) - {BUCKET_KEY}:
+        if set(env) - {PROOF_KEY, REVISION_KEY} or set(buckets) - {BUCKET_KEY, ART_BUCKET_KEY}:
             raise ActivationError("Foreign Pages bindings")
         if PROOF_KEY in env and env[PROOF_KEY].get("type") != "secret_text":
             raise ActivationError("Foreign proof binding type")
@@ -121,6 +131,8 @@ def configs(project, revision, proof):
             raise ActivationError("Foreign revision binding type")
         if BUCKET_KEY in buckets and buckets[BUCKET_KEY].get("name") != BUCKET:
             raise ActivationError("Foreign R2 bucket binding")
+        if ART_BUCKET_KEY in buckets and buckets[ART_BUCKET_KEY].get("name") != ART_BUCKET:
+            raise ActivationError("Foreign art R2 bucket binding")
         for key in ("kv_namespaces", "d1_databases", "durable_object_namespaces",
                     "services", "ai_bindings", "analytics_engine_datasets", "queues"):
             if cfg.get(key):
@@ -129,12 +141,12 @@ def configs(project, revision, proof):
     result["production"].update({
         "env_vars": {PROOF_KEY: {"type": "secret_text", "value": proof},
                      REVISION_KEY: {"type": "plain_text", "value": revision}},
-        "r2_buckets": {BUCKET_KEY: {"name": BUCKET}},
+        "r2_buckets": expected_buckets(art_enabled),
     })
     return {"deployment_configs": result}
 
 
-def verify_bindings(project, revision):
+def verify_bindings(project, revision, *, art_enabled=None):
     settings = project.get("deployment_configs", {})
     for mode in ("production", "preview"):
         cfg = settings.get(mode, {})
@@ -145,12 +157,15 @@ def verify_bindings(project, revision):
         if mode == "preview":
             if env or buckets:
                 raise ActivationError("Preview binding readback is not empty")
-        elif (set(env) != {PROOF_KEY, REVISION_KEY} or set(buckets) != {BUCKET_KEY}
-              or env[PROOF_KEY].get("type") != "secret_text"
-              or env[REVISION_KEY].get("type") != "plain_text"
-              or env[REVISION_KEY].get("value") != revision
-              or buckets[BUCKET_KEY].get("name") != BUCKET):
-            raise ActivationError("Exact production bindings not verified")
+        else:
+            # Previously admitted release-only configuration remains a valid
+            # predecessor. A new binding write checks the exact desired variant.
+            allowed = (expected_buckets(False), expected_buckets(True)) if art_enabled is None else (expected_buckets(art_enabled),)
+            if (set(env) != {PROOF_KEY, REVISION_KEY} or buckets not in allowed
+                    or env[PROOF_KEY].get("type") != "secret_text"
+                    or env[REVISION_KEY].get("type") != "plain_text"
+                    or env[REVISION_KEY].get("value") != revision):
+                raise ActivationError("Exact production bindings not verified")
 
 
 def patch_project(account, token, body):
@@ -176,7 +191,7 @@ def patch_project(account, token, body):
             raise ValueError()
         if env[PROOF_KEY]["type"] != "secret_text" or not PROOF.fullmatch(env[PROOF_KEY]["value"]) or env[REVISION_KEY]["type"] != "plain_text" or not REVISION.fullmatch(env[REVISION_KEY]["value"]):
             raise ValueError()
-        if production["r2_buckets"] != {BUCKET_KEY: {"name": BUCKET}}:
+        if production["r2_buckets"] not in (expected_buckets(False), expected_buckets(True)):
             raise ValueError()
     except (ValueError, KeyError, TypeError):
         raise ActivationError("Noncanonical binding mutation denied") from None
@@ -208,12 +223,19 @@ def bind(reader, bucket_reader, creator, revision, proof, *, check_identity=iden
     _, project = reader.get(path)
     if previous_check is not None:
         previous_check(project)
-    body = configs(project, revision, proof)
+    try:
+        require_private_art(reader)
+        art_enabled = True
+    except (ArtAdmissionError, InventoryError, OSError):
+        # Art is optional; do not bind an unverified bucket or block a valid
+        # executable release merely because this optional source is absent.
+        art_enabled = False
+    body = configs(project, revision, proof, art_enabled=art_enabled)
     writer(creator.account, creator.token, body)
     _, after = reader.get(path)
-    verify_bindings(after, revision)
+    verify_bindings(after, revision, art_enabled=art_enabled)
     return {"project": PROJECT, "revision": revision, "bindings": "verified",
-            "previewBindings": 0, "deployed": False}
+            "artBinding": art_enabled, "previewBindings": 0, "deployed": False}
 
 
 def main():

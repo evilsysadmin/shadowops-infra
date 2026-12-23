@@ -38,6 +38,7 @@ on:
       - 'tests/test_identity_platform_contract.py'
       - 'config/identity/platform-contract.json'
       - '.github/workflows/identity-staging-operations.yml'
+      - '.github/actions/setup-oci-sdk/**'
   push:
     branches: [main]
     paths:
@@ -76,6 +77,7 @@ on:
       - 'tests/test_identity_platform_contract.py'
       - 'config/identity/platform-contract.json'
       - '.github/workflows/identity-staging-operations.yml'
+      - '.github/actions/setup-oci-sdk/**'
   workflow_dispatch:
     inputs:
       action:
@@ -446,10 +448,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - run: python -m pip install --disable-pip-version-check 'oci==2.185.2'
+      - name: Install and verify pinned OCI SDK
+        uses: ./.github/actions/setup-oci-sdk
       - name: Run the fixed encrypted Atlas backup
         run: python scripts/identity_staging_release.py atlas-backup
   atlas-restore-rehearsal:
@@ -471,10 +471,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - run: python -m pip install --disable-pip-version-check 'oci==2.185.2'
+      - name: Install and verify pinned OCI SDK
+        uses: ./.github/actions/setup-oci-sdk
       - name: Restore the authenticated Atlas backup in a networkless disposable database
         run: python scripts/identity_staging_release.py atlas-restore-rehearsal
   atlas-roles:
@@ -604,10 +602,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - run: python -m pip install --disable-pip-version-check 'oci==2.185.2'
+      - name: Install and verify pinned OCI SDK
+        uses: ./.github/actions/setup-oci-sdk
       - name: Check Atlas connections from an isolated staging container
         run: python scripts/identity_staging_release.py atlas-preflight
   atlas-canary:
@@ -781,10 +777,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - run: python -m pip install --disable-pip-version-check 'oci==2.185.2'
+      - name: Install and verify pinned OCI SDK
+        uses: ./.github/actions/setup-oci-sdk
       - name: Read only the sanitized previous Identity release receipt
         run: python scripts/identity_staging_release.py inspect
   backup:
@@ -806,9 +800,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - run: python -m pip install --disable-pip-version-check 'oci==2.185.2'
+      - name: Install and verify pinned OCI SDK
+        uses: ./.github/actions/setup-oci-sdk
       - name: Run only the fixed staging backup wrapper; never transfer plaintext
         run: python scripts/identity_staging_release.py backup

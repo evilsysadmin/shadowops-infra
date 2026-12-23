@@ -10,10 +10,11 @@ on:
 permissions:
   contents: read
 # PR contracts never contend with protected staging publication.
-# Cancel only superseded PR revisions; preserve serialized deploy/reconcile runs.
+# Preserve pending protected delivery requests independently from PR checks.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('shadowops-staradvs-pages-pr-{0}', github.event.pull_request.number) || 'shadowops-staradvs-staging-pages' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'pull_request' && format('shadowops-staradvs-pages-pr-{0}', github.run_id) || 'shadowops-staradvs-staging-pages' }}
+  cancel-in-progress: false
+  queue: max
 jobs:
   contracts:
     name: Verify source admission and Pages isolation

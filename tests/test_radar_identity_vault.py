@@ -96,6 +96,45 @@ class RadarVaultTests(unittest.TestCase):
                 f.run("enable",7)
             self.assertEqual(len(f.writes),1)
 
+    def test_post_cas_data_plane_lag_retries_readback_only(self):
+        f = Fake()
+        orig = f.get_secret_bundle
+        stale = orig("fixture-id", "CURRENT")
+        reads = []
+        def lag(secret_id, stage):
+            if f.writes and len(reads) < 3:
+                reads.append(True)
+                return stale
+            return orig(secret_id, stage)
+        f.get_secret_bundle = lag
+        with patch("identity_staging_bundle.random32", return_value=key(5)):
+            self.assertEqual(f.run("enable", 7), {"status":"present","version":8,"changed":True})
+        self.assertEqual(len(f.writes), 1)
+        self.assertEqual(len(reads), 3)
+
+    def test_persistent_post_cas_lag_fails_without_second_write(self):
+        f = Fake()
+        stale = f.get_secret_bundle("fixture-id", "CURRENT")
+        f.get_secret_bundle = lambda *_a, **_kw: stale
+        with patch("identity_staging_bundle.random32", return_value=key(5)):
+            with self.assertRaisesRegex(op.CustodyBlocked, "Update not verified"):
+                f.run("enable", 7)
+        self.assertEqual(len(f.writes), 1)
+
+    def test_wrong_secret_id_after_cas_is_not_lag(self):
+        f = Fake()
+        orig = f.get_secret_bundle
+        def wrong(secret_id, stage):
+            result = orig(secret_id, stage)
+            if f.writes:
+                result.data.secret_id = "foreign"
+            return result
+        f.get_secret_bundle = wrong
+        with patch("identity_staging_bundle.random32", return_value=key(5)):
+            with self.assertRaisesRegex(op.CustodyBlocked, "Current secret identity changed"):
+                f.run("enable", 7)
+        self.assertEqual(len(f.writes), 1)
+
     def test_shared_commit_rejects_bad_candidate_or_missing_snapshot_before_write(self):
         for version, etag, valid in ((7, "7", False), (True, "7", True),
                                      (7, "", True), (7, None, True)):

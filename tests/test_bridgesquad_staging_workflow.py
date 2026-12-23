@@ -10,6 +10,13 @@ FLOW = yaml.safe_load(TEXT)
 
 
 class StagingWorkflowTests(unittest.TestCase):
+    def test_delivery_queue_does_not_share_pr_contract_lock(self):
+        group = FLOW['concurrency']
+        self.assertIn("format('bridgesquad-staging-pr-{0}', github.run_id)", group['group'])
+        self.assertIn("'bridgesquad-staging'", group['group'])
+        self.assertIs(group['cancel-in-progress'], False)
+        self.assertEqual(group['queue'], 'max')
+
     def test_mutating_job_is_manual_main_only_in_staging_environment(self):
         job = FLOW["jobs"]["activate"]
         self.assertIn("github.event_name == 'workflow_dispatch'", job["if"])

@@ -1,7 +1,10 @@
 """Offline contracts for exact, explicit private Pawn Action retirement."""
 from pathlib import Path
 import json
+import os
+import subprocess
 import sys
+import textwrap
 import unittest
 from unittest.mock import Mock, patch
 
@@ -159,11 +162,64 @@ class RetentionTests(unittest.TestCase):
             self.assertEqual(r.main(["plan", *args, "--candidate", "/unused"], {}), 1)
             client.assert_not_called()
 
+    def test_single_rollback_cleanup_preserves_active_and_predecessor(self):
+        existing, _, opts = fixture()
+        opts = {**opts, "candidate": None, "source_sha": ANCHOR["sourceSha"],
+                "retain": [ROLL1], "retire": [ROLL2, OLD]}
+        store = Store(existing)
+        plan = r.build_plan(existing, {}, **opts)
+        self.assertEqual(plan["protectedReleases"], [ACTIVE, ROLL1])
+        self.assertEqual(plan["reclaimBytes"], 800)
+        for bad in ([], [ROLL1, ROLL2, OTHER], [ROLL1, ROLL1]):
+            with self.assertRaises(AdmissionError):
+                r.build_plan(existing, {}, **{**opts, "retain": bad})
+        with self.assertRaises(AdmissionError):
+            r.build_plan(existing, {}, **{**opts, "retire": [ROLL1]})
+        r.apply_plan(store, {}, confirmation=plan["confirmation"], guard=Mock(), **opts)
+        self.assertEqual(store.objects, {**group(ACTIVE), **group(ROLL1), **group(OTHER)})
+
     def test_explicit_id_parser(self):
         self.assertEqual(r.revisions(ROLL2 + "," + ROLL1, count=2), [ROLL1, ROLL2])
         for bad in ("", "*", OLD + "," + OLD, OLD + "/index.pck", OLD.upper() + " "):
             with self.subTest(bad=bad), self.assertRaises(AdmissionError):
                 r.revisions(bad)
+
+
+    def test_retirement_workflow_read_only_plan_survives_main_advancement(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/pawn-action-private-release.yml").read_text()
+        block = workflow.split("      - name: Plan or apply exact private R2 retirement\n", 1)[1]
+        block = block.split("\n      - name:", 1)[0].split("        run: |\n", 1)[1]
+        shell = textwrap.dedent(block)
+        stub = """
+git() { printf '%s\\n' "$LOCAL_SHA"; }
+gh() { printf '%s\\n' "$REMOTE_SHA"; }
+python3() { printf 'PYTHON %s\\n' "$*"; }
+"""
+        def run(operation, local=SHA, remote="b"*40):
+            env = {**os.environ, "GITHUB_SHA": SHA, "LOCAL_SHA": local,
+                   "REMOTE_SHA": remote, "OPERATION": operation,
+                   "INFRA_ACTIONS_READ_TOKEN": "fixture",
+                   "SOURCE_SHA": SHA, "RETAIN_RELEASES": ROLL1,
+                   "RETIRE_RELEASES": OLD, "RETENTION_CONFIRMATION": "",
+                   "RUNNER_TEMP": "/unused"}
+            return subprocess.run(["bash", "-c", stub + shell], env=env,
+                                  capture_output=True, text=True, check=False)
+        for operation in ("cleanup-plan", "retention-plan"):
+            with self.subTest(operation=operation):
+                result = run(operation)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("PAWN_ACTION_RETENTION_READ_ONLY_PIN", result.stdout)
+                self.assertIn("PYTHON scripts/pawn_action_private_r2_retention.py plan ", result.stdout)
+                self.assertNotEqual(run(operation, local="c"*40).returncode, 0)
+        for operation in ("cleanup-apply", "retention-apply"):
+            with self.subTest(operation=operation):
+                blocked = run(operation)
+                self.assertNotEqual(blocked.returncode, 0)
+                self.assertIn("Retirement apply blocked", blocked.stdout)
+                self.assertNotIn("PYTHON", blocked.stdout)
+                allowed = run(operation, remote=SHA)
+                self.assertEqual(allowed.returncode, 0, allowed.stderr)
+                self.assertIn("PYTHON scripts/pawn_action_private_r2_retention.py apply ", allowed.stdout)
 
 
 if __name__ == "__main__":

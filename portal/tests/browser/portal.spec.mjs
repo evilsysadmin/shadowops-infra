@@ -152,7 +152,7 @@ test('both deployed hosts link only to their own world environments, even withou
   for (const [portalHost,expected,starLaunchable] of [
     ['staging.shadowops.dpdns.org', {
       chess: 'https://staging.chess-studio.shadowops.dpdns.org/',
-      chronicles: 'https://staging.chronicles.shadowops.dpdns.org/',
+      chronicles: 'https://staging.chronicles.shadowops.dpdns.org/?shadowops=central',
       star: 'https://staging.staradvs.shadowops.dpdns.org/',
     }, true],
     ['shadowops.dpdns.org', {
@@ -183,21 +183,28 @@ test('both deployed hosts link only to their own world environments, even withou
       await expect(page.locator('.mobile-environment')).toHaveCount(0);
       await expect(page.locator('.shell')).toHaveAttribute('data-environment','production');
     }
+    if (starLaunchable) {
+      await expect(page.locator('.library-card')).toHaveCount(10);
+      await expect(page.locator('a.library-play')).toHaveCount(9);
+      for (const [id,destination] of Object.entries(expected)) {
+        await expect(page.locator(`.library-card[data-game="${id}"] a.library-play`)).toHaveAttribute('href',destination);
+      }
+      await expect(page.locator('.stage')).toHaveCount(0);
+      await expect(page.locator('.header-aside')).toHaveText('STAGING · ENTORNO DE PRUEBAS');
+      await page.unrouteAll();
+      continue;
+    }
     for (const [id,destination] of Object.entries(expected)) {
       await page.locator(`.world-button[data-world="${id}"]`).click();
       if (destination) {
         await expect(page.locator('a.enter-link')).toHaveAttribute('href', destination);
         await expect(page.locator('a.enter-link')).toHaveAttribute('aria-label',
-          `Abrir ${id === 'chess' ? 'Chess Studio' : id === 'chronicles' ? 'Chronicles' : 'Star Adventures'} en ${starLaunchable ? 'staging' : 'producción'}`);
-        await expect(page.locator('a.enter-link')).toHaveText(starLaunchable
-          ? 'Entrar · staging ↗' : 'Visitar mundo ↗');
+          `Abrir ${id === 'chess' ? 'Chess Studio' : id === 'chronicles' ? 'Chronicles' : 'Star Adventures'} en producción`);
+        await expect(page.locator('a.enter-link')).toHaveText('Visitar mundo ↗');
       } else {
         await expect(page.locator('a.enter-link')).toHaveCount(0);
         await expect(page.locator('.unavailable')).toHaveText('EN DESARROLLO');
       }
-    }
-    if (starLaunchable) {
-      await expect(page.locator('.header-aside')).toHaveText('STAGING · ENTORNO DE PRUEBAS');
     }
     await page.unrouteAll();
   }
@@ -525,4 +532,116 @@ test('normal catalog does not enable render timing instrumentation',async({page}
   await stage.scrollIntoViewIfNeeded();
   await expect(stage).toHaveAttribute('data-scene','active',{timeout:15000});
   expect(await stage.evaluate(el=>typeof el.portalPerfSnapshot)).toBe('undefined');
+});
+
+for (const width of [360,390,430,1440]) {
+  test(`staging library ${width}: nine direct links, no scroll overflow or WebGL`, async ({page},testInfo)=>{
+    await page.setViewportSize({width,height:900});
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await page.route('https://staging.shadowops.dpdns.org/**',async route=>{
+      const u=new URL(route.request().url());
+      await route.fulfill({response:await route.fetch({url:'http://127.0.0.1:4173'+u.pathname+u.search})});
+    });
+    await page.goto('https://staging.shadowops.dpdns.org/');
+    await expect(page.getByRole('heading',{name:'Todos los juegos'})).toBeVisible();
+    await expect(page.locator('.library-card')).toHaveCount(10);
+    await expect(page.locator('a.library-play')).toHaveCount(9);
+    await expect(page.locator('.library-card[data-game="tactics"] a')).toHaveCount(0);
+    await expect(page.locator('.library-card[data-game="black-protocol"] a')).toHaveAttribute('href','https://staging.blackprotocol.shadowops.dpdns.org/');
+    await expect(page.locator('canvas')).toHaveCount(0);
+    await expect(page.locator('.library-cover')).toHaveCount(10);
+    for (const id of ['chess','chronicles','star','tactical','football','pawn','billiards','bridge','tactics','black-protocol']) {
+      const cover=page.locator(`.library-card[data-game="${id}"] .library-cover`);
+      await cover.scrollIntoViewIfNeeded();
+      await expect.poll(()=>cover.evaluate(img=>img.complete && img.naturalWidth===960)).toBe(true);
+      expect(new URL(await cover.getAttribute('src'),page.url()).hostname).toBe('staging.shadowops.dpdns.org');
+      await expect(cover).toHaveAttribute('alt','');
+      await expect(cover).toHaveAttribute('loading',id==='chess'?'eager':'lazy');
+    }
+    await page.evaluate(()=>window.scrollTo(0,0));
+    const search = page.getByRole('searchbox',{name:'Buscar un juego'});
+    await search.fill('futbol');
+    await expect(page.locator('.library-card:visible')).toHaveCount(1);
+    await expect(page.locator('.library-card[data-game="football"]')).toBeVisible();
+    await expect(page.locator('.library-cover:visible')).toHaveCount(1);
+    await search.fill('no existe');
+    await expect(page.getByText('No hay juegos con esos filtros. Prueba otra búsqueda o género.')).toBeVisible();
+    await search.clear();
+    await page.getByLabel('Explorar por género').selectOption('DEPORTE');
+    await expect(page.locator('.library-card:visible')).toHaveCount(2);
+    await page.getByLabel('Explorar por género').selectOption('');
+    await expect(page.locator('.library-card:visible')).toHaveCount(10);
+    expect(await page.locator('a.library-play').evaluateAll(links=>links.map(a=>a.href))).toEqual([
+      'https://staging.chess-studio.shadowops.dpdns.org/',
+      'https://staging.chronicles.shadowops.dpdns.org/?shadowops=central',
+      'https://staging.staradvs.shadowops.dpdns.org/',
+      'https://staging.tactical.shadowops.dpdns.org/',
+      'https://staging.football.shadowops.dpdns.org/',
+      'https://staging.pawnaction.shadowops.dpdns.org/',
+      'https://staging.snooker.shadowops.dpdns.org/',
+      'https://staging.bridgesquad.shadowops.dpdns.org/',
+      'https://staging.blackprotocol.shadowops.dpdns.org/',
+    ]);
+    await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth)).toBeLessThanOrEqual(1);
+    await testInfo.attach('staging-library-'+width,{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
+    // Check the real navigation URL, not just the rendered href. The receiver
+    // owns the silent token exchange; this fixture does not simulate auth.
+    await page.route('https://staging.chronicles.shadowops.dpdns.org/**', route=>{
+      expect(new URL(route.request().url()).search).toBe('?shadowops=central');
+      return route.fulfill({body:'Chronicles central entry'});
+    });
+    await page.getByRole('link',{name:'Jugar a Chronicles of Matthias en staging'}).click();
+    await expect(page).toHaveURL('https://staging.chronicles.shadowops.dpdns.org/?shadowops=central');
+    await page.goBack();
+    await expect(page.getByRole('heading',{name:'Todos los juegos'})).toBeVisible();
+    // Verify a native play link navigates on one activation, intercepting the target.
+    await page.route('https://staging.pawnaction.shadowops.dpdns.org/',route=>route.fulfill({body:'Pawn destination'}));
+    await page.getByRole('link',{name:'Jugar a Pawn Action en staging'}).click();
+    await expect(page).toHaveURL('https://staging.pawnaction.shadowops.dpdns.org/');
+  });
+}
+
+test('staging catalogue detects a new protected release without navigation and reloads only on demand',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await page.clock.install();
+  let published=null,documents=0,probes=0;
+  await page.route('https://staging.shadowops.dpdns.org/**',async route=>{
+    const u=new URL(route.request().url());
+    if(u.pathname==='/')documents++;
+    if(u.pathname==='/release.json'){
+      probes++;
+      return route.fulfill({status:published?200:503,contentType:'application/json',
+        body:JSON.stringify({build:published,environment:'staging',authentication:{provider:'shadowops-id',audience:'universe-portal',required:true}})});
+    }
+    await route.fulfill({response:await route.fetch({url:'http://127.0.0.1:4173'+u.pathname+u.search})});
+  });
+  await page.goto('https://staging.shadowops.dpdns.org/');
+  await expect(page.getByRole('heading',{name:'Todos los juegos'})).toBeVisible();
+  const running=await page.locator('html').getAttribute('data-source-sha');
+  expect(running).toMatch(/^[a-f0-9]{40}$/);
+  const notice=page.locator('.portal-release-notice');
+  await expect.poll(()=>probes).toBe(1);
+  await expect(page.locator("html")).toHaveAttribute("data-release-check","unavailable");
+  await expect(notice).toBeHidden();
+  published=running==='b'.repeat(40)?'c'.repeat(40):'b'.repeat(40);
+  await page.clock.fastForward(120001);
+  await expect(notice).toBeVisible();
+  await expect(notice.getByText('Nueva versión disponible')).toBeVisible();
+  expect(documents).toBe(1);
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth)).toBeLessThanOrEqual(1);
+  await notice.getByRole('button',{name:'Más tarde'}).click();
+  await expect(notice).toBeHidden();
+  await page.clock.fastForward(120001);
+  await expect.poll(()=>probes).toBe(3);
+  await expect(page.locator("html")).toHaveAttribute("data-release-check","newer");
+  await expect(notice).toBeHidden();
+  published=published==='d'.repeat(40)?'e'.repeat(40):'d'.repeat(40);
+  await page.clock.fastForward(120001);
+  await expect(notice).toBeVisible();
+  expect(documents).toBe(1);
+  published=running;
+  await Promise.all([page.waitForNavigation(),notice.getByRole('button',{name:'Actualizar'}).click()]);
+  await expect(page.getByRole('heading',{name:'Todos los juegos'})).toBeVisible();
+  await expect(notice).toBeHidden();
+  expect(documents).toBe(2);
 });

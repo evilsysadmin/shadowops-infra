@@ -21,12 +21,14 @@ class RegistryTests(unittest.TestCase):
         result = self.validate()
         self.assertEqual(len(result["products"]), len(registry.doctor.registered_audiences(self.contract)))
         self.assertFalse(result["live_ownership_verified"])
+        self.assertEqual(self.data["products"]["universe-portal"], {"mode": "none-requested"})
+        self.assertEqual(self.data["products"]["tactics"], {"mode": "unclassified"})
         self.assertFalse(result["apply_admitted"])
 
     def test_unclassified_is_not_none_requested(self):
         self.data["products"]["snooker"] = {"mode": "none-requested"}
         result = self.validate()
-        self.assertEqual(result["product_counts"]["none-requested"], 1)
+        self.assertEqual(result["product_counts"]["none-requested"], 2)
         self.assertGreater(result["product_counts"]["unclassified"], 0)
 
     def test_proposed_dedicated_atlas_is_not_live(self):

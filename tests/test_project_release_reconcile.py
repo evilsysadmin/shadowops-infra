@@ -52,7 +52,7 @@ class ReconcileTests(unittest.TestCase):
     def test_invalid_selection_rejected_before_provider_calls(self):
         factory = Mock()
         for projects, refs in (([], {}), ([TACTICAL, TACTICAL], {}),
-                               (["unknown"], {}), ([TACTICAL], {BRIDGE: SHA}),
+                               (["unknown"], {}), (["shadowops-black-protocol"], {}), ([TACTICAL], {BRIDGE: SHA}),
                                ([TACTICAL], {TACTICAL: "bad"})):
             with self.subTest(projects=projects, refs=refs):
                 with self.assertRaises(onboarding.OnboardingError):

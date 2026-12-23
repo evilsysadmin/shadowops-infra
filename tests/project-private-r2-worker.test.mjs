@@ -1,0 +1,147 @@
+// Offline behaviour of the compiled private-r2-godot-v1 Worker: synthetic
+// candidate, fake Identity issuer and in-memory R2. No network.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {webcrypto} from 'node:crypto';
+
+const root=resolve(fileURLToPath(new URL('..',import.meta.url)));
+const dir=mkdtempSync(join(tmpdir(),'private-r2-worker-'));
+process.on('exit',()=>rmSync(dir,{recursive:true,force:true}));
+const release=execFileSync('python3',['-c',`import sys
+sys.path[:0]=["scripts","tests"]
+from pathlib import Path
+import test_project_private_r2_worker as fixture
+import project_private_r2_worker as worker
+path,value=fixture.candidate(Path(sys.argv[1]))
+worker.package_worker(fixture.PROJECT,path,Path(sys.argv[1])/"edge")
+print(value["release"])`,dir],{cwd:root}).toString().trim();
+const runtime=name=>readFileSync(join(dir,'candidate','runtime',name));
+const gate=await import('file://'+join(dir,'edge','_worker.js'));
+const HOST='https://staging.blackprotocol.shadowops.dpdns.org';
+const COOKIE='__Host-blackprotocol_staging';
+const proof='soc1_'+'Q'.repeat(43);
+const pair=await webcrypto.subtle.generateKey({name:'Ed25519'},true,['sign','verify']);
+const jwk={...await webcrypto.subtle.exportKey('jwk',pair.publicKey),kid:'fixture',use:'sig'};
+const subject='123e4567-e89b-42d3-a456-426614174000';
+const encode=v=>Buffer.from(JSON.stringify(v)).toString('base64url');
+async function token(aud='blackprotocol'){
+ const now=Math.floor(Date.now()/1000);
+ const message=encode({alg:'EdDSA',typ:'JWT',kid:'fixture'})+'.'+encode({iss:gate.ISSUER,aud,sub:subject,sv:1,jti:'fixture',iat:now-1,nbf:now-1,exp:now+60});
+ return message+'.'+Buffer.from(await webcrypto.subtle.sign('Ed25519',pair.privateKey,new TextEncoder().encode(message))).toString('base64url');
+}
+let live=true;
+const options={request:async(url,init)=>{
+ if(url===gate.ISSUER+'/api/identity/jwks')return Response.json({keys:[jwk]});
+ assert.equal(url,gate.ISSUER+'/api/identity/freshness');
+ assert.equal(init.headers.Authorization,'Bearer '+proof);
+ if(!live)return new Response('',{status:401});
+ const p=JSON.parse(init.body);
+ return Response.json({issuer:gate.ISSUER,audience:'blackprotocol',subject:p.subject,session_version:p.session_version,
+  token_jti:p.token_jti,account_active:true,session_active:true,token_active:true,checked_at:Math.floor(Date.now()/1000)});
+}};
+function bucket(overrides={}){
+ const reads=[];
+ return {reads,
+  async head(key){reads.push('HEAD '+key);return object(key,false);},
+  async get(key){reads.push('GET '+key);return object(key,true);},
+ };
+ function object(key,body){
+  if(Object.hasOwn(overrides,key))return overrides[key];
+  const m=/^releases\/([a-f0-9]{16})\/(index\.[a-z.]+)$/.exec(key);
+  if(!m||m[1]!==release)return null;
+  try{const data=runtime(m[2]);return {size:data.length,body:body?new Blob([data]).stream():undefined};}catch{return null;}
+ }
+}
+const env=(r2=bucket())=>({SHADOWOPS_BLACKPROTOCOL_SERVICE_CREDENTIAL:proof,PRIVATE_R2:r2});
+const signed=async(path,init={},aud)=>new Request(HOST+path,{...init,headers:{...(init.headers||{}),Cookie:COOKIE+'='+await token(aud)}});
+
+test('signed-out visitors get only the login page and never touch the bucket',async()=>{
+ const r2=bucket();
+ const home=await gate.handle(new Request(HOST+'/'),env(r2),options);
+ assert.equal(home.status,401);
+ assert.match(await home.text(),/login\?app=blackprotocol/);
+ const callback=await gate.handle(new Request(HOST+'/?shadowops=central'),env(r2),options);
+ assert.equal(callback.status,401);
+ for(const path of ['/index.wasm','/index.pck','/index.html','/release.json']){
+  const denied=await gate.handle(new Request(HOST+path),env(r2),options);
+  assert.ok([401].includes(denied.status),path);
+  assert.doesNotMatch(await denied.text(),/asm|GDPC|godot/);
+ }
+ assert.deepEqual(r2.reads,[]);
+ assert.equal((await gate.handle(new Request('https://blackprotocol-staging.pages.dev/'),env(r2),options)).status,404);
+});
+
+test('a live session streams exactly the pinned release with Godot isolation headers',async()=>{
+ const r2=bucket();
+ const wasm=await gate.handle(await signed('/index.wasm'),env(r2),options);
+ assert.equal(wasm.status,200);
+ assert.equal(wasm.headers.get('Content-Type'),'application/wasm');
+ assert.equal(wasm.headers.get('Cross-Origin-Embedder-Policy'),'require-corp');
+ assert.equal(wasm.headers.get('Cross-Origin-Opener-Policy'),'same-origin');
+ assert.match(wasm.headers.get('Cache-Control'),/no-store/);
+ assert.match(wasm.headers.get('Content-Security-Policy'),/'wasm-unsafe-eval'/);
+ assert.deepEqual(Buffer.from(await wasm.arrayBuffer()),runtime('index.wasm'));
+ const home=await gate.handle(await signed('/?shadowops=central'),env(r2),options);
+ assert.equal(home.status,200);
+ assert.equal(home.headers.get('X-ShadowOps-Release'),release);
+ assert.deepEqual(Buffer.from(await home.arrayBuffer()),runtime('index.html'));
+ const head=await gate.handle(await signed('/index.pck',{method:'HEAD'}),env(r2),options);
+ assert.equal(head.status,200);assert.equal(head.body,null);
+ assert.deepEqual(r2.reads,['GET releases/'+release+'/index.wasm','GET releases/'+release+'/index.html',
+  'HEAD releases/'+release+'/index.pck']);
+});
+
+test('authenticated release receipt matches the compiled build, no R2 read or alias access',async()=>{
+ const r2=bucket();
+ const receipt=await gate.handle(await signed('/release.json'),env(r2),options);
+ assert.equal(receipt.status,200);
+ assert.match(receipt.headers.get('Cache-Control'),/no-store/);
+ assert.equal(receipt.headers.get('Content-Type'),'application/json');
+ assert.deepEqual(await receipt.json(),{build:'e'.repeat(40),release,environment:'staging',
+  authentication:{provider:'shadowops-id',audience:'blackprotocol',required:true}});
+ const head=await gate.handle(await signed('/release.json',{method:'HEAD'}),env(r2),options);
+ assert.equal(head.status,200);assert.equal(head.body,null);
+ assert.equal((await gate.handle(await signed('/release.json',{},'tactical'),env(r2),options)).status,401);
+ assert.equal((await gate.handle(new Request('https://blackprotocol-staging.pages.dev/release.json'),env(r2),options)).status,404);
+ live=false;
+ try{assert.equal((await gate.handle(await signed('/release.json'),env(r2),options)).status,401);}
+ finally{live=true;}
+ assert.equal((await gate.handle(await signed('/release.json',{headers:{Range:'bytes=0-3'}}),env(r2),options)).status,416);
+ assert.deepEqual(r2.reads,[]);
+});
+test('no path, query, range, audience or revoked session reaches another object',async()=>{
+ const r2=bucket();
+ for(const path of ['/release.json?version=1','/runtime/index.wasm','/index.wasm?v=2','/?shadowops=other',
+  '/index.html?shadowops=central','/releases/'+release+'/index.wasm','/index.icon.png'])
+  assert.equal((await gate.handle(await signed(path),env(r2),options)).status,404,path);
+ assert.equal((await gate.handle(await signed('/index.wasm',{headers:{Range:'bytes=0-3'}}),env(r2),options)).status,416);
+ assert.equal((await gate.handle(await signed('/index.wasm',{},'tactical'),env(r2),options)).status,401);
+ assert.equal((await gate.handle(await signed('/index.wasm',{method:'POST'}),env(r2),options)).status,403);
+ live=false;
+ try{assert.equal((await gate.handle(await signed('/index.wasm'),env(r2),options)).status,401);}
+ finally{live=true;}
+ assert.deepEqual(r2.reads,[]);
+});
+
+test('a broken release or missing binding fails closed as unavailable',async()=>{
+ const key='releases/'+release+'/index.wasm';
+ const resized=bucket({[key]:{size:1,body:new Blob(['x']).stream()}});
+ const bad=await gate.handle(await signed('/index.wasm'),env(resized),options);
+ assert.equal(bad.status,503);
+ assert.equal(bad.headers.get('X-blackprotocol-Identity-Error'),'edge_private_release');
+ const missing=await gate.handle(await signed('/index.wasm'),env(bucket({[key]:null})),options);
+ assert.equal(missing.status,503);
+ const unbound=await gate.handle(await signed('/index.wasm'),{SHADOWOPS_BLACKPROTOCOL_SERVICE_CREDENTIAL:proof},options);
+ assert.equal(unbound.status,503);
+ assert.equal(unbound.headers.get('X-blackprotocol-Identity-Error'),'edge_private_bucket');
+ const home=await gate.handle(await signed('/'),{SHADOWOPS_BLACKPROTOCOL_SERVICE_CREDENTIAL:proof},options);
+ assert.equal(home.status,503);
+ assert.match(await home.text(),/temporalmente no disponible/);
+ const noProof=await gate.handle(await signed('/index.wasm'),{PRIVATE_R2:bucket()},options);
+ assert.equal(noProof.status,503);
+});

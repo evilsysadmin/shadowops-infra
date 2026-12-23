@@ -117,16 +117,38 @@ class HoldingTests(unittest.TestCase):
             holding.postflight("example-game", "b"*40, self.client, root=self.root, check=Mock(),
                                allow_routing=True, require_owned=True)
 
+    def test_blocked_reason_is_fixed_contract_text_only(self):
+        self.assertEqual(holding.blocked_reason(holding.HoldingBlocked("Guest denial not verified")),
+                         "reason=Guest-denial-not-verified")
+        self.assertEqual(holding.blocked_reason(onboarding.pages.InventoryError("Invalid canonical deployment metadata")),
+                         "reason=Invalid-canonical-deployment-metadata")
+        self.assertEqual(holding.blocked_reason(OSError("https://user:secret@example\nraw provider body")),
+                         "reason=OSError")
+        self.assertEqual(holding.blocked_reason(holding.HoldingBlocked("multi\nline")), "reason=HoldingBlocked")
+        self.assertEqual(holding.blocked_reason(KeyError("token")), "reason=KeyError")
+
+    def test_postflight_waits_like_the_domain_audit(self):
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/project-onboarding.yml").read_text()
+        job = text.split("  registered-holding-shell:", 1)[1].split("\n  registered-domain:", 1)[0]
+        self.assertIn("timeout-minutes: 15", job)
+        self.assertIn("for attempt in $(seq 1 20); do", job)
+        self.assertIn("sleep 15", job)
+
     def test_workflow_uses_fixed_fences_and_project_scoped_secret_name(self):
         text = (onboarding.ROOT / ".github/workflows/project-onboarding.yml").read_text()
-        job = text.split("  registered-holding-shell:", 1)[1]
+        job = text.split("  registered-holding-shell:", 1)[1].split("\n  registered-domain:", 1)[0]
         for value in ("inputs.mode == 'holding-shell'", "vars.SHADOWOPS_REGISTERED_PAGES_APPLY == 'enabled'",
                       "inputs.confirm == 'RECONCILE_REGISTERED_STAGING_PAGES'", "name: staging",
-                      "SHADOWOPS_%s_PAGES_DEPLOY_TOKEN", "secrets[steps.target.outputs.secret]",
+                      'onboarding_credential_name(sys.argv[1],"deploy")', "secrets.SHADOWOPS_STAGING_ONBOARDING_TOKEN", "secrets.SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_DEPLOY_TOKEN",
                       "project_registered_holding.py preflight", "project_registered_holding.py postflight"):
             self.assertIn(value, job)
         self.assertNotIn("secrets.CLOUDFLARE_API_TOKEN", job)
+        self.assertNotIn("secrets[", job)
         self.assertLess(job.index("project_registered_holding.py preflight"), job.index("wrangler@"))
+        release = text.split("\n  registered-package:", 1)[1]
+        self.assertNotIn("onboarding_credential_name", release)
+        self.assertNotIn("SHADOWOPS_STAGING_ONBOARDING_TOKEN", release)
+
 
 
 if __name__ == "__main__":

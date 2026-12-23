@@ -21,7 +21,9 @@ jobs:
       github.event.workflow_run.conclusion == 'success' &&
       vars.SHADOWOPS_STAGING_AUTO_RELEASE == 'enabled'
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    # A confirmed Pawn rate-limit rejection may need one primary-window reset.
+    # Other games retain the original short notification budget.
+    timeout-minutes: ${{ github.repository == 'evilsysadmin/pawn-action' && 65 || 3 }}
     steps:
       - name: Route the trusted current-main signal to the registered staging publisher
         env:
@@ -98,7 +100,85 @@ jobs:
           fi
           # No automatic retry after ambiguous dispatch. Publisher re-admits
           # source and predecessor and serializes protected release operations.
-          GH_TOKEN="$INFRA_ACTIONS_TOKEN" gh workflow run "$publisher" \
-            --repo evilsysadmin/shadowops-infra --ref main \
-            "${dispatch_args[@]}"
+          if [[ "$publisher" == pawn-action-private-release.yml ]]; then
+            python3 - <<'PAWN_DISPATCH_PY'
+          import json
+          import os
+          import re
+          import sys
+          import time
+          import urllib.error
+          import urllib.request
+          
+          # Known immutable route; no extra workflow metadata GET. Never follow
+          # a redirect with the cross-repo Actions credential.
+          URL = "https://api.github.com/repos/evilsysadmin/shadowops-infra/actions/workflows/pawn-action-private-release.yml/dispatches"
+          MAX_WAIT_SECONDS = 3660
+          
+          
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          
+          
+          def rate_delay(status, headers, now):
+              if status not in (403, 429):
+                  return None
+              retry = headers.get("Retry-After", "")
+              remaining = headers.get("X-RateLimit-Remaining", "")
+              reset = headers.get("X-RateLimit-Reset", "")
+              if re.fullmatch(r"[0-9]{1,10}", retry):
+                  delay = int(retry) + 2
+              elif remaining == "0" and re.fullmatch(r"[0-9]{1,12}", reset):
+                  delay = max(2, int(reset) - int(now) + 2)
+              else:
+                  return None
+              return delay if 2 <= delay <= MAX_WAIT_SECONDS else None
+          
+          
+          def dispatch(sha, token, *, opener, now, sleep):
+              if not re.fullmatch(r"[a-f0-9]{40}", sha) or not token:
+                  raise ValueError("Invalid exact staging dispatch context")
+              payload = json.dumps({"ref": "main", "inputs": {
+                  "operation": "release", "source_sha": sha}}).encode("utf-8")
+              request = urllib.request.Request(URL, data=payload, method="POST", headers={
+                  "Authorization": "Bearer " + token,
+                  "Accept": "application/vnd.github+json",
+                  "Content-Type": "application/json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+              })
+              for attempt in range(2):
+                  try:
+                      with opener.open(request, timeout=30) as response:
+                          if response.status != 204:
+                              raise RuntimeError("Unexpected dispatch response; do not retry")
+                          return
+                  except urllib.error.HTTPError as error:
+                      # Retry ONLY an explicit rejection with authoritative limit timing.
+                      # Never retry permission errors, 5xx, redirects or transport failures.
+                      delay = rate_delay(error.code, error.headers, now())
+                      error.close()
+                      if attempt != 0 or delay is None:
+                          raise RuntimeError("Dispatch rejected; no further retry") from None
+                      print(f"PAWN_ACTION_SIGNAL_RATE_LIMIT_RETRY delay_seconds={delay}", flush=True)
+                      sleep(delay)
+                  except (OSError, TimeoutError):
+                      raise RuntimeError("Dispatch outcome uncertain; inspect before retry") from None
+              raise RuntimeError("Dispatch did not complete")
+          
+          
+          if __name__ == "__main__":
+              try:
+                  dispatch(os.environ["SOURCE_SHA"], os.environ["INFRA_ACTIONS_TOKEN"],
+                           opener=urllib.request.build_opener(NoRedirect()),
+                           now=time.time, sleep=time.sleep)
+              except Exception:
+                  print("PAWN_ACTION_SIGNAL_BLOCKED: dispatch rejected or uncertain; inspect before retry", file=sys.stderr)
+                  sys.exit(1)
+          PAWN_DISPATCH_PY
+          else
+            GH_TOKEN="$INFRA_ACTIONS_TOKEN" gh workflow run "$publisher" \
+              --repo evilsysadmin/shadowops-infra --ref main \
+              "${dispatch_args[@]}"
+          fi
           echo "SHADOWOPS_STAGING_SIGNAL_REQUESTED source=$SOURCE_SHA (not a deployment receipt)"

@@ -55,3 +55,17 @@ test('live browser uses no synthetic authentication or cloud write authority', (
   assert.doesNotMatch(browser, /SNOOKER_E2E_PASSWORD|SNOOKER_E2E_USERNAME/);
   assert.doesNotMatch(browser, /snooker-source\/package\.json/);
 });
+
+test('guest Chromium cache follows installed Playwright and keeps real browser installation', () => {
+  const workflow = readFileSync('.github/workflows/snooker-guest-browser-journey.yml', 'utf8');
+  const live = workflow.split('\n  live:\n')[1];
+  assert.ok(live.includes("require(process.env.RUNNER_TEMP + '/snooker-guest-tool/node_modules/@playwright/test/package.json').version"));
+  assert.ok(live.includes("[[ \"$version\" == '1.56.1' ]]"));
+  assert.ok(live.includes('key: snooker-guest-chromium-${{ runner.os }}-${{ runner.arch }}-playwright-${{ steps.playwright.outputs.version }}'));
+  assert.ok(live.includes('path: ~/.cache/ms-playwright'));
+  assert.doesNotMatch(live, /restore-keys:/);
+  assert.ok(live.indexOf('Install fixed browser tooling') < live.indexOf('Resolve installed Playwright version'));
+  assert.ok(live.indexOf('Resolve installed Playwright version') < live.indexOf('Restore exact Chromium download cache'));
+  assert.ok(live.indexOf('Restore exact Chromium download cache') < live.indexOf('install --with-deps chromium'));
+  assert.ok(live.indexOf('install --with-deps chromium') < live.indexOf('node scripts/snooker_guest_browser_journey.mjs'));
+});

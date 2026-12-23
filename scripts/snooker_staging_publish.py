@@ -14,12 +14,34 @@ import urllib.request
 import snooker_pages_readiness as readiness
 import snooker_source_admission as admission
 from snooker_pages_provision import Client, ProvisionError
+from project_pages_provision import write_authorized
 
 ISSUER = "https://id-staging.shadowops.dpdns.org"
 HOST = readiness.HOST
 ALIAS = "snooker-staging.pages.dev"
 KEY = "SHADOWOPS_SNOOKER_SERVICE_CREDENTIAL"
 PROOF = re.compile(r"soc1_[A-Za-z0-9_-]{43}\Z")
+
+class BindingClient(Client):
+    """Authorize only the dedicated production secret patch for bind()."""
+    def write(self, method, path, value):
+        target = "/accounts/" + self.account + "/pages/projects/" + readiness.PROJECT
+        try:
+            configs = value['deployment_configs']
+            production = configs['production']
+            variables = production['env_vars']
+            secret = variables[KEY]
+            valid = (method == 'PATCH' and path == target and set(value) == {'deployment_configs'}
+                     and set(configs) == {'production'} and set(production) == {'env_vars'}
+                     and set(variables) == {KEY} and set(secret) == {'type', 'value'}
+                     and secret['type'] == 'secret_text' and isinstance(secret['value'], str)
+                     and PROOF.fullmatch(secret['value']) is not None)
+        except (KeyError, TypeError, AttributeError):
+            valid = False
+        if not valid:
+            raise ProvisionError('Only the dedicated Snooker production binding may be written')
+        return write_authorized(api=readiness.API, token=self._token, method=method,
+                                path=path, value=value, error=ProvisionError)
 
 class BindingBlocked(ProvisionError):
     """A fixed, secret-free Pages binding failure stage."""
@@ -368,7 +390,7 @@ def main():
             print("SNOOKER_IDENTITY_READY audience=snooker proof_logged=false")
         elif sys.argv[1:] == ["bind"]:
             issuer_ready()
-            bind(Client(os.environ), current_proof())
+            bind(BindingClient(os.environ), current_proof())
             print("SNOOKER_PAGES_SECRET_BOUND proof_logged=false")
         elif sys.argv[1:] == ["domain"]:
             attach_domain(Client(os.environ))

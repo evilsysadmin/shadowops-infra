@@ -49,6 +49,25 @@ class BackupTests(unittest.TestCase):
   self.assertEqual(backup.decrypt_snapshot(backup.encrypt_snapshot(value,key),key),value)
   self.assertEqual(backup.quarantine_restore(value)['collections']['staging_application_access_history'],value['collections']['staging_application_access_history'])
 
+ def test_v2_registered_portal_history_survives_quarantined_restore(self):
+  value=snapshot_v2();key=Fernet.generate_key()
+  template=value['collections']['staging_application_access_history'][0]
+  portal='universe-portal'
+  self.assertNotIn(portal,backup.APPLICATIONS)
+  self.assertEqual(backup.REGISTERED_SNAPSHOT_APPLICATIONS,{portal})
+  entry={**template,'application':portal,'_id':template['subject']+':'+portal}
+  value['collections']['staging_application_access_history'].append(entry)
+  self.assertEqual(backup.decrypt_snapshot(backup.encrypt_snapshot(value,key),key),value)
+  restored=backup.quarantine_restore(value)
+  self.assertEqual(restored['collections']['staging_application_access_history'],value['collections']['staging_application_access_history'])
+  self.assertEqual(restored['collections']['sessions'],[])
+  self.assertEqual(restored['collections']['pending_accounts'][0]['state'],'restore-review')
+  for app,environment in [('unregistered-portal','staging'),(portal,'production')]:
+   invalid=copy.deepcopy(value)
+   invalid['collections']['staging_application_access_history'][-1].update(
+    application=app,_id=template['subject']+':'+app,environment=environment)
+   with self.assertRaises(backup.BackupError):backup.validate_snapshot(invalid)
+
  def test_registered_applications_match_identity_issuer(self):
   import re
   source=(Path(__file__).resolve().parents[1]/'services/identity/issuance/applications.go').read_text()

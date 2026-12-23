@@ -17,6 +17,12 @@ Node 22+. The build is a static `dist/` directory intended for a **dedicated** C
 
 ## Catalog and safe navigation
 
+On the canonical staging host, `src/stagingLibrary.mjs` provides the ten-game
+collection, with search and genre filters derived from the catalog itself.
+Nine entries have staging destinations; Tactics is an independent game in
+development. Black Protocol is protected by ShadowOps ID on its own staging
+host. Links do not certify availability of every future release. The staging library is not exposed on other hosts.
+
 `src/catalog.mjs` contains the only outbound launch destinations. The Chess Studio and Chronicles root URLs are provisional/external and explicitly **not** asserted live. Star Adventures is a non-clickable coming-soon entry until it has a separately verified deployed URL. The future catalog already reserves Pawn Trailblazer, Football and Tactics.
 
 Links are always visible in plain semantic HTML and work when WebGL is disabled. WebGL is progressive enhancement, not a gate to launch. Keyboard, pointer, reduced-motion, tab visibility and limited mobile pixel ratio are handled separately.

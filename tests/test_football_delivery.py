@@ -30,6 +30,12 @@ def fixture(root):
  return release
 
 class FootballDelivery(unittest.TestCase):
+ def test_delivery_queue_is_independent_of_pr_contracts(self):
+  workflow=(ROOT/'.github/workflows/football-pages-staging.yml').read_text()
+  group=workflow.split('\nconcurrency:\n',1)[1].split('\njobs:\n',1)[0]
+  for required in ("format('shadowops-football-pages-pr-{0}', github.run_id)",
+                   'shadowops-football-staging-pages','cancel-in-progress: false','queue: max'):
+   self.assertIn(required,group)
  def test_public_runtime_exact_bytes_and_manifest(self):
   import io
   with tempfile.TemporaryDirectory() as directory:

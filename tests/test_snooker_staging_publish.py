@@ -64,6 +64,40 @@ class Fake:
         raise AssertionError(path)
 
 class PublishTests(unittest.TestCase):
+    def test_real_binding_client_only_allows_the_dedicated_production_secret(self):
+        client = pub.BindingClient({'CLOUDFLARE_ACCOUNT_ID':ACCOUNT, 'CLOUDFLARE_API_TOKEN':'synthetic'})
+        good = {'deployment_configs': {'production': {'env_vars': {
+            pub.KEY: {'type':'secret_text', 'value':PROOF}}}}}
+        import copy
+        bad = []
+        for mutate in (
+            lambda x: x['deployment_configs']['production']['env_vars'][pub.KEY].update(value='invalid'),
+            lambda x: x['deployment_configs']['production']['env_vars'][pub.KEY].update(type='plain_text'),
+            lambda x: x['deployment_configs'].update(preview={}),
+            lambda x: x['deployment_configs']['production'].update(fail_open=True),
+            lambda x: x['deployment_configs']['production']['env_vars'].update(OTHER={'type':'plain_text','value':'x'}),
+        ):
+            candidate=copy.deepcopy(good);mutate(candidate);bad.append(candidate)
+        with patch.object(pub, 'write_authorized', return_value={'ok':True}) as transport:
+            for candidate in bad:
+                with self.subTest(candidate=str(candidate)[:60]), self.assertRaises(ProvisionError):
+                    client.write('PATCH', P, candidate)
+            with self.assertRaises(ProvisionError):client.write('PATCH', P+'/other', good)
+            with self.assertRaises(ProvisionError):client.write('POST', P, good)
+            transport.assert_not_called()
+            self.assertEqual(client.write('PATCH', P, good), {'ok':True})
+            transport.assert_called_once()
+
+    def test_binding_flow_reaches_transport_and_confirms_policy(self):
+        client = pub.BindingClient({'CLOUDFLARE_ACCOUNT_ID':ACCOUNT, 'CLOUDFLARE_API_TOKEN':'synthetic'})
+        cloud = Fake()
+        def persist(**request):
+            cloud.project['deployment_configs']['production']['env_vars'] = request['value']['deployment_configs']['production']['env_vars']
+            return cloud.project
+        with patch.object(client, 'get', side_effect=cloud.get), patch.object(pub, 'write_authorized', side_effect=persist) as transport:
+            self.assertEqual(pub.bind(client, PROOF), {'identity':'bound', 'value_logged':'false'})
+            transport.assert_called_once()
+
     def test_isolated_proof_only_binds_to_private_production(self):
         cloud = Fake()
         pub.bind(cloud, PROOF)
@@ -415,6 +449,24 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn("github.event_name == 'push' ||", audit)
         self.assertNotIn("wrangler pages deploy", audit)
 
+    def test_daily_readiness_shared_sdk_and_dependency_paths(self):
+        flow = (Path(__file__).resolve().parents[1]
+                / ".github/workflows/snooker-staging-readiness-audit.yml").read_text()
+        pr = flow.split("  pull_request:\n", 1)[1].split("  push:\n", 1)[0]
+        push = flow.split("  push:\n", 1)[1].split("  workflow_dispatch:", 1)[0]
+        pr_paths = {line.strip() for line in pr.splitlines() if line.strip().startswith("- '")}
+        push_paths = {line.strip() for line in push.splitlines() if line.strip().startswith("- '")}
+        self.assertEqual(pr_paths, push_paths)
+        for path in (".github/actions/setup-oci-sdk/**", "scripts/snooker_source_admission.py", "scripts/snooker_pages_provision.py", "scripts/snooker_pages_readiness.py", "scripts/snooker_staging_operator.py", "tests/test_snooker_pages_provision.py", "tests/test_snooker_source_admission.py"):
+            self.assertIn(f"- '{path}'", pr_paths)
+        contracts, audit = flow.split("\n  audit:\n", 1)
+        self.assertNotIn("uses: ./.github/actions/setup-oci-sdk", contracts)
+        self.assertNotIn("secrets.", contracts)
+        self.assertEqual(audit.count("uses: ./.github/actions/setup-oci-sdk"), 1)
+        self.assertNotIn("pip install", audit)
+        self.assertIn("cron: '17 7 * * *'", flow)
+        self.assertIn("cancel-in-progress: false", flow)
+
     def test_daily_readiness_workflow_never_publishes_and_reports_fail_closed_gates(self):
         # The scheduled audit must remain a read-only staging check, not a
         # hidden automatic deploy or a green job with missing Vault proof.
@@ -573,8 +625,9 @@ class PublishTests(unittest.TestCase):
         publish = workflow.split("  publish:", 1)[1].split("  post_publish_audit:", 1)[0]
         self.assertNotIn("github.event_name == 'pull_request'", publish)
         self.assertIn("|| 'shadowops-snooker-private-pages-delivery' }}", workflow)
-        self.assertIn("format('shadowops-snooker-pages-pr-{0}', github.event.pull_request.number)", workflow)
-        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", workflow)
+        self.assertIn("format('shadowops-snooker-pages-pr-{0}', github.run_id)", workflow)
+        self.assertIn("cancel-in-progress: false", workflow)
+        self.assertIn("queue: max", workflow)
 
     def test_prewrite_revision_fence_and_bounded_recovery(self):
         import json
@@ -592,6 +645,8 @@ class PublishTests(unittest.TestCase):
         self.assertIn("github.run_attempt == 1", recovery)
         self.assertIn("inputs.recovery_from == ''", recovery)
         self.assertIn("inputs.recovery_infra_sha == ''", recovery)
+        self.assertIn("inputs.recovery_source_sha == ''", recovery)
+        self.assertIn("needs.publish.outputs.recovery_source != ''", recovery)
         self.assertIn("vars.SNOOKER_INFRA_RECOVERY != 'disabled'", recovery)
         self.assertIn("actions: write", recovery)
         self.assertNotIn("secrets.", recovery)
@@ -617,7 +672,7 @@ case "$*" in
     if [[ -f "$SEEN" ]]; then echo "$INFRA_AFTER"; else touch "$SEEN"; echo "$INFRA_MAIN"; fi;;
   "api repos/evilsysadmin/shadowops-infra/compare/$GITHUB_SHA...$INFRA_MAIN?per_page=1")
     echo "$COMPARE";;
-  "workflow run snooker-pages-release.yml --repo evilsysadmin/shadowops-infra --ref main -f recovery_from=123 -f recovery_infra_sha=$FRESH_SHA")
+  "workflow run snooker-pages-release.yml --repo evilsysadmin/shadowops-infra --ref main -f recovery_from=123 -f recovery_infra_sha=$FRESH_SHA -f recovery_source_sha=$SOURCE_SHA")
     echo sent >> "$CALLS"; exit "$DISPATCH_RC";;
   *) exit 97;;
 esac
@@ -654,6 +709,31 @@ esac
                         capture_output=True, text=True, timeout=5)
                     self.assertEqual(result.returncode, rc, result.stderr)
                     self.assertEqual(calls.read_text(), expected)
+
+    def test_recovery_source_resolution_refuses_another_revision(self):
+        import os
+        import sys
+        import tempfile
+        import textwrap
+        import types
+        from unittest.mock import patch
+        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/snooker-pages-release.yml').read_text()
+        step = workflow.split('name: Read exact current game main before deciding whether to publish', 1)[1]
+        code = textwrap.dedent(step.split("python3 - <<'PY'\n", 1)[1].split('\n          PY', 1)[0])
+        source, other = 'a'*40, 'b'*40
+        fake = types.SimpleNamespace(GithubReader=lambda token: token, current_sha=lambda reader: source)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'output'
+            for expected, accepted in ((source, True), (other, False), ('', True)):
+                with self.subTest(expected=expected):
+                    output.write_text('')
+                    env = {'GH_TOKEN':'test', 'GITHUB_OUTPUT':str(output), 'RECOVERY_SOURCE_SHA':expected}
+                    with patch.dict(os.environ, env), patch.dict(sys.modules, {'snooker_source_admission':fake}):
+                        if accepted:
+                            exec(code, {})
+                        else:
+                            with self.assertRaises(SystemExit): exec(code, {})
+                    self.assertEqual(output.read_text(), 'source_sha='+source+'\n' if accepted else '')
 
     def test_foreign_or_missing_deployment_alias_blocks_domain_writes(self):
         for candidate in ("https://foreign.pages.dev", "http://release.snooker-staging.pages.dev",

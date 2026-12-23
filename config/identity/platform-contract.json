@@ -87,6 +87,21 @@
           "audience": "cyberradar",
           "origin": "https://staging.cyberradar.shadowops.dpdns.org",
           "status": "explicit-opt-in-required-not-activated"
+        },
+        {
+          "audience": "blackprotocol",
+          "origin": "https://staging.blackprotocol.shadowops.dpdns.org",
+          "status": "explicit-opt-in-required-not-activated"
+        },
+        {
+          "audience": "tactics",
+          "origin": "https://staging.tactics.shadowops.dpdns.org",
+          "status": "explicit-opt-in-required-not-activated"
+        },
+        {
+          "audience": "universe-portal",
+          "origin": "https://staging.shadowops.dpdns.org",
+          "status": "explicit-opt-in-required-not-activated"
         }
       ]
     },

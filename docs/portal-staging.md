@@ -1,14 +1,121 @@
-# ShadowOps Universe · staging Pages and DNS
+# ShadowOps Universe · protected staging Pages transition
 
 - **Owner**: `evilsysadmin/shadowops-infra` exclusively.
-- **Planned staging FQDN**: https://staging.shadowops.dpdns.org
+- **Staging FQDN**: https://staging.shadowops.dpdns.org
 - **Dedicated Pages project**: `shadowops-universe-staging` / `shadowops-universe-staging.pages.dev`
-- **Do not claim live** until trusted-`main` release workflow prints `SHADOWOPS_UNIVERSE_STAGING_PUBLIC_READY` after public TLS, real HTML and JS, immutable SHA and six GLB fetch/checksum checks.
-- GitHub staging environment must contain existing Infra-only `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. Cloudflare token needs scoped Pages:Edit, Zone DNS:Edit, Zone:Read for `shadowops.dpdns.org` and account Pages project access. No credentials in PR jobs.
-- The script refuses foreign or ambiguous staging DNS records, projects and custom domains. It never edits production `shadowops.dpdns.org`, Chess Studio, Chronicles, Star Adventures or the OCI tunnel.
-- A pull request runs only mocked read-only ownership tests. Only an exact, current, checked-out Infra `main` SHA may build and publish. Staging publication runs serially with no other staging owner.
-- Run `python3 scripts/portal_pages.py preflight` to inventory (GET-only) with appropriate credentials; `verify --sha <40-hex>` performs public no-bypass TLS and asset validation.
-- Rollback before root promotion: keep production DNS unchanged; later redeploy a previous known-good SHA in the same dedicated staging Pages project after approval. Never overwrite a foreign DNS entry.
-- **Production/root** `shadowops.dpdns.org` is **separate and intentionally not implemented here**. First verify staging and inventory the apex record. Promotion must be reviewed separately and preserve rollback. See #153 for eventual final art/hardware-GPU acceptance.
+- **Identity audience**: `universe-portal`, isolated from game audiences. The reviewed Worker is generated from Infra source, requires real Identity validation, and denies aliases and unauthenticated assets.
 
-This file describes release infrastructure, not confirmation of a successful live DNS record or staging deployment.
+During the Identity transition, a relevant protected-main push or manual main dispatch builds and verifies a sealed candidate only. Pull requests run offline contracts; building never authorizes publication. It has read-only GitHub permissions, no Cloudflare environment secrets, no Pages publication, and no public build artifact or production promotion receipt. A successful candidate prints `SHADOWOPS_PORTAL_PROTECTED_CANDIDATE_PREPARED` with its exact source SHA and manifest digest, **not** a live deployment.
+
+The previous public static publisher is intentionally unavailable while protection is incomplete. Do not use CI success, the old public readiness marker, or a candidate receipt as protected staging proof. Prior live staging bytes remain unchanged.
+
+Before enabling a protected publisher, verify the registered staging audience, signed Identity image, scoped runtime binding, compatible existing consumers and backup/rollback. Publish only to the dedicated Pages project from reviewed main with a fresh exact candidate. Check canonical guest shell, asset and alias denial; verify an authorized synthetic session can read the exact release and assets. Re-audit owned Pages history (read-only `portal-identity-audit.yml`); an incomplete inventory is not complete coverage. Cloudflare preview restriction is independent of the canonical ShadowOps ID gate. Do not delete historical versions or broaden policies to other projects without explicit review.
+
+The owner-specific preflight remains GET-only: `python3 scripts/portal_pages.py preflight` with existing authorized staging credentials. Legacy public verification is not a protected release verifier.
+
+**Production/root** `shadowops.dpdns.org` remains separate. No apex changes or promotion are authorized by this workflow; the protected manifest cannot be admitted by the old root publisher. Preserve a sealed, authenticated rollback rather than republishing an unprotected static copy.
+
+## Dedicated synthetic account and first cutover
+
+The first protected publisher is `portal-protected-cutover.yml`. It must be
+explicitly dispatched against reviewed Infra main with an exact live Identity
+source SHA, reviewed provider digest and `PROTECT_PORTAL_STAGING_NOW`. The
+manual dispatch authorizes the temporary deny-only holding window, one portal
+binding and the protected forward release. Rollback may only select that verified
+holding deployment, never the older public portal.
+
+Create the independent synthetic account `portal_e2e` using ShadowOps ID staging.
+The operator keeps the recovery information privately and sets
+`PORTAL_E2E_USERNAME` and `PORTAL_E2E_PASSWORD` (15 or more characters) in
+the Infra repository's GitHub Actions **staging environment** secrets. Do not
+reuse a game test account, production identity, personal account or a password
+stored in source. Neither the account password nor its recovery code belongs in
+logs or dispatch inputs. No workflow creates or recovers this user.
+
+A credential-only preflight checks the dedicated account name and password
+configuration before allocating the Blender builder. If missing, stop before
+build and any cloud API request. This check is not an authenticated receipt.
+The post-build publisher logs in to the fixed staging issuer before holding,
+checks issuance of a portal-only token, verifies signed-in asset bytes after
+publication, and revokes only the synthetic session it created. Missing or
+incorrect credentials stop before any Pages mutation. Do not rerun an uncertain
+mutation; first observe canonical position, binding and guest denial.
+
+## Resume from already deployed deny-only holding
+
+If a first cutover stopped after the holding deployment but before binding,
+observe the current anonymous denial and canonical provider metadata; do not
+rerun first cutover or deploy the holding again. Dispatch the same workflow with
+`RESUME_PORTAL_STAGING_FROM_HOLDING`, current reviewed Infra SHA, live Identity
+SHA and the exact older `holding_sha`. The two first-cutover review digest input
+halves are left empty in this mode. The publisher deterministically reconstructs
+and verifies the exact holding commit metadata and complete anonymous denial
+matrix, requires the portal binding still absent, then continues with one
+isolated binding and protected candidate. Provider writes and rollback target
+are scoped to the existing staging Pages project. Guest transport or eventual
+consistency may warrant a bounded complete re-observation; no individual access
+requirement is relaxed. If a binding already exists or holding is foreign, stop
+for separate reviewed recovery rather than rotate or guess.
+
+## Resume from already-bound deny-only holding
+
+If a protected candidate was attempted after the binding was configured and
+rollback returned to the holding page, obtain a fresh GET-only
+`portal-cutover-preflight.yml` receipt. Require the exact older canonical
+holding source, `binding=configured-unverified`, and both fail-closed policies.
+Dispatch `RESUME_PORTAL_STAGING_BOUND_HOLDING` with that exact holding SHA,
+current reviewed Infra SHA, live Identity SHA and both halves of the fresh
+review digest. The resume verifies the current provider state, existing Vault
+proof and complete holding guest matrix. It **does not patch or rotate** the
+binding, reupload the holding or assume the redacted secret is correct; only the
+new candidate's actual authenticated receipt can prove its value works. A
+failed guest matrix emits finite route categories, methods, status and reason,
+rechecks the complete unweakened matrix once, and if still invalid falls back to
+the exact previous holding. Rollback acknowledgements, including errors, must
+be independently verified through read-only canonical and guest observations.
+
+## Edge convergence after publication or rollback
+
+Canonical provider metadata can move before every edge route has converged.
+The prior live attempt showed a mixture of deny-only 404 and protected 401
+responses. Require a complete successful unchanged guest matrix and permit
+bounded read-only observation of denial/transport inconsistencies over up to
+90 seconds (eight full observations maximum). Never retry a production mutation.
+An unexpected success/redirect, oversized body or invalid login/bootstrap
+content stops immediately and uses the exact verified safe holding rollback.
+The last valid sample is not a substitute for a complete current matrix.
+Rollback acknowledgement likewise requires convergence of exact canonical
+metadata and live holding denial; never replay an uncertain rollback POST.
+
+Changes to the cutover/receipt now trigger the existing protected-main
+GET-only preflight with the existing independent inventory-read token, so the
+operator can reuse a fresh reviewed digest without a separate manual dispatch.
+
+The authenticated receipt verifies every exact built asset and index, not just
+a successful login or a matching manifest. Failures report resource kind,
+hashed path identifier, HTTP status, expected and observed size, bounded
+content-encoding category and failure reason without exposing protected
+filenames, resource bytes or sessions. A temporary denial/transport failure
+permits one new complete guest and authenticated observation using a fresh
+token for the same synthetic session. Never retry a known byte, cache or
+body-size mismatch as transient; those fail immediately to the verified
+holding. The protected candidate is not re-uploaded during receipt retries.
+
+## Preserve the exact authenticated HTML response
+
+The portal byte receipt is not a normalized HTML comparison. Cloudflare may
+rewrite HTML via supported edge features such as analytics and Rocket Loader
+(see [response body inspection](https://developers.cloudflare.com/rules/configuration-rules/response-body-inspection/)
+and [content compression](https://developers.cloudflare.com/speed/optimization/content/compression/)).
+The portal-only generated Worker returns authenticated assets with
+`Cache-Control: no-store, no-transform`: the no-store protection remains,
+while the no-transform directive requests preservation of the response payload.
+The shared game template and guest responses keep their original headers.
+No zone-level configuration, unrelated game or production policy is changed.
+
+The read-only Pages plan reports only whether project Web Analytics metadata
+was observed, never its tag or token; that observation is not proof of actual
+injection or of zone-level settings. If index bytes still differ, bounded
+in-memory inspection emits only a finite transformation hint and byte sizes,
+not HTML or protected resource contents. The exact expected hash remains the
+gate, and a mismatch always fails closed.

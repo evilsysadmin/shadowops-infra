@@ -20,6 +20,16 @@ const FILES = Object.freeze({
   'index.audio.worklet.js': 'text/javascript; charset=utf-8',
   'index.audio.position.worklet.js': 'text/javascript; charset=utf-8',
 });
+// Exact review-only overlays. Separate binding; no arbitrary R2 key construction.
+const ART_FILES = Object.freeze({
+  '/art/matthias/pistol_vertical_v1.webp': 485482,
+  '/art/matthias/pistol_vertical_v2.webp': 487510,
+  '/art/matthias/pistol_diagonal_v1.webp': 509542,
+  '/art/matthias/crouch-walk-v6/pistol.png': 103104,
+  '/art/matthias/crouch-walk-v6/machinegun.png': 101641,
+  '/art/matthias/crouch-walk-v6/shotgun.png': 104900,
+  '/art/matthias/crouch-walk-v6/panzerfaust.png': 108689,
+});
 const SECURITY = Object.freeze({
   'Cache-Control': 'private, no-store, max-age=0, no-transform',
   'X-Content-Type-Options': 'nosniff',
@@ -88,6 +98,27 @@ async function readPrivateAsset(env, file, method) {
   }
   return new Response(method === 'HEAD' ? null : object.body, {status: 200, headers});
 }
+async function readPrivateArt(env, path, method) {
+  const bucket = env?.PAWN_ACTION_ART_R2;
+  if (!bucket || typeof bucket.get !== 'function' || typeof bucket.head !== 'function')
+    return json({error: 'access_unavailable'}, 503, method);
+  // Only caller-admitted exact paths are ever resolved in this separate bucket.
+  const key = path.slice('/art/'.length);
+  let object;
+  try {
+    object = method === 'HEAD' ? await bucket.head(key) : await bucket.get(key);
+  } catch {
+    return json({error: 'access_unavailable'}, 503, method);
+  }
+  if (object == null) return json({error: 'not_found'}, 404, method);
+  if (object.size !== ART_FILES[path] ||
+      (method !== 'HEAD' && (!object.body || typeof object.body.getReader !== 'function')))
+    return json({error: 'access_unavailable'}, 503, method);
+  // Godot independently verifies the full pinned SHA-256 before decoding.
+  return new Response(method === 'HEAD' ? null : object.body, {
+    status: 200, headers: {...SECURITY, 'Content-Type': path.endsWith('.webp') ? 'image/webp' : 'image/png'},
+  });
+}
 async function handle(request, env, options = {}) {
   let url;
   try { url = new URL(request.url); }
@@ -115,7 +146,8 @@ async function handle(request, env, options = {}) {
     return handleSessionExchange(request, env, options);
   }
   const file = fileForPath(url.pathname);
-  if (!file) return json({error: 'not_found'}, 404, request.method);
+  const art = Object.hasOwn(ART_FILES, url.pathname);
+  if (!file && !art) return json({error: 'not_found'}, 404, request.method);
   if (!['GET', 'HEAD'].includes(request.method)) {
     return json({error: 'method_not_allowed'}, 405, request.method);
   }
@@ -131,6 +163,6 @@ async function handle(request, env, options = {}) {
   // Never accept partial transfers: every chunk must come through a newly
   // verified session. Godot's original nine-file export uses full fetches.
   if (request.headers.has('Range')) return json({error: 'range_not_supported'}, 416, request.method);
-  return readPrivateAsset(env, file, request.method);
+  return art ? readPrivateArt(env, url.pathname, request.method) : readPrivateAsset(env, file, request.method);
 }
 export default {fetch: handle};

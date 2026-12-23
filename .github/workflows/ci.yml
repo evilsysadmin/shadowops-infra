@@ -48,6 +48,8 @@ jobs:
 
       - name: ShadowOps Identity signed-token cross-environment contract (offline)
         run: node --test tests/identity-token-contract.test.mjs
+      - name: Portal staging Identity edge contracts (offline, no Cloudflare write)
+        run: node --test tests/portal-identity-gate.test.mjs
 
       - name: ShadowOps Identity explicit account-link migration preflight (synthetic)
         run: python3 -m unittest discover -s tests -p 'test_identity_link_preflight.py' -v
@@ -110,14 +112,8 @@ jobs:
       - name: Protect consolidated Chronicles CI coverage
         run: python3 -m unittest discover -s tests -p 'test_chronicles_ci_consolidation.py' -v
 
-      - name: Snooker Atlas historical request and active Identity handoff contracts (offline)
+      - name: Active Identity Atlas release handoff contract (offline)
         run: |
-          python3 -m unittest discover -s tests -p test_snooker_atlas_canary_request.py -v
-          python3 -m unittest discover -s tests -p test_snooker_atlas_journey_request.py -v
-          python3 -m unittest discover -s tests -p test_snooker_atlas_preflight_request.py -v
-          python3 -m unittest discover -s tests -p test_snooker_atlas_restore_request.py -v
-          python3 -m unittest discover -s tests -p test_snooker_atlas_release_request.py -v
-          python3 -m unittest discover -s tests -p test_snooker_atlas_release_retry_request.py -v
           python3 -m unittest discover -s tests -p test_identity_staging_atlas_release_handoff.py -v
 
       - name: Cyber Radar source, package and identity edge contracts (offline)

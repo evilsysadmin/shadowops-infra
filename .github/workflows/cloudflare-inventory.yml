@@ -18,12 +18,24 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# Superseded PR contracts only; manual inventory and main remain independent.
+concurrency:
+  group: cloudflare-inventory-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   contracts:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/cloudflare_control_plane.py
+            /scripts/shadowops_tls_policy.py
+            /tests/test_cloudflare_control_plane.py
+            /.github/workflows/cloudflare-inventory.yml
+          sparse-checkout-cone-mode: false
       - run: python3 -m unittest discover -s tests -p 'test_cloudflare_control_plane.py' -v
       - run: python3 scripts/cloudflare_control_plane.py self-test
   inventory:
@@ -39,5 +51,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          sparse-checkout: |
+            /scripts/cloudflare_control_plane.py
+            /scripts/shadowops_tls_policy.py
+          sparse-checkout-cone-mode: false
       - name: Observe existing tunnel, Pages projects and DNS without writes
         run: python3 scripts/cloudflare_control_plane.py inventory
