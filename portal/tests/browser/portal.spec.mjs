@@ -152,7 +152,7 @@ test('both deployed hosts link only to their own world environments, even withou
   for (const [portalHost,expected,starLaunchable] of [
     ['staging.shadowops.dpdns.org', {
       chess: 'https://staging.chess-studio.shadowops.dpdns.org/',
-      chronicles: 'https://staging.chronicles.shadowops.dpdns.org/',
+      chronicles: 'https://staging.chronicles.shadowops.dpdns.org/?shadowops=central',
       star: 'https://staging.staradvs.shadowops.dpdns.org/',
     }, true],
     ['shadowops.dpdns.org', {
@@ -562,7 +562,7 @@ for (const width of [360,390,430,1440]) {
     await expect(page.locator('.library-card:visible')).toHaveCount(10);
     expect(await page.locator('a.library-play').evaluateAll(links=>links.map(a=>a.href))).toEqual([
       'https://staging.chess-studio.shadowops.dpdns.org/',
-      'https://staging.chronicles.shadowops.dpdns.org/',
+      'https://staging.chronicles.shadowops.dpdns.org/?shadowops=central',
       'https://staging.staradvs.shadowops.dpdns.org/',
       'https://staging.tactical.shadowops.dpdns.org/',
       'https://staging.football.shadowops.dpdns.org/',
@@ -572,6 +572,16 @@ for (const width of [360,390,430,1440]) {
     ]);
     await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth)).toBeLessThanOrEqual(1);
     await testInfo.attach('staging-library-'+width,{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
+    // Check the real navigation URL, not just the rendered href. The receiver
+    // owns the silent token exchange; this fixture does not simulate auth.
+    await page.route('https://staging.chronicles.shadowops.dpdns.org/**', route=>{
+      expect(new URL(route.request().url()).search).toBe('?shadowops=central');
+      return route.fulfill({body:'Chronicles central entry'});
+    });
+    await page.getByRole('link',{name:'Jugar a Chronicles of Matthias en staging'}).click();
+    await expect(page).toHaveURL('https://staging.chronicles.shadowops.dpdns.org/?shadowops=central');
+    await page.goBack();
+    await expect(page.getByRole('heading',{name:'Todos los juegos'})).toBeVisible();
     // Verify a native play link navigates on one activation, intercepting the target.
     await page.route('https://staging.pawnaction.shadowops.dpdns.org/',route=>route.fulfill({body:'Pawn destination'}));
     await page.getByRole('link',{name:'Jugar a Pawn Action en staging'}).click();
