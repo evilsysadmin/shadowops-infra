@@ -232,7 +232,7 @@ class TrainScheduleWatchTests(unittest.TestCase):
             "2026-10-26T07:00:00Z", event="workflow_dispatch",
             display_title=watch.EXTERNAL_TITLE,
         )
-        payload = json.dumps({"workflow_runs": [external]}).encode()
+        payload = json.dumps({"total_count": 1, "workflow_runs": [external]}).encode()
         calls = []
         def opener(request, timeout):
             calls.append((request, timeout))
@@ -323,6 +323,8 @@ class TrainScheduleWatchTests(unittest.TestCase):
             (b"{}" , url),
             (b"{bad", url),
             (json.dumps({"total_count": 101, "jobs": jobs}).encode(), url),
+            (json.dumps({"total_count": 2, "jobs": jobs}).encode(), url),
+            (json.dumps({"jobs": jobs}).encode(), url),
             (b" " * 512001, url),
         ):
             with self.subTest(data_len=len(data), redirect=redirect):
@@ -356,13 +358,13 @@ class TrainScheduleWatchTests(unittest.TestCase):
                                           headers={"Authorization": "Bearer private"})
         def http(code):
             return urllib.error.HTTPError(watch.URL, code, "secret", {}, None)
-        good = Response(watch.URL, b'{"workflow_runs":[]}')
+        good = Response(watch.URL, b'{"total_count":0,"workflow_runs":[]}')
         for error in (http(429), http(502), TimeoutError("secret"),
                       urllib.error.URLError("secret")):
             opener = Mock(side_effect=[error, error, good])
             sleep = Mock()
             self.assertEqual(watch._read_evidence(req, opener, 256000, sleep=sleep),
-                             {"workflow_runs": []})
+                             {"total_count": 0, "workflow_runs": []})
             self.assertEqual(opener.call_count, 3)
             self.assertEqual([c.args for c in sleep.call_args_list], [(1,), (2,)])
             self.assertTrue(all(c.args[0] is req for c in opener.call_args_list))
@@ -391,7 +393,7 @@ class TrainScheduleWatchTests(unittest.TestCase):
 
     def test_request_is_exact_origin_read_only_and_bounded(self):
         record = scheduled("2026-10-22T06:02:00Z")
-        payload = json.dumps({"workflow_runs": [record]}).encode()
+        payload = json.dumps({"total_count": 1, "workflow_runs": [record]}).encode()
         calls = []
         def opener(request, timeout):
             calls.append((request, timeout))
@@ -421,6 +423,31 @@ class TrainScheduleWatchTests(unittest.TestCase):
                 with self.assertRaises((watch.ScheduleError, ValueError)):
                     watch.fetch_runs("fake-read-token", opener=open_bad)
 
+    def test_truncated_history_uses_the_previous_local_day_before_the_deadline(self):
+        observation = watch.latest_due_observation(
+            datetime(2026, 10, 26, 1, 0, tzinfo=MADRID))
+        latest = scheduled("2026-10-25T07:00:00Z", id=100)
+        older = [scheduled("2026-10-24T06:00:00Z", id=i) for i in range(1, 10)]
+        same_day = [scheduled("2026-10-25T07:00:00Z", id=i) for i in range(1, 10)]
+
+        def read(total, runs):
+            payload = json.dumps({"total_count": total, "workflow_runs": runs}).encode()
+            return watch.fetch_runs(
+                "test-token", opener=lambda *_args, **_kwargs: Response(watch.URL, payload),
+                observation=observation)
+
+        self.assertIn("branch=main", watch.EXTERNAL_URL)
+        self.assertEqual(read(11, [latest] + older), [latest] + older)
+        for total, runs in (
+            (11, [latest] + same_day),
+            (11, older + [latest]),
+            (2, [latest, latest]),
+            (2, [latest]),
+            (True, [latest]),
+        ):
+            with self.subTest(total=total), self.assertRaises(watch.ScheduleError):
+                read(total, runs)
+
     def test_schedule_watcher_is_separate_read_only_job(self):
         src = (Path(__file__).resolve().parents[1] /
                ".github/workflows/chronicles-production-audit.yml").read_text()
@@ -443,7 +470,8 @@ class TrainScheduleWatchTests(unittest.TestCase):
         with patch.dict(os.environ, context, clear=True):
             with patch.object(watch, "fetch_runs", return_value=[]) as fetch:
                 self.assertEqual(watch.main(), 1)
-                fetch.assert_called_once_with("test-private-token")
+                fetch.assert_called_once_with("test-private-token", observation=unittest.mock.ANY)
+                self.assertEqual(fetch.call_args.kwargs["observation"].tzinfo, MADRID)
         with patch.dict(os.environ, {**context, "GITHUB_EVENT_NAME": "push"}, clear=True):
             with patch.object(watch, "fetch_runs") as fetch:
                 self.assertEqual(watch.main(), 1)
