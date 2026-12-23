@@ -736,9 +736,19 @@ def project_credential_present(project, purpose, *, runner):
     onboarding.require(onboarding.matches(onboarding.SLUG, project) and len(project) <= 45,
                        "Invalid project credential identity")
     onboarding.require(purpose in ("DEPLOY", "PROVISION"), "Invalid project credential purpose")
-    name = "SHADOWOPS_" + project.upper().replace("-", "_") + "_PAGES_" + purpose + "_TOKEN"
-    for path in ("repos/" + REPO_PATH + "/environments/staging/secrets/" + name,
-                 "repos/" + REPO_PATH + "/actions/secrets/" + name):
+    name = onboarding.project_pages_credentials(project)[purpose.lower()]
+    return credential_present(name, runner=runner)
+
+
+def credential_present(name, *, runner):
+    """Read only one exact allowlisted secret metadata name."""
+    onboarding.require(name == onboarding.SHARED_ONBOARDING_SECRET or re.fullmatch(
+        r"SHADOWOPS_[A-Z][A-Z0-9_]{0,44}_PAGES_(DEPLOY|PROVISION)_TOKEN", name),
+        "Invalid project credential name")
+    paths = ["repos/" + REPO_PATH + "/environments/staging/secrets/" + name]
+    if name != onboarding.SHARED_ONBOARDING_SECRET:
+        paths.append("repos/" + REPO_PATH + "/actions/secrets/" + name)
+    for path in paths:
         try:
             result = runner(["gh", "api", "--hostname", "github.com", "--silent", path],
                             capture_output=True, text=True, timeout=30, check=False)
@@ -762,6 +772,24 @@ def registered_project(project, *, root):
                        and onboarding.locked_domain_eligible(item),
                        "No reviewed registered adapter for this project")
     return item
+
+
+def registered_credentials(project, *, root, runner):
+    """Report both dedicated token metadata records in one read-only operation."""
+    item = registered_project(project, root=root)
+    account = runner(["gh", "api", "--hostname", "github.com", "user", "--jq", ".login"],
+                     capture_output=True, text=True, timeout=30, check=True)
+    onboarding.require(account.stdout.strip() == OWNER, "Select the evilsysadmin GitHub account")
+    shared = item.get("staging_domain") == onboarding.LOCKED_DOMAIN
+    names = onboarding.project_pages_credentials(project, shared=shared)
+    result = {purpose: {"name": name, "present": (
+                credential_present(name, runner=runner) if shared else
+                project_credential_present(project, purpose.upper(), runner=runner))}
+              for purpose, name in names.items()}
+    return {"project": project, "environment": "staging", "mode": "read-only",
+            "credentials": result, "missing": [entry["name"] for entry in result.values() if not entry["present"]],
+            "permission_scopes": "not-verified", "publication_authorized": False,
+            "next_command": onboarding.locked_operator_commands(project)["apply"]}
 
 
 def observe_registered_holding(item):
@@ -847,6 +875,14 @@ def apply_registered(project, env, *, root=onboarding.ROOT, runner=subprocess.ru
         account = runner(["gh", "api", "--hostname", "github.com", "user", "--jq", ".login"],
                          capture_output=True, text=True, timeout=30, check=True)
         onboarding.require(account.stdout.strip() == OWNER, "Select the evilsysadmin GitHub account")
+        shared = item.get("staging_domain") == onboarding.LOCKED_DOMAIN
+        if shared and (entry is None or entry["phase"] in ("pages-ready", "holding-ready")):
+            if not credential_present(onboarding.SHARED_ONBOARDING_SECRET, runner=runner):
+                return {"project": project, "status": "blocked",
+                        "reason": "shared-onboarding-credential-not-provisioned",
+                        "required_project_credentials": onboarding.project_pages_credentials(project, shared=True),
+                        "next_command": onboarding.locked_operator_commands(project)["credentials"],
+                        "deployment": "not-verified", "authenticated_gameplay": "not-verified"}
         if entry is None:
             source, _ = admitted_or_locked_source(project, item, root=root, runner=runner)
             infra = runner(["gh", "api", "--hostname", "github.com",
@@ -866,9 +902,12 @@ def apply_registered(project, env, *, root=onboarding.ROOT, runner=subprocess.ru
         if entry["phase"] == "pages-unknown":
             entry, _ = observe_registered_request(project, entry, state, runner=runner)
         if entry["phase"] == "pages-ready":
-            if not project_deploy_credential_present(project, runner=runner):
+            if not shared and not project_deploy_credential_present(project, runner=runner):
                 return {"project": project, "status": "blocked", "pages": "project-policy-reconciled",
-                        "reason": "project-deploy-credential-not-provisioned", "holding": "not-deployed",
+                        "reason": "project-deploy-credential-not-provisioned",
+                        "required_project_credentials": onboarding.project_pages_credentials(project),
+                        "next_command": onboarding.locked_operator_commands(project)["credentials"],
+                        "holding": "not-deployed",
                         "dns": "not-reconciled", "identity": "not-reconciled", "deployment": "not-verified",
                         "authenticated_gameplay": "not-verified"}
             infra = runner(["gh", "api", "--hostname", "github.com",
@@ -884,10 +923,13 @@ def apply_registered(project, env, *, root=onboarding.ROOT, runner=subprocess.ru
         if entry["phase"] == "holding-unknown":
             entry, _ = observe_registered_request(project, entry, state, runner=runner)
         if entry["phase"] == "holding-ready":
-            if not project_credential_present(project, "PROVISION", runner=runner):
+            if not shared and not project_credential_present(project, "PROVISION", runner=runner):
                 return {"project": project, "status": "blocked", "pages": "project-policy-reconciled",
                         "holding": "historical-run-verified-current-not-rechecked",
-                        "reason": "project-provision-credential-not-provisioned", "dns": "not-reconciled",
+                        "reason": "project-provision-credential-not-provisioned",
+                        "required_project_credentials": onboarding.project_pages_credentials(project),
+                        "next_command": onboarding.locked_operator_commands(project)["credentials"],
+                        "dns": "not-reconciled",
                         "identity": "not-reconciled", "deployment": "not-verified",
                         "authenticated_gameplay": "not-verified"}
             infra = runner(["gh", "api", "--hostname", "github.com",
@@ -1058,7 +1100,12 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
         return staging_events.operate(project, mode, env, runner=runner)
     if mode == "scaffold":
         onboarding.require(not confirm, "Unexpected confirmation")
-        return onboarding.scaffold(project, access=env.get("SOURCE_ACCESS", "private"), root=root)
+        return onboarding.scaffold(project, access=env.get("SOURCE_ACCESS", "private"),
+                                   profile=env.get("PROFILE", "protected-web-v1"),
+                                   host_slug=env.get("HOST_SLUG") or None, root=root)
+    if mode == "credentials":
+        onboarding.require(not confirm, "Unexpected confirmation")
+        return registered_credentials(project, root=root, runner=runner)
     if mode == "plan":
         onboarding.require(not confirm, "Unexpected confirmation")
         report = onboarding.plan(project, root=root)
@@ -1100,10 +1147,8 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
                 if phase["id"] == "publish-frontend":
                     phase["status"] = "existing-football-reconciler"
         elif onboarding.locked_domain_eligible(report) and len(project) <= 45:
-            report["operator_commands"].update({
-                "apply": "make onboard-game PROJECT=" + project + " MODE=apply",
-                "verify": "make onboard-game PROJECT=" + project + " MODE=verify",
-                "resume": "make onboard-game PROJECT=" + project + " MODE=resume REQUEST_ID=PRINTED_REQUEST_ID"})
+            report["operator_commands"].update(onboarding.locked_operator_commands(project))
+            report["required_project_credentials"] = onboarding.project_pages_credentials(project, shared=report.get("staging_domain") == onboarding.LOCKED_DOMAIN)
         report["publication_authorized"] = False
         return report
     if mode == "public":
