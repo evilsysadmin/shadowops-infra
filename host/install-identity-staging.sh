@@ -10,7 +10,7 @@ for path in /opt "$repo" "$repo/.git" "$repo/host" "$repo/scripts"; do
 done
 [[ "$(git -C "$repo" rev-parse HEAD)" == "$expected" ]] || exit 65
 [[ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ]] || exit 65
-for file in host/identity-staging-registered-upgrade.py host/ensure-identity-staging-gh.sh host/identity-staging-deploy.py host/identity-staging.sudoers scripts/identity_staging_bundle.py \
+for file in host/ensure-identity-staging-gh.sh host/identity-staging-registered-upgrade.py host/identity-staging-deploy.py host/identity-staging.sudoers scripts/identity_staging_bundle.py \
             host/identity-staging-backup.py scripts/identity_staging_backup.py \
             host/identity-staging-backup.service host/identity-staging-backup.timer \
             scripts/shared_a1_host_guard.py compose.identity.staging.yaml \
