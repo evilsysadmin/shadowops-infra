@@ -44,6 +44,21 @@ class RegisteredBundleTests(unittest.TestCase):
             (self.root / proposal['descriptor_path']).write_text(json.dumps(public_fixture_descriptor(project)))
         (self.root / 'config/identity/platform-contract.json').write_text(json.dumps(contract))
 
+    def test_invite_digest_is_optional_and_preserved_by_registered_onboarding(self):
+        original = Fake().bundle
+        self.assertNotIn('registration_invite_sha256', bundle.service_config(original))
+        original['registration_invite_sha256'] = 'a' * 64
+        with patch.object(bundle, 'random32', return_value=key(8)):
+            candidate = bundle.registered_candidate(original, 'first-game', root=self.root)
+        self.assertEqual(candidate['registration_invite_sha256'], original['registration_invite_sha256'])
+        service = bundle.service_config(candidate, registered_root=self.root)
+        self.assertEqual(service['registration_invite_sha256'], 'a' * 64)
+        for invalid in ('not-a-digest', 'A' * 64, None):
+            malformed = deepcopy(original)
+            malformed['registration_invite_sha256'] = invalid
+            with self.assertRaises(bundle.BundleError):
+                bundle.validate(malformed, registered_root=self.root)
+
     def test_candidate_preserves_all_custody_and_reuses_existing_proof(self):
         original = Fake().bundle
         before = deepcopy(original)

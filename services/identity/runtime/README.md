@@ -125,3 +125,14 @@ Before enabling recent access, an operator must provision and verify `staging_ad
 ### Optional application access summaries
 
 `admin_inventory_access_history` enables a durable staging summary of the first and last committed Identity token exchange per subject and known application, and makes the summary available in the admin panel. The label is an Identity authorization exchange: it is not proof of gameplay, location, a device, or time played. It begins when enabled and does not backfill expired token records. This feature requires the inventory URI and independently provisioned collection `staging_application_access_history`. The ordinary runtime principal must additionally have exactly `insert, update` on that collection; the separate inventory principal needs only `find`. Existing principals and deployments are unchanged while the option is false. Before activation, operators must provision the isolated collection and principals, confirm backup, deletion and retention policy, and verify access controls; the data is kept until an explicit operator retention/deletion process removes it. A token exchange fails closed if its configured summary write cannot commit. No credentials, IPs, tokens or session identifiers are stored in the summary.
+
+
+### Invitation-only staging account enrollment
+The optional private operator bundle/runtime key `registration_invite_sha256`
+contains a canonical lowercase SHA-256 digest of a high-entropy invitation.
+An absent key keeps enrollment closed while existing accounts continue to log
+in and recover. Invalid configuration is rejected before startup. The
+independent operator rotation/activation must preserve the live consumer
+custody, use the same verified staging image, and keep a rollback receipt;
+never add this field to a config still consumed by an older image. Registration
+in production remains disabled and unchanged.
