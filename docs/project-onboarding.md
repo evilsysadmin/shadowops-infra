@@ -1237,3 +1237,20 @@ for authorized operators. On 2026-12-14 the A1's list call returned HTTP 404;
 the explicit reference was successfully verified without activating a
 consumer. A 404 alone does not establish its cause. No IAM permissions are
 added and no Vault or secret is created by discovery.
+
+
+### Updating the shared staging Identity image after registered onboarding
+
+If the active mount is a registered game (for example Black Protocol), use
+the reviewed root-only operator with the exact current and candidate signed
+image pairs, not the legacy local/portal-only upgrade route:
+
+```bash
+sudo /usr/local/sbin/shadowops-identity-atlas-project upgrade-registered-image \
+  shadowops-black-protocol "$VAULT_OCID" "$OLD_SHA" "$OLD_DIGEST" "$NEW_SHA" "$NEW_DIGEST"
+```
+
+Install the reviewed operator first. This operation pins the exact currently
+mounted project config and checks every callback, backup/restore evidence and
+signed image provenance; it neither changes consumer custody nor rolls forward
+another project. If the mount or source differs, stop and inspect.
