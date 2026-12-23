@@ -276,7 +276,36 @@ audience equal to the project.
 
 Registration grants no authority: custody, Atlas activation and Pages
 publication are separate, explicitly authorized steps, and the Pages
-publisher still requires `protected-web-v1`.
+web publisher still requires `protected-web-v1`.
+
+### First private-R2 staging publication
+
+After the existing registered custody and activation sequence below has
+completed, a first-publication operator can dispatch
+`project-private-r2-first-publish.yml` on main. This is separate from the
+regular web publisher and currently has exactly one reviewed credential
+mapping (Black Protocol). It needs the exact successful holding request
+and holding SHA, the admitted source SHA whose export was already uploaded,
+and the exact `releases/<id>` path. Confirm
+`PUBLISH_PRIVATE_R2_STAGING_FIRST`. The existing
+`SHADOWOPS_REGISTERED_PAGES_APPLY=enabled` gate remains required.
+
+The operator verifies the private bucket and each object's bytes against
+the admitted artifact, verifies the active Identity callback and existing
+consumer proof, and checks the exact deny-only shell and domain ownership.
+It makes one binding PATCH (only the consumer secret and private R2 binding
+in the staging project's main deployment configuration), verifies both
+bindings without allowing preview bindings, rechecks canonical SHA/UUID,
+then uploads the Worker-only package exactly once. It observes the exact
+composite deployment tag and anonymous denial on the canonical hostname
+and old/new Pages aliases, including every runtime filename. No R2 object
+is uploaded, overwritten, or deleted in this step.
+
+A successful receipt does **not** prove authenticated gameplay. An operator
+must complete a sign-in and launch in a real browser before advertising the
+game as playable. On any failure after binding or upload, inspect the
+provider state before a new operation; do not rerun this first-publication
+workflow against an already bound project. Production is not affected.
 
 ### Registered custody and activation (non-portal projects)
 
