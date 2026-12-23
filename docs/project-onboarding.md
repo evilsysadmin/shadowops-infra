@@ -643,8 +643,8 @@ calling plan/inspect. Generic publication is not granted by registration.
 
 `"staging_domain": "locked-holding-v1"` is an explicit descriptor opt-in for
 a project that has no reviewed release profile yet. It may only reuse the
-shared phases empty Pages project, deny-all holding Worker (503) and staging
-domain. It cannot be combined with `release`, and publication keeps requiring
+shared phases empty Pages project, deny-all holding Worker (404 with
+`x-shadowops-holding-shell: deny-only-v1`) and staging domain. It cannot be combined with `release`, and publication keeps requiring
 `protected-web-v1`: `project_registered_pages_provision._target` and first
 publish still refuse it. Source is observed as the exact current main SHA
 only (`main-observed-not-admitted`); no CI or artifact admission is claimed.
@@ -666,8 +666,10 @@ make onboard-game PROJECT=shadowops-black-protocol MODE=verify
 Apply stops as blocked until the project-scoped
 `SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_DEPLOY_TOKEN` and
 `SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN` exist in the
-staging environment. A 503 holding response proves the locked domain, not
-Identity, a release or gameplay.
+staging environment. A 404 `deny-only-v1` holding response proves the locked
+domain, not Identity, a release or gameplay. The first complete apply
+succeeded on 2026-12-23 (Pages 51280701216, holding 51280865360, domain
+51281066908); this is historical runner evidence, not current state.
 
 
 ### Pawn Action: from DNS to protected gameplay
