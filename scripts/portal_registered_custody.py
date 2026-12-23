@@ -49,11 +49,16 @@ def current_main():
     return result.stdout.strip()
 
 
-def execute(sdk, env, *, root=ROOT, main_sha=current_main, public_read=read_public,
-            config=config_from_env, host=resolve_existing_host, vault_find=resolve_vault,
-            expected_digests=trusted_registered_digests, probe=diagnose_registered,
-            write=reconcile, inspect=observe):
+def execute(sdk, env, **deps):
     source, identity = admitted(env)
+    return reconcile_custody(sdk, env, PROJECT, source, identity, **deps)
+
+
+def reconcile_custody(sdk, env, project, source, identity, *, root=ROOT, main_sha=current_main,
+                      public_read=read_public, config=config_from_env, host=resolve_existing_host,
+                      vault_find=resolve_vault, expected_digests=trusted_registered_digests,
+                      probe=diagnose_registered, write=reconcile, inspect=observe):
+    """One single-consumer CAS for an already admitted registered project."""
     def fence():
         if main_sha() != source:
             raise PortalCustodyBlocked("Reviewed Infra source superseded")
@@ -73,18 +78,18 @@ def execute(sdk, env, *, root=ROOT, main_sha=current_main, public_read=read_publ
             raise PortalCustodyBlocked("Installed nonprivileged reader evidence unavailable")
         fence()
         return True
-    result = write(sdk, settings, vault, compartment, PROJECT, root=root,
+    result = write(sdk, settings, vault, compartment, project, root=root,
                    readers_compatible=independently_compatible)
-    if (result.get("project") != PROJECT or result.get("status") != "present"
+    if (result.get("project") != project or result.get("status") != "present"
             or type(result.get("version")) is not int or result["version"] < 1
             or type(result.get("changed")) is not bool
             or result.get("activation") != "not-verified"):
         raise PortalCustodyBlocked("Unexpected custody receipt")
-    current = inspect(sdk, settings, vault, compartment, PROJECT, root=root)
-    if (current.get("project") != PROJECT or current.get("status") != "present"
+    current = inspect(sdk, settings, vault, compartment, project, root=root)
+    if (current.get("project") != project or current.get("status") != "present"
             or current.get("version") != result["version"]):
         raise PortalCustodyBlocked("Post-CAS custody observation differs")
-    return {"project": PROJECT, "status": "present", "version": result["version"],
+    return {"project": project, "status": "present", "version": result["version"],
             "changed": result["changed"], "activation": "not-verified", "reader_sha": source}
 
 
