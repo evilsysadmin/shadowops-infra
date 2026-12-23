@@ -34,10 +34,11 @@ permissions:
   contents: read
   actions: read
 # PR contracts never contend with protected staging publication.
-# Cancel only superseded PR revisions; preserve serialized deploy/reconcile runs.
+# Keep delivery requests instead of evicting an already pending run.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('shadowops-football-pages-pr-{0}', github.event.pull_request.number) || 'shadowops-football-staging-pages' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'pull_request' && format('shadowops-football-pages-pr-{0}', github.run_id) || 'shadowops-football-staging-pages' }}
+  cancel-in-progress: false
+  queue: max
 jobs:
   contracts:
     runs-on: ubuntu-24.04
