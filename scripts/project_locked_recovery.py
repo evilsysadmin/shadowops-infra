@@ -4,6 +4,10 @@ No provider writer and no dispatch. Candidate phases are not permission to
 replay an uncertain write. A prior receipt alone never proves live ownership.
 """
 from dataclasses import dataclass
+import json
+import os
+import re
+import sys
 
 import project_onboarding as onboarding
 import project_pages_inventory as pages
@@ -92,3 +96,46 @@ def observe(project, *, client, reader=None, receipt=None, uncertain_write=False
     except (pages.InventoryError, registered.ProvisionError, holding.HoldingBlocked,
             evidence.EvidenceBlocked, OSError, TypeError, KeyError, AttributeError):
         return blocked("provider-or-receipt-unverified")
+
+def validate_locked_request(project, *, env, root=onboarding.ROOT):
+    """Fail closed on disabled, foreign, reused or wrongly parameterized dispatch."""
+    expected = {"GITHUB_EVENT_NAME": "workflow_dispatch",
+                "GITHUB_REPOSITORY": "evilsysadmin/shadowops-infra",
+                "GITHUB_REF": "refs/heads/main", "GITHUB_ACTOR": "evilsysadmin",
+                "GITHUB_RUN_ATTEMPT": "1", "REGISTERED_LOCKED_MODE": "enabled",
+                "REGISTERED_PAGES_CONFIRM": registered.CONFIRM}
+    item = onboarding.catalog(root).get(project)
+    if (not item or item.get("staging_domain") != onboarding.LOCKED_DOMAIN
+            or any(env.get(k) != v for k, v in expected.items())):
+        raise onboarding.OnboardingError("Combined locked onboarding context required")
+    if (env.get("REGISTERED_PAGES_APPLY_ENABLED") != "enabled"
+            or not re.fullmatch(r"[a-f0-9]{40}", env.get("GITHUB_SHA", ""))
+            or not re.fullmatch(r"[1-9][0-9]{0,19}", env.get("GITHUB_RUN_ID", ""))
+            or env.get("REVIEWED_INFRA_SHA", "") not in ("", env.get("GITHUB_SHA"))
+            or any(env.get(k, "") for k in ("MANUAL_REQUEST_ID", "MANUAL_HOLDING_SHA", "MANUAL_HOLDING_REQUEST_ID"))):
+        raise onboarding.OnboardingError("Combined locked onboarding request not admitted")
+
+
+def main(argv, *, env=None):
+    """Validate a request or read first-dispatch inventory. Never retries or writes."""
+    env = os.environ if env is None else env
+    try:
+        if len(argv) != 2 or argv[0] not in ("check-request", "preflight-fresh"):
+            raise onboarding.OnboardingError("Invalid locked recovery operation")
+        validate_locked_request(argv[1], env=env)
+        if argv[0] == "check-request":
+            print("LOCKED_ONBOARDING_REQUEST_VERIFIED")
+            return 0
+        report = observe(argv[1], client=pages.CloudflareClient(env))
+        if report["status"] != "absent-observed":
+            print("LOCKED_ONBOARDING_FRESH_BLOCKED; inspect prior request, no writes")
+            return 1
+        print("LOCKED_ONBOARDING_FRESH_OBSERVED " + json.dumps(report, sort_keys=True))
+        return 0
+    except (ValueError, OSError):
+        print("LOCKED_ONBOARDING_REQUEST_BLOCKED; no writes")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

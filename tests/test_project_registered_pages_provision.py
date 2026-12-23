@@ -122,6 +122,33 @@ class RegisteredProvisionTests(unittest.TestCase):
             self.assertEqual(result["status"], "converged")
             self.assertEqual(len(fake.writes), 2)
 
+    def test_fresh_combined_scope_refuses_existing_or_nonlocked_project(self):
+        read_env = {**ENV, "CLOUDFLARE_API_TOKEN": "read-only"}
+        fake = FakeProvider()
+        with patch.object(registered.pages, "_inspect", side_effect=fake.snapshot), \
+             patch.object(registered.Client, "get", side_effect=fake.get), \
+             patch.object(registered.provision, "write_authorized", side_effect=fake.write):
+            with self.assertRaises(registered.ProvisionError):
+                registered.reconcile_empty(PROJECT, read_env=read_env, write_env=ENV,
+                                           root=self.root, fresh_only=True)
+        self.assertEqual(fake.writes, [])
+        path = self.root / ("config/projects/" + PROJECT + ".json")
+        item = json.loads(path.read_text())
+        item.pop("release")
+        item["staging_domain"] = onboarding.LOCKED_DOMAIN
+        path.write_text(json.dumps(item))
+        with patch.object(registered.pages, "_inspect", side_effect=fake.snapshot), \
+             patch.object(registered.Client, "get", side_effect=fake.get), \
+             patch.object(registered.provision, "write_authorized", side_effect=fake.write):
+            result = registered.reconcile_empty(PROJECT, read_env=read_env, write_env=ENV,
+                                                root=self.root, fresh_only=True)
+            self.assertEqual(result["status"], "project-policy-reconciled")
+            self.assertEqual([w[0] for w in fake.writes], ["POST", "PATCH"])
+            with self.assertRaises(registered.ProvisionError):
+                registered.reconcile_empty(PROJECT, read_env=read_env, write_env=ENV,
+                                           root=self.root, fresh_only=True)
+        self.assertEqual(len(fake.writes), 2)
+
     def test_automatic_rejects_occupied_partial_and_shared_credentials_before_write(self):
         read_env = {**ENV, "CLOUDFLARE_API_TOKEN": "read-only"}
         for state, read in ((registered.OWNED, read_env),

@@ -8,7 +8,9 @@ from project_staging_protection import NoRedirect
 
 REPO = "evilsysadmin/shadowops-infra"
 WORKFLOW = "project-onboarding.yml"
+LOCKED_PLAN_STEPS = ("Validate explicit consolidated locked request",)
 PAGES_STEPS = ("Require current reviewed Infra main",
+               "Observe a fresh locked target without mutation",
                "Reconcile only an absent or empty registered Pages project")
 STEPS = ("Validate exact request and select per-project deploy credential",
          "Build exact deny-all holding shell",
@@ -111,6 +113,17 @@ def verify(reader, project, sha, request_id):
     return row["id"]
 
 
+def _combined_request(project, sha, run_id):
+    # The protected dispatch's immutable run ID is its correlation ID.
+    if type(run_id) is not int or run_id <= 0:
+        raise EvidenceBlocked("Exact current run identity required")
+    if (not isinstance(project, str) or len(project) > 45
+            or not re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", project)
+            or not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{40}", sha)):
+        raise EvidenceBlocked("Exact holding execution required")
+    return str(run_id)
+
+
 def verify_same_run(reader, project, sha, request_id, run_id):
     """Read-only evidence for a prospective consolidated locked-domain workflow.
 
@@ -118,16 +131,15 @@ def verify_same_run(reader, project, sha, request_id, run_id):
     It cannot authorize provider writes, substitute for live ownership checks,
     or resume a failed/ambiguous workflow. No existing workflow invokes it yet.
     """
-    _validate_request(project, sha, request_id)
-    if type(run_id) is not int or run_id <= 0:
-        raise EvidenceBlocked("Exact current run identity required")
+    if request_id != _combined_request(project, sha, run_id):
+        raise EvidenceBlocked("Combined request must equal its run identity")
     title = "Project Locked " + project + " reconcile " + request_id
     row = reader.get("/repos/" + REPO + "/actions/runs/" + str(run_id))
     _run_identity(row, sha, title)
     if (row["id"] != run_id or row.get("status") != "in_progress"
             or row.get("conclusion") is not None):
         raise EvidenceBlocked("Exact in-progress locked execution required")
-    jobs = _completed_jobs(reader, run_id, {"plan-contract": (),
+    jobs = _completed_jobs(reader, run_id, {"plan-contract": LOCKED_PLAN_STEPS,
                            "registered-pages-reconcile-empty": PAGES_STEPS,
                            "registered-holding-shell": STEPS})
     domain = [job for job in jobs if isinstance(job, dict) and job.get("name") == "registered-domain"]
@@ -142,16 +154,15 @@ def verify_historical_combined_holding(reader, project, sha, request_id, run_id)
 
     This is recovery evidence only; it grants no mutation authority.
     """
-    _validate_request(project, sha, request_id)
-    if type(run_id) is not int or run_id <= 0:
-        raise EvidenceBlocked("Exact historical run identity required")
+    if request_id != _combined_request(project, sha, run_id):
+        raise EvidenceBlocked("Combined request must equal its run identity")
     title = "Project Locked " + project + " reconcile " + request_id
     row = reader.get("/repos/" + REPO + "/actions/runs/" + str(run_id))
     _run_identity(row, sha, title)
     if (row["id"] != run_id or row.get("status") != "completed"
             or row.get("conclusion") not in ("success", "failure", "cancelled", "timed_out")):
         raise EvidenceBlocked("Exact completed locked execution required")
-    _completed_jobs(reader, run_id, {"plan-contract": (),
+    _completed_jobs(reader, run_id, {"plan-contract": LOCKED_PLAN_STEPS,
                     "registered-pages-reconcile-empty": PAGES_STEPS,
                     "registered-holding-shell": STEPS})
     return run_id

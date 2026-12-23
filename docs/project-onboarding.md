@@ -886,40 +886,53 @@ the remaining Identity, game-publication and authenticated-gameplay steps.
 Missing evidence still returns blocked (exit 1). Existing release profiles
 are unchanged and cannot equate a holding page with gameplay readiness.
 
-### Consolidated locked onboarding: evidence contract (not enabled)
+### Consolidated locked onboarding: opt-in pilot (disabled by default)
 
 The Tactics pilot completed Pages, holding and DNS in 6m29s using one
 writer, but each phase repeated the offline contract job and required the
-operator to stay connected. The next cut should dispatch one protected
+operator to stay connected. The consolidated mode dispatches one protected
 main workflow with one contract job, then exact sequential Pages, holding
 and domain jobs, preserving the existing global write fence. No additional
 GitHub write credential is needed.
 
-The new read-only `verify_same_run` evidence contract is deliberately not
-wired into a writer yet. It requires the exact first-attempt in-progress
-locked workflow run, registered project/request title, owner/main/Infra SHA,
-successful contract, Pages and holding jobs (including their exact required
-steps), and the still-running domain job. Foreign run names, attempts,
-incomplete job inventories and skipped checks block. The domain phase must
-still independently revalidate the canonical deny-only shell and domain
-ownership before any write. The existing separate completed-holding-run
-proof remains unchanged.
+This new mode is disabled unless `SHADOWOPS_LOCKED_ONBOARDING_ENABLED=enabled`
+and the existing registered Pages apply opt-in are set. Only an explicitly
+registered locked-only project, owner dispatch from main, first run attempt
+and explicit `RECONCILE_REGISTERED_STAGING_PAGES` confirmation are allowed.
+The workflow derives its source SHA and correlation from the selected main
+revision and immutable GitHub run ID; manual request/holding IDs must be
+empty. Before any mutation the reader must observe an entirely absent
+project and domain, and creation revalidates that absence under the normal
+ownership/digest fences. Existing or partial projects fail closed.
 
-Recovery remains a distinct gate. The read-only
-`project_locked_recovery.observe` classifier distinguishes absent project,
-empty fail-closed project, exact previously verified holding, partial domain,
-and fully owned deny-only HTTPS. It corroborates a prior separate holding
-receipt or a completed combined workflow's successful earlier jobs even
-when a later phase failed; matching canonical deployment SHA/ID and live
-perimeter are rechecked. An absent/empty project or exact holding may
-suggest a candidate phase only when no write outcome is uncertain; a partial,
-changed or unverified state requires review. Every report has
-`write_authorized: false`; these observations cannot replay a write.
-If any write outcome is unknown, stop and observe rather than replay. A successful locked-domain verification
-is not Identity or game release evidence. Do not activate the consolidated
-writer until those interruption and contention cases have offline coverage
-and a real new-game pilot is available. Existing provisioning and production
-release trains remain unchanged.
+The read-only `verify_same_run` evidence contract requires the exact
+first-attempt in-progress locked workflow run, registered project/run title,
+owner/main/Infra SHA, successful contract (including request admission),
+Pages and holding jobs (including fresh preflight and exact required steps),
+and the still-running domain job. Foreign run names, attempts, incomplete
+job inventories and skipped checks block. The domain phase independently
+revalidates the canonical deny-only shell and domain ownership before any
+write. Existing separate completed-holding-run proof remains unchanged.
+
+Recovery remains a distinct gate. `project_locked_recovery.observe`
+distinguishes absent project, empty fail-closed project, exact previously
+verified holding, partial domain and fully owned deny-only HTTPS. It
+corroborates prior holding proof or successful earlier jobs of a completed
+combined workflow, even when a later phase failed; matching canonical
+deployment SHA/ID and live perimeter are rechecked. Candidate phases are
+advisory: every report has `write_authorized: false`. An interrupted run
+must not be rerun or replaced by another fresh dispatch until its provider
+state and receipts are reviewed; unknown and partial writes stay blocked.
+No automatic resume or repeat uploads are granted by this pilot.
+
+Once reviewed and explicitly enabled for a genuinely new registered locked
+project, dispatch `project-onboarding.yml` from main, select
+`locked-onboard`, enter the project slug and the confirmation; leave the
+other input fields empty. The three jobs use one shared staging writer and
+the existing separate read-only inventory credential. Do not rerun this
+mode against Tactics, whose domain is already ready. No Identity activation,
+game publication or production writes. Legacy flows remain available and
+unchanged; live pilot is still required.
 
 ### Pawn Action: from DNS to protected gameplay
 
