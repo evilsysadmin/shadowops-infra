@@ -1336,6 +1336,31 @@ class OnboardingTests(unittest.TestCase):
         self.assertEqual(commands["operator_commands"]["apply"],
                          "make onboard-game PROJECT=shadowops-black-protocol MODE=apply")
 
+    def test_tactics_independent_locked_domain_without_publication_authority(self):
+        import project_identity_worker as identity_worker
+        import project_registered_pages_provision as provision
+        project = "tactics-of-matthias"
+        item = onboarding.catalog()[project]
+        self.assertEqual(item["source"], {"repository": "evilsysadmin/tactics-of-matthias",
+                                          "access": "public", "read_secret": None})
+        self.assertEqual(item["identity"], {"audience": "tactics"})
+        self.assertEqual(item["staging_domain"], onboarding.LOCKED_DOMAIN)
+        self.assertNotIn("release", item)
+        self.assertNotIn(project, onboarding.release_catalog())
+        self.assertEqual(provision._locked_target(project, onboarding.ROOT),
+                         ("tactics-staging", "staging.tactics.shadowops.dpdns.org"))
+        with self.assertRaises(provision.ProvisionError):
+            provision._target(project, onboarding.ROOT)
+        identity = onboarding.load_json(onboarding.ROOT / "config/identity/platform-contract.json")
+        with self.assertRaises(onboarding.OnboardingError):
+            identity_worker.render(deepcopy(item), identity)
+        plan = operator.run({"PROJECT": project, "MODE": "plan"})
+        self.assertFalse(plan["publication_authorized"])
+        self.assertEqual({p["id"]: p["status"] for p in plan["phases"]}["publish-frontend"],
+                         "blocked-specialized-delivery")
+        self.assertEqual(plan["deferred"]["persistence"]["database"], "shadowops_tactics_staging")
+        self.assertEqual(plan["deferred"]["backend"]["rollout"], "deferred")
+
     def test_locked_domain_profile_is_exact_and_exclusive_with_release(self):
         identity = onboarding.load_json(onboarding.ROOT / "config/identity/platform-contract.json")
         item = self.locked_only()
