@@ -4,6 +4,7 @@ import os
 import re
 import stat
 import sys
+import subprocess
 from pathlib import Path
 from importlib.machinery import SourceFileLoader
 from importlib.util import spec_from_loader, module_from_spec
@@ -371,6 +372,46 @@ def execute_registered_image_upgrade(argv, *, uid=os.geteuid, load=load_helper,
                    image_pair=(old_sha, old_digest, new_sha, new_digest), **helpers)
 
 
+def installed_registration_invite_activation(source_sha, digest, *, vault, local_reader,
+                                            prepare, release_helper, preflight, backup):
+    prepare_imports()
+    from identity_staging_host_catalog import trusted_catalog_root
+    from identity_staging_registered_reader_policy import verify_installation
+    from radar_atlas_host_operator import reconcile_registration_invite
+
+    root = trusted_catalog_root()
+    expected = verify_installation(root)
+    # First activation is only allowed on a signed descendant of the closed
+    # registration implementation. Never activate on the old public image.
+    result = subprocess.run(
+        ["/usr/bin/git", "-C", str(root), "merge-base", "--is-ancestor",
+         "9f7074dbb2893aa2428b517be090754ed24742f4", source_sha],
+        env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root",
+             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"},
+        capture_output=True, timeout=20)
+    if result.returncode:
+        raise ValueError("Unreviewed staging invitation image")
+
+    def current():
+        if trusted_catalog_root() != root or verify_installation(root) != expected:
+            raise ValueError("Installed registered readers differ from reviewed checkout")
+        return local_reader.registered_service_config(vault)
+
+    return reconcile_registration_invite(source_sha, digest, root=root, prepare=prepare,
+        release_helper=release_helper, preflight=preflight, backup=backup, vault_service=current)
+
+
+def execute_registration_invite_activation(argv, *, uid=os.geteuid, load=load_helper,
+                                           operate=installed_registration_invite_activation):
+    if (uid() != 0 or len(argv) != 4 or argv[0] != "activate-registration-invite"
+            or not VAULT.fullmatch(argv[1]) or not argv[1].startswith("ocid1.vault.oc1.eu-frankfurt-1.")
+            or not SHA.fullmatch(argv[2]) or not DIGEST.fullmatch(argv[3])):
+        raise ValueError("Invalid explicit staging invitation activation")
+    _, vault, source_sha, digest = argv
+    helpers = {name: load(name, SBIN / filename) for name, filename in HELPERS.items()}
+    return operate(source_sha, digest, vault=vault, **helpers)
+
+
 def installed_image_upgrade(*args, **helpers):
     prepare_imports()
     from radar_atlas_host_operator import upgrade_active_image
@@ -405,6 +446,10 @@ BLOCK_REASONS = {
     "Portal custody and compatible readers required": "portal-custody-or-readers-unverified",
     "Registered custody and compatible readers required": "registered-custody-or-readers-unverified",
     "Registered active custody required": "registered-active-custody-unverified",
+    "Invalid explicit staging invitation activation": "invitation-activation-invalid",
+    "Unreviewed staging invitation image": "invitation-image-unreviewed",
+    "Staging invitation custody missing": "invitation-custody-missing",
+    "Existing invitation configuration differs": "invitation-config-differs",
     "Invalid registered project request": "invalid-registered-project-request",
     "Invalid portal operation": "invalid-portal-operation",
     "Distinct image and unchanged registered config required": "invalid-release-pair",
@@ -522,6 +567,13 @@ def main():
         if sys.argv[1:2] == ["upgrade-registered-image"]:
             result = execute_registered_image_upgrade(sys.argv[1:])
             print("REGISTERED_IMAGE_UPGRADE_OK project=" + sys.argv[2]
+                  + " source_sha=" + result["source_sha"] + " digest=" + result["digest"])
+            return 0
+        if sys.argv[1:2] == ["activate-registration-invite"]:
+            result = execute_registration_invite_activation(sys.argv[1:])
+            if result.get("status") not in ("activated", "already-configured-callbacks-verified"):
+                raise ValueError("Unknown reconciliation result")
+            print("STAGING_INVITATION_ACTIVATED status=" + result["status"]
                   + " source_sha=" + result["source_sha"] + " digest=" + result["digest"])
             return 0
         if sys.argv[1:2] in (["reconcile-project"], ["verify-project"]):

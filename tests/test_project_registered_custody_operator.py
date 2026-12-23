@@ -245,7 +245,10 @@ class RootOperatorTests(unittest.TestCase):
         import radar_atlas_host_operator as operator
         from project_registered_identity_transition import ReleasePolicy
         policy = ReleasePolicy(PROJECT, root=ROOT)
-        with patch.object(operator, "_update", return_value={"source_sha": "c"*40}) as update:
+        with patch.object(operator, "HostObservation") as observe, \
+                patch.object(operator, "_update", return_value={"source_sha": "c"*40}) as update:
+            observe.return_value.observe.return_value = {"config": policy.candidate_config,
+                "source_sha":"a"*40, "digest":"sha256:"+"b"*64}
             operator.upgrade_registered_image(PROJECT, "a"*40, "sha256:"+"b"*64,
                  "c"*40, "sha256:"+"d"*64, root=ROOT, prepare=object(),
                  release_helper=object(), preflight=object(), backup=object(), vault_service=lambda:{})
