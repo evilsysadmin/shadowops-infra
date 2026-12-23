@@ -274,7 +274,8 @@ def verify_manifest(root, token, get, previous_digest=None):
     raise ReceiptBlocked("Authenticated portal release manifest differs")
 
 
-def signed_in(manifest, root, token, expected_subject, get=request, *, previous_digest=None):
+def signed_in(manifest, root, token, expected_subject, get=request, *, previous_digest=None,
+              previous_index_digest=None):
     prove_session(token, expected_subject, get)
     print("PORTAL_AUTH_PHASE manifest",flush=True)
     verify_manifest(root,token,get,previous_digest)
@@ -336,11 +337,22 @@ def signed_in(manifest, root, token, expected_subject, get=request, *, previous_
                 and hashlib.sha256(data.body).hexdigest()!=digest):
             report("exact-index-fallback",data.status,len(data.body),encoding)
             raise AuthReceiptTransient("Static asset served exact portal document")
+        # A new manifest and the prior exact root can converge at different
+        # times. Only the prior index digest proven under the authenticated
+        # predecessor receipt can authorize a bounded read retry. Never
+        # accept old HTML, inferred HTML, or an arbitrary equal-size mismatch.
+        actual_digest=hashlib.sha256(data.body).hexdigest()
+        if (kind=="index" and actual_digest!=digest
+                and isinstance(previous_index_digest,str)
+                and re.fullmatch(r"[a-f0-9]{64}",previous_index_digest)
+                and actual_digest==previous_index_digest):
+            report("exact-predecessor-index",data.status,len(data.body),encoding)
+            raise AuthReceiptTransient("Exact prior authenticated document still observed")
         if len(data.body)!=size:
             transform=html_transform(root/name,data.body) if kind=="index" else "not-inspected"
             report("size",data.status,len(data.body),encoding,transform)
             raise ReceiptBlocked("Authenticated portal asset size differs")
-        if hashlib.sha256(data.body).hexdigest()!=digest:
+        if actual_digest!=digest:
             transform=html_transform(root/name,data.body) if kind=="index" else "not-inspected"
             report("digest",data.status,len(data.body),encoding,transform)
             raise ReceiptBlocked("Authenticated portal asset digest differs")
