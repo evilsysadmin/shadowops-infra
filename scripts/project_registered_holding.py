@@ -152,6 +152,15 @@ def postflight(project, sha, client, *, root=onboarding.ROOT, check=probe, allow
             "dns": "not-attached", "game_ready": False}
 
 
+def blocked_reason(error):
+    """Only the fixed messages of our own contract errors; never provider text."""
+    fixed = (HoldingBlocked, pages.InventoryError, protection.ProtectionError, registered.ProvisionError)
+    if isinstance(error, fixed) and len(error.args) == 1 and isinstance(error.args[0], str) \
+            and re.fullmatch(r"[A-Za-z][A-Za-z0-9 ,:/_.-]{0,119}", error.args[0]):
+        return "reason=" + error.args[0].replace(" ", "-")
+    return "reason=" + type(error).__name__
+
+
 def main(argv, *, env=None):
     env = os.environ if env is None else env
     try:
@@ -168,8 +177,8 @@ def main(argv, *, env=None):
             raise HoldingBlocked("Invalid holding operation")
         print("REGISTERED_HOLDING_VERIFIED " + json.dumps(result, sort_keys=True))
         return 0
-    except (ValueError, OSError, TypeError, KeyError):
-        print("REGISTERED_HOLDING_BLOCKED", file=sys.stderr)
+    except (ValueError, OSError, TypeError, KeyError) as error:
+        print("REGISTERED_HOLDING_BLOCKED " + blocked_reason(error), file=sys.stderr)
         return 1
 
 
