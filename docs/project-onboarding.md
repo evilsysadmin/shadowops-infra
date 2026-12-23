@@ -750,6 +750,7 @@ make onboard-game PROJECT=example-game MODE=scaffold SOURCE_ACCESS=public PROFIL
 ```
 
 The proposal includes the exact descriptor, inert Identity registration,
+unclassified persistence registry entry (no storage provisioning),
 unique host and Pages namespace, required project-scoped token names and
 the operator commands. Review and merge those declarative changes first.
 Then `MODE=credentials` checks both token names in one read-only operation

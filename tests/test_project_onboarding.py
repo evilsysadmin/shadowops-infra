@@ -1438,6 +1438,9 @@ class OnboardingTests(unittest.TestCase):
         self.assertEqual(descriptor["frontend"]["hostname"], "staging.example.shadowops.dpdns.org")
         self.assertEqual(descriptor["identity"], {"audience": "example"})
         self.assertEqual(proposal["source_contract"]["admission"], "main-observed-not-admitted")
+        self.assertEqual(proposal["persistence_proposal"],
+                         {"path": "config/identity/a1-persistence-registry.json",
+                          "audience": "example", "entry": {"mode": "unclassified"}})
         self.assertFalse(proposal["publication_authorized"])
         self.assertEqual(proposal["required_project_credentials"],
                          {"deploy": "SHADOWOPS_EXAMPLE_GAME_PAGES_DEPLOY_TOKEN",

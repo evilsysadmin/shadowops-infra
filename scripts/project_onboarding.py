@@ -330,11 +330,14 @@ def scaffold(project, *, access="private", profile="protected-web-v1", host_slug
                 "descriptor": descriptor,
                 "identity_proposal": {"path": "config/identity/platform-contract.json",
                                       "environment": "staging", "consumer": consumer},
+                "persistence_proposal": {"path": "config/identity/a1-persistence-registry.json",
+                                         "audience": host_slug, "entry": {"mode": "unclassified"}},
                 "source_contract": {"repository": descriptor["source"]["repository"],
                                     "admission": "main-observed-not-admitted"},
                 "required_project_credentials": project_pages_credentials(project),
                 "operator_commands": locked_operator_commands(project),
                 "remaining": ["review-and-register-descriptor", "review-and-register-identity-consumer",
+                              "review-and-register-unclassified-persistence",
                               "reconcile-empty-pages-and-credentials", "verify-deny-only-holding-and-dns"],
                 "publication_authorized": False, "deployment": "not-executed"}
     policy = _release_policy(descriptor)
@@ -345,11 +348,14 @@ def scaffold(project, *, access="private", profile="protected-web-v1", host_slug
             "descriptor": descriptor,
             "identity_proposal": {"path": "config/identity/platform-contract.json",
                                   "environment": "staging", "consumer": consumer},
+            "persistence_proposal": {"path": "config/identity/a1-persistence-registry.json",
+                                     "audience": host_slug, "entry": {"mode": "unclassified"}},
             "source_contract": {"repository": policy.repository, "workflow": policy.workflow,
                                 "artifact_prefix": policy.artifact_prefix,
                                 "required_jobs": [{"name": name, "steps": sorted(steps)}
                                                   for name, steps in policy.jobs]},
             "remaining": ["review-and-register-descriptor", "review-and-register-identity-consumer",
+                          "review-and-register-unclassified-persistence",
                           "verify-source-ci-and-read-access", "review-protected-package-and-worker-adapter",
                           "verify-pages-dns-and-identity", "authorize-and-verify-staging-publication"],
             "publication_authorized": False, "deployment": "not-executed"}
