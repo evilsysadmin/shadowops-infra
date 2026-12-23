@@ -1,0 +1,92 @@
+name: Project · private R2 bucket (private-r2-godot-v1)
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/project-private-r2-bucket.yml'
+      - 'scripts/project_private_r2.py'
+      - 'tests/test_project_private_r2.py'
+      - 'config/projects/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/project-private-r2-bucket.yml'
+      - 'scripts/project_private_r2.py'
+      - 'tests/test_project_private_r2.py'
+      - 'config/projects/**'
+  workflow_dispatch:
+    inputs:
+      project:
+        description: "Registered project with release profile private-r2-godot-v1"
+        required: true
+        type: string
+      operation:
+        description: "Offline plan, GET-only inventory, or create-once with privacy recheck"
+        required: true
+        type: choice
+        options: [plan, inventory, create]
+        default: plan
+      confirm_bucket:
+        description: "For create ONLY: type the exact bucket name printed by plan"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: project-private-r2-bucket-${{ inputs.project || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  contracts:
+    name: Private R2 bucket · offline contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p 'test_project_private_r2.py' -v
+
+  bucket:
+    name: Private R2 bucket · exact project, no objects or domains
+    needs: contracts
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'evilsysadmin/shadowops-infra'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: staging
+    env:
+      PROJECT: ${{ inputs.project }}
+      OPERATION: ${{ inputs.operation }}
+      CONFIRM_BUCKET: ${{ inputs.confirm_bucket }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Resolve the bucket and credential from the reviewed descriptor
+        id: target
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          python3 scripts/project_private_r2.py "$PROJECT" plan --github-output "$GITHUB_OUTPUT"
+      - name: Inventory or create only the exact private bucket
+        if: inputs.operation != 'plan'
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PAGES_PROVISION_TOKEN: ${{ secrets[steps.target.outputs.secret] }}
+          BUCKET: ${{ steps.target.outputs.bucket }}
+        run: |
+          set -euo pipefail
+          if [[ "$OPERATION" == create && "$CONFIRM_BUCKET" != "$BUCKET" ]]; then
+            echo "::error::confirm_bucket must be exactly $BUCKET"
+            exit 1
+          fi
+          python3 scripts/project_private_r2.py "$PROJECT" "$OPERATION" --confirm-bucket "$CONFIRM_BUCKET"

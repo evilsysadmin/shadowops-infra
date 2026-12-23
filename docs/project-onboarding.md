@@ -161,6 +161,33 @@ Admission of an exported build belongs to the private release step. The
 fleet release observer (`fleet_release_catalog`) leaves the profile out, as
 it compares canonical Pages deployments that these games never have.
 
+### Private R2 bucket for private-r2-godot-v1
+
+Each project on the profile gets one dedicated bucket,
+`<pages-project>-private` (Black Protocol: `blackprotocol-staging-private`),
+derived from the descriptor by `scripts/project_private_r2.py`. Pawn Action
+keeps its own bucket scripts and is refused here.
+
+- `plan` is offline and prints the bucket and the credential name.
+- `inventory` is GET-only: the exact bucket, `r2.dev` disabled and no custom
+  domains (even a disabled one is refused). Absent counts only on
+  Cloudflare's NoSuchBucket (10006).
+- `create` needs the exact bucket name as confirmation, sends at most one
+  POST, and rechecks privacy. A timeout is an unknown outcome: re-inventory,
+  never retry blindly. It never uploads objects, edits domains or deletes.
+
+The manual workflow runs only from the exact current Infra main, in the
+`staging` environment, with the project's
+`SHADOWOPS_<PROJECT>_PAGES_PROVISION_TOKEN`. That token needs
+**Account → Workers R2 Storage → Edit** in addition to its Pages and DNS
+permissions; Cloudflare cannot narrow it to one bucket, so the code pins
+the exact bucket instead.
+
+```sh
+gh workflow run project-private-r2-bucket.yml --ref main -f project=shadowops-black-protocol -f operation=inventory
+gh workflow run project-private-r2-bucket.yml --ref main -f project=shadowops-black-protocol -f operation=create -f confirm_bucket=blackprotocol-staging-private
+```
+
 ### Source-only release registrations
 
 `config/release-sources/` adds metadata-only registrations for projects whose
