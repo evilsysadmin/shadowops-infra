@@ -1,4 +1,4 @@
-name: Staging owner dispatcher (read-only pilot)
+name: Staging owner dispatcher
 on:
   issue_comment:
     types: [created]
@@ -22,7 +22,8 @@ jobs:
       !github.event.issue.pull_request &&
       vars.SHADOWOPS_STAGING_DISPATCH_ISSUE != '' &&
       format('{0}', github.event.issue.number) == vars.SHADOWOPS_STAGING_DISPATCH_ISSUE &&
-      startsWith(github.event.comment.body, '/shadowops staging identity-probe ')
+      (startsWith(github.event.comment.body, '/shadowops staging identity-probe ') ||
+      startsWith(github.event.comment.body, '/shadowops staging invite-verify '))
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:
@@ -37,7 +38,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Validate owner event and submit only the fixed probe
+      - name: Validate owner event and submit only the fixed reviewed operation
         env:
           GH_TOKEN: ${{ github.token }}
           DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}

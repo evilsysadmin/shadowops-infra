@@ -50,6 +50,15 @@ def verify(env, *, request=None):
             or env.get("GITHUB_REF") != "refs/heads/main"
             or env.get("INVITE_VERIFY_CONFIRM") != "VERIFY_STAGING_INVITATION"):
         raise VerifyBlocked("context")
+    request_id=env.get("INVITE_DISPATCH_REQUEST","")
+    infra_sha=env.get("INVITE_DISPATCH_INFRA_SHA","")
+    if request_id or infra_sha:
+        if (not re.fullmatch(r"[1-9][0-9]{0,18}",request_id)
+                or not SHA.fullmatch(infra_sha)
+                or infra_sha != env.get("GITHUB_SHA")
+                or env.get("GITHUB_ACTOR") != "github-actions[bot]"
+                or env.get("GITHUB_RUN_ATTEMPT") != "1"):
+            raise VerifyBlocked("dispatch-context")
     expected = env.get("INVITE_IDENTITY_SHA","")
     username,pwd,code = (env.get(key,"") for key in ("PORTAL_TEST_USERNAME","PORTAL_TEST_PASSWORD","SHADOWOPS_STAGING_INVITE_CODE"))
     # Refuse personal accounts and missing/invalid secrets.
@@ -96,10 +105,14 @@ def verify(env, *, request=None):
 def main():
     try:
         print(verify(os.environ))
+        if os.environ.get("INVITE_DISPATCH_REQUEST"):
+            print("STAGING_DISPATCH_INVITE_VERIFIED request_id="+os.environ["INVITE_DISPATCH_REQUEST"]
+                  +" infra_sha="+os.environ["INVITE_DISPATCH_INFRA_SHA"]
+                  +" identity_sha="+os.environ["INVITE_IDENTITY_SHA"])
         return 0
     except VerifyBlocked as error:
         # Never pass exception text or arbitrary provider values to logs.
-        phases={"context","configuration","random-fixture-collision",
+        phases={"context","dispatch-context","configuration","random-fixture-collision",
                 "release-before","release-after","release-before-receipt","release-after-receipt",
                 "existing-login","invite-missing","invite-wrong","invite-correct-existing","logout"}
         phases |= {phase+"-transport" for phase in ("release-before","release-after",

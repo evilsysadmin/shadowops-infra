@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Owner-only, fixed-operation dispatch; only a public read-only probe in v1."""
+"""Owner-only dispatch of explicitly reviewed staging workflows."""
 import datetime as dt
 import json
 import os
@@ -13,9 +13,10 @@ REPO_ID = 1421049151
 OWNER = "evilsysadmin"
 OWNER_ID = 12677236
 WORKFLOW = "staging-dispatch-probe.yml"
+INVITE_WORKFLOW = "identity-staging-invite-verify.yml"
 SHA = re.compile(r"[0-9a-f]{40}")
 NUMBER = re.compile(r"[1-9][0-9]{0,18}")
-COMMAND = re.compile(r"/shadowops staging identity-probe ([0-9a-f]{40}) ([0-9a-f]{40})")
+COMMAND = re.compile(r"/shadowops staging (identity-probe|invite-verify) ([0-9a-f]{40}) ([0-9a-f]{40})")
 
 
 class Blocked(ValueError):
@@ -57,9 +58,9 @@ def authorize(event, env, now):
     require(dt.timedelta(0) <= now - timestamp <= dt.timedelta(minutes=15))
     match = COMMAND.fullmatch(comment["body"])
     require(match is not None)
-    infra, identity = match.groups()
+    operation, infra, identity = match.groups()
     require(infra == env["GITHUB_SHA"])
-    return issue_number, str(comment["id"]), infra, identity
+    return issue_number, str(comment["id"]), operation, infra, identity
 
 
 def gh(*args):
@@ -69,7 +70,7 @@ def gh(*args):
 
 
 def dispatch(event, env, now, call=gh):
-    issue, request_id, infra, identity = authorize(event, env, now)
+    issue, request_id, operation, infra, identity = authorize(event, env, now)
     prefix = f"repos/{REPO}"
     current = call(f"{prefix}/issues/{issue}")
     comment = call(f"{prefix}/issues/comments/{request_id}")
@@ -80,9 +81,16 @@ def dispatch(event, env, now, call=gh):
     require(call(f"{prefix}/git/ref/heads/main")["object"]["sha"] == infra)
     # A dispatch is attempted once. Ambiguous failures require inspection,
     # never a blind POST retry. The child verifies its own exact main SHA.
-    call("--method", "POST", f"{prefix}/actions/workflows/{WORKFLOW}/dispatches",
-         "-f", "ref=main", "-f", f"inputs[request_id]={request_id}",
-         "-f", f"inputs[infra_sha]={infra}", "-f", f"inputs[identity_sha]={identity}")
+    fields = ["-f", "ref=main", "-f", f"inputs[request_id]={request_id}",
+              "-f", f"inputs[infra_sha]={infra}", "-f", f"inputs[identity_sha]={identity}"]
+    if operation == "identity-probe":
+        target = WORKFLOW
+    elif operation == "invite-verify":
+        target = INVITE_WORKFLOW
+        fields.extend(["-f", "inputs[confirm]=VERIFY_STAGING_INVITATION"])
+    else:
+        raise Blocked("unknown fixed operation")
+    call("--method", "POST", f"{prefix}/actions/workflows/{target}/dispatches", *fields)
     return f"STAGING_DISPATCH_ACCEPTED request_id={request_id} infra_sha={infra}"
 
 

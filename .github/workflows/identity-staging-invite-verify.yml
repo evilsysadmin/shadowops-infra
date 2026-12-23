@@ -1,4 +1,5 @@
 name: Verify ShadowOps ID staging invitation
+run-name: ${{ inputs.request_id != '' && format('Staging invite verify {0}', inputs.request_id) || 'Verify ShadowOps ID staging invitation' }}
 on:
   pull_request:
     paths:
@@ -7,6 +8,14 @@ on:
       - 'tests/test_identity_staging_invite_verify.py'
   workflow_dispatch:
     inputs:
+      request_id:
+        required: false
+        type: string
+        description: Dispatcher comment ID (empty for manual runs)
+      infra_sha:
+        required: false
+        type: string
+        description: Exact dispatcher Infra revision (empty for manual runs)
       identity_sha:
         required: true
         type: string
@@ -29,7 +38,14 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_identity_staging_invite_verify.py -v
   verify:
     needs: contracts
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && inputs.confirm == 'VERIFY_STAGING_INVITATION'
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      inputs.confirm == 'VERIFY_STAGING_INVITATION' &&
+      ((inputs.request_id == '' && inputs.infra_sha == '') ||
+      (inputs.request_id != '' && inputs.infra_sha == github.sha &&
+      github.actor == 'github-actions[bot]' && github.run_attempt == '1'))
     runs-on: ubuntu-24.04
     environment: staging
     timeout-minutes: 5
@@ -43,6 +59,8 @@ jobs:
           persist-credentials: false
       - name: Verify missing, wrong and correct invitation plus existing account login
         env:
+          INVITE_DISPATCH_REQUEST: ${{ inputs.request_id }}
+          INVITE_DISPATCH_INFRA_SHA: ${{ inputs.infra_sha }}
           INVITE_VERIFY_CONFIRM: ${{ inputs.confirm }}
           INVITE_IDENTITY_SHA: ${{ inputs.identity_sha }}
           SHADOWOPS_STAGING_INVITE_CODE: ${{ secrets.SHADOWOPS_STAGING_INVITE_CODE }}

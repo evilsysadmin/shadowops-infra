@@ -39,6 +39,15 @@ class DispatchTests(unittest.TestCase):
                                      "-f", "ref=main", "-f", "inputs[request_id]=456",
                                      "-f", f"inputs[infra_sha]={INFRA}", "-f", f"inputs[identity_sha]={IDENTITY}")
 
+    def test_invite_dispatch_has_only_fixed_confirmation_and_workflow(self):
+        self.event["comment"]["body"] = f"/shadowops staging invite-verify {INFRA} {IDENTITY}"
+        self.current_comment["body"] = self.event["comment"]["body"]
+        d.dispatch(self.event, self.env, NOW, self.call)
+        self.call.assert_called_with("--method", "POST", f"repos/{d.REPO}/actions/workflows/{d.INVITE_WORKFLOW}/dispatches",
+                                     "-f", "ref=main", "-f", "inputs[request_id]=456",
+                                     "-f", f"inputs[infra_sha]={INFRA}", "-f", f"inputs[identity_sha]={IDENTITY}",
+                                     "-f", "inputs[confirm]=VERIFY_STAGING_INVITATION")
+
     def test_env_rejections_do_not_call_api(self):
         for key, value in [("DISPATCH_ISSUE",""), ("DISPATCH_ISSUE","124"), ("GITHUB_RUN_ATTEMPT","2"),
                            ("GITHUB_ACTOR","attacker"), ("GITHUB_TRIGGERING_ACTOR","attacker"),
