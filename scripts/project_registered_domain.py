@@ -34,7 +34,7 @@ class Writer:
         if (not pages.ACCOUNT_PATTERN.fullmatch(account) or not token or not read_token or token == read_token):
             raise DomainBlocked("Independent domain mutation credential required")
         self.account, self.token = account, token
-        self.project_name, self.hostname = registered._target(project, root)
+        self.project_name, self.hostname = registered._locked_target(project, root)
 
     def create(self, path, body, expected_host):
         domain_path = "/accounts/" + self.account + "/pages/projects/" + self.project_name + "/domains"
@@ -70,7 +70,7 @@ class Writer:
 
 def reconcile(project, holding_sha, request_id, *, client, writer, actions, root=onboarding.ROOT,
               verify=evidence.verify, check=holding.probe):
-    name, host = registered._target(project, root)
+    name, host = registered._locked_target(project, root)
     if client.account != writer.account:
         raise DomainBlocked("Cloudflare account mismatch")
     verify(actions, project, holding_sha, request_id)
@@ -113,7 +113,7 @@ def reconcile(project, holding_sha, request_id, *, client, writer, actions, root
 
 
 def audit(project, holding_sha, *, client, root=onboarding.ROOT, check=holding.probe):
-    name, host = registered._target(project, root)
+    name, host = registered._locked_target(project, root)
     state, _ = pages._inspect(client, project_name=name, hostname=host)
     if tuple(state[k] for k in ("project", "domain", "dns")) != registered.OWNED:
         raise DomainBlocked("Exact staging DNS and domain required")
@@ -121,16 +121,44 @@ def audit(project, holding_sha, *, client, root=onboarding.ROOT, check=holding.p
     return {"project": project, "hostname": host, "status": "locked-https-verified", "game_ready": False}
 
 
+def reconcile_locked(project, sha, run_id, *, env, client, writer, actions,
+                     root=onboarding.ROOT, check=holding.probe):
+    """The combined first attempt may use only its own verified prior jobs."""
+    expected = {"GITHUB_EVENT_NAME": "workflow_dispatch",
+                "GITHUB_REPOSITORY": "evilsysadmin/shadowops-infra",
+                "GITHUB_REF": "refs/heads/main", "GITHUB_ACTOR": "evilsysadmin",
+                "GITHUB_RUN_ATTEMPT": "1", "GITHUB_RUN_ID": str(run_id),
+                "GITHUB_SHA": sha, "REGISTERED_LOCKED_MODE": "enabled",
+                "REGISTERED_PAGES_APPLY_ENABLED": "enabled",
+                "REGISTERED_PAGES_CONFIRM": registered.CONFIRM}
+    item = onboarding.catalog(root).get(project)
+    if (not item or item.get("staging_domain") != onboarding.LOCKED_DOMAIN
+            or type(run_id) is not int or run_id <= 0
+            or any(env.get(k) != v for k, v in expected.items())):
+        raise DomainBlocked("Combined locked onboarding context required")
+    def verify_current(reader, target, source, request):
+        return evidence.verify_same_run(reader, target, source, request, run_id)
+    return reconcile(project, sha, str(run_id), client=client, writer=writer,
+                     actions=actions, root=root, verify=verify_current, check=check)
+
+
 def main(argv, *, env=None):
     env = os.environ if env is None else env
     try:
-        if len(argv) not in (3, 4) or argv[0] not in ("reconcile", "audit"):
+        if len(argv) not in (3, 4) or argv[0] not in ("reconcile", "reconcile-locked", "audit"):
             raise DomainBlocked("Invalid domain operation")
         client = pages.CloudflareClient(env)
         if argv[0] == "reconcile" and len(argv) == 4:
             writer = Writer(client.account, env.get("PAGES_PROVISION_TOKEN", ""), env.get("CLOUDFLARE_API_TOKEN", ""), project=argv[1])
             result = reconcile(argv[1], argv[2], argv[3], client=client, writer=writer,
                                actions=evidence.Reader(env.get("GH_TOKEN", "")))
+        elif argv[0] == "reconcile-locked" and len(argv) == 4:
+            if not re.fullmatch(r"[1-9][0-9]{0,19}", argv[3]):
+                raise DomainBlocked("Invalid locked run ID")
+            writer = Writer(client.account, env.get("PAGES_PROVISION_TOKEN", ""),
+                            env.get("CLOUDFLARE_API_TOKEN", ""), project=argv[1])
+            result = reconcile_locked(argv[1], argv[2], int(argv[3]), env=env, client=client,
+                                      writer=writer, actions=evidence.Reader(env.get("GH_TOKEN", "")))
         elif argv[0] == "audit" and len(argv) == 3:
             result = audit(argv[1], argv[2], client=client)
         else:

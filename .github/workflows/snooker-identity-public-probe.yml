@@ -4,16 +4,30 @@ on:
     paths:
       - '.github/workflows/snooker-identity-public-probe.yml'
       - 'scripts/snooker_identity_public_probe.py'
+      - 'scripts/snooker_staging_operator.py'
+      - 'scripts/snooker_staging_publish.py'
+      - 'scripts/snooker_pages_readiness.py'
+      - 'scripts/snooker_source_admission.py'
+      - 'scripts/snooker_pages_provision.py'
       - 'tests/test_snooker_identity_public_probe.py'
   push:
     branches: [main]
     paths:
       - '.github/workflows/snooker-identity-public-probe.yml'
       - 'scripts/snooker_identity_public_probe.py'
+      - 'scripts/snooker_staging_operator.py'
+      - 'scripts/snooker_staging_publish.py'
+      - 'scripts/snooker_pages_readiness.py'
+      - 'scripts/snooker_source_admission.py'
+      - 'scripts/snooker_pages_provision.py'
       - 'tests/test_snooker_identity_public_probe.py'
   workflow_dispatch:
 permissions:
   contents: read
+# Only superseded PR contracts are cancelled; main and manual observations remain independent.
+concurrency:
+  group: snooker-identity-public-probe-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   contracts:
     runs-on: ubuntu-24.04

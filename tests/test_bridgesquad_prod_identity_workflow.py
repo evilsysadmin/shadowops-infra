@@ -15,6 +15,24 @@ class ProductionReadinessWorkflowTests(unittest.TestCase):
         cls.cfg=json.loads(CONTRACT.read_text(encoding="utf-8"))
         cls.contracts,cls.job=cls.workflow.split("\n  public-readiness:\n",1)
 
+    def test_minimal_checkout_and_isolated_pr_concurrency(self):
+        def sparse_paths(block):
+            return block.split("          sparse-checkout: |\n", 1)[1].split(
+                "          sparse-checkout-cone-mode: false", 1)[0].split()
+
+        self.assertEqual(sparse_paths(self.contracts), [
+            "/.github/workflows/bridgesquad-prod-identity-readiness.yml",
+            "/config/identity/platform-contract.json",
+            "/scripts/bridgesquad_prod_identity_probe.py",
+            "/tests/test_bridgesquad_prod_identity_probe.py",
+            "/tests/test_bridgesquad_prod_identity_workflow.py",
+        ])
+        self.assertEqual(sparse_paths(self.job), ["/scripts/bridgesquad_prod_identity_probe.py"])
+        self.assertIn("persist-credentials: false", self.contracts)
+        self.assertIn("persist-credentials: false", self.job)
+        self.assertIn("group: ${{ github.event_name == 'pull_request' && format('bridgesquad-production-identity-pr-{0}', github.event.pull_request.number) || 'bridgesquad-production-identity-readiness' }}", self.workflow)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", self.workflow)
+
     def test_no_production_network_from_pr_and_only_main_or_schedule(self):
         self.assertIn("github.repository == 'evilsysadmin/shadowops-infra'",self.job)
         self.assertIn("github.ref == 'refs/heads/main'",self.job)

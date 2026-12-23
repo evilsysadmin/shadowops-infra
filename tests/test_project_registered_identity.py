@@ -75,6 +75,40 @@ class RegisteredIdentityTests(unittest.TestCase):
         self.assertFalse(plan["publication_authorized"])
         self.assertNotIn(self.vault["consumers"]["example-game"], json.dumps(plan))
 
+    def test_portal_has_single_reviewed_origin_without_game_descriptor(self):
+        portal = registered.ConsumerPolicy("universe-portal", root=self.root)
+        vault = deepcopy(self.vault)
+        vault["consumers"]["universe-portal"] = "soc1_" + key(7)
+        expected = deepcopy(self.active)
+        expected["consumers"]["universe-portal"] = vault["consumers"]["universe-portal"]
+        expected["registered_origins"] = {"universe-portal": "https://staging.shadowops.dpdns.org"}
+        self.assertEqual(portal.candidate_config(self.active, vault), expected)
+        self.assertFalse(portal.plan()["publication_authorized"])
+        self.assertEqual(portal.callback_for("universe-portal"),
+                         "https://staging.shadowops.dpdns.org/?shadowops=central")
+        row = next(c for c in self.identity["environments"]["staging"]["consumers"]
+                   if c["audience"] == "universe-portal")
+        for wrong in ("https://shadowops.dpdns.org",
+                      "https://staging.universe-portal.shadowops.dpdns.org",
+                      "https://staging.shadowops.dpdns.org.evil.example"):
+            row["origin"] = wrong
+            self.save()
+            with self.assertRaises(registered.RegisteredIdentityBlocked):
+                registered.ConsumerPolicy("universe-portal", root=self.root)
+        row["origin"] = "https://staging.shadowops.dpdns.org"
+        row["status"] = "active"
+        self.save()
+        with self.assertRaises(registered.RegisteredIdentityBlocked):
+            registered.ConsumerPolicy("universe-portal", root=self.root)
+
+    def test_other_consumer_cannot_claim_portal_origin(self):
+        row = next(c for c in self.identity["environments"]["staging"]["consumers"]
+                   if c["audience"] == "example-game")
+        row["origin"] = "https://staging.shadowops.dpdns.org"
+        self.save()
+        with self.assertRaises(registered.RegisteredIdentityBlocked):
+            self.policy()
+
     def test_bad_or_reused_proofs_and_existing_consumer_drift_are_blocked(self):
         policy = self.policy()
         for change in (
@@ -119,6 +153,104 @@ class RegisteredIdentityTests(unittest.TestCase):
                        {"environment":"staging","consumers":{"unknown":"fixture"}}):
             with self.assertRaises(registered.RegisteredIdentityBlocked):
                 policy.callbacks_for(config)
+
+
+class PrivateR2AudienceTests(unittest.TestCase):
+    """private-r2-godot-v1 may register a hostname-label audience != project."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "config/projects").mkdir(parents=True)
+        (self.root / "config/identity").mkdir()
+        self.identity = onboarding.load_json(onboarding.ROOT / "config/identity/platform-contract.json")
+        self.descriptor = onboarding.load_json(
+            onboarding.ROOT / "config/projects/shadowops-black-protocol.json")
+        self.extra = {}
+        self.save()
+        self.active, self.vault = RadarCustodyTests().configs()
+        self.vault["consumers"]["blackprotocol"] = "soc1_" + key(6)
+
+    def save(self):
+        for path in (self.root / "config/projects").iterdir():
+            path.unlink()
+        for name, item in {"shadowops-black-protocol": self.descriptor, **self.extra}.items():
+            (self.root / "config/projects" / (name + ".json")).write_text(json.dumps(item))
+        (self.root / "config/identity/platform-contract.json").write_text(json.dumps(self.identity))
+
+    def test_project_and_audience_resolve_to_the_same_registration(self):
+        for key_ in ("shadowops-black-protocol", "blackprotocol"):
+            policy = registered.ConsumerPolicy(key_, root=self.root)
+            self.assertEqual((policy.project, policy.audience, policy.origin),
+                             ("shadowops-black-protocol", "blackprotocol",
+                              "https://staging.blackprotocol.shadowops.dpdns.org"))
+        plan = policy.plan()
+        self.assertEqual(plan["credential_binding"], "SHADOWOPS_BLACKPROTOCOL_SERVICE_CREDENTIAL")
+        self.assertEqual(plan["callback"],
+                         "https://staging.blackprotocol.shadowops.dpdns.org/?shadowops=central")
+        self.assertFalse(plan["publication_authorized"])
+
+    def test_candidate_adds_only_the_audience_with_its_registered_origin(self):
+        policy = registered.ConsumerPolicy("shadowops-black-protocol", root=self.root)
+        result = policy.candidate_config(self.active, self.vault)
+        expected = deepcopy(self.active)
+        expected["consumers"]["blackprotocol"] = self.vault["consumers"]["blackprotocol"]
+        expected["registered_origins"] = {
+            "blackprotocol": "https://staging.blackprotocol.shadowops.dpdns.org"}
+        self.assertEqual(result, expected)
+        self.assertNotIn("shadowops-black-protocol", result["consumers"])
+        self.assertEqual(policy.callbacks_for(result)["blackprotocol"],
+                         "https://staging.blackprotocol.shadowops.dpdns.org/?shadowops=central")
+
+    def test_protected_web_still_requires_audience_equal_to_project(self):
+        self.descriptor["release"] = {"profile": "protected-web-v1", "max_zip": 31457280}
+        self.save()
+        for key_ in ("shadowops-black-protocol", "blackprotocol"):
+            with self.subTest(key=key_), self.assertRaises(registered.RegisteredIdentityBlocked):
+                registered.ConsumerPolicy(key_, root=self.root)
+
+    def test_audience_must_be_the_hostname_label_and_pending(self):
+        row = next(c for c in self.identity["environments"]["staging"]["consumers"]
+                   if c["audience"] == "blackprotocol")
+        row["status"] = "active"
+        self.save()
+        with self.assertRaises(registered.RegisteredIdentityBlocked):
+            registered.ConsumerPolicy("blackprotocol", root=self.root)
+        row["status"] = registered.PENDING
+        self.descriptor["frontend"]["hostname"] = "staging.black-protocol.shadowops.dpdns.org"
+        self.save()
+        with self.assertRaises((registered.RegisteredIdentityBlocked, onboarding.OnboardingError)):
+            registered.ConsumerPolicy("shadowops-black-protocol", root=self.root)
+
+    def test_a_key_naming_one_project_and_another_audience_is_refused(self):
+        other = deepcopy(self.descriptor)
+        other["project"] = "blackprotocol"
+        other["source"]["repository"] = "evilsysadmin/blackprotocol"
+        other["identity"]["audience"] = "otherproto"
+        other["frontend"] = {"provider": "cloudflare-pages", "project": "otherproto-staging",
+                             "hostname": "staging.otherproto.shadowops.dpdns.org"}
+        self.extra = {"blackprotocol": other}
+        self.identity["environments"]["staging"]["consumers"].append(
+            {"audience": "otherproto", "origin": "https://staging.otherproto.shadowops.dpdns.org",
+             "status": registered.PENDING})
+        self.save()
+        with self.assertRaises(registered.RegisteredIdentityBlocked):
+            registered.ConsumerPolicy("blackprotocol", root=self.root)
+        self.assertEqual(registered.ConsumerPolicy("shadowops-black-protocol", root=self.root).audience,
+                         "blackprotocol")
+        self.assertEqual(registered.ConsumerPolicy("otherproto", root=self.root).project,
+                         "blackprotocol")
+
+    def test_registration_grants_no_pages_publication(self):
+        import project_registered_pages_provision as provision
+        import project_pages_publish as publish
+        with self.assertRaises(Exception) as raised:
+            provision._target("shadowops-black-protocol", self.root)
+        self.assertNotIsInstance(raised.exception, AssertionError)
+        with self.assertRaises(Exception):
+            publish.plan_registered_upload("shadowops-black-protocol", self.root, "e" * 40,
+                                           "sha256:" + "0" * 64, root=self.root)
 
 
 if __name__ == "__main__":

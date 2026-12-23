@@ -1,6 +1,6 @@
 """Trusted Tactical publisher revision fence with reviewed project isolation.
 
-Only markdown and exact known Pawn-only files can advance independently.
+Only markdown and exact reviewed independent files can advance independently.
 All shared inputs, Tactical files, unknown paths and ambiguous evidence still
 fail closed. This is not a general permission to execute older Infra code.
 """
@@ -26,6 +26,15 @@ ISOLATED_PAWN_FILES = frozenset({
     "tests/test_pawn_action_first_cutover.py",
     "workers/pawn-action-staging/browser-auth.mjs",
     "workers/pawn-action-staging/private-delivery.mjs",
+})
+
+# The registered-domain holding/onboarding operator is not called by the
+# Tactical publisher. Keep this inventory exact; shared onboarding and release
+# modules remain fenced and require a fresh reviewed run when changed.
+ISOLATED_HOLDING_FILES = frozenset({
+    ".github/workflows/project-onboarding.yml",
+    "scripts/project_registered_holding.py",
+    "tests/test_project_registered_holding.py",
 })
 
 class RevisionBlocked(ValueError):
@@ -75,7 +84,7 @@ def classify_advancement(evidence, old, new):
         if not isinstance(path, str) or path in seen:
             return False
         seen.add(path)
-        if path in ISOLATED_PAWN_FILES:
+        if path in ISOLATED_PAWN_FILES or path in ISOLATED_HOLDING_FILES:
             # Only modifications to reviewed existing paths are exempt.
             if status != "modified" or "previous_filename" in entry:
                 return False

@@ -34,8 +34,8 @@ def canonical_identity(client):
     return observed
 
 
-def select(reader, policy, observe, pin):
-    pinned = promotion.select_pinned_candidate(reader, policy, observe, pin)
+def select(reader, policy, observe, pin, candidate=None):
+    pinned = promotion.select_pinned_candidate(reader, policy, observe, pin, candidate=candidate)
     if pinned is None:
         return {"admitted": "false"}
     proof = pinned["plan"]["proof"]
@@ -48,6 +48,69 @@ def fence(reader, policy, observe, pin, source_sha, digest):
         reader, policy, observe, pin, source_sha, digest)
 
 
+# Fixed public reason codes only. Do not print exception text, URLs, provider
+# payloads, headers or arbitrary values from protected runners.
+_ADMISSION_REASONS = {
+    "Unexpected Tactical promotion policy": "policy",
+    "Existing Tactical binding metadata invalid": "binding-metadata",
+    "Canonical Tactical staging changed during observation": "canonical-changed",
+    "Canonical release is outside current main lineage": "canonical-lineage",
+    "Queued candidate is outside current main lineage": "candidate-lineage",
+    "Queued candidate diverges from canonical": "candidate-lineage",
+    "Candidate is not forward from canonical": "candidate-lineage",
+    "Candidate no longer belongs to source main": "candidate-lineage",
+    "Promotion ancestry evidence missing": "ancestry-evidence",
+    "Promotion ancestry evidence invalid": "ancestry-evidence",
+    "Inconsistent promotion ancestry evidence": "ancestry-evidence",
+    "Invalid bounded promotion run inventory": "run-inventory",
+    "Invalid promotion run": "run-inventory",
+    "Ambiguous closest green candidate": "ambiguous-candidate",
+    "GitHub evidence path outside allowlist": "github-route",
+    "GH_TOKEN required for private source evidence": "github-auth",
+    "Source API non-200": "github-http",
+    "Source API response too large": "github-response-budget",
+    "Source API response invalid": "github-response",
+    "Cannot establish current source main": "source-main",
+    "Source CI run inventory unavailable": "source-ci-inventory",
+    "No green exact-main source CI push run": "source-ci-not-green",
+    "Source CI job evidence missing": "source-ci-jobs",
+    "Unique source job required: validate": "source-ci-jobs",
+    "Source CI job not green": "source-ci-jobs",
+    "Source CI step evidence unavailable": "source-ci-steps",
+    "Required source CI step skipped": "source-ci-steps",
+    "Source artifacts unavailable": "source-artifacts",
+    "Unique source dist artifact required": "source-artifact-unique",
+    "Source artifact missing SHA256, expired or oversized": "source-artifact-metadata",
+    "Source artifact run provenance mismatch": "source-artifact-provenance",
+    "Pinned artifact proof changed": "pinned-artifact-changed",
+    "Pinned run evidence missing": "pinned-run-evidence",
+    "Pinned run provenance changed": "pinned-run-provenance",
+    "Pinned run age unavailable": "pinned-run-age",
+    "Pinned candidate outside promotion age window": "pinned-run-age",
+    "Canonical release changed since selection": "canonical-changed",
+    "Canonical release changed during revalidation": "canonical-changed",
+    "Pinned canonical deployment changed": "canonical-changed",
+    "Invalid pinned promotion plan": "local-pin",
+    "Cannot create immutable promotion pin": "local-pin",
+    "Invalid promotion pin file": "local-pin",
+    "Pinned promotion does not match package inputs": "local-pin",
+}
+
+
+def blocked_reason(exc):
+    if isinstance(exc, admission.SourceGithubUnavailable):
+        return "github-unavailable"
+    if isinstance(exc, admission.SourceCIPending):
+        return "source-ci-pending"
+    if isinstance(exc, admission.AdmissionError):
+        return _ADMISSION_REASONS.get(str(exc), "unclassified-admission")
+    if isinstance(exc, pages.InventoryError):
+        return "canonical-inventory"
+    if isinstance(exc, publisher.ReadinessBlocked):
+        return "staging-readiness"
+    return "unclassified"
+
+
 def main():
     try:
         policy, reader = policy_and_reader(os.environ.get("GH_TOKEN", ""))
@@ -55,7 +118,7 @@ def main():
         observe = lambda: canonical_identity(client)
         pin = Path(os.environ["RUNNER_TEMP"]) / "tactical-promotion-pin.json"
         if sys.argv[1:] == ["select"]:
-            outputs = select(reader, policy, observe, pin)
+            outputs = select(reader, policy, observe, pin, os.environ.get("QUEUED_SOURCE_SHA") or None)
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
                 for key, value in outputs.items():
                     out.write(f"{key}={value}\n")
@@ -69,7 +132,8 @@ def main():
         return 0
     except Exception as exc:
         # Never emit provider payloads or credentials from protected runner.
-        print("TACTICAL_PROMOTION_BLOCKED type=" + type(exc).__name__, file=sys.stderr)
+        print("TACTICAL_PROMOTION_BLOCKED type=" + type(exc).__name__
+              + " reason=" + blocked_reason(exc), file=sys.stderr)
         return 1
 
 if __name__ == "__main__":

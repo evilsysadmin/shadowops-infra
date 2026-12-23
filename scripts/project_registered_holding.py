@@ -32,7 +32,7 @@ class HoldingBlocked(ValueError):
 
 
 def build(project, directory, *, root=onboarding.ROOT):
-    registered._target(project, root)
+    registered._locked_target(project, root)
     if directory.exists() or directory.is_symlink() or not directory.parent.is_dir():
         raise HoldingBlocked("New holding directory required")
     directory.mkdir(mode=0o700)
@@ -42,7 +42,7 @@ def build(project, directory, *, root=onboarding.ROOT):
 
 
 def verify_shell(project, directory, *, root=onboarding.ROOT):
-    registered._target(project, root)
+    registered._locked_target(project, root)
     if directory.is_symlink() or not directory.is_dir() or {p.name for p in directory.iterdir()} != set(FILES):
         raise HoldingBlocked("Unexpected holding shell contents")
     for name, content in FILES.items():
@@ -54,8 +54,8 @@ def verify_shell(project, directory, *, root=onboarding.ROOT):
             "game_files": 0, "deployment": "not-executed"}
 
 
-def inventory(project, client, *, root=onboarding.ROOT, empty, allow_routing=False, bound=False):
-    name, host = registered._target(project, root)
+def inventory(project, client, *, root=onboarding.ROOT, empty, allow_routing=False, bound=False, private_r2_bound=False):
+    name, host = registered._locked_target(project, root)
     state, snapshot = pages._inspect(client, project_name=name, hostname=host)
     state_tuple = tuple(state[k] for k in ("project", "domain", "dns"))
     allowed = (registered.EMPTY, ("present", "present", "absent"), registered.OWNED) if allow_routing else (registered.EMPTY,)
@@ -65,6 +65,12 @@ def inventory(project, client, *, root=onboarding.ROOT, empty, allow_routing=Fal
     if bound:
         from project_registered_identity import ConsumerPolicy
         binding = ConsumerPolicy(project, root=root).plan()["credential_binding"]
+    buckets = {}
+    if private_r2_bound:
+        import project_private_r2 as private_r2
+        if not bound:
+            raise HoldingBlocked("Private R2 binding requires the isolated Identity binding")
+        buckets = {"PRIVATE_R2": {"name": private_r2.target(project, root=root)["bucket"]}}
     configs = snapshot.get("deployment_configs") if isinstance(snapshot, dict) else None
     if not isinstance(configs, dict):
         raise HoldingBlocked("Pages protection unavailable")
@@ -83,7 +89,10 @@ def inventory(project, client, *, root=onboarding.ROOT, empty, allow_routing=Fal
                 raise HoldingBlocked("Expected isolated secret binding absent")
         elif variables:
             raise HoldingBlocked("Unexpected Pages binding")
-        for field in ("r2_buckets", "kv_namespaces", "d1_databases",
+        expected_buckets = buckets if mode == "production" else {}
+        if (cfg.get("r2_buckets") or {}) != expected_buckets:
+            raise HoldingBlocked("Unexpected Pages R2 binding")
+        for field in ("kv_namespaces", "d1_databases",
                       "durable_object_namespaces", "services", "ai_bindings",
                       "analytics_engine_datasets", "queues"):
             if cfg.get(field):
@@ -122,10 +131,11 @@ def probe(host, path, method):
         raise HoldingBlocked("Holding alias unavailable") from None
 
 
-def postflight(project, sha, client, *, root=onboarding.ROOT, check=probe, allow_routing=False, require_owned=False, bound=False):
+def postflight(project, sha, client, *, root=onboarding.ROOT, check=probe, allow_routing=False, require_owned=False, bound=False, private_r2_bound=False):
     if not isinstance(sha, str) or not SHA.fullmatch(sha):
         raise HoldingBlocked("Exact Infra revision required")
-    name, snapshot = inventory(project, client, root=root, empty=False, allow_routing=allow_routing, bound=bound)
+    name, snapshot = inventory(project, client, root=root, empty=False, allow_routing=allow_routing,
+                               bound=bound, **({"private_r2_bound": True} if private_r2_bound else {}))
     latest, canonical = snapshot.get("latest_deployment"), snapshot.get("canonical_deployment")
     if (not isinstance(canonical, dict) or not canonical.get("id")
             or not isinstance(latest, dict) or latest.get("id") != canonical["id"]
@@ -141,15 +151,24 @@ def postflight(project, sha, client, *, root=onboarding.ROOT, check=probe, allow
             for method in ("GET", "HEAD", "POST"):
                 check(host, path, method)
     if allow_routing:
-        state = pages.inspect(client, project_name=name, hostname=registered._target(project, root)[1])
+        state = pages.inspect(client, project_name=name, hostname=registered._locked_target(project, root)[1])
         if require_owned and tuple(state[k] for k in ("project", "domain", "dns")) != registered.OWNED:
             raise HoldingBlocked("Exact routed domain ownership required")
         if state["domain"] == "present" and state["dns"] == "present":
             for path in PATHS:
                 for method in ("GET", "HEAD", "POST"):
-                    check(registered._target(project, root)[1], path, method)
+                    check(registered._locked_target(project, root)[1], path, method)
     return {"project": name, "holding": "guest-denial-observed", "source_sha": sha,
             "dns": "not-attached", "game_ready": False}
+
+
+def blocked_reason(error):
+    """Only the fixed messages of our own contract errors; never provider text."""
+    fixed = (HoldingBlocked, pages.InventoryError, protection.ProtectionError, registered.ProvisionError)
+    if isinstance(error, fixed) and len(error.args) == 1 and isinstance(error.args[0], str) \
+            and re.fullmatch(r"[A-Za-z][A-Za-z0-9 ,:/_.-]{0,119}", error.args[0]):
+        return "reason=" + error.args[0].replace(" ", "-")
+    return "reason=" + type(error).__name__
 
 
 def main(argv, *, env=None):
@@ -168,8 +187,8 @@ def main(argv, *, env=None):
             raise HoldingBlocked("Invalid holding operation")
         print("REGISTERED_HOLDING_VERIFIED " + json.dumps(result, sort_keys=True))
         return 0
-    except (ValueError, OSError, TypeError, KeyError):
-        print("REGISTERED_HOLDING_BLOCKED", file=sys.stderr)
+    except (ValueError, OSError, TypeError, KeyError) as error:
+        print("REGISTERED_HOLDING_BLOCKED " + blocked_reason(error), file=sys.stderr)
         return 1
 
 

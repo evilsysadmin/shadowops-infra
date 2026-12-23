@@ -1,0 +1,128 @@
+name: Project · private R2 release upload (private-r2-godot-v1)
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/project-private-r2-release.yml'
+      - 'scripts/project_private_r2_publish.py'
+      - 'scripts/project_private_r2_package.py'
+      - 'scripts/project_private_r2.py'
+      - 'scripts/project_release_admission.py'
+      - 'scripts/project_private_r2_worker.py'
+      - 'scripts/project_identity_worker.py'
+      - 'edge/protected-web-identity-gate.template.mjs'
+      - 'tests/test_project_private_r2_publish.py'
+      - 'tests/test_project_private_r2_worker.py'
+      - 'tests/project-private-r2-worker*.test.mjs'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/project-private-r2-release.yml'
+      - 'scripts/project_private_r2_publish.py'
+      - 'scripts/project_private_r2_package.py'
+      - 'scripts/project_private_r2.py'
+      - 'scripts/project_release_admission.py'
+      - 'scripts/project_private_r2_worker.py'
+      - 'scripts/project_identity_worker.py'
+      - 'edge/protected-web-identity-gate.template.mjs'
+      - 'tests/test_project_private_r2_publish.py'
+      - 'tests/test_project_private_r2_worker.py'
+      - 'tests/project-private-r2-worker*.test.mjs'
+  workflow_dispatch:
+    inputs:
+      project:
+        description: "Registered project with release profile private-r2-godot-v1"
+        required: true
+        type: string
+      source_sha:
+        description: "Full main SHA of an explicit web-export.yml run on main"
+        required: true
+        type: string
+      operation:
+        description: "plan: admit, download, package and inventory, no writes. upload: create-only objects"
+        required: true
+        type: choice
+        options: [plan, upload]
+        default: plan
+      confirm_release:
+        description: "For upload ONLY: releases/<id> exactly as printed by plan"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: project-private-r2-release-${{ inputs.project || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  contracts:
+    name: Private R2 release · offline contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p 'test_project_private_r2*.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_project_release_admission.py' -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compiled Worker behaviour against a synthetic candidate
+        run: node --test tests/project-private-r2-worker.test.mjs tests/project-identity-worker.test.mjs
+      - name: Install pinned real workerd harness, offline test only
+        run: npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund miniflare@4.20260730.0
+      - name: Stream a >25 MiB private object in real workerd
+        run: node --test tests/project-private-r2-worker-workerd.test.mjs
+
+  release:
+    name: Private R2 release · admitted export into the private bucket
+    needs: contracts
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'evilsysadmin/shadowops-infra'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: staging
+    env:
+      PROJECT: ${{ inputs.project }}
+      OPERATION: ${{ inputs.operation }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      CONFIRM_RELEASE: ${{ inputs.confirm_release }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Require exact Infra main and a profile project
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          python3 scripts/project_private_r2.py "$PROJECT" plan
+      - name: Install pinned S3 client
+        run: python3 -m pip install --disable-pip-version-check 'boto3==1.40.45'
+      - name: Admit, package and inventory or upload create-only objects
+        shell: bash
+        env:
+          SOURCE_READ_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # One reviewed line per private-r2-godot-v1 project, so the runner
+          # only ever receives that project's provisioning token.
+          PAGES_PROVISION_TOKEN: ${{ (inputs.project == 'shadowops-black-protocol' && secrets.SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN) || '' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/project_private_r2_publish.py "$PROJECT" "$OPERATION" \
+            --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/candidate" \
+            --confirm-release "$CONFIRM_RELEASE"
+      - name: Compile the Worker-only package for this release (not deployed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/project_private_r2_worker.py "$PROJECT" package \
+            --candidate "$RUNNER_TEMP/candidate" --out "$RUNNER_TEMP/edge"
+          test "$(ls -A "$RUNNER_TEMP/edge" | sort | tr '\n' ' ')" = "_routes.json _worker.js "

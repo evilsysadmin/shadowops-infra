@@ -93,3 +93,137 @@ class SharedPolicyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PrivateR2GodotProfileTests(unittest.TestCase):
+    SHA = "b" * 40
+    REPO = "evilsysadmin/shadowops-black-protocol"
+
+    def policy(self):
+        return shared.profile_policy("private-r2-godot-v1", self.REPO,
+                                     "blackprotocol-staging", 40 * 1024 * 1024)
+
+    def reader(self, policy, runs, steps=None):
+        """Serve fixed evidence, refusing any path outside the real allowlist."""
+        import re
+        route = shared.GithubEvidenceReader(policy, private=False)._allowed_route()
+        steps = shared.PRIVATE_R2_GODOT_JOBS[0][1] if steps is None else steps
+        name = "blackprotocol-staging-" + self.SHA
+        artifact = {"name": name, "id": 7, "expired": False, "size_in_bytes": 1000,
+                    "digest": "sha256:" + "c" * 64,
+                    "workflow_run": {"id": 42, "head_sha": self.SHA, "head_branch": "main"}}
+        responses = {
+            "/commits/main": {"sha": self.SHA},
+            "/actions/runs/42/jobs?per_page=100": {"jobs": [{
+                "name": "export", "status": "completed", "conclusion": "success",
+                "completed_at": "2026-12-23T00:00:00Z",
+                "steps": [{"name": s, "status": "completed", "conclusion": "success"} for s in steps]}]},
+            "/actions/runs/42/artifacts?per_page=100": {"artifacts": [artifact]},
+        }
+
+        class Reader:
+            def get(_, path):
+                if not re.fullmatch(route, path):
+                    raise shared.AdmissionError("GitHub evidence path outside allowlist")
+                if "/actions/workflows/" in path:
+                    return {"workflow_runs": runs}
+                return responses[path.removeprefix("/repos/" + self.REPO)]
+        return Reader()
+
+    def run_row(self, event, run_id=42):
+        return {"id": run_id, "head_sha": self.SHA, "head_branch": "main", "event": event,
+                "status": "completed", "conclusion": "success",
+                "head_repository": {"full_name": self.REPO}}
+
+    def test_profile_fixes_workflow_job_event_and_namespace(self):
+        policy = self.policy()
+        self.assertEqual((policy.workflow, policy.event, policy.artifact_prefix),
+                         ("web-export.yml", "workflow_dispatch", "blackprotocol-staging-"))
+        self.assertEqual([name for name, _ in policy.jobs], ["export"])
+        self.assertTrue(policy.require_head_repository and policy.require_artifact_run)
+        with self.assertRaises(shared.AdmissionError):
+            shared.profile_policy("private-r2-godot-v1", self.REPO, "blackprotocol-staging",
+                                  50 * 1024 * 1024 + 1)
+
+    def test_admits_only_an_explicit_export_on_main(self):
+        policy = self.policy()
+        proof = shared.admit(self.reader(policy, [self.run_row("workflow_dispatch")]), self.SHA, policy)
+        self.assertEqual(proof, {"source_sha": self.SHA, "run_id": 42, "artifact_id": 7,
+                                 "artifact_digest": "sha256:" + "c" * 64,
+                                 "artifact_name": "blackprotocol-staging-" + self.SHA})
+        # A push run (export without upload) is never evidence for this profile.
+        with self.assertRaises(shared.AdmissionError):
+            shared.admit(self.reader(policy, [self.run_row("push")]), self.SHA, policy)
+        with self.assertRaises(shared.SourceCIPending):
+            shared.admit(self.reader(policy, []), self.SHA, policy)
+
+    def test_head_repository_matches_github_display_casing_only(self):
+        policy = self.policy()
+        row = self.run_row("workflow_dispatch")
+        row["head_repository"] = {"full_name": "evilsysadmin/ShadowOps-black-protocol"}
+        self.assertEqual(shared.admit(self.reader(policy, [row]), self.SHA, policy)["run_id"], 42)
+        for other in ("evilsysadmin/ShadowOps-black-protocol-fork", "attacker/ShadowOps-black-protocol",
+                      None):
+            row["head_repository"] = {"full_name": other}
+            with self.assertRaises(shared.AdmissionError):
+                shared.admit(self.reader(policy, [row]), self.SHA, policy)
+
+    def test_skipped_boot_or_upload_step_is_refused(self):
+        policy = self.policy()
+        for missing in ("Boot the export in Chromium",
+                        "Upload SHA-bound Web candidate for Infra admission"):
+            steps = shared.PRIVATE_R2_GODOT_JOBS[0][1] - {missing}
+            with self.assertRaises(shared.AdmissionError):
+                shared.admit(self.reader(policy, [self.run_row("workflow_dispatch")], steps),
+                             self.SHA, policy)
+
+    def test_reader_allowlist_follows_the_profile_event(self):
+        dispatch = shared.GithubEvidenceReader(self.policy(), private=False)
+        push = shared.GithubEvidenceReader(
+            shared.profile_policy("protected-web-v1", self.REPO, "blackprotocol-staging", 1000),
+            private=False)
+        query = "/runs?head_sha=" + self.SHA + "&branch=main&event={}&per_page=50"
+        base = "/repos/" + self.REPO + "/actions/workflows/"
+        with self.assertRaises(shared.AdmissionError):
+            dispatch.get(base + "web-export.yml" + query.format("push"))
+        with self.assertRaises(shared.AdmissionError):
+            push.get(base + "ci.yml" + query.format("workflow_dispatch"))
+
+    def test_ancestor_of_main_only_when_explicitly_allowed(self):
+        policy = self.policy()
+        main = "c" * 40
+        base = self.reader(policy, [self.run_row("workflow_dispatch")])
+
+        def reader(compare):
+            class Reader:
+                def get(_, path):
+                    if path.endswith("/commits/main"):
+                        return {"sha": main}
+                    if "/compare/" in path:
+                        self.assertEqual(path, "/repos/" + self.REPO + "/compare/"
+                                         + self.SHA + "..." + main + "?per_page=1")
+                        return compare
+                    return base.get(path)
+            return Reader()
+        ahead = {"status": "ahead", "ahead_by": 3, "behind_by": 0,
+                 "base_commit": {"sha": self.SHA}, "merge_base_commit": {"sha": self.SHA}}
+        proof = shared.admit(reader(ahead), self.SHA, policy, allow_ancestor=True)
+        self.assertEqual(proof["run_id"], 42)
+        with self.assertRaises(shared.SourceSuperseded):
+            shared.admit(reader(ahead), self.SHA, policy)
+        for bad in ({**ahead, "status": "diverged", "behind_by": 1}, {**ahead, "behind_by": 1},
+                    {**ahead, "merge_base_commit": {"sha": "d" * 40}}, {**ahead, "ahead_by": 0}, {}):
+            with self.subTest(bad=bad), self.assertRaises(shared.AdmissionError):
+                shared.admit(reader(bad), self.SHA, policy, allow_ancestor=True)
+        route = shared.GithubEvidenceReader(policy, private=False)._allowed_route()
+        import re
+        self.assertTrue(re.fullmatch(route, "/repos/" + self.REPO + "/compare/"
+                                     + self.SHA + "..." + main + "?per_page=1"))
+        self.assertFalse(re.fullmatch(route, "/repos/" + self.REPO + "/compare/main...HEAD?per_page=1"))
+
+    def test_existing_profiles_keep_push_and_events_are_closed(self):
+        for profile, budget in (("protected-web-v1", 1000), ("sealed-html-v1", 1000)):
+            self.assertEqual(shared.profile_policy(profile, self.REPO, "game", budget).event, "push")
+        with self.assertRaises(shared.AdmissionError):
+            shared.ReleasePolicy(self.REPO, "ci.yml", (("validate", frozenset({"Build"})),),
+                                 "game-", 1000, event="pull_request")

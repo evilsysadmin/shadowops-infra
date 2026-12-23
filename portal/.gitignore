@@ -18,3 +18,6 @@ src/vaultAsset.generated.mjs
 # Local-only Atlas Chamber generated art; never ship via root Pages.
 experiments/atlas-chamber/compiled/
 src/atlasKnightAsset.generated.mjs
+
+# Verified R2 catalogue covers, generated locally during build.
+src/covers/

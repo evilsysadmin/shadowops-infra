@@ -1,4 +1,6 @@
 import './style.css';
+import { mountStagingLibrary } from './stagingLibrary.mjs';
+import { mountReleaseNotice } from './releaseNotice.mjs';
 import { RESERVED_WORLDS, isLaunchable, worldById, worldsForHost, portalEnvironmentForHost } from './catalog.mjs';
 
 const portalEnvironment = portalEnvironmentForHost(window.location.hostname);
@@ -35,6 +37,15 @@ if (portalEnvironment !== 'production') {
 }
 shell.appendChild(header);
 
+if (portalEnvironment === 'staging') {
+  mountStagingLibrary(shell, el, window.location.hostname);
+  mountReleaseNotice(__PORTAL_BUILD_SHA__);
+} else {
+  mountLegacyObservatory();
+}
+
+// The original observatory still serves production and local previews.
+function mountLegacyObservatory() {
 const hero = el('main', 'hero');
 const story = el('section', 'story');
 story.append(
@@ -239,4 +250,6 @@ if ('IntersectionObserver' in window) {
 } else {
   // Old browsers still get the accessible catalog immediately.
   void loadScene();
+}
+
 }

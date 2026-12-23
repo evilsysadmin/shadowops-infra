@@ -93,6 +93,7 @@ jobs:
     concurrency:
       group: shadowops-cloudflare-chronicles-pages-staging
       cancel-in-progress: false
+      queue: max
     env:
       GH_TOKEN: ${{ github.token }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

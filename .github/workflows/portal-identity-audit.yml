@@ -1,0 +1,54 @@
+name: Portal staging Identity guest and historical aliases (read-only)
+on:
+  pull_request:
+    paths:
+      - 'scripts/portal_identity_audit.py'
+      - 'tests/test_portal_identity_audit.py'
+      - '.github/workflows/portal-identity-audit.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/portal_identity_audit.py'
+      - 'tests/test_portal_identity_audit.py'
+      - '.github/workflows/portal-identity-audit.yml'
+  workflow_dispatch:
+  workflow_run:
+    workflows: ['Portal staging protected first cutover (manual)']
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  contracts:
+    name: Portal audit offline, fixed hosts and redacted results
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p 'test_portal_identity_audit.py' -v
+  observe:
+    name: Guest and owned Pages historical inventory, GET only
+    needs: contracts
+    # workflow_run uses trusted default-branch code, never the upstream artifact or checkout.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'workflow_dispatch' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == 'evilsysadmin/shadowops-infra'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: staging
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/portal_identity_audit.py audit

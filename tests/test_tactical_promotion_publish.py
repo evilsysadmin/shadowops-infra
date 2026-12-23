@@ -1,4 +1,6 @@
 import json
+import io
+from contextlib import redirect_stderr
 import sys
 import tempfile
 import unittest
@@ -22,13 +24,30 @@ PLAN = {"status":"candidate-admitted","canonical_sha":A,"source_sha":B,
 WORKFLOW = Path(__file__).resolve().parents[1]/".github/workflows/tactical-staging.yml"
 
 class PromotionPublisherTests(unittest.TestCase):
+    def test_blocked_reason_uses_fixed_codes_and_never_logs_unknown_exception_text(self):
+        for exc, reason in (
+            (admission.AdmissionError("Source API response too large"), "github-response-budget"),
+            (admission.AdmissionError("Required source CI step skipped"), "source-ci-steps"),
+            (admission.AdmissionError("Pinned canonical deployment changed"), "canonical-changed"),
+            (admission.SourceGithubUnavailable("private-provider-payload"), "github-unavailable"),
+            (admission.AdmissionError("private-provider-payload"), "unclassified-admission"),
+            (ValueError("private-provider-payload"), "unclassified"),
+        ):
+            with self.subTest(reason=reason):
+                stderr = io.StringIO()
+                with patch.object(adapter, "policy_and_reader", side_effect=exc), redirect_stderr(stderr):
+                    self.assertEqual(adapter.main(), 1)
+                self.assertEqual(stderr.getvalue(), "TACTICAL_PROMOTION_BLOCKED type="
+                                 + type(exc).__name__ + " reason=" + reason + "\n")
+                self.assertNotIn("private-provider-payload", stderr.getvalue())
+
     def test_adapter_delegates_to_shared_engine_and_preserves_output_contract(self):
         observe = Mock(return_value=LIVE)
         pin = Path("unused-pin.json")
         with patch.object(adapter.promotion, "select_pinned_candidate",
                           return_value={"plan": PLAN}) as select:
             result = adapter.select("reader", POLICY, observe, pin)
-            select.assert_called_once_with("reader", POLICY, observe, pin)
+            select.assert_called_once_with("reader", POLICY, observe, pin, candidate=None)
             self.assertEqual(result, {"admitted": "true", "promotion": "true",
                                      "source_sha": B, "run_id": 12,
                                      "artifact_id": 34, "artifact_digest": DIGEST})

@@ -14,6 +14,7 @@ import urllib.request
 from github_evidence_retry import GithubReadMetrics, GithubUpstreamUnavailable, open_github_get
 
 SHA = re.compile(r"[a-f0-9]{40}\Z")
+RUN_EVENTS = ("push", "workflow_dispatch")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
 
 
@@ -68,9 +69,13 @@ class ReleasePolicy:
     # New consumers must retain the strict defaults.
     require_head_repository: bool = True
     require_artifact_run: bool = True
+    # The run event Infra accepts as evidence. Profiles fix it; a game can
+    # never widen it. workflow_dispatch means an explicit export on main.
+    event: str = "push"
 
     def __post_init__(self):
         if (not re.fullmatch(r"evilsysadmin/[a-z0-9][a-z0-9-]*", self.repository)
+                or self.event not in RUN_EVENTS
                 or not re.fullmatch(r"[a-zA-Z0-9_-]+\.ya?ml", self.workflow)
                 or not re.fullmatch(r"[a-z0-9-]+-", self.artifact_prefix)
                 or type(self.max_zip) is not int or not 0 < self.max_zip <= 50 * 1024 * 1024
@@ -98,6 +103,16 @@ SEALED_HTML_JOBS = (
     })),
 )
 SEALED_HTML_MAX_ZIP = 2_000_000
+# Godot Web: the build ships from a private R2 bucket behind Identity, never
+# as Pages files (WASM exceeds the Pages per-file limit). The source exports
+# on every run but uploads a candidate only from an explicit dispatch on main.
+PRIVATE_R2_GODOT_JOBS = (
+    ("export", frozenset({
+        "Import and export a non-published candidate",
+        "Boot the export in Chromium",
+        "Upload SHA-bound Web candidate for Infra admission",
+    })),
+)
 
 
 def profile_policy(profile, repository, artifact_namespace, max_zip):
@@ -114,6 +129,9 @@ def profile_policy(profile, repository, artifact_namespace, max_zip):
             raise AdmissionError("Sealed HTML artifact budget exceeded")
         return ReleasePolicy(repository, "pages.yml", SEALED_HTML_JOBS,
                              artifact_namespace + "-private-release-", max_zip)
+    if profile == "private-r2-godot-v1":
+        return ReleasePolicy(repository, "web-export.yml", PRIVATE_R2_GODOT_JOBS,
+                             artifact_namespace + "-", max_zip, event="workflow_dispatch")
     raise AdmissionError("Unknown trusted release profile")
 
 
@@ -137,8 +155,10 @@ class GithubEvidenceReader:
         return (
             re.escape(prefix) + r"(?:/commits/main|/actions/workflows/"
             + re.escape(self.policy.workflow)
-            + r"/runs\?head_sha=[a-f0-9]{40}&branch=main&event=push&per_page=50"
-            + r"|/actions/runs/[1-9][0-9]*/(?:jobs|artifacts)\?per_page=100)"
+            + r"/runs\?head_sha=[a-f0-9]{40}&branch=main&event="
+            + re.escape(self.policy.event) + r"&per_page=50"
+            + r"|/actions/runs/[1-9][0-9]*/(?:jobs|artifacts)\?per_page=100"
+            + r"|/compare/[a-f0-9]{40}\.\.\.[a-f0-9]{40}\?per_page=1)"
         )
 
     def get(self, path):
@@ -177,22 +197,48 @@ def current_sha(reader, policy):
     return sha
 
 
-def admit(reader, expected_sha, policy):
+def _require_lineage(reader, expected_sha, policy, allow_ancestor):
+    current = current_sha(reader, policy)
+    if current == expected_sha:
+        return
+    if not allow_ancestor:
+        raise SourceSuperseded("Source main has advanced or does not match")
+    # Only an immutable upload of an explicit export may lag main, and only
+    # when main contains it: strictly ahead, never behind or diverged.
+    data = reader.get(f"/repos/{policy.repository}/compare/{expected_sha}...{current}?per_page=1")
+    base = data.get("base_commit") if isinstance(data, dict) else None
+    merge = data.get("merge_base_commit") if isinstance(data, dict) else None
+    if not (isinstance(data, dict) and data.get("status") == "ahead"
+            and type(data.get("ahead_by")) is int and data["ahead_by"] > 0
+            and type(data.get("behind_by")) is int and data["behind_by"] == 0
+            and isinstance(base, dict) and base.get("sha") == expected_sha
+            and isinstance(merge, dict) and merge.get("sha") == expected_sha):
+        raise AdmissionError("Source is not an ancestor of current main")
+
+
+def admit(reader, expected_sha, policy, *, allow_ancestor=False):
+    """Exact current main by default; allow_ancestor admits an older main commit."""
     if not isinstance(expected_sha, str) or not SHA.fullmatch(expected_sha):
         raise AdmissionError("Exact lowercase 40-hex source main SHA required")
-    if current_sha(reader, policy) != expected_sha:
-        raise SourceSuperseded("Source main has advanced or does not match")
+    _require_lineage(reader, expected_sha, policy, allow_ancestor)
     proof = _admit_evidence(reader, expected_sha, policy)
-    if current_sha(reader, policy) != expected_sha:
-        raise SourceSuperseded("Source main advanced during admission")
+    _require_lineage(reader, expected_sha, policy, allow_ancestor)
     return proof
+
+
+def _same_repository(run, policy):
+    """GitHub reports the repository's display casing; names are unique per
+    owner regardless of case, and policies hold the lowercase slug."""
+    origin = run.get("head_repository")
+    name = origin.get("full_name") if isinstance(origin, dict) else None
+    return isinstance(name, str) and name.lower() == policy.repository
 
 
 def _admit_evidence(reader, expected_sha, policy):
     """Validate immutable CI and artifact provenance; caller must fence lineage."""
     prefix = "/repos/" + policy.repository
     query = urllib.parse.urlencode({
-        "head_sha": expected_sha, "branch": "main", "event": "push", "per_page": 50,
+        "head_sha": expected_sha, "branch": "main", "event": policy.event, "per_page": 50,
     })
     result = reader.get(f"{prefix}/actions/workflows/{policy.workflow}/runs?" + query)
     runs = result.get("workflow_runs") if isinstance(result, dict) else None
@@ -202,20 +248,17 @@ def _admit_evidence(reader, expected_sha, policy):
     # Invalid provenance, failed/cancelled CI and invalid proof stay hard errors.
     matching = [run for run in runs if isinstance(run, dict)
                 and run.get("head_sha") == expected_sha
-                and run.get("head_branch") == "main" and run.get("event") == "push"]
+                and run.get("head_branch") == "main" and run.get("event") == policy.event]
     for run in runs:
         if not isinstance(run, dict) or any((
             run.get("head_sha") != expected_sha,
             run.get("head_branch") != "main",
-            run.get("event") != "push",
+            run.get("event") != policy.event,
             run.get("status") != "completed",
             run.get("conclusion") != "success",
         )):
             continue
-        if policy.require_head_repository and (
-            not isinstance(run.get("head_repository"), dict)
-            or run["head_repository"].get("full_name") != policy.repository
-        ):
+        if policy.require_head_repository and not _same_repository(run, policy):
             continue
         run_id = run.get("id")
         if type(run_id) is not int or run_id <= 0:
@@ -267,9 +310,7 @@ def _admit_evidence(reader, expected_sha, policy):
     if not matching and not runs:
         raise SourceCIPending("Exact-main source CI push run not visible yet")
     if matching and len(matching) == len(runs) and all(
-            (not policy.require_head_repository or
-             isinstance(run.get("head_repository"), dict) and
-             run["head_repository"].get("full_name") == policy.repository)
+            (not policy.require_head_repository or _same_repository(run, policy))
             and run.get("status") in {"queued", "in_progress", "requested", "waiting", "pending"}
             and run.get("conclusion") is None
             for run in matching):

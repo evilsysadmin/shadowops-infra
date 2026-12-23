@@ -42,6 +42,15 @@
     },
     "cyberradar": {
       "mode": "unclassified"
+    },
+    "blackprotocol": {
+      "mode": "unclassified"
+    },
+    "tactics": {
+      "mode": "unclassified"
+    },
+    "universe-portal": {
+      "mode": "none-requested"
     }
   }
 }

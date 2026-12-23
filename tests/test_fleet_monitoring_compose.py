@@ -19,6 +19,15 @@ def config(*files, network="shadowops-monitoring_default"):
 
 
 class FleetMonitoringComposeTests(unittest.TestCase):
+    def test_compose_workflow_cancels_only_superseded_prs(self):
+        workflow = (ROOT.parents[1] / ".github/workflows/compose-runtime.yml").read_text()
+        self.assertIn("group: compose-runtime-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}", workflow)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", workflow)
+        self.assertIn("persist-credentials: false", workflow)
+        self.assertIn("push:\n    branches: [main]", workflow)
+        self.assertIn("pull_request:", workflow)
+        self.assertNotIn("secrets.", workflow)
+
     def test_only_prometheus_joins_existing_network(self):
         base = config("compose.yaml")
         merged = config("compose.yaml", "compose.monitoring.yaml")

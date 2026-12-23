@@ -1,5 +1,10 @@
 """Offline behavioral tests of the actual shared workflow shell."""
 import os
+import io
+import json
+import sys
+import urllib.error
+from unittest.mock import Mock
 from pathlib import Path
 import subprocess
 import tempfile
@@ -10,6 +15,10 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = (ROOT / ".github/workflows/game-staging-signal.yml").read_text()
 SCRIPT = textwrap.dedent(WORKFLOW.split("        run: |\n", 1)[1])
 SHA = "a" * 40
+# Execute the actual embedded reviewed helper without performing network I/O.
+HELPER = SCRIPT.split("python3 - <<'PAWN_DISPATCH_PY'\n", 1)[1].split("\nPAWN_DISPATCH_PY", 1)[0]
+NAMESPACE = {"__name__": "offline_dispatch_test"}
+exec(compile(HELPER, "pawn-dispatch", "exec"), NAMESPACE)
 
 
 class GameStagingSignalTests(unittest.TestCase):
@@ -67,6 +76,20 @@ else:
     raise SystemExit(2)
 """)
             gh.chmod(0o755)
+            # The shell test verifies routing, while the actual embedded helper
+            # is separately exercised below with controlled HTTP responses.
+            python = path / "python3"
+            python.write_text("#!" + sys.executable + "\n" + """import os, pathlib, sys
+if sys.argv[1:] == ["-"]:
+    assert os.environ["SOURCE_REPO"] == "evilsysadmin/pawn-action"
+    assert os.environ["INFRA_ACTIONS_TOKEN"] == "fixture"
+    assert "def dispatch(" in sys.stdin.read()
+    with pathlib.Path(os.environ["MARKER"]).open("a") as out:
+        out.write("sent\\n")
+    raise SystemExit(int(os.environ["DISPATCH_FAILURE"]))
+os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
+""")
+            python.chmod(0o755)
             marker = path / "sent"
             env = {**os.environ, "PATH": name + os.pathsep + os.environ["PATH"],
                    "SOURCE_REPO": repo, "CI_PATH": ci_path, "SOURCE_SHA": sha,
@@ -191,6 +214,155 @@ else:
         self.assertNotIn("download-artifact", WORKFLOW)
         self.assertNotIn("secrets: inherit", WORKFLOW)
         self.assertNotIn("inputs:", WORKFLOW)
+
+
+
+class PawnDispatchRateLimitTests(unittest.TestCase):
+    def rejected(self, code, headers):
+        return urllib.error.HTTPError(NAMESPACE["URL"], code, "fixture", headers, io.BytesIO(b""))
+
+    def invoke(self, effects):
+        opener = Mock()
+        opener.open.side_effect = effects
+        sleep = Mock()
+        return opener, sleep
+
+    def accepted(self):
+        response = Mock()
+        response.__enter__ = Mock(return_value=Mock(status=204))
+        response.__exit__ = Mock(return_value=False)
+        return response
+
+    def test_exact_direct_post_and_no_metadata_lookup(self):
+        opener, sleep = self.invoke([self.accepted()])
+        NAMESPACE["dispatch"](SHA, "fixture", opener=opener, now=lambda: 100, sleep=sleep)
+        opener.open.assert_called_once()
+        request = opener.open.call_args.args[0]
+        self.assertEqual(request.full_url, NAMESPACE["URL"])
+        self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(json.loads(request.data), {"ref": "main", "inputs": {"operation": "release", "source_sha": SHA}})
+        sleep.assert_not_called()
+
+    def test_primary_rate_limit_reset_and_retry_after(self):
+        for code, headers, delay in (
+            (403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "160"}, 62),
+            (429, {"Retry-After": "30"}, 32),
+        ):
+            with self.subTest(code=code):
+                opener, sleep = self.invoke([self.rejected(code, headers), self.accepted()])
+                NAMESPACE["dispatch"](SHA, "fixture", opener=opener, now=lambda: 100, sleep=sleep)
+                self.assertEqual(opener.open.call_count, 2)
+                self.assertEqual(opener.open.call_args_list[0].args[0].data, opener.open.call_args_list[1].args[0].data)
+                sleep.assert_called_once_with(delay)
+
+    def test_no_retry_for_ambiguous_or_unbounded_failure(self):
+        for error in (
+            self.rejected(403, {}),
+            self.rejected(500, {"Retry-After": "30"}),
+            self.rejected(302, {"Retry-After": "30"}),
+            self.rejected(429, {"Retry-After": "99999"}),
+            TimeoutError("uncertain"),
+        ):
+            with self.subTest(error=error):
+                opener, sleep = self.invoke([error])
+                with self.assertRaises(RuntimeError):
+                    NAMESPACE["dispatch"](SHA, "fixture", opener=opener, now=lambda: 100, sleep=sleep)
+                self.assertEqual(opener.open.call_count, 1)
+                sleep.assert_not_called()
+
+    def test_second_rate_limit_stops(self):
+        headers = {"Retry-After": "1"}
+        opener, sleep = self.invoke([self.rejected(429, headers), self.rejected(429, headers)])
+        with self.assertRaises(RuntimeError):
+            NAMESPACE["dispatch"](SHA, "fixture", opener=opener, now=lambda: 100, sleep=sleep)
+        self.assertEqual(opener.open.call_count, 2)
+        sleep.assert_called_once_with(3)
+
+
+class PawnSignalDiscoveryTests(unittest.TestCase):
+    def setUp(self):
+        workflow = (ROOT / ".github/workflows/pawn-action-staging-discovery.yml").read_text()
+        # Isolate the actual reviewed embedded Python, without network.
+        body = workflow.split("          python3 - <<'PAWN_DISCOVERY_PY'\n", 1)[1].split("\n          PAWN_DISCOVERY_PY", 1)[0]
+        self.namespace = {"__name__": "offline_discovery"}
+        exec(compile(textwrap.dedent(body), "pawn-discovery", "exec"), self.namespace)
+        self.sha = "a" * 40
+        self.run_id = "123"
+        self.sleep = Mock()
+
+    def row(self, title, *, repo, workflow, event, status="completed", ident=1):
+        return {"id": ident, "head_branch": "main", "event": event,
+                "path": ".github/workflows/" + workflow, "repository": {"full_name": repo},
+                "display_title": title, "status": status}
+
+    def inventory(self, *rows):
+        return {"total_count": len(rows), "workflow_runs": list(rows)}
+
+    def decide(self, effects):
+        reader = Mock(side_effect=effects)
+        result = self.namespace["decide"](reader, sha=self.sha, run_id=self.run_id,
+            completed="2026-12-17T14:00:00Z", source_token="source", infra_token="infra", sleep=self.sleep)
+        return result, reader
+
+    def test_existing_signal_does_not_read_infra_or_sleep(self):
+        for status in ("queued", "in_progress", "completed"):
+            signal = self.row(f"Pawn Action signal {self.sha} {self.run_id}",
+                repo=self.namespace["SOURCE"], workflow=self.namespace["NOTIFIER"], event="workflow_run", status=status)
+            result, reader = self.decide([self.inventory(signal)])
+            self.assertEqual(result, "signal-observed")
+            reader.assert_called_once()
+            self.sleep.assert_not_called()
+
+    def test_exact_publisher_observed_even_when_notification_missing(self):
+        release = self.row(f"Pawn Action release {self.sha}", repo=self.namespace["INFRA"],
+            workflow=self.namespace["PUBLISHER"], event="workflow_dispatch")
+        result, reader = self.decide([self.inventory(), self.inventory(release)])
+        self.assertEqual(result, "release-observed")
+        self.assertEqual(reader.call_count, 2)
+        self.sleep.assert_not_called()
+
+    def test_missing_requires_two_complete_inventories(self):
+        result, reader = self.decide([self.inventory()] * 4)
+        self.assertEqual(result, "missing-signal")
+        self.assertEqual(reader.call_count, 4)
+        self.sleep.assert_called_once_with(45)
+        for args in reader.call_args_list:
+            self.assertEqual(args.args[3], "2026-12-17T13:55:00Z")
+
+    def test_signal_appearing_during_grace_prevents_recovery(self):
+        signal = self.row(f"Pawn Action signal {self.sha} {self.run_id}",
+            repo=self.namespace["SOURCE"], workflow=self.namespace["NOTIFIER"], event="workflow_run")
+        result, reader = self.decide([self.inventory(), self.inventory(), self.inventory(signal)])
+        self.assertEqual(result, "signal-observed")
+        self.assertEqual(reader.call_count, 3)
+
+    def test_busy_or_uncorrelated_publisher_defers(self):
+        for title, status, expected in (
+            ("Pawn Action release " + "b"*40, "queued", "publisher-busy"),
+            ("Pawn Action release " + "c"*32, "completed", "uncorrelated-release"),
+            ("Pawn Action release 123456", "completed", "uncorrelated-release"),
+        ):
+            release = self.row(title, repo=self.namespace["INFRA"], workflow=self.namespace["PUBLISHER"],
+                event="workflow_dispatch", status=status)
+            self.assertEqual(self.decide([self.inventory(), self.inventory(release)])[0], expected)
+        self.sleep.assert_not_called()
+
+    def test_old_signal_and_incomplete_inventory_fail_safe(self):
+        old = self.row("Signal staging after green main CI", repo=self.namespace["SOURCE"],
+                       workflow=self.namespace["NOTIFIER"], event="workflow_run")
+        self.assertEqual(self.decide([self.inventory(old)])[0], "uncorrelated-signal")
+        with self.assertRaises(ValueError):
+            self.decide([{"total_count": 101, "workflow_runs": []}])
+        self.sleep.assert_not_called()
+
+    def test_publisher_name_preserves_manual_correlation_and_exposes_sha(self):
+        workflow = (ROOT / ".github/workflows/pawn-action-private-release.yml").read_text()
+        self.assertIn("inputs.request_id || (inputs.operation == 'release' && inputs.source_sha) || github.run_id", workflow)
+        recovery = (ROOT / ".github/workflows/pawn-action-staging-discovery.yml").read_text()
+        self.assertIn("vars.SHADOWOPS_STAGING_AUTO_RELEASE == 'enabled'", recovery)
+        self.assertIn("uses: ./.github/workflows/game-staging-signal.yml", recovery)
+        self.assertNotIn("actions/checkout@", recovery)
+        self.assertNotRegex(recovery, r"(?m)^\s+schedule\s*:")
 
 
 if __name__ == "__main__":

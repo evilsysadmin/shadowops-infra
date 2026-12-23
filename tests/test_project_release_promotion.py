@@ -53,6 +53,34 @@ class Reader:
         raise AssertionError(path)
 
 class PromotionTests(unittest.TestCase):
+    def test_exact_queued_candidate_is_not_replaced_by_a_newer_green(self):
+        r = Reader()
+        r.green = [B, C]
+        plan = promotion.plan_exact_promotion(r, POLICY, A, B)
+        self.assertEqual(plan['source_sha'], B)
+        self.assertEqual(plan['latest_head_sha'], D)
+
+    def test_exact_candidate_never_downgrades_or_accepts_divergence(self):
+        r = Reader()
+        self.assertEqual(promotion.plan_exact_promotion(r, POLICY, C, B)['status'],
+                         'no-forward-green-candidate')
+        self.assertEqual(promotion.plan_exact_promotion(Reader(), POLICY, B, B)['status'],
+                         'no-forward-green-candidate')
+        with self.assertRaises(admission.AdmissionError):
+            promotion.plan_exact_promotion(Reader(), POLICY, A, X)
+        with self.assertRaises(admission.AdmissionError):
+            promotion.plan_exact_promotion(Reader(), POLICY, X, B)
+
+    def test_exact_candidate_requires_its_own_green_ci_and_artifact(self):
+        r = Reader()
+        r.green = [C]
+        with self.assertRaises(admission.AdmissionError):
+            promotion.plan_exact_promotion(r, POLICY, A, B)
+        r = Reader()
+        r.artifact_valid = False
+        with self.assertRaises(admission.AdmissionError):
+            promotion.plan_exact_promotion(r, POLICY, A, B)
+
     def test_green_candidate_survives_two_new_unvalidated_heads(self):
         r = Reader()
         plan = promotion.plan_promotion(r, POLICY, A)
@@ -264,6 +292,20 @@ class PromotionEngineTests(unittest.TestCase):
         self.assertEqual(result["status"], "candidate-revalidated")
         self.assertFalse(result["publish_authorized"])
         self.assertEqual(self.path.read_bytes(), original)
+
+    def test_requested_older_green_candidate_is_pinned_without_reselection(self):
+        self.reader.green = [B, C]
+        pin = promotion.select_pinned_candidate(self.reader, POLICY, self.observe,
+                                                self.path, now=self.now, candidate=B)
+        self.assertEqual(pin['plan']['source_sha'], B)
+        self.assertFalse(any('/runs?branch=main' in call for call in self.reader.calls))
+
+    def test_queued_stale_noop_rechecks_canonical_identity(self):
+        observations = iter([(C, self.UUID), (C, self.OTHER_UUID)])
+        with self.assertRaisesRegex(admission.AdmissionError, 'Pinned canonical deployment changed'):
+            promotion.select_pinned_candidate(self.reader, POLICY, lambda: next(observations),
+                                               self.path, now=self.now, candidate=B)
+        self.assertFalse(self.path.exists())
 
     def test_no_forward_candidate_creates_no_pin(self):
         self.observe = lambda: (B, self.UUID)

@@ -1,5 +1,5 @@
 name: Pawn Action · private immutable release
-run-name: Pawn Action ${{ inputs.operation || github.event_name }} ${{ inputs.request_id || github.run_id }}
+run-name: Pawn Action ${{ inputs.operation || github.event_name }} ${{ inputs.request_id || (inputs.operation == 'release' && inputs.source_sha) || github.run_id }}
 
 on:
   pull_request:
@@ -19,12 +19,17 @@ on:
     inputs:
       operation:
         type: choice
-        options: [prepare, publish, activate, audit, reconcile, verify, update, refresh-worker, release, capacity, retention-plan, retention-apply, cleanup-plan, cleanup-apply]
+        options: [prepare, publish, activate, audit, reconcile, verify, update, refresh-worker, release, capacity, receipt-preview, receipt-cleanup-preview, retention-plan, retention-apply, cleanup-plan, cleanup-apply]
         default: prepare
       source_sha:
         description: 'Exact green game SHA on main history for release; other operations retain their existing admission contract'
         type: string
         required: true
+      recovery_attempt:
+        description: 'Internal: one bounded fresh-run recovery after pre-binding Infra drift'
+        type: boolean
+        default: false
+        required: false
       request_id:
         description: 'Optional local reconciler correlation ID (32 lowercase hex characters)'
         type: string
@@ -49,7 +54,7 @@ on:
         required: false
 
       retain_releases:
-        description: 'Retention: two verified rollback release IDs, comma-separated'
+        description: 'Retention: one verified rollback release ID (or two, comma-separated)'
         type: string
         required: false
       retire_releases:
@@ -80,10 +85,16 @@ jobs:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_source_admission.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_infra_revision.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_prebind_recovery.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_web_package.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_private_r2_create.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_private_r2_publish.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_private_r2_retention.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_release_receipt.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_retention_selection.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_receipt_provenance.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_retention_preview.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_pawn_action_auto_retention.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_private_release_prepare.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_protected_pages.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_pawn_action_first_cutover.py' -v
@@ -91,7 +102,9 @@ jobs:
 
   release:
     needs: contracts
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.operation == 'prepare' || inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || inputs.operation == 'reconcile' || inputs.operation == 'release' || inputs.operation == 'capacity' || inputs.operation == 'retention-plan' || inputs.operation == 'retention-apply' || inputs.operation == 'cleanup-plan' || inputs.operation == 'cleanup-apply')
+    outputs:
+      recoverable_prebinding: ${{ steps.bind_release.outcome == 'skipped' && (steps.review_before_upload.outcome == 'failure' || steps.review_before_binding.outcome == 'failure') }}
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.operation == 'prepare' || inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || inputs.operation == 'reconcile' || inputs.operation == 'release' || inputs.operation == 'capacity' || inputs.operation == 'receipt-preview' || inputs.operation == 'receipt-cleanup-preview' || inputs.operation == 'retention-plan' || inputs.operation == 'retention-apply' || inputs.operation == 'cleanup-plan' || inputs.operation == 'cleanup-apply')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: staging
@@ -115,11 +128,11 @@ jobs:
         run: |
           set -euo pipefail
           [[ -z "$REQUEST_ID" || "$REQUEST_ID" =~ ^[a-f0-9]{32}$ ]]
-          if [[ "$OPERATION" == capacity || "$OPERATION" == retention-plan || "$OPERATION" == retention-apply || "$OPERATION" == cleanup-plan || "$OPERATION" == cleanup-apply ]]; then
+          if [[ "$OPERATION" == capacity || "$OPERATION" == receipt-preview || "$OPERATION" == receipt-cleanup-preview || "$OPERATION" == retention-plan || "$OPERATION" == retention-apply || "$OPERATION" == cleanup-plan || "$OPERATION" == cleanup-apply ]]; then
             [[ -z "$CONFIRM_RELEASE" && -z "$PREVIOUS_SOURCE_SHA" && -z "$PREVIOUS_RELEASE" ]]
           fi
           if [[ "$OPERATION" == retention-plan || "$OPERATION" == retention-apply || "$OPERATION" == cleanup-plan || "$OPERATION" == cleanup-apply ]]; then
-            [[ "$RETAIN_RELEASES" =~ ^[a-f0-9]{16},[a-f0-9]{16}$ ]]
+            [[ "$RETAIN_RELEASES" =~ ^[a-f0-9]{16}(,[a-f0-9]{16})?$ ]]
             [[ "$RETIRE_RELEASES" =~ ^[a-f0-9]{16}(,[a-f0-9]{16}){0,31}$ ]]
             if [[ "$OPERATION" == retention-apply || "$OPERATION" == cleanup-apply ]]; then
               [[ "$RETENTION_CONFIRMATION" =~ ^sha256:[a-f0-9]{64}$ ]]
@@ -136,7 +149,7 @@ jobs:
             [[ -z "$PREVIOUS_SOURCE_SHA" && -z "$PREVIOUS_RELEASE" ]]
           fi
       - name: Admit exact source main and download its authenticated CI ZIP
-        if: inputs.operation != 'cleanup-plan' && inputs.operation != 'cleanup-apply'
+        if: inputs.operation != 'cleanup-plan' && inputs.operation != 'cleanup-apply' && inputs.operation != 'receipt-cleanup-preview'
         env:
           GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
         run: |
@@ -194,7 +207,7 @@ jobs:
           python3 scripts/pawn_action_protected_pages.py identity
           python3 scripts/pawn_action_protected_pages.py package --out "$RUNNER_TEMP/pawn-action-protected"
       - name: Install pinned S3 client
-        if: inputs.operation == 'cleanup-plan' || inputs.operation == 'cleanup-apply' || inputs.operation == 'retention-plan' || inputs.operation == 'retention-apply' || inputs.operation == 'capacity' || inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
+        if: inputs.operation == 'cleanup-plan' || inputs.operation == 'cleanup-apply' || inputs.operation == 'retention-plan' || inputs.operation == 'retention-apply' || inputs.operation == 'capacity' || inputs.operation == 'receipt-preview' || inputs.operation == 'receipt-cleanup-preview' || inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
         run: python3 -m pip install --disable-pip-version-check 'boto3==1.40.45'
       - name: Inspect private R2 capacity without writes
         if: inputs.operation == 'capacity'
@@ -207,6 +220,24 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/pawn_action_private_r2_publish.py capacity --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/pawn-action-release/candidate"
+      - name: Preview authenticated receipt retention without writes
+        if: inputs.operation == 'receipt-preview' || inputs.operation == 'receipt-cleanup-preview'
+        env:
+          GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+          INFRA_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+          PAWN_ACTION_R2_USE_CF_TOKEN: '1'
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(GH_TOKEN="$INFRA_ACTIONS_READ_TOKEN" gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          if [[ "$OPERATION" == receipt-cleanup-preview ]]; then
+            python3 scripts/pawn_action_retention_preview.py --source-sha "$SOURCE_SHA" --cleanup-only
+          else
+            python3 scripts/pawn_action_retention_preview.py --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/pawn-action-release/candidate"
+          fi
       - name: Plan or apply exact private R2 retirement
         if: inputs.operation == 'retention-plan' || inputs.operation == 'retention-apply' || inputs.operation == 'cleanup-plan' || inputs.operation == 'cleanup-apply'
         env:
@@ -219,13 +250,24 @@ jobs:
           PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
         run: |
           set -euo pipefail
-          test "$(GH_TOKEN="$INFRA_ACTIONS_READ_TOKEN" gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          # Read-only plans use the immutable reviewed dispatch checkout.
+          # Apply still requires current Infra main and exact live inventory.
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ "$OPERATION" == cleanup-apply || "$OPERATION" == retention-apply ]]; then
+            if ! test "$(GH_TOKEN="$INFRA_ACTIONS_READ_TOKEN" gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"; then
+              echo "::error::Retirement apply blocked: reviewed Infra main advanced or unavailable; regenerate plan on current main."
+              exit 1
+            fi
+          else
+            echo "PAWN_ACTION_RETENTION_READ_ONLY_PIN $GITHUB_SHA"
+          fi
           if [[ "$OPERATION" == cleanup-plan || "$OPERATION" == cleanup-apply ]]; then
             python3 scripts/pawn_action_private_r2_retention.py "${OPERATION#cleanup-}" --cleanup-only --source-sha "$SOURCE_SHA" --retain-releases "$RETAIN_RELEASES" --retire-releases "$RETIRE_RELEASES" --confirm-plan "$RETENTION_CONFIRMATION"
           else
             python3 scripts/pawn_action_private_r2_retention.py "${OPERATION#retention-}" --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/pawn-action-release/candidate" --retain-releases "$RETAIN_RELEASES" --retire-releases "$RETIRE_RELEASES" --confirm-plan "$RETENTION_CONFIRMATION"
           fi
       - name: Require current reviewed infra main
+        id: review_before_upload
         if: inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
         env:
           GH_TOKEN: ${{ github.token }}
@@ -268,6 +310,7 @@ jobs:
         if: inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
         run: python3 -m pip install --disable-pip-version-check 'oci==2.185.2'
       - name: Recheck reviewed Infra main before binding
+        id: review_before_binding
         if: inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
         env:
           GH_TOKEN: ${{ github.token }}
@@ -279,6 +322,7 @@ jobs:
             test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
           fi
       - name: Verify all private release bytes and bind only Pawn Action staging
+        id: bind_release
         if: inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
         env:
           GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
@@ -312,13 +356,29 @@ jobs:
           test ! -e "$RUNNER_TEMP/pawn-action-protected/index.pck"
           npx --yes wrangler@4.127.1 pages deploy "$RUNNER_TEMP/pawn-action-protected" --project-name pawn-action-staging --branch main --commit-hash "$SOURCE_SHA" --commit-dirty=false
       - name: Audit live canonical HTTPS, login shell and immutable aliases
+        id: cutover_audit
         if: inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
         run: |
           set -euo pipefail
-          python3 scripts/pawn_action_first_cutover.py audit --source-sha "$SOURCE_SHA" --confirm-release "$CONFIRM_RELEASE"
+          python3 scripts/pawn_action_first_cutover.py audit --source-sha "$SOURCE_SHA" --confirm-release "$CONFIRM_RELEASE" | tee "$RUNNER_TEMP/pawn-action-cutover-audit.txt"
+      - name: Create exact cutover receipt for future retention
+        id: cutover_receipt
+        if: steps.cutover_audit.outcome == 'success'
+        run: |
+          set -euo pipefail
+          python3 scripts/pawn_action_release_receipt.py --candidate "$RUNNER_TEMP/pawn-action-release/candidate" --audit "$RUNNER_TEMP/pawn-action-cutover-audit.txt" --source-sha "$SOURCE_SHA" --previous-sha "$PREVIOUS_SOURCE_SHA" --previous-release "$PREVIOUS_RELEASE" --out "$RUNNER_TEMP/pawn-action-release-receipt.json"
+      - name: Preserve exact cutover receipt
+        id: preserve_receipt
+        if: steps.cutover_receipt.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pawn-action-release-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pawn-action-release-receipt.json
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Record verified reconciliation outcome
         if: inputs.operation == 'reconcile' || inputs.operation == 'update' || inputs.operation == 'release'
@@ -328,6 +388,71 @@ jobs:
           set -euo pipefail
           [[ "$RECONCILE_ACTION" == activate || "$RECONCILE_ACTION" == noop || "$RECONCILE_ACTION" == update ]]
           printf 'PAWN_ACTION_RECONCILE_VERIFIED action=%s source_sha=%s\n' "$RECONCILE_ACTION" "$SOURCE_SHA"
+
+      - name: Retain active and one verified rollback after successful cutover
+        id: auto_retention
+        if: inputs.operation == 'release' && steps.reconcile.outputs.action == 'update' && steps.cutover_audit.outcome == 'success' && steps.preserve_receipt.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+          INFRA_ACTIONS_READ_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+          PAWN_ACTION_R2_USE_CF_TOKEN: '1'
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+          RECONCILE_ACTION: ${{ steps.reconcile.outputs.action }}
+        run: |
+          set -euo pipefail
+          python3 scripts/pawn_action_auto_retention.py --candidate "$RUNNER_TEMP/pawn-action-release/candidate" --audit "$RUNNER_TEMP/pawn-action-cutover-audit.txt" --receipt "$RUNNER_TEMP/pawn-action-release-receipt.json"
+      - name: Surface deferred or uncertain automatic retirement
+        if: steps.auto_retention.outcome == 'failure'
+        run: echo "::warning::Pawn Action cutover succeeded; retention blocked or uncertain. Inspect inventory before retrying. No deployment retry required solely for retention."
+
+  recover-prebinding:
+    needs: [contracts, release]
+    if: >-
+      ${{ !cancelled() &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.operation == 'release' &&
+      inputs.recovery_attempt == false &&
+      inputs.request_id == '' &&
+      github.run_attempt == 1 &&
+      needs.contracts.result == 'success' &&
+      needs.release.result == 'failure' &&
+      needs.release.outputs.recoverable_prebinding == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    environment: staging
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_READ_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Re-admit original SHA and enqueue one fresh reviewed release
+        run: |
+          set -euo pipefail
+          reviewed="$(python3 scripts/pawn_action_prebind_recovery.py)"
+          if [[ "$reviewed" == noop ]]; then
+            echo "PAWN_ACTION_PREBIND_RECOVERY_NOOP same-infra-revision"
+            exit 0
+          fi
+          [[ "$reviewed" =~ ^[a-f0-9]{40}$ && "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" == "$reviewed" ]]
+          # The workflow-level lock remains held until this job exits. The fresh
+          # run joins the existing queue; it independently re-admits everything.
+          # Never rerun the old workflow or wait while holding the release lock.
+          gh workflow run pawn-action-private-release.yml --repo evilsysadmin/shadowops-infra --ref main \
+            -f operation=release -f "source_sha=$SOURCE_SHA" -F recovery_attempt=true
+          echo "PAWN_ACTION_PREBIND_RECOVERY_REQUESTED source=$SOURCE_SHA infra=$reviewed"
 
   refresh-worker:
     needs: contracts

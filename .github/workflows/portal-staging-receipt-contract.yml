@@ -1,0 +1,33 @@
+name: Portal staging authenticated and guest receipt contracts (offline)
+on:
+  pull_request:
+    paths:
+      - 'scripts/portal_staging_receipt.py'
+      - 'tests/test_portal_staging_receipt.py'
+      - 'scripts/portal_protected_release.py'
+      - 'scripts/project_identity_worker.py'
+      - 'edge/portal-identity-gate.mjs'
+      - 'edge/protected-web-identity-gate.template.mjs'
+      - '.github/workflows/portal-staging-receipt-contract.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/portal_staging_receipt.py'
+      - 'tests/test_portal_staging_receipt.py'
+      - 'scripts/portal_protected_release.py'
+      - 'scripts/project_identity_worker.py'
+      - 'edge/portal-identity-gate.mjs'
+      - 'edge/protected-web-identity-gate.template.mjs'
+      - '.github/workflows/portal-staging-receipt-contract.yml'
+permissions:
+  contents: read
+jobs:
+  receipt:
+    name: Exact portal guest boundary and authenticated release receipt
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_portal_staging_receipt.py -v

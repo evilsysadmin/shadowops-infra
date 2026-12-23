@@ -193,6 +193,7 @@ class PilotTest(unittest.TestCase):
                       "CLOUDFLARE_ACCESS_READ_TOKEN"):
             self.assertIn(token, flow)
         self.assertIn('gh api repos/evilsysadmin/shadowops-infra/commits/main', flow)
+        self.assertIn('queue: max', flow)
         for forbidden in ("pages deploy", "wrangler", "DELETE", "chronicles-production",
                           "identity_staging_provision.py", "CLOUDFLARE_IDENTITY_SERVICE_PROOF"):
             self.assertNotIn(forbidden, flow)

@@ -56,6 +56,26 @@ strict defaults. This is not a shared publisher or a credential migration.
 
 The optional descriptor `release` field now supports `{"profile": "protected-web-v1", "max_zip": 31457280}`. The profile fixes the source workflow (`ci.yml`), job (`validate`), six required steps (simulation, build, distribution validation, browser smoke, source revision and artifact upload), and derives the artifact prefix from the registered Pages project. Descriptors cannot disable repository or artifact-run provenance checks or remove required jobs/steps. The exact-main metadata admission function is read-only and does not attest ZIP bytes or live delivery. Tactical is the first descriptor; its existing publisher is unchanged until strict live parity is verified. No credentials or new permissions are introduced.
 
+### Form POST navigation (protected-web-v1 Worker)
+
+The shared Worker template (`edge/protected-web-identity-gate.template.mjs`)
+accepts `POST` on page paths, not only `GET`/`HEAD`, so static games can
+navigate with forms and keep URLs free of query strings. It follows
+Post/Redirect/Get:
+
+- Admitted only same-origin (`Origin` = exact host), with a live session,
+  `application/x-www-form-urlencoded`, no query string, body ≤ 2 KiB,
+  ≤ 24 unique fields, keys `^[a-z][a-z0-9_]{0,31}$`, values ≤ 128 characters
+  without control characters. Rejections keep their status (400/403/413/415).
+- Success answers `303 See Other` to the same path and sets
+  `__Host-shadowops_form` (base64url of the urlencoded form; `Path=/; Secure;
+  SameSite=Strict; Max-Age=30`, readable by the page). The page reads it once,
+  clears it and keeps the values in `history.state` for reloads.
+- A signed-out post gets a plain `303` to the same path, so the login page is
+  reached by `GET` and the browser never offers to resubmit.
+- `/api/*` and `/_shadowops/*` keep their own contracts; the form never reaches
+  static assets. Fields are navigation state chosen by the user, never secrets.
+
 ### Read-only live metadata admission
 
 With an already-authorized repository-scoped read token in `GH_TOKEN` (required
@@ -108,6 +128,233 @@ the dependency on a new deployment for parity observation. Manual historical
 verify mode stays unchanged. The shadow step cannot write deployment outputs
 and remains non-authoritative; a failed observation must not be interpreted
 as a successful parity result.
+
+### Godot Web from private R2: private-r2-godot-v1
+
+`{"profile": "private-r2-godot-v1", "max_zip": <= 52428800}` is the shared
+release profile for Godot Web games. Their WASM exceeds the Pages per-file
+limit, so the build is meant to ship from a private R2 bucket behind
+Identity, never as Pages files. It generalizes the Pawn Action path, which
+keeps its own scripts until it proves parity.
+
+Admission is the same strict exact-main metadata check, with the profile
+fixing the source contract: workflow `web-export.yml`, job `export`, steps
+`Import and export a non-published candidate`, `Boot the export in Chromium`
+and `Upload SHA-bound Web candidate for Infra admission`, and artifact
+`<pages-project>-<sha>`. Only a `workflow_dispatch` run on main counts: the
+game exports and boots on every push, but uploads a candidate only from an
+explicit export. `ReleasePolicy.event` carries this; existing profiles keep
+`push`, and the GitHub reader allowlist follows the policy's event.
+
+The profile is eligible for the shared locked-domain phases (empty Pages
+project, deny-all holding Worker, staging domain). Pages publication, the
+protected-web Identity Worker and the registered package adapter still
+require `protected-web-v1`, so `publish-frontend` stays
+`blocked-specialized-delivery` until the private delivery adapter is reviewed.
+Black Protocol uses it (`max_zip` 32 MiB; its first explicit export,
+run 51303077437, was a 13.0 MB ZIP with a 39.5 MB `index.wasm`).
+
+For the locked-domain phases the operator still only observes the exact
+current main (`main-observed-not-admitted`) for this profile: those phases
+publish nothing, and the game's main moves faster than explicit exports.
+Admission of an exported build belongs to the private release step. The
+fleet release observer (`fleet_release_catalog`) leaves the profile out, as
+it compares canonical Pages deployments that these games never have.
+
+### Private R2 bucket for private-r2-godot-v1
+
+Each project on the profile gets one dedicated bucket,
+`<pages-project>-private` (Black Protocol: `blackprotocol-staging-private`),
+derived from the descriptor by `scripts/project_private_r2.py`. Pawn Action
+keeps its own bucket scripts and is refused here.
+
+- `plan` is offline and prints the bucket and the credential name.
+- `inventory` is GET-only: the exact bucket, `r2.dev` disabled and no custom
+  domains (even a disabled one is refused). Absent counts only on
+  Cloudflare's NoSuchBucket (10006).
+- `create` needs the exact bucket name as confirmation, sends at most one
+  POST, and rechecks privacy. A timeout is an unknown outcome: re-inventory,
+  never retry blindly. It never uploads objects, edits domains or deletes.
+
+The manual workflow runs only from the exact current Infra main, in the
+`staging` environment, with the project's
+`SHADOWOPS_<PROJECT>_PAGES_PROVISION_TOKEN`. That token needs
+**Account → Workers R2 Storage → Edit** in addition to its Pages and DNS
+permissions; Cloudflare cannot narrow it to one bucket, so the code pins
+the exact bucket instead.
+
+```sh
+gh workflow run project-private-r2-bucket.yml --ref main -f project=shadowops-black-protocol -f operation=inventory
+gh workflow run project-private-r2-bucket.yml --ref main -f project=shadowops-black-protocol -f operation=create -f confirm_bucket=blackprotocol-staging-private
+```
+
+### Offline private R2 candidate
+
+`scripts/project_private_r2_package.py` turns an admitted export ZIP into
+`runtime/` plus a deterministic `release.json`, without network access.
+The ZIP must match the admitted digest and may contain only the closed list
+of single-thread Godot Web files (HTML, JS, WASM and PCK required; icons and
+audio worklets optional; no folders, links or other names). The content ID
+is the first 16 hex characters of SHA-256 over each file's name, hash and
+size, like Pawn Action's. Keys are `releases/<id>/<file>` in the project's
+own bucket. `validate` recomputes everything from disk, and
+`publishAuthorized` is always false: uploading is a separate step.
+
+Black Protocol run 51303077437 (main e2d94d57) gives release
+`38ddb728f2dade2f`: 7 files, `index.wasm` (39.5 MB) too large for Pages.
+
+```sh
+python3 scripts/project_private_r2_package.py prepare shadowops-black-protocol --zip web.zip --source-sha SHA --run-id RUN --artifact-id ID --digest sha256:DIGEST --out candidate
+python3 scripts/project_private_r2_package.py validate shadowops-black-protocol --out candidate --source-sha SHA
+```
+
+### Immutable upload to the private bucket
+
+`project-private-r2-release.yml` (manual, exact Infra main, `staging`)
+admits an explicit export, downloads it, prepares the candidate and then:
+
+- `plan`: checks bucket privacy and inventory, reports the release ID and
+  `confirm` value, and writes nothing.
+- `upload` with `confirm_release=releases/<id>`: create-only PUTs
+  (`If-None-Match: *`) of `releases/<id>/<file>`, SHA-256 readback of every
+  object, and a final privacy check. Existing objects must match byte for
+  byte and are never overwritten. The bucket may hold only release objects,
+  within 1 GiB. An uncertain PUT stops for a re-inventory, never a retry.
+
+Admission here (`allow_ancestor=True`) accepts an exported SHA that main
+has moved past, proved with the compare API (strictly ahead, never behind
+or diverged). Everything else still requires the exact current main. S3
+keys are derived from the project's provisioning token (token ID and
+SHA-256 of its value), so no other credential is used. Nothing is served:
+no pointer, Worker or Identity change happens in this step.
+
+```sh
+gh workflow run project-private-r2-release.yml --ref main -f project=shadowops-black-protocol -f source_sha=SHA -f operation=plan
+gh workflow run project-private-r2-release.yml --ref main -f project=shadowops-black-protocol -f source_sha=SHA -f operation=upload -f confirm_release=releases/ID
+```
+
+### Private R2 Worker (compiled, not deployed)
+
+`scripts/project_private_r2_worker.py` compiles the staging Worker for a
+private-r2-godot-v1 project from a validated candidate. It is the shared
+`edge/protected-web-identity-gate.template.mjs` (same login, session
+exchange, cookie and live freshness check per request). Only the delivery
+step differs: instead of `env.ASSETS` it streams from the `PRIVATE_R2`
+binding.
+
+- The release ID, file names, content types and exact byte sizes are
+  compiled into the Worker. No binding, variable, query or header selects
+  another object. A missing or resized object is a 503, never a 404.
+- Signed-out visitors get only the login page and the bucket is never read.
+  `Range` is refused, every request re-verifies the session.
+- Godot responses carry `no-store`, COOP/COEP/CORP and a CSP that allows
+  only same-origin scripts, `wasm-unsafe-eval` and the staging issuer.
+- `package` writes only `_worker.js` and `_routes.json`; no Godot byte.
+
+`plan` and `upload` compile it for every admitted release, so a release
+cannot reach the bucket without a Worker that can serve it. Deploying it
+needs the project's Identity consumer and its service credential binding
+(`SHADOWOPS_<AUDIENCE>_SERVICE_CREDENTIAL`), which this step does not
+create.
+
+```sh
+python3 scripts/project_private_r2_worker.py shadowops-black-protocol package --candidate DIR --out EDGE_DIR
+```
+
+### Registered Identity for private-r2-godot-v1
+
+`ConsumerPolicy` (scripts/project_registered_identity.py) admits
+`private-r2-godot-v1` descriptors as registered staging consumers, like
+`protected-web-v1`. Such a project may register an audience shorter than
+its project name (Black Protocol: project `shadowops-black-protocol`,
+audience `blackprotocol`). The audience must still be the hostname label
+(`staging.<audience>.shadowops.dpdns.org`), unique in the catalog and
+pending in `config/identity/platform-contract.json`. The policy resolves
+either the project or the audience; a key that names one project and
+another project's audience is refused. `protected-web-v1` keeps
+audience equal to the project.
+
+Registration grants no authority: custody, Atlas activation and Pages
+publication are separate, explicitly authorized steps, and the Pages
+web publisher still requires `protected-web-v1`.
+
+### First private-R2 staging publication
+
+After the existing registered custody and activation sequence below has
+completed, a first-publication operator can dispatch
+`project-private-r2-first-publish.yml` on main. This is separate from the
+regular web publisher and currently has exactly one reviewed credential
+mapping (Black Protocol). It needs the exact successful holding request
+and holding SHA, the admitted source SHA whose export was already uploaded,
+and the exact `releases/<id>` path. Confirm
+`PUBLISH_PRIVATE_R2_STAGING_FIRST`. The existing
+`SHADOWOPS_REGISTERED_PAGES_APPLY=enabled` gate remains required.
+
+The operator verifies the private bucket and each object's bytes against
+the admitted artifact, verifies the active Identity callback and existing
+consumer proof, and checks the exact deny-only shell and domain ownership.
+It makes one binding PATCH (only the consumer secret and private R2 binding
+in the staging project's main deployment configuration), verifies both
+bindings without allowing preview bindings, rechecks canonical SHA/UUID,
+then uploads the Worker-only package exactly once. It observes the exact
+composite deployment tag and anonymous denial on the canonical hostname
+and old/new Pages aliases, including every runtime filename. No R2 object
+is uploaded, overwritten, or deleted in this step.
+
+A successful receipt does **not** prove authenticated gameplay. An operator
+must complete a sign-in and launch in a real browser before advertising the
+game as playable. On any failure after binding or upload, inspect the
+provider state before a new operation; do not rerun this first-publication
+workflow against an already bound project. Production is not affected.
+
+### Registered custody and activation (non-portal projects)
+
+The same sequence as the portal, generalised to any project admitted by
+`ConsumerPolicy` except `universe-portal` (which keeps its own commands and
+`portal-registered-custody.yml`). Main must not move between steps 1 and 3:
+the root receipt names the exact reviewed Infra SHA, and the workflow refuses
+any other.
+
+1. Operator SSH on the A1, root, from a clean protected checkout:
+
+   ```sh
+   cd /opt/shadowops-infra
+   sudo git fetch origin main
+   sha="$(sudo git rev-parse origin/main)"
+   sudo git checkout --detach "$sha"
+   sudo bash host/install-identity-staging.sh "$sha"
+   ```
+
+2. Read-only proof that the installed readers accept this project's proof
+   (a synthetic, in-memory proof if custody is still absent):
+
+   ```sh
+   sudo /usr/local/sbin/shadowops-identity-atlas-project verify-registered-readers shadowops-black-protocol "$VAULT_OCID"
+   ```
+
+   It prints `REGISTERED_READERS_LOCAL_VERIFIED project=… reader_sha=…
+   files=… source_sha=… digest=… custody=absent active=false`.
+
+3. `project-registered-custody.yml` with that `project`, `reader_sha`,
+   `reader_files`, `identity_sha` (the receipt's `source_sha`) and
+   `confirm=CREATE_REGISTERED_STAGING_PROOF`. It rechecks current main,
+   the live Identity release and a fresh installed-reader fingerprint, then
+   makes one compare-and-swap that adds only this project's proof. It never
+   rotates another proof and never activates.
+
+4. Root on the A1, config-only activation behind a fresh reader proof:
+
+   ```sh
+   sudo /usr/local/sbin/shadowops-identity-atlas-project reconcile-registered shadowops-black-protocol "$VAULT_OCID"
+   ```
+
+   It reuses the locked registered Atlas transition (same image, new
+   registered config, rollback to the exact previous release) and prints
+   `REGISTERED_RECONCILE_OK project=… status=activated`.
+
+The reader catalog pin (`identity_staging_registered_reader_policy.CATALOG`)
+must list every descriptor in `config/projects/`; a test enforces it, since a
+drift breaks every custody probe.
 
 ### Source-only release registrations
 
@@ -618,6 +865,152 @@ For a new project, use MODE=scaffold (optionally SOURCE_ACCESS=public), then
 review and register the proposed descriptor and Identity audience before
 calling plan/inspect. Generic publication is not granted by registration.
 
+For a game without a reviewed delivery profile, generate a safe locked-domain
+proposal in one command (no files, provider calls, or permission grants):
+
+```sh
+make onboard-game PROJECT=example-game MODE=scaffold SOURCE_ACCESS=public PROFILE=locked-holding-v1 HOST_SLUG=example
+```
+
+The proposal includes the exact descriptor, inert Identity registration,
+unclassified persistence registry entry (no storage provisioning),
+unique host and Pages namespace, onboarding credential profile and
+the operator commands. Review and merge those declarative changes first.
+Then `MODE=credentials` checks the required token metadata using the
+authenticated ShadowOps GitHub CLI account. It reports names and presence
+only; no token values or scope claims. For new locked-domain projects, use
+one common `SHADOWOPS_STAGING_ONBOARDING_TOKEN` in the protected Infra
+`staging` environment only, with Pages Write for the ShadowOps Cloudflare
+account and DNS Write for the ShadowOps zone (and only necessary read
+permissions). Keep the existing separate inventory-read secret. Pages
+and DNS grants are account/zone-wide, not hostname-scoped: never expose the
+writer to application repos, PR jobs, Identity activation or release
+publication. The reviewed registered target, exact-main fence, empty-project
+checks, fixed deny-only Worker bytes and domain ownership checks remain
+mandatory. There is no fallback to another token. Existing release profiles
+keep their previous credential selection; the current Black Protocol
+legacy credentials are explicitly named. Any future legacy binding requires
+review; there is no dynamic secret lookup. No forced migration or revocation.
+
+Once the common token exists, `MODE=apply` orchestrates all three locked
+phases from one command; the durable journal resumes without replaying
+unknown writes. `MODE=verify` reports the locked HTTPS surface, not gameplay.
+The published CI and Identity gates remain independent.
+
+
+
+### Locked staging domain without a release profile: Black Protocol
+
+`"staging_domain": "locked-holding-v1"` is an explicit descriptor opt-in for
+a project that has no reviewed release profile yet. Black Protocol started
+here and now uses `private-r2-godot-v1`, which keeps the same domain phases. It may only reuse the
+shared phases empty Pages project, deny-all holding Worker (404 with
+`x-shadowops-holding-shell: deny-only-v1`) and staging domain. It cannot be combined with `release`, and publication keeps requiring
+`protected-web-v1`: `project_registered_pages_provision._target` and first
+publish still refuse it. Source is observed as the exact current main SHA
+only (`main-observed-not-admitted`); no CI or artifact admission is claimed.
+
+Black Protocol (Godot web, repository `evilsysadmin/ShadowOps-black-protocol`,
+registered with the lowercase slug `shadowops-black-protocol`) is the first
+such project: Pages `blackprotocol-staging`, hostname
+`staging.blackprotocol.shadowops.dpdns.org` and the inert staging Identity
+audience `blackprotocol`. Like Pawn Action, its WASM/PCK will need a private
+R2 delivery profile before any game is published; until then the game stays
+unpublished in `scripts/game_identity_exposure.py`.
+
+```sh
+make onboard-game PROJECT=shadowops-black-protocol
+make onboard-game PROJECT=shadowops-black-protocol MODE=apply
+make onboard-game PROJECT=shadowops-black-protocol MODE=verify
+```
+
+Apply stops as blocked until the project-scoped
+`SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_DEPLOY_TOKEN` and
+`SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN` exist in the
+staging environment. A 404 `deny-only-v1` holding response proves the locked
+domain, not Identity, a release or gameplay. The first complete apply
+succeeded on 2026-12-23 (Pages 51280701216, holding 51280865360, domain
+51281066908); this is historical runner evidence, not current state.
+
+
+### Tactics of Matthias: independent locked staging domain
+
+Register `tactics-of-matthias` with the locked holding profile, dedicated
+Pages project `tactics-staging`, hostname
+`staging.tactics.shadowops.dpdns.org` and inert staging-only audience
+`tactics`. This is independent of Tactical ShadowOps and Chronicles.
+The Go API and its dedicated Mongo database are deferred; no release
+profile, application credentials, login activation or gameplay publication
+is authorized by DNS registration.
+
+```sh
+make onboard-game PROJECT=tactics-of-matthias MODE=plan
+make onboard-game PROJECT=tactics-of-matthias MODE=apply
+make onboard-game PROJECT=tactics-of-matthias MODE=verify
+```
+
+The same locked-domain contract requires a dedicated empty Pages project,
+verified deny-all shell, and the shared staging onboarding writer
+before attaching DNS. `MODE=credentials` checks its staging metadata once;
+no per-game onboarding token is required. Verify the canonical HTTPS 404 holding marker and
+provider receipt; no game launch link until independent authenticated
+gameplay is verified. Production remains unchanged. For the explicit locked-only profile,
+a completed apply returns `locked-domain-ready` (exit 0) only after
+the historical domain receipt and fresh HTTPS denial observation.
+Read-only verify returns `locked-domain-observed` (exit 0) on fresh
+deny-only HTTPS; it does not prove live provider ownership. Both
+report `game_ready: false`, `publication_authorized: false` and
+the remaining Identity, game-publication and authenticated-gameplay steps.
+Missing evidence still returns blocked (exit 1). Existing release profiles
+are unchanged and cannot equate a holding page with gameplay readiness.
+
+### Consolidated locked onboarding: opt-in pilot (disabled by default)
+
+The Tactics pilot completed Pages, holding and DNS in 6m29s using one
+writer, but each phase repeated the offline contract job and required the
+operator to stay connected. The consolidated mode dispatches one protected
+main workflow with one contract job, then exact sequential Pages, holding
+and domain jobs, preserving the existing global write fence. No additional
+GitHub write credential is needed.
+
+This new mode is disabled unless `SHADOWOPS_LOCKED_ONBOARDING_ENABLED=enabled`
+and the existing registered Pages apply opt-in are set. Only an explicitly
+registered locked-only project, owner dispatch from main, first run attempt
+and explicit `RECONCILE_REGISTERED_STAGING_PAGES` confirmation are allowed.
+The workflow derives its source SHA and correlation from the selected main
+revision and immutable GitHub run ID; manual request/holding IDs must be
+empty. Before any mutation the reader must observe an entirely absent
+project and domain, and creation revalidates that absence under the normal
+ownership/digest fences. Existing or partial projects fail closed.
+
+The read-only `verify_same_run` evidence contract requires the exact
+first-attempt in-progress locked workflow run, registered project/run title,
+owner/main/Infra SHA, successful contract (including request admission),
+Pages and holding jobs (including fresh preflight and exact required steps),
+and the still-running domain job. Foreign run names, attempts, incomplete
+job inventories and skipped checks block. The domain phase independently
+revalidates the canonical deny-only shell and domain ownership before any
+write. Existing separate completed-holding-run proof remains unchanged.
+
+Recovery remains a distinct gate. `project_locked_recovery.observe`
+distinguishes absent project, empty fail-closed project, exact previously
+verified holding, partial domain and fully owned deny-only HTTPS. It
+corroborates prior holding proof or successful earlier jobs of a completed
+combined workflow, even when a later phase failed; matching canonical
+deployment SHA/ID and live perimeter are rechecked. Candidate phases are
+advisory: every report has `write_authorized: false`. An interrupted run
+must not be rerun or replaced by another fresh dispatch until its provider
+state and receipts are reviewed; unknown and partial writes stay blocked.
+No automatic resume or repeat uploads are granted by this pilot.
+
+Once reviewed and explicitly enabled for a genuinely new registered locked
+project, dispatch `project-onboarding.yml` from main, select
+`locked-onboard`, enter the project slug and the confirmation; leave the
+other input fields empty. The three jobs use one shared staging writer and
+the existing separate read-only inventory credential. Do not rerun this
+mode against Tactics, whose domain is already ready. No Identity activation,
+game publication or production writes. Legacy flows remain available and
+unchanged; live pilot is still required.
 
 ### Pawn Action: from DNS to protected gameplay
 

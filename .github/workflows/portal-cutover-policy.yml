@@ -1,0 +1,75 @@
+name: Portal staging fail-closed policy (reviewed manual apply)
+on:
+  pull_request:
+    paths:
+      - 'scripts/portal_cutover_policy.py'
+      - 'scripts/portal_cutover_preflight.py'
+      - 'tests/test_portal_cutover_policy.py'
+      - 'tests/test_portal_cutover_preflight.py'
+      - '.github/workflows/portal-cutover-policy.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/portal_cutover_policy.py'
+      - 'scripts/portal_cutover_preflight.py'
+      - 'tests/test_portal_cutover_policy.py'
+      - 'tests/test_portal_cutover_preflight.py'
+      - '.github/workflows/portal-cutover-policy.yml'
+  workflow_dispatch:
+    inputs:
+      infra_sha:
+        required: true
+        type: string
+        description: Exact 40-character reviewed protected-main Infra SHA
+      review_digest_a:
+        required: true
+        type: string
+        description: First 32 lowercase hex characters after sha256 colon
+      review_digest_b:
+        required: true
+        type: string
+        description: Last 32 lowercase hex characters of same review digest
+      confirm:
+        required: true
+        type: choice
+        options: [REVIEW_ONLY, SET_PORTAL_STAGING_FAIL_CLOSED]
+        default: REVIEW_ONLY
+        description: Explicitly change only the existing staging Pages failure policy
+permissions:
+  contents: read
+jobs:
+  contracts:
+    name: Portal single-project fail-closed policy contracts (offline)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_portal_cutover_policy.py -v
+      - run: python3 -m unittest discover -s tests -p test_portal_cutover_preflight.py -v
+  apply:
+    name: Apply exact reviewed portal staging policy, not publication
+    needs: contracts
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && inputs.confirm == 'SET_PORTAL_STAGING_FAIL_CLOSED'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: staging
+    concurrency:
+      group: shadowops-universe-staging-protected-policy
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PORTAL_REVIEW_DIGEST_A: ${{ inputs.review_digest_a }}
+      PORTAL_REVIEW_DIGEST_B: ${{ inputs.review_digest_b }}
+      REVIEWED_INFRA_SHA: ${{ inputs.infra_sha }}
+      PORTAL_POLICY_CONFIRM: ${{ inputs.confirm }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: python3 scripts/portal_cutover_policy.py

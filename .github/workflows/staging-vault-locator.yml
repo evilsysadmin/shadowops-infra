@@ -23,7 +23,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - run: python3 -m pip install --disable-pip-version-check 'oci==2.185.2'
+      - name: Install and verify pinned OCI SDK
+        uses: ./.github/actions/setup-oci-sdk
       - name: Resolve existing staging Vault and encrypt identifier
         env:
           OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}

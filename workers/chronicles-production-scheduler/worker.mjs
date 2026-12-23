@@ -2,6 +2,9 @@
 // The Worker never deploys infrastructure, chooses a SHA, or bypasses admission.
 const TARGET = 'https://api.github.com/repos/evilsysadmin/shadowops-infra/actions/workflows/chronicles-production-train.yml/dispatches';
 const CRONS = new Set(['0 6 * * *', '0 7 * * *']);
+// GitHub may wait for a run ID before acknowledging the dispatch. Keep a
+// bounded wait below the Madrid admission window, without retrying the POST.
+const DISPATCH_ACK_TIMEOUT_MS = 90_000;
 
 export function madridClock(scheduledTime) {
   if (!Number.isSafeInteger(scheduledTime) || scheduledTime < 0) {
@@ -40,10 +43,11 @@ export async function dispatchMadridTrain(controller, env, send = fetch, now = D
   if (typeof token !== 'string' || !token.trim()) {
     throw new Error('scheduler secret not configured');
   }
+  const signal = AbortSignal.timeout(DISPATCH_ACK_TIMEOUT_MS);
   let response;
   try {
     response = await send(TARGET, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+      method: 'POST', redirect: 'error', signal,
       headers: {
         Accept: 'application/vnd.github+json',
         Authorization: `Bearer ${token}`,
@@ -56,10 +60,13 @@ export async function dispatchMadridTrain(controller, env, send = fetch, now = D
         inputs: { automated: true, dry_run: dryRun },
       }),
     });
-  } catch {
+  } catch (error) {
     // The POST might have been accepted before a timeout or connection
-    // failure. Never retry a dispatch with ambiguous acknowledgement.
-    throw new Error('workflow dispatch acknowledgement unavailable');
+    // failure. Never retry a dispatch with ambiguous acknowledgement. Only
+    // report a fixed category; provider errors may carry private data.
+    const timedOut = signal.aborted || error?.name === 'TimeoutError';
+    throw new Error(timedOut ? 'workflow dispatch acknowledgement timeout (90s)'
+      : 'workflow dispatch acknowledgement unavailable (transport)');
   }
   if (response.status !== 200) {
     throw new Error(`workflow dispatch not acknowledged (HTTP ${response.status})`);
@@ -68,7 +75,10 @@ export async function dispatchMadridTrain(controller, env, send = fetch, now = D
   let data;
   try {
     data = await response.json();
-  } catch {
+  } catch (error) {
+    if (signal.aborted || error?.name === 'TimeoutError') {
+      throw new Error('workflow dispatch acknowledgement timeout (90s)');
+    }
     throw new Error('workflow dispatch acknowledgement invalid');
   }
   if (!Number.isSafeInteger(data?.workflow_run_id) || data.workflow_run_id <= 0) {

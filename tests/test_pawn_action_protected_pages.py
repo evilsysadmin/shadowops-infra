@@ -115,13 +115,45 @@ class ProtectedPagesTests(unittest.TestCase):
         reader.get.side_effect = [(200, before), (200, after)]
         domain = Mock(return_value=({"dns": "owned", "custom_domain": "active"}, "/exact", "zone", "alias"))
         identity, writer = Mock(), Mock()
-        with patch.object(p, "private") as privacy:
+        with patch.object(p, "private") as privacy, patch.object(p, "require_private_art", side_effect=p.ArtAdmissionError("unverified")):
             result = p.bind(reader, bucket, creator, REV, PROOF, check_identity=identity,
                             domain_inventory=domain, writer=writer)
         privacy.assert_called_once_with(bucket)
         identity.assert_called_once_with()
         writer.assert_called_once()
         self.assertFalse(result["deployed"])
+        self.assertFalse(result["artBinding"])
+
+    def test_verified_art_binding_is_exact_and_optional(self):
+        before = project()
+        old = {**before, **p.configs(before, REV, PROOF)}
+        new = {**before, **p.configs(old, REV, PROOF, art_enabled=True)}
+        p.verify_bindings(old, REV)
+        p.verify_bindings(new, REV, art_enabled=True)
+        with self.assertRaises(p.ActivationError):
+            p.verify_bindings(old, REV, art_enabled=True)
+        self.assertEqual(new["deployment_configs"]["production"]["r2_buckets"],
+                         {p.BUCKET_KEY: {"name": p.BUCKET},
+                          p.ART_BUCKET_KEY: {"name": "pawn-action"}})
+        reader, bucket, creator = Mock(account=ACCOUNT), Mock(account=ACCOUNT), Mock(account=ACCOUNT, token="fixture")
+        reader.get.side_effect = [(200, old), (200, new)]
+        domain = Mock(return_value=({"dns": "owned", "custom_domain": "active"}, "/exact", "zone", "alias"))
+        writer = Mock()
+        with patch.object(p, "private"), patch.object(p, "require_private_art") as art:
+            result = p.bind(reader, bucket, creator, REV, PROOF, domain_inventory=domain,
+                            writer=writer, check_identity=Mock())
+        art.assert_called_once_with(reader)
+        self.assertTrue(result["artBinding"])
+        bad = copy.deepcopy(new)
+        bad["deployment_configs"]["production"]["r2_buckets"][p.ART_BUCKET_KEY]["name"] = "foreign"
+        with self.assertRaises(p.ActivationError):
+            p.configs(bad, REV, PROOF, art_enabled=True)
+        with self.assertRaises(p.ActivationError):
+            p.verify_bindings(bad, REV)
+        with patch.object(p.urllib.request, "build_opener") as network:
+            with self.assertRaises(p.ActivationError):
+                p.patch_project(ACCOUNT, "fixture", {"deployment_configs": bad["deployment_configs"]})
+            network.assert_not_called()
 
     def test_identity_failure_prevents_binding_write(self):
         reader, bucket, creator = Mock(account=ACCOUNT), Mock(account=ACCOUNT), Mock(account=ACCOUNT)
