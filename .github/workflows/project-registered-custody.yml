@@ -1,4 +1,5 @@
 name: Registered project staging Identity custody (manual)
+run-name: Registered custody ${{ inputs.request_id || github.run_id }}
 on:
   pull_request:
     paths:
@@ -13,9 +14,17 @@ on:
       - 'host/identity-atlas-staging-cyberradar.py'
       - 'config/projects/**'
       - 'tests/test_project_registered_custody_operator.py'
+      - 'scripts/project_registered_onboard_operator.py'
+      - 'host/identity-registered-onboard-over-ssh.sh'
+      - 'tests/test_project_registered_onboard_operator.py'
+      - 'Makefile'
       - '.github/workflows/project-registered-custody.yml'
   workflow_dispatch:
     inputs:
+      request_id:
+        required: false
+        type: string
+        description: Optional unique local operator correlation ID
       project:
         required: true
         type: string
@@ -50,6 +59,8 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -p test_project_registered_custody_operator.py -v
+      - run: python3 -m unittest discover -s tests -p test_project_registered_onboard_operator.py -v
+      - run: bash -n host/identity-registered-onboard-over-ssh.sh
       - run: python3 -m unittest discover -s tests -p test_portal_registered_custody.py -v
       - run: python3 -m unittest discover -s tests -p test_identity_staging_portal_readers.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_identity.py -v
