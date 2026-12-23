@@ -819,6 +819,11 @@ def verify_registered(project, env, *, root=onboarding.ROOT, runner=subprocess.r
         observe_registered_holding(item)
     except holding.HoldingBlocked:
         return {**report, "reason": "local-locked-https-unverified", "local_https": "not-verified"}
+    if item.get("staging_domain") == onboarding.LOCKED_DOMAIN:
+        return {**report, "status": "locked-domain-observed", "scope": "locked-domain-only",
+                "reason": "deny-only-https-observed", "local_https": "locked-shell-observed",
+                "game_ready": False, "publication_authorized": False,
+                "remaining": ["identity", "game-publication", "authenticated-gameplay"]}
     return {**report, "reason": "identity-and-game-publication-not-verified",
             "local_https": "locked-shell-observed"}
 
@@ -952,12 +957,19 @@ def apply_registered(project, env, *, root=onboarding.ROOT, runner=subprocess.ru
             return {"project": project, "status": "blocked", "reason": "local-locked-https-unverified",
                     "domain": "historical-run-verified-current-not-rechecked", "local_https": "not-verified",
                     "identity": "not-reconciled", "deployment": "not-verified", "authenticated_gameplay": "not-verified"}
-        return {"project": project, "status": "blocked", "pages": "project-policy-reconciled",
-                "holding": "historical-run-verified-current-not-rechecked", "local_https": "locked-shell-observed",
-                "domain": "historical-run-verified-current-not-rechecked",
-                "reason": "remaining-onboarding-adapters-not-available", "source_sha": entry["source_sha"],
-                "identity": "not-reconciled", "deployment": "not-verified",
-                "authenticated_gameplay": "not-verified"}
+        report = {"project": project, "status": "blocked", "pages": "project-policy-reconciled",
+                  "holding": "historical-run-verified-current-not-rechecked", "local_https": "locked-shell-observed",
+                  "domain": "historical-run-verified-current-not-rechecked",
+                  "reason": "remaining-onboarding-adapters-not-available", "source_sha": entry["source_sha"],
+                  "identity": "not-reconciled", "deployment": "not-verified",
+                  "authenticated_gameplay": "not-verified"}
+        if item.get("staging_domain") == onboarding.LOCKED_DOMAIN:
+            # Successful completion of the explicitly locked scope is not a game release.
+            return {**report, "status": "locked-domain-ready", "scope": "locked-domain-only",
+                    "reason": "locked-domain-complete", "game_ready": False,
+                    "publication_authorized": False, "provider_ownership": "not-rechecked",
+                    "remaining": ["identity", "game-publication", "authenticated-gameplay"]}
+        return report
 
 
 def apply_tactical(project, env, *, root=onboarding.ROOT, runner=subprocess.run, resume_request=None):
