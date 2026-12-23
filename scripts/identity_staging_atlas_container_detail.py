@@ -56,6 +56,7 @@ def classify():
         source_map = {
             ROOT + "service.json": "local",
             ROOT + "atlas-service.json": "atlas",
+            ROOT + "atlas-registration-invite-service.json": "atlas-invitation",
             ROOT + "atlas-snooker-service.json": "snooker",
             ROOT + "atlas-staradvs-service.json": "staradvs",
         }

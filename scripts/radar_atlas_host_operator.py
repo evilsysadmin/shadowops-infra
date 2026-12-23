@@ -417,7 +417,18 @@ def upgrade_registered_image(project, old_sha, old_digest, new_sha, new_digest, 
     """
     from project_registered_identity_transition import ReleasePolicy
     policy = ReleasePolicy(project, root=root)
-    previous = {"config": policy.candidate_config, "source_sha": old_sha, "digest": old_digest}
+    # Validate the immutable pair before any host observation.
+    placeholder = {"config": policy.candidate_config, "source_sha": old_sha, "digest": old_digest}
+    policy.check_image_pair(placeholder, {**placeholder, "source_sha": new_sha, "digest": new_digest})
+    from project_registered_identity_transition import INVITE_CONFIG
+    # The normal registered mount is project-specific. Invitation activation
+    # uses a fixed shared mount, which may be retained by an explicit upgrade.
+    observed = HostObservation(runner, registered_policy=policy).observe()
+    if observed["config"] not in (policy.candidate_config, INVITE_CONFIG):
+        raise ActivationBlocked("Expected previous release differs")
+    previous = {"config": observed["config"], "source_sha": old_sha, "digest": old_digest}
+    if observed != previous:
+        raise ActivationBlocked("Expected previous release differs")
     candidate = {**previous, "source_sha": new_sha, "digest": new_digest}
     policy.check_image_pair(previous, candidate)
     return _update(previous, candidate, prepare=prepare, release_helper=release_helper,
@@ -432,6 +443,59 @@ def upgrade_registered_image(project, old_sha, old_digest, new_sha, new_digest, 
                    custody_factory=lambda helper: PrivateConfig(helper, candidate_source=policy.candidate_config,
                                                                 registered_policy=policy),
                    registered_policy=policy)
+
+
+def reconcile_registration_invite(source_sha, digest, *, root, prepare, release_helper,
+                                  preflight, backup, vault_service, lock=exclusive,
+                                  check_shared=verify_shared_a1_containers,
+                                  restore=require_atlas_restore_evidence, runner=observe_run):
+    """Initial invite activation, staging only, same signed live image."""
+    from identity_staging_invite_activation import InviteReleasePolicy, FIELD, initial_invitation_transition
+    policy = InviteReleasePolicy(root=root)
+    observation = HostObservation(runner, registered_policy=policy)
+    previous = observation.observe()
+    if previous["source_sha"] != source_sha or previous["digest"] != digest:
+        raise ActivationBlocked("Expected previous release differs")
+    custody = PrivateConfig(prepare, candidate_source=policy.candidate_config, registered_policy=policy)
+    admitted = lambda item: verify_image(item, registered_policy=policy)
+    with lock(STATE):
+        prepare.trusted_dir(ROOT)
+        prepare.trusted_dir(STATE)
+        journal = policy.checkpoint(STATE)
+        if journal.path.exists() or journal.path.is_symlink():
+            raise ActivationBlocked("Pending Atlas transition")
+        check_shared()
+        # Idempotent success is read-only and requires exact live custody,
+        # image attestation, public release and every active callback.
+        if observation.observe() != previous:
+            raise ActivationBlocked("Expected previous release differs")
+        active = custody.load(previous["config"])
+        supplied = deepcopy(vault_service())
+        if FIELD in active:
+            if (not supplied.get(FIELD) or supplied.get(FIELD) != active[FIELD]
+                    or policy.unchanged_image_config(active, supplied) != active
+                    or admitted(previous) is not True
+                    or observation.public_sha() != source_sha
+                    or observation.callbacks_ready(policy.consumer.callbacks_for(active)) is not True
+                    or observation.observe() != previous
+                    or custody.load(previous["config"]) != active
+                    or vault_service() != supplied):
+                raise ActivationBlocked("Existing invitation configuration differs")
+            return {"status": "already-configured-callbacks-verified",
+                    "source_sha": source_sha, "digest": digest}
+    candidate = initial_invitation_transition(previous, source_sha, digest, policy=policy)
+    # _update reacquires the same lock, reobserves exact release, verifies
+    # immutable config and rollback/restore evidence before any activation.
+    result = _update(previous, candidate, prepare=prepare, release_helper=release_helper,
+        preflight=preflight, backup=backup, vault_service=vault_service,
+        image_admitted=admitted, lock=lock, check_shared=check_shared, restore=restore, runner=runner,
+        compose=lambda item, *, operation: compose_run(item, operation=operation, registered_policy=policy),
+        checkpoint=policy.checkpoint, pair_policy=policy.check_pair,
+        activation=policy.activate, registered_policy=policy,
+        observation_factory=lambda active_runner: HostObservation(active_runner, registered_policy=policy),
+        custody_factory=lambda helper: PrivateConfig(helper, candidate_source=policy.candidate_config,
+                                                      registered_policy=policy))
+    return {**result, "status": "activated"}
 
 
 def update_registered(project, previous, candidate, *, root, prepare, release_helper, preflight, backup,
