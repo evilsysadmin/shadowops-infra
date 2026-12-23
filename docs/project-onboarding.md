@@ -1254,3 +1254,37 @@ Install the reviewed operator first. This operation pins the exact currently
 mounted project config and checks every callback, backup/restore evidence and
 signed image provenance; it neither changes consumer custody nor rolls forward
 another project. If the mount or source differs, stop and inspect.
+
+### Invitation-only central staging registration
+
+This is a central staging Identity policy, independent of game provisioning.
+Existing accounts and recovery remain available. Production stays operator-only.
+Configure the raw high-entropy invitation once as the protected Infra
+environment secret `SHADOWOPS_STAGING_INVITE_CODE` (16–128 printable ASCII
+characters, no spaces); never put the code into workflow inputs or Git.
+
+1. Publish and activate the signed invitation-capable Identity image on the
+   actual registered staging mount. Enrollment is denied until the invitation
+   digest is configured.
+2. Install the exact reviewed Infra host readers and obtain a fresh
+   `verify-registered-readers` receipt for the active project. Use
+   `identity-staging-invite-custody.yml` on main with the receipt's reader SHA,
+   file count and live Identity SHA, and `CONFIGURE_STAGING_INVITATION`.
+   It writes just the SHA-256 digest to existing scoped Vault custody. Same
+   code is a no-op; a different digest requires a separate rotation.
+3. On the authorized root host, activate the digest using the same signed image
+   (no new consumer, no change to other config fields):
+
+   ```bash
+   sudo /usr/local/sbin/shadowops-identity-atlas-project activate-registration-invite \
+     "$VAULT_OCID" "$IDENTITY_SHA" "$IDENTITY_DIGEST"
+   ```
+
+   The creation-only private config is a fixed registered mount. All prior
+   consumer callbacks, shared A1 guards, backup/restore and rollback checks remain.
+   If a pending transition or different configured digest is found, stop and inspect.
+4. Run `identity-staging-invite-verify.yml` with that exact active SHA and
+   `VERIFY_STAGING_INVITATION`. It only uses the existing dedicated `portal_e2e`
+   account: existing login, missing/wrong invitation denied, correct invitation
+   reaches the duplicate-name guard (no intended account creation), and logout.
+   The final receipt contains statuses and source SHA, not any credentials.

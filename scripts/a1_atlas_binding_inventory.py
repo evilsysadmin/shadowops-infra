@@ -18,6 +18,7 @@ ROOT = "/etc/shadowops/identity-staging/"
 CANONICAL = ROOT + "atlas-active-service.json"
 KNOWN = {
     CANONICAL: "atlas-canonical-path",
+    ROOT + "atlas-registration-invite-service.json": "atlas-invitation-policy-path",
     ROOT + "service.json": "local-policy-path",
     ROOT + "atlas-service.json": "atlas-base-path",
     **{ROOT + "atlas-" + name + "-service.json": "atlas-" + name + "-checkpoint"
