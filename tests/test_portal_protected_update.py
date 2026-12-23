@@ -50,7 +50,7 @@ class UpdateTests(unittest.TestCase):
     def observe(self,sha,message,*args):
         self.observations.append((sha,message))
         return {"sha":sha,"manifest_sha256":message.removeprefix("PORTAL_PROTECTED sha256:"),
-                "guest_checks":53,"authenticated_checks":14}
+                "guest_checks":53,"authenticated_checks":14,"index_sha256":"b"*64}
     def upload(self,candidate,sha,message,*,env):
         self.uploads.append((candidate,sha,message));self.current=self.forward
     def wait(self,reader,sha,message,previous):
@@ -71,7 +71,7 @@ class UpdateTests(unittest.TestCase):
     def test_authenticated_manifest_convergence_does_not_repeat_upload(self):
         seen=[]
         def checked(*args,**kwargs):
-            seen.append(kwargs["previous_digest"])
+            seen.append((kwargs["previous_digest"],kwargs["previous_index_digest"]))
             if len(seen)==1:
                 raise receipt.AuthReceiptTransient("exact predecessor")
             return 14
@@ -83,9 +83,17 @@ class UpdateTests(unittest.TestCase):
             return update.candidate_receipt(manifest,candidate,session,guest=guest,signed_in=checked,**kwargs)
         result=self.execute(verify_candidate=verify)
         self.assertEqual(result["publication"],"uploaded")
-        self.assertEqual(seen,["a"*64,"a"*64])
+        self.assertEqual(seen,[("a"*64,"b"*64),("a"*64,"b"*64)])
         self.assertEqual(len(guests),2)
         self.assertEqual(len(self.uploads),1)
+        self.assertEqual(self.posts,[])
+
+    def test_unanchored_prior_index_blocks_before_cloud_write(self):
+        def bad(*args):
+            result=self.observe(*args);result.pop("index_sha256");return result
+        with self.assertRaisesRegex(update.UpdateBlocked,"predecessor-receipt"):
+            self.execute(observe=bad)
+        self.assertEqual(self.uploads,[])
         self.assertEqual(self.posts,[])
 
     def test_persistent_transient_still_rolls_back_after_one_read_retry(self):

@@ -96,4 +96,5 @@ def observe(sha, commit_message, token, subject, get=receipt.request, guest_veri
     # authenticated checks so convergence cannot consume the session TTL.
     guest_checks=guest_verify(manifest,get)
     return {"sha":sha,"manifest_sha256":digest(response.body),
-            "authenticated_checks":len(paths)+3,"guest_checks":guest_checks}
+            "authenticated_checks":len(paths)+3,"guest_checks":guest_checks,
+            "index_sha256":manifest["files"]["index.html"]}

@@ -54,7 +54,8 @@ class PredecessorTests(unittest.TestCase):
     def test_exact_protected_predecessor(self):
         result=prior.observe(SHA,self.message,TOKEN,SUBJECT,self.get)
         self.assertEqual(result,{"sha":SHA,"manifest_sha256":prior.digest(self.raw),
-                                 "authenticated_checks":11,"guest_checks":41})
+                                 "authenticated_checks":11,"guest_checks":41,
+                                 "index_sha256":self.manifest["files"]["index.html"]})
         self.assertTrue(all(not token for host,_,_,token in self.calls if host==receipt.ALIAS))
     def test_holding_or_unanchored_predecessor_rejected_before_login(self):
         for msg in ("PORTAL_HOLDING sha256:"+"a"*64,"public",None):

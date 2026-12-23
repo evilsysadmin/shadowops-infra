@@ -195,6 +195,37 @@ class ReceiptTests(unittest.TestCase):
             self.assertEqual(isinstance(exc.exception,AuthReceiptTransient),transient)
             self.assertIn("reason=exact-index-fallback" if transient else "reason=size",out.getvalue())
 
+    def test_exact_prior_index_is_transient_but_equal_length_unknown_never_is(self):
+        import contextlib,io
+        candidate=self.contents["/"]
+        prior=bytes([candidate[0]^1])+candidate[1:]
+        unknown=prior[:-1]+bytes([prior[-1]^1])
+        anchor=hashlib.sha256(prior).hexdigest()
+        for body,known,cache,transient,reason in (
+            (prior,anchor,"no-store",True,"exact-predecessor-index"),
+            (prior,None,"no-store",False,"digest"),
+            (unknown,anchor,"no-store",False,"digest"),
+            (prior,anchor,"public",False,"cache"),
+            (prior,"invalid","no-store",False,"digest"),
+        ):
+            def get(o,p,m,**kw):
+                if p=="/":
+                    return Response(200,{"Cache-Control":cache},body)
+                return self.signed_response(o,p,m,**kw)
+            out=io.StringIO()
+            with self.subTest(reason=reason),contextlib.redirect_stdout(out),self.assertRaises(ReceiptBlocked) as exc:
+                signed_in(self.manifest,self.root,TOKEN,SUBJECT,get,previous_index_digest=known)
+            self.assertEqual(isinstance(exc.exception,AuthReceiptTransient),transient)
+            self.assertIn("reason="+reason,out.getvalue())
+        # Exact predecessor root does not authorize stale bytes at asset paths.
+        def foreign(o,p,m,**kw):
+            if p=="/assets/main.js":
+                return Response(200,{"Cache-Control":"no-store"},prior)
+            return self.signed_response(o,p,m,**kw)
+        with self.assertRaises(ReceiptBlocked) as exc:
+            signed_in(self.manifest,self.root,TOKEN,SUBJECT,foreign,previous_index_digest=anchor)
+        self.assertNotIsInstance(exc.exception,AuthReceiptTransient)
+
     def test_asset_diagnostics_are_redacted_and_transient_distinguished(self):
         import contextlib,io
         def transient(o,p,m,**kw):
