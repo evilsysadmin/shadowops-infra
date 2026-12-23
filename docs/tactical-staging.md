@@ -114,9 +114,8 @@ no eligible run exists, use a fresh dispatch on Infra `main` with
 triggers the existing protected delivery workflow on merge. Never re-run
 the old Infra revision. `TACTICAL_INFRA_FRESH_RUN_REQUIRED` identifies an
 ancestrally verified replacement seen by a fresh second read. It does not
-authorize the old job to proceed, pin the next game's source, or dispatch
-anything. Any event-driven consumer must be bounded to one fresh run in
-`release` mode and re-admit the current candidate independently. Do not add a temporary privileged
+authorize the old job to proceed. The bounded recovery below can request one
+fresh run in `release` mode and re-admit the same source independently. Do not add a temporary privileged
 workflow, bypass artifact admission, or change DNS to recover a release.
 
 A missing source-side `SHADOWOPS_INFRA_ACTIONS_TOKEN` is a handoff failure,
@@ -124,21 +123,20 @@ not evidence that the staging publisher itself failed. Restore the scoped
 Actions-write credential separately; manual Infra dispatch does
 not depend on it.
 
-### Opt-in automatic recovery for an Infra revision conflict
+### Automatic recovery for an Infra revision conflict
 
-To open a pilot, set both `TACTICAL_INFRA_RECOVERY=enabled` and
-`TACTICAL_INFRA_RECOVERY_UNTIL` to a UTC timestamp (format
-`YYYY-MM-DDTHH:MM:SSZ`) at most two hours in the future in Infra.
-Unless both are valid, no recovery can be requested. Once the window
-expires, no new recovery is queued even if the enable variable remains set.
 A failed first-attempt existing-staging release may request one fresh
 `mode=release` workflow on Infra main if the pre-write revision fence
 emitted a confirmed successor and that revision is still current.
 The recovery job uses only the repository's short-lived workflow token
 with Actions write; it has no deployment secrets. The child checks the
-expected Infra revision, performs independent admission, can no-op, and
+expected Infra revision and the same Tactical source SHA, performs independent admission, can no-op, and
 cannot request another recovery. Manual publish, verify, onboarding and
-reruns do not enter this path. If the dispatch result is uncertain, inspect
+reruns do not enter this path. If Tactical main has advanced before recovery,
+the recovery stops instead of silently publishing a different source. This is
+not the queued exact-candidate delivery migration: its source notifier can
+still coalesce releases and further Infra movement can still require manual
+recovery. If the dispatch result is uncertain, inspect
 the run rather than retrying. This is not a rollback or a login check.
 
 ### Reconciliation evidence when several projects share Infra
