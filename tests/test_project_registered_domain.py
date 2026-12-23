@@ -152,6 +152,59 @@ class DomainTests(unittest.TestCase):
         with self.assertRaises(evidence.EvidenceBlocked):
             evidence.verify(reader, PROJECT, SHA, REQUEST)
 
+    def test_same_run_evidence_requires_exact_first_attempt_and_all_previous_jobs(self):
+        row = {"id": 123, "display_title": "Project Locked " + PROJECT + " reconcile " + REQUEST,
+               "head_sha": SHA, "head_branch": "main", "event": "workflow_dispatch",
+               "status": "in_progress", "conclusion": None, "run_attempt": 1,
+               "actor": {"login": "evilsysadmin"}, "head_repository": {"full_name": evidence.REPO},
+               "path": ".github/workflows/" + evidence.WORKFLOW}
+        def complete(name, names=()):
+            return {"name": name, "status": "completed", "conclusion": "success",
+                    "steps": [{"name": step, "status": "completed", "conclusion": "success"} for step in names]}
+        jobs = [complete("plan-contract"), complete("registered-pages-reconcile-empty", evidence.PAGES_STEPS),
+                complete("registered-holding-shell", evidence.STEPS),
+                {"name": "registered-domain", "status": "in_progress", "conclusion": None}]
+        def reader(run, work):
+            return Mock(**{"get.side_effect": [run, {"total_count": len(work), "jobs": work}]})
+        r = reader(row, jobs)
+        self.assertEqual(evidence.verify_same_run(r, PROJECT, SHA, REQUEST, 123), 123)
+        self.assertEqual([call.args[0] for call in r.get.call_args_list], [
+            "/repos/" + evidence.REPO + "/actions/runs/123",
+            "/repos/" + evidence.REPO + "/actions/runs/123/attempts/1/jobs?per_page=100"])
+        for bad in (dict(row, id=124), dict(row, head_sha="d"*40),
+                    dict(row, run_attempt=2), dict(row, status="completed", conclusion="success"),
+                    dict(row, actor={"login": "other"}), dict(row, display_title="Project Holding " + PROJECT)):
+            with self.subTest(bad=bad), self.assertRaises(evidence.EvidenceBlocked):
+                evidence.verify_same_run(reader(bad, jobs), PROJECT, SHA, REQUEST, 123)
+        for index in range(len(jobs)):
+            bad_jobs = deepcopy(jobs)
+            bad_jobs[index]["status"] = "queued"
+            with self.assertRaises(evidence.EvidenceBlocked):
+                evidence.verify_same_run(reader(row, bad_jobs), PROJECT, SHA, REQUEST, 123)
+        bad_jobs = deepcopy(jobs)
+        bad_jobs[2]["steps"][-1]["conclusion"] = "skipped"
+        for work in (bad_jobs, jobs[1:], jobs + [deepcopy(jobs[2])]):
+            with self.assertRaises(evidence.EvidenceBlocked):
+                evidence.verify_same_run(reader(row, work), PROJECT, SHA, REQUEST, 123)
+        r = Mock(**{"get.side_effect": [row, {"total_count": 5, "jobs": jobs}]})
+        with self.assertRaises(evidence.EvidenceBlocked):
+            evidence.verify_same_run(r, PROJECT, SHA, REQUEST, 123)
+        r = Mock()
+        with self.assertRaises(evidence.EvidenceBlocked):
+            evidence.verify_same_run(r, PROJECT, SHA, REQUEST, "123")
+        r.get.assert_not_called()
+
+    def test_same_run_reader_is_read_only_and_refuses_other_endpoints(self):
+        reader = evidence.Reader("fixture")
+        with patch.object(evidence.urllib.request, "build_opener") as network:
+            for path in ("/repos/other/repo/actions/runs/123",
+                         "/repos/" + evidence.REPO + "/actions/runs/123/artifacts",
+                         "/repos/" + evidence.REPO + "/actions/runs/123/attempts/2/jobs?per_page=100",
+                         "/repos/" + evidence.REPO + "/actions/runs/123?extra=1"):
+                with self.assertRaises(evidence.EvidenceBlocked):
+                    reader.get(path)
+            network.assert_not_called()
+
     def test_workflow_fences_domain_and_does_not_receive_deploy_token(self):
         workflow = (onboarding.ROOT / ".github/workflows/project-onboarding.yml").read_text()
         job = workflow.split("  registered-domain:", 1)[1].split("\n  registered-package:", 1)[0]

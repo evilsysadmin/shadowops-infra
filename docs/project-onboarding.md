@@ -869,6 +869,33 @@ the remaining Identity, game-publication and authenticated-gameplay steps.
 Missing evidence still returns blocked (exit 1). Existing release profiles
 are unchanged and cannot equate a holding page with gameplay readiness.
 
+### Consolidated locked onboarding: evidence contract (not enabled)
+
+The Tactics pilot completed Pages, holding and DNS in 6m29s using one
+writer, but each phase repeated the offline contract job and required the
+operator to stay connected. The next cut should dispatch one protected
+main workflow with one contract job, then exact sequential Pages, holding
+and domain jobs, preserving the existing global write fence. No additional
+GitHub write credential is needed.
+
+The new read-only `verify_same_run` evidence contract is deliberately not
+wired into a writer yet. It requires the exact first-attempt in-progress
+locked workflow run, registered project/request title, owner/main/Infra SHA,
+successful contract, Pages and holding jobs (including their exact required
+steps), and the still-running domain job. Foreign run names, attempts,
+incomplete job inventories and skipped checks block. The domain phase must
+still independently revalidate the canonical deny-only shell and domain
+ownership before any write. The existing separate completed-holding-run
+proof remains unchanged.
+
+Recovery remains a distinct gate: prefer inspection of canonical inventory
+and exact prior completed-phase receipts; if any write outcome is unknown,
+stop and observe rather than replay. A successful locked-domain verification
+is not Identity or game release evidence. Do not activate the consolidated
+writer until those interruption and contention cases have offline coverage
+and a real new-game pilot is available. Existing provisioning and production
+release trains remain unchanged.
+
 ### Pawn Action: from DNS to protected gameplay
 
 The existing locked-domain audit succeeded in run 49175788663 on 2026-12-13
