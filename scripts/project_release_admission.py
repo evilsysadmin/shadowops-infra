@@ -207,6 +207,14 @@ def admit(reader, expected_sha, policy):
     return proof
 
 
+def _same_repository(run, policy):
+    """GitHub reports the repository's display casing; names are unique per
+    owner regardless of case, and policies hold the lowercase slug."""
+    origin = run.get("head_repository")
+    name = origin.get("full_name") if isinstance(origin, dict) else None
+    return isinstance(name, str) and name.lower() == policy.repository
+
+
 def _admit_evidence(reader, expected_sha, policy):
     """Validate immutable CI and artifact provenance; caller must fence lineage."""
     prefix = "/repos/" + policy.repository
@@ -231,10 +239,7 @@ def _admit_evidence(reader, expected_sha, policy):
             run.get("conclusion") != "success",
         )):
             continue
-        if policy.require_head_repository and (
-            not isinstance(run.get("head_repository"), dict)
-            or run["head_repository"].get("full_name") != policy.repository
-        ):
+        if policy.require_head_repository and not _same_repository(run, policy):
             continue
         run_id = run.get("id")
         if type(run_id) is not int or run_id <= 0:
@@ -286,9 +291,7 @@ def _admit_evidence(reader, expected_sha, policy):
     if not matching and not runs:
         raise SourceCIPending("Exact-main source CI push run not visible yet")
     if matching and len(matching) == len(runs) and all(
-            (not policy.require_head_repository or
-             isinstance(run.get("head_repository"), dict) and
-             run["head_repository"].get("full_name") == policy.repository)
+            (not policy.require_head_repository or _same_repository(run, policy))
             and run.get("status") in {"queued", "in_progress", "requested", "waiting", "pending"}
             and run.get("conclusion") is None
             for run in matching):
