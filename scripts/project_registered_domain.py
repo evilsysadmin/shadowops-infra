@@ -34,7 +34,7 @@ class Writer:
         if (not pages.ACCOUNT_PATTERN.fullmatch(account) or not token or not read_token or token == read_token):
             raise DomainBlocked("Independent domain mutation credential required")
         self.account, self.token = account, token
-        self.project_name, self.hostname = registered._target(project, root)
+        self.project_name, self.hostname = registered._locked_target(project, root)
 
     def create(self, path, body, expected_host):
         domain_path = "/accounts/" + self.account + "/pages/projects/" + self.project_name + "/domains"
@@ -70,7 +70,7 @@ class Writer:
 
 def reconcile(project, holding_sha, request_id, *, client, writer, actions, root=onboarding.ROOT,
               verify=evidence.verify, check=holding.probe):
-    name, host = registered._target(project, root)
+    name, host = registered._locked_target(project, root)
     if client.account != writer.account:
         raise DomainBlocked("Cloudflare account mismatch")
     verify(actions, project, holding_sha, request_id)
@@ -113,7 +113,7 @@ def reconcile(project, holding_sha, request_id, *, client, writer, actions, root
 
 
 def audit(project, holding_sha, *, client, root=onboarding.ROOT, check=holding.probe):
-    name, host = registered._target(project, root)
+    name, host = registered._locked_target(project, root)
     state, _ = pages._inspect(client, project_name=name, hostname=host)
     if tuple(state[k] for k in ("project", "domain", "dns")) != registered.OWNED:
         raise DomainBlocked("Exact staging DNS and domain required")

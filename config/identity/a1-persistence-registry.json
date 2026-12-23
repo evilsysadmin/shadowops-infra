@@ -43,6 +43,9 @@
     "cyberradar": {
       "mode": "unclassified"
     },
+    "blackprotocol": {
+      "mode": "unclassified"
+    },
     "universe-portal": {
       "mode": "none-requested"
     }
