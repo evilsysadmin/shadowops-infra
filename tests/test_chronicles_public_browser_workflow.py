@@ -400,11 +400,11 @@ printf '%s\\n' "$FAKE_SOURCE_MAIN"
         group = workflow["concurrency"]["group"]
         self.assertIn("github.event_name == 'pull_request'", group)
         self.assertIn("shadowops-chronicles-pages-pr-{0}", group)
-        self.assertIn("github.event.pull_request.number", group)
+        self.assertIn("github.run_id", group)
         self.assertIn("shadowops-cloudflare-chronicles-pages-{0}", group)
         self.assertIn("inputs.environment || 'staging'", group)
-        self.assertEqual(workflow["concurrency"]["cancel-in-progress"],
-                         "${{ github.event_name == 'pull_request' }}")
+        self.assertEqual(workflow["concurrency"]["cancel-in-progress"], "false")
+        self.assertEqual(workflow["concurrency"]["queue"], "max")
         # PRs only test contracts; all Cloudflare mutation jobs stay gated
         # away from pull_request events.
         jobs = workflow["jobs"]
