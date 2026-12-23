@@ -261,6 +261,23 @@ create.
 python3 scripts/project_private_r2_worker.py shadowops-black-protocol package --candidate DIR --out EDGE_DIR
 ```
 
+### Registered Identity for private-r2-godot-v1
+
+`ConsumerPolicy` (scripts/project_registered_identity.py) admits
+`private-r2-godot-v1` descriptors as registered staging consumers, like
+`protected-web-v1`. Such a project may register an audience shorter than
+its project name (Black Protocol: project `shadowops-black-protocol`,
+audience `blackprotocol`). The audience must still be the hostname label
+(`staging.<audience>.shadowops.dpdns.org`), unique in the catalog and
+pending in `config/identity/platform-contract.json`. The policy resolves
+either the project or the audience; a key that names one project and
+another project's audience is refused. `protected-web-v1` keeps
+audience equal to the project.
+
+Registration grants no authority: custody, Atlas activation and Pages
+publication are separate, explicitly authorized steps, and the Pages
+publisher still requires `protected-web-v1`.
+
 ### Source-only release registrations
 
 `config/release-sources/` adds metadata-only registrations for projects whose

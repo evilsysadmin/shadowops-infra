@@ -27,6 +27,30 @@ PORTAL_AUDIENCE = "universe-portal"
 PORTAL_ORIGIN = "https://staging.shadowops.dpdns.org"
 LEGACY_RUNTIME_AUDIENCES = LEGACY_CONSUMERS | {"chess-studio"}
 MAX_RUNTIME_CONSUMERS = 25
+# protected-web-v1 keeps audience == project. A private-r2-godot-v1 project
+# may register a shorter audience, which is always its hostname label.
+PROFILES = ("protected-web-v1", "private-r2-godot-v1")
+AUDIENCE_ALIAS_PROFILES = ("private-r2-godot-v1",)
+
+
+def _eligible(name, item):
+    """Reviewed descriptor whose audience owns exactly its staging hostname."""
+    profile = item.get("release", {}).get("profile")
+    audience = item["identity"]["audience"]
+    return (name != "tactical-shadowops" and profile in PROFILES
+            and (audience == name or profile in AUDIENCE_ALIAS_PROFILES)
+            and audience not in LEGACY_RUNTIME_AUDIENCES and len(audience) <= 45
+            and "https://" + item["frontend"]["hostname"]
+            == "https://staging." + audience + ".shadowops.dpdns.org")
+
+
+def _descriptor(catalog, key):
+    """Resolve a project or its audience; any ambiguity is refused."""
+    matches = sorted(name for name, item in catalog.items()
+                     if name == key or item["identity"]["audience"] == key)
+    if len(matches) != 1:
+        return None, None
+    return matches[0], catalog[matches[0]]
 
 
 def _registry(root):
@@ -67,18 +91,19 @@ class ConsumerPolicy:
             raise RegisteredIdentityBlocked("Invalid project catalog") from None
         if project == PORTAL_AUDIENCE:
             # No descriptor, generic publisher or caller-selected hostname.
-            if descriptor is not None:
+            if descriptor is not None or any(
+                    item["identity"]["audience"] == PORTAL_AUDIENCE for item in catalog.values()):
                 raise RegisteredIdentityBlocked("Portal cannot be a game descriptor")
             audience, origin = PORTAL_AUDIENCE, PORTAL_ORIGIN
         else:
-            if (descriptor is None or project == "tactical-shadowops"
-                    or descriptor.get("release", {}).get("profile") != "protected-web-v1"):
+            project, descriptor = _descriptor(catalog, project)
+            if descriptor is None or project == "tactical-shadowops" or (
+                    descriptor.get("release", {}).get("profile") not in PROFILES):
                 raise RegisteredIdentityBlocked("No eligible registered staging application")
+            if not _eligible(project, descriptor):
+                raise RegisteredIdentityBlocked("Explicit pending staging registration required")
             audience = descriptor["identity"]["audience"]
             origin = "https://" + descriptor["frontend"]["hostname"]
-            if (audience != project or audience in LEGACY_RUNTIME_AUDIENCES or len(audience) > 45
-                    or origin != "https://staging." + audience + ".shadowops.dpdns.org"):
-                raise RegisteredIdentityBlocked("Explicit pending staging registration required")
         entry = records.get(audience, {})
         if entry.get("origin") != origin or entry.get("status") != PENDING:
             raise RegisteredIdentityBlocked("Explicit pending staging registration required")
@@ -89,14 +114,12 @@ class ConsumerPolicy:
                            for name, record in records.items()}
         self._registered_origins = {}
         for name, item in catalog.items():
-            record = records.get(name, {})
-            expected = "https://staging." + name + ".shadowops.dpdns.org"
-            if (name not in LEGACY_RUNTIME_AUDIENCES and len(name) <= 45
-                    and item.get("release", {}).get("profile") == "protected-web-v1"
-                    and item["identity"]["audience"] == name
-                    and "https://" + item["frontend"]["hostname"] == expected
+            other = item["identity"]["audience"]
+            record = records.get(other, {})
+            expected = "https://staging." + other + ".shadowops.dpdns.org"
+            if (_eligible(name, item) and _descriptor(catalog, other)[0] == name
                     and record.get("origin") == expected and record.get("status") == PENDING):
-                self._registered_origins[name] = expected
+                self._registered_origins[other] = expected
         portal = records.get(PORTAL_AUDIENCE, {})
         if (PORTAL_AUDIENCE not in catalog and portal.get("origin") == PORTAL_ORIGIN
                 and portal.get("status") == PENDING):
