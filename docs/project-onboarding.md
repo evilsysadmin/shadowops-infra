@@ -141,10 +141,9 @@ Admission is the same strict exact-main metadata check, with the profile
 fixing the source contract: workflow `web-export.yml`, job `export`, steps
 `Import and export a non-published candidate`, `Boot the export in Chromium`
 and `Upload SHA-bound Web candidate for Infra admission`, and artifact
-`<pages-project>-<sha>`. Only a `workflow_dispatch` run on main counts: the
-game exports and boots on every push, but uploads a candidate only from an
-explicit export. `ReleasePolicy.event` carries this; existing profiles keep
-`push`, and the GitHub reader allowlist follows the policy's event.
+`<pages-project>-<sha>`. Only a `push` run on main counts: the game exports,
+boots and uploads a candidate on every push to main, and the shared staging
+signal asks for its delivery (`docs/private-r2-staging-update.md`).
 
 The profile is eligible for the shared locked-domain phases (empty Pages
 project, deny-all holding Worker, staging domain). Pages publication, the

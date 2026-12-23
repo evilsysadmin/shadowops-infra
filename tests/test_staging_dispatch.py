@@ -48,6 +48,29 @@ class DispatchTests(unittest.TestCase):
                                      "-f", f"inputs[infra_sha]={INFRA}", "-f", f"inputs[identity_sha]={IDENTITY}",
                                      "-f", "inputs[confirm]=VERIFY_STAGING_INVITATION")
 
+    def test_upgrade_dispatch_has_exact_pair_fixed_workflow(self):
+        old_digest="sha256:"+"1"*64
+        new_digest="sha256:"+"2"*64
+        new_sha="c"*40
+        self.event["comment"]["body"]=f"/shadowops staging identity-upgrade {INFRA} {IDENTITY} {old_digest} {new_sha} {new_digest}"
+        self.current_comment["body"]=self.event["comment"]["body"]
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.UPGRADE_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f",f"inputs[old_sha]={IDENTITY}","-f",f"inputs[old_digest]={old_digest}",
+            "-f",f"inputs[new_sha]={new_sha}","-f",f"inputs[new_digest]={new_digest}",
+            "-f","inputs[confirm]=UPGRADE_REGISTERED_STAGING_IMAGE")
+
+    def test_upgrade_rejects_bad_pair_and_extra_command(self):
+        digest="sha256:"+"1"*64
+        for body in (f"/shadowops staging identity-upgrade {INFRA} {IDENTITY} {digest} {IDENTITY} {digest}",
+                     f"/shadowops staging identity-upgrade {INFRA} {IDENTITY} {digest} {'c'*40} sha256:{'2'*64};id"):
+            self.event["comment"]["body"]=body
+            call=Mock()
+            with self.assertRaises(d.Blocked):
+                d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
     def test_env_rejections_do_not_call_api(self):
         for key, value in [("DISPATCH_ISSUE",""), ("DISPATCH_ISSUE","124"), ("GITHUB_RUN_ATTEMPT","2"),
                            ("GITHUB_ACTOR","attacker"), ("GITHUB_TRIGGERING_ACTOR","attacker"),

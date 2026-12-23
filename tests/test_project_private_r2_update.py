@@ -106,4 +106,27 @@ class UpdateTests(unittest.TestCase):
                         ("PROJECT","pawn-action"),("PAGES_DEPLOY_TOKEN","read")):
             with self.assertRaises(update.Blocked):update.require_context({**self.env,key:bad})
 
+    def test_unnamed_previous_is_read_from_live_and_never_goes_back(self):
+        policy=Mock(repository="evilsysadmin/shadowops-black-protocol")
+        env={**self.env,"PREVIOUS_SHA":""}
+        reader=Mock()
+        def resolve(live):
+            return update.resolve_previous(env,policy,reader=reader,live_sha=lambda:live)
+        self.assertEqual(resolve(SHA)[1],"already-live")
+        reader.get.return_value=dict(status="ahead",behind_by=0)
+        self.assertEqual(resolve(PRIOR)[1],"superseded")
+        self.assertIn(f"compare/{SHA}...{PRIOR}",reader.get.call_args.args[0])
+        for status in ("behind","diverged"):
+            reader.get.return_value=dict(status=status,behind_by=1)
+            resolved,reason=resolve(PRIOR)
+            self.assertIsNone(reason);self.assertEqual(resolved["PREVIOUS_SHA"],PRIOR)
+        with self.assertRaises(update.Blocked):resolve("not-a-sha")
+        with self.assertRaises(update.Blocked):
+            update.resolve_previous({**env,"GITHUB_ACTOR":"someone"},policy,reader=reader,live_sha=lambda:PRIOR)
+
+    def test_named_previous_is_left_alone(self):
+        live=Mock()
+        self.assertEqual(update.resolve_previous(self.env,Mock(),reader=Mock(),live_sha=live),(self.env,None))
+        live.assert_not_called()
+
 if __name__=="__main__":unittest.main()

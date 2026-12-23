@@ -104,8 +104,8 @@ SEALED_HTML_JOBS = (
 )
 SEALED_HTML_MAX_ZIP = 2_000_000
 # Godot Web: the build ships from a private R2 bucket behind Identity, never
-# as Pages files (WASM exceeds the Pages per-file limit). The source exports
-# on every run but uploads a candidate only from an explicit dispatch on main.
+# as Pages files (WASM exceeds the Pages per-file limit). Every push to main
+# exports and uploads a candidate; the staging signal asks for its delivery.
 PRIVATE_R2_GODOT_JOBS = (
     ("export", frozenset({
         "Import and export a non-published candidate",
@@ -131,7 +131,7 @@ def profile_policy(profile, repository, artifact_namespace, max_zip):
                              artifact_namespace + "-private-release-", max_zip)
     if profile == "private-r2-godot-v1":
         return ReleasePolicy(repository, "web-export.yml", PRIVATE_R2_GODOT_JOBS,
-                             artifact_namespace + "-", max_zip, event="workflow_dispatch")
+                             artifact_namespace + "-", max_zip)
     raise AdmissionError("Unknown trusted release profile")
 
 

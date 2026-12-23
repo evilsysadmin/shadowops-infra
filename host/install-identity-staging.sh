@@ -10,7 +10,7 @@ for path in /opt "$repo" "$repo/.git" "$repo/host" "$repo/scripts"; do
 done
 [[ "$(git -C "$repo" rev-parse HEAD)" == "$expected" ]] || exit 65
 [[ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ]] || exit 65
-for file in host/ensure-identity-staging-gh.sh host/identity-staging-deploy.py host/identity-staging.sudoers scripts/identity_staging_bundle.py \
+for file in host/ensure-identity-staging-gh.sh host/identity-staging-registered-upgrade.py host/identity-staging-deploy.py host/identity-staging.sudoers scripts/identity_staging_bundle.py \
             host/identity-staging-backup.py scripts/identity_staging_backup.py \
             host/identity-staging-backup.service host/identity-staging-backup.timer \
             scripts/shared_a1_host_guard.py compose.identity.staging.yaml \
@@ -26,7 +26,7 @@ for file in host/ensure-identity-staging-gh.sh host/identity-staging-deploy.py h
   (( (8#$(stat -c %a "$source") & 8#022) == 0 )) || exit 66
 done
 visudo -cf "$repo/host/identity-staging.sudoers" >/dev/null
-for destination in /etc/shadowops/identity-staging /var/lib/shadowops/identity-staging \
+for destination in /usr/local/sbin/shadowops-identity-registered-upgrade /etc/shadowops/identity-staging /var/lib/shadowops/identity-staging \
                    /usr/local/sbin/shadowops-identity-staging-backup \
                    /usr/local/lib/shadowops/identity_staging_backup.py \
                    /etc/systemd/system/shadowops-identity-staging-backup.service \
@@ -81,7 +81,9 @@ install -o root -g root -m 0644 "$repo/host/identity-staging-backup.service" /et
 install -o root -g root -m 0644 "$repo/host/identity-staging-backup.timer" /etc/systemd/system/shadowops-identity-staging-backup.timer
 systemctl daemon-reload
 systemctl enable --now shadowops-identity-staging-backup.timer
-# Delegate only this argument-validating staging wrapper after policy exists.
+# Separate image-only wrapper with fixed root operator, custody, and ancestry.
+install -o root -g root -m 0755 "$repo/host/identity-staging-registered-upgrade.py" /usr/local/sbin/shadowops-identity-registered-upgrade
+# Delegate only the argument-validating staging wrappers after policy exists.
 install -o root -g root -m 0440 "$repo/host/identity-staging.sudoers" /etc/sudoers.d/105-shadowops-identity-staging
 visudo -cf /etc/sudoers.d/105-shadowops-identity-staging >/dev/null
 printf '%s\n' IDENTITY_STAGING_OPERATOR_WRAPPER_INSTALLED
