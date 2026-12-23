@@ -36,14 +36,19 @@ on:
         description: Exact fresh Infra revision observed by the parent
         type: string
         default: ''
+      recovery_source_sha:
+        description: Exact game source revision observed by the parent
+        type: string
+        default: ''
 permissions:
   contents: read
   actions: read
 # PR contracts never contend with protected staging publication.
 # Cancel only superseded PR revisions; preserve serialized deploy/reconcile runs.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('shadowops-snooker-pages-pr-{0}', github.event.pull_request.number) || 'shadowops-snooker-private-pages-delivery' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'pull_request' && format('shadowops-snooker-pages-pr-{0}', github.run_id) || 'shadowops-snooker-private-pages-delivery' }}
+  cancel-in-progress: false
+  queue: max
 jobs:
   contracts:
     runs-on: ubuntu-24.04
@@ -65,6 +70,7 @@ jobs:
     needs: contracts
     outputs:
       recovery_candidate: ${{ steps.revision_fence.outputs.fresh_infra_sha }}
+      recovery_source: ${{ steps.source.outputs.source_sha }}
     if: >-
       (github.event_name == 'workflow_dispatch' ||
        github.event_name == 'push') &&
@@ -99,15 +105,18 @@ jobs:
         env:
           RECOVERY_FROM: ${{ inputs.recovery_from }}
           RECOVERY_INFRA_SHA: ${{ inputs.recovery_infra_sha }}
+          RECOVERY_SOURCE_SHA: ${{ inputs.recovery_source_sha }}
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -z "$RECOVERY_FROM" && -z "$RECOVERY_INFRA_SHA" ]]; then exit 0; fi
-          [[ "$RECOVERY_FROM" =~ ^[1-9][0-9]*$ && "$RECOVERY_INFRA_SHA" =~ ^[a-f0-9]{40}$ ]]
+          if [[ -z "$RECOVERY_FROM" && -z "$RECOVERY_INFRA_SHA" && -z "$RECOVERY_SOURCE_SHA" ]]; then exit 0; fi
+          [[ "$RECOVERY_FROM" =~ ^[1-9][0-9]*$ && "$RECOVERY_INFRA_SHA" =~ ^[a-f0-9]{40}$ && "$RECOVERY_SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$GITHUB_SHA" == "$RECOVERY_INFRA_SHA" ]]
           [[ "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" == "$RECOVERY_INFRA_SHA" ]]
       - id: source
         name: Read exact current game main before deciding whether to publish
+        env:
+          RECOVERY_SOURCE_SHA: ${{ inputs.recovery_source_sha }}
         shell: bash
         run: |
           python3 - <<'PY'
@@ -115,6 +124,8 @@ jobs:
           sys.path.insert(0,'scripts')
           import snooker_source_admission as src
           sha=src.current_sha(src.GithubReader(os.environ['GH_TOKEN']))
+          if os.environ.get('RECOVERY_SOURCE_SHA') and os.environ['RECOVERY_SOURCE_SHA'] != sha:
+              raise SystemExit('SNOOKER_REVISION_RECOVERY_SOURCE_SUPERSEDED')
           with open(os.environ['GITHUB_OUTPUT'],'a') as out:
               out.write('source_sha='+sha+'\n')
           print('SNOOKER_SOURCE_MAIN sha='+sha)
@@ -257,8 +268,8 @@ jobs:
       github.repository == 'evilsysadmin/shadowops-infra' &&
       github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
       vars.SNOOKER_INFRA_RECOVERY != 'disabled' &&
-      inputs.recovery_from == '' && inputs.recovery_infra_sha == '' &&
-      needs.publish.outputs.recovery_candidate != '' &&
+      inputs.recovery_from == '' && inputs.recovery_infra_sha == '' && inputs.recovery_source_sha == '' &&
+      needs.publish.outputs.recovery_candidate != '' && needs.publish.outputs.recovery_source != '' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -270,10 +281,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FRESH_SHA: ${{ needs.publish.outputs.recovery_candidate }}
+          SOURCE_SHA: ${{ needs.publish.outputs.recovery_source }}
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$FRESH_SHA" =~ ^[a-f0-9]{40}$ && "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$FRESH_SHA" =~ ^[a-f0-9]{40}$ && "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ && "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$FRESH_SHA" != "$GITHUB_SHA" ]]
           current="$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)"
           [[ "$current" =~ ^[a-f0-9]{40}$ ]]
@@ -282,7 +294,7 @@ jobs:
             exit 0
           fi
           gh workflow run snooker-pages-release.yml --repo evilsysadmin/shadowops-infra --ref main \
-            -f "recovery_from=$GITHUB_RUN_ID" -f "recovery_infra_sha=$FRESH_SHA"
+            -f "recovery_from=$GITHUB_RUN_ID" -f "recovery_infra_sha=$FRESH_SHA" -f "recovery_source_sha=$SOURCE_SHA"
           echo "SNOOKER_REVISION_RECOVERY_REQUESTED parent=$GITHUB_RUN_ID infra=$FRESH_SHA"
 
   post_publish_audit:

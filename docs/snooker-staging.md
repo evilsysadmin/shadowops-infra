@@ -643,12 +643,18 @@ checks remain authoritative. There is no scheduled recovery loop.
 If the pre-write revision fence proves a stable fast-forward of Infra main
 while game main is unchanged, it still fails the old publisher before any
 cloud write. A separate job with only repository Actions write permission
-may request one new run pinned to that observed Infra revision. No checkout
+may request one new run pinned to that observed Infra revision and the same
+game SHA; if game main changes before the retry, it fails closed. No checkout
 or cloud credentials are used by the recovery job. A recovered run, rerun,
 ambiguous comparison, moved source, further revision change, or failure
 after writes never produces another automatic dispatch. Set repository
 variable `SNOOKER_INFRA_RECOVERY=disabled` to suspend this one-shot recovery;
 manual dispatch remains available.
+
+Protected delivery requests are queued separately from PR checks, without
+evicting an already pending request. This does not yet preserve the exact game
+candidate from every source-side signal: normal delivery still resolves current
+game main, so the exact-candidate serialized delivery migration remains open.
 
 ## Signed-in live Snooker browser acceptance (explicit protected operator)
 
