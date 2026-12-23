@@ -67,7 +67,7 @@ test('signed-out visitors get only the login page and never touch the bucket',as
  assert.match(await home.text(),/login\?app=blackprotocol/);
  const callback=await gate.handle(new Request(HOST+'/?shadowops=central'),env(r2),options);
  assert.equal(callback.status,401);
- for(const path of ['/index.wasm','/index.pck','/index.html']){
+ for(const path of ['/index.wasm','/index.pck','/index.html','/release.json']){
   const denied=await gate.handle(new Request(HOST+path),env(r2),options);
   assert.ok([401].includes(denied.status),path);
   assert.doesNotMatch(await denied.text(),/asm|GDPC|godot/);
@@ -96,9 +96,27 @@ test('a live session streams exactly the pinned release with Godot isolation hea
   'HEAD releases/'+release+'/index.pck']);
 });
 
+test('authenticated release receipt matches the compiled build, no R2 read or alias access',async()=>{
+ const r2=bucket();
+ const receipt=await gate.handle(await signed('/release.json'),env(r2),options);
+ assert.equal(receipt.status,200);
+ assert.match(receipt.headers.get('Cache-Control'),/no-store/);
+ assert.equal(receipt.headers.get('Content-Type'),'application/json');
+ assert.deepEqual(await receipt.json(),{build:'e'.repeat(40),release,environment:'staging',
+  authentication:{provider:'shadowops-id',audience:'blackprotocol',required:true}});
+ const head=await gate.handle(await signed('/release.json',{method:'HEAD'}),env(r2),options);
+ assert.equal(head.status,200);assert.equal(head.body,null);
+ assert.equal((await gate.handle(await signed('/release.json',{},'tactical'),env(r2),options)).status,401);
+ assert.equal((await gate.handle(new Request('https://blackprotocol-staging.pages.dev/release.json'),env(r2),options)).status,404);
+ live=false;
+ try{assert.equal((await gate.handle(await signed('/release.json'),env(r2),options)).status,401);}
+ finally{live=true;}
+ assert.equal((await gate.handle(await signed('/release.json',{headers:{Range:'bytes=0-3'}}),env(r2),options)).status,416);
+ assert.deepEqual(r2.reads,[]);
+});
 test('no path, query, range, audience or revoked session reaches another object',async()=>{
  const r2=bucket();
- for(const path of ['/release.json','/runtime/index.wasm','/index.wasm?v=2','/?shadowops=other',
+ for(const path of ['/release.json?version=1','/runtime/index.wasm','/index.wasm?v=2','/?shadowops=other',
   '/index.html?shadowops=central','/releases/'+release+'/index.wasm','/index.icon.png'])
   assert.equal((await gate.handle(await signed(path),env(r2),options)).status,404,path);
  assert.equal((await gate.handle(await signed('/index.wasm',{headers:{Range:'bytes=0-3'}}),env(r2),options)).status,416);

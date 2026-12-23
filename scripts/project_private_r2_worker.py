@@ -42,18 +42,30 @@ DELIVER = b"  return await privateAsset(url,request,env);\n"
 DELIVERY = """// Private R2 delivery: exactly one compiled release, never Pages assets.
 // Reached only after authorize() accepted this request's live session.
 const RELEASE='__RELEASE__';
+const SOURCE_SHA='__SOURCE_SHA__';
 const FILES=Object.freeze(__FILES__);
 const GODOT_HEADERS={...headers,'Cache-Control':'private, no-store, max-age=0, no-transform',
  'X-Frame-Options':'DENY','Cross-Origin-Opener-Policy':'same-origin',
  'Cross-Origin-Embedder-Policy':'require-corp','Cross-Origin-Resource-Policy':'same-origin',
  'Content-Security-Policy':"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' "+ISSUER+"; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; media-src 'self' blob:"};
 async function privateAsset(url,request,env){
+ const bucket=env.__BINDING__;
+ // The release receipt is deliberately inside the live session gate.
+ // It contains only the pinned public build identity, never an R2 key or proof.
+ if(url.pathname==='/release.json'){
+  if(url.search)return json({error:'not_found'},404);
+  if(request.headers.has('Range'))return json({error:'range_not_supported'},416);
+  if(!bucket||typeof bucket.head!=='function')throw new Denied(503,'edge_private_bucket');
+  const receipt={build:SOURCE_SHA,release:RELEASE,environment:'staging',
+   authentication:{provider:'shadowops-id',audience:AUDIENCE,required:true}};
+  return new Response(request.method==='HEAD'?null:JSON.stringify(receipt),
+   {status:200,headers:{...GODOT_HEADERS,'Content-Type':'application/json'}});
+ }
  const file=url.pathname==='/'?'index.html':url.pathname.slice(1);
  if(!Object.hasOwn(FILES,file)||(url.search&&!(url.pathname==='/'&&url.search==='__CALLBACK__')))
   return json({error:'not_found'},404);
  // Every byte comes through a newly verified session: no partial transfers.
  if(request.headers.has('Range'))return json({error:'range_not_supported'},416);
- const bucket=env.__BINDING__;
  if(!bucket||typeof bucket.get!=='function'||typeof bucket.head!=='function')
   throw new Denied(503,'edge_private_bucket');
  const [type,size]=FILES[file];
@@ -114,12 +126,13 @@ def render(project, candidate, *, root=onboarding.ROOT):
     if output.count(ASSETS_BLOCK) != 1 or output.count(HANDLE) != 1 or b"env.ASSETS" not in output:
         raise WorkerError("Unexpected Identity Worker delivery contract")
     delivery = (DELIVERY.replace("__RELEASE__", release)
+                .replace("__SOURCE_SHA__", value["sourceSha"])
                 .replace("__FILES__", json.dumps(pinned, sort_keys=True, separators=(",", ":")))
                 .replace("__CALLBACK__", CALLBACK)
                 .replace("__BINDING__", BINDING)).encode("utf-8")
     output = output.replace(ASSETS_BLOCK, DELIVER)
     output = output.replace(HANDLE, delivery + HANDLE)
-    if b"env.ASSETS" in output or b"__" + b"CFG_" in output or b"__RELEASE__" in output:
+    if b"env.ASSETS" in output or b"__" + b"CFG_" in output or b"__RELEASE__" in output or b"__SOURCE_SHA__" in output:
         raise WorkerError("Unresolved private R2 Worker contract")
     return release, output
 
