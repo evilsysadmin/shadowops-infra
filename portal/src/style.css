@@ -115,8 +115,16 @@ button:focus-visible, a:focus-visible { outline: 2px solid #d8ae72; outline-offs
 .library-title { font: 600 clamp(38px,5.7vw,85px)/1.04 Manrope,system-ui,sans-serif; letter-spacing: -.055em; margin: 18px 0; max-width: 900px; }
 .library-intro { color: #b1bac7; font-size: clamp(15px,1.5vw,19px); margin: 0; }
 .library-section-title { color: #c9a77c; font-size: 13px; letter-spacing: .16em; text-transform: uppercase; margin: 0 0 20px; }
+.library-toolbar { display: flex; flex-wrap: wrap; gap: 14px; align-items: end; }
+.library-control { display: grid; gap: 8px; flex: 1 1 220px; max-width: 400px; color: #b1bac7; font-size: 12px; font-weight: 700; }
+.library-input { width: 100%; min-height: 46px; padding: 10px 13px; border: 1px solid #536173; border-radius: 0; background: #101927; color: #f0f3f5; font: inherit; font-size: 15px; }
+.library-input:focus-visible { outline: 2px solid #d8ae72; outline-offset: 3px; }
+.library-count, .library-empty { color: #b1bac7; font-size: 14px; }
+.library-count { margin: 20px 0 14px; }
+.library-empty { padding: 24px 0; }
 .library-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,290px),1fr)); gap: 16px; }
 .library-card { display: flex; flex-direction: column; min-width: 0; min-height: 235px; padding: 23px; border: 1px solid #313d4d; border-top: 2px solid var(--game-tone); background: #101927; }
+.library-card[hidden], .library-empty[hidden] { display: none; }
 .library-meta { display: flex; align-items: baseline; gap: 12px; color: var(--game-tone); font-size: 10px; letter-spacing: .08em; }
 .library-number { font-variant-numeric: tabular-nums; color: #a4afbf; }
 .library-genre { font-weight: 700; }

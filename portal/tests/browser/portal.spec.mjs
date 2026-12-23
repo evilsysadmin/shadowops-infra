@@ -549,6 +549,17 @@ for (const width of [360,390,430,1440]) {
     await expect(page.locator('.library-card[data-game="tactics"] a')).toHaveCount(0);
     await expect(page.locator('.library-card[data-game="black-protocol"] a')).toHaveCount(0);
     await expect(page.locator('canvas')).toHaveCount(0);
+    const search = page.getByRole('searchbox',{name:'Buscar un juego'});
+    await search.fill('futbol');
+    await expect(page.locator('.library-card:visible')).toHaveCount(1);
+    await expect(page.locator('.library-card[data-game="football"]')).toBeVisible();
+    await search.fill('no existe');
+    await expect(page.getByText('No hay juegos con esos filtros. Prueba otra búsqueda o género.')).toBeVisible();
+    await search.clear();
+    await page.getByLabel('Explorar por género').selectOption('DEPORTE');
+    await expect(page.locator('.library-card:visible')).toHaveCount(2);
+    await page.getByLabel('Explorar por género').selectOption('');
+    await expect(page.locator('.library-card:visible')).toHaveCount(10);
     expect(await page.locator('a.library-play').evaluateAll(links=>links.map(a=>a.href))).toEqual([
       'https://staging.chess-studio.shadowops.dpdns.org/',
       'https://staging.chronicles.shadowops.dpdns.org/',
