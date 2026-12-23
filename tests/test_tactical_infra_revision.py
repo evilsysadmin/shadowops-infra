@@ -79,6 +79,21 @@ class InfraRevisionTests(unittest.TestCase):
             with self.subTest(other=other), self.assertRaises(revision.RevisionBlocked):
                 revision.fence(Reader([B,B],evidence([isolated,other])),A)
 
+    def test_registered_holding_maintenance_does_not_stop_tactical(self):
+        # Infra #1210 advanced during a Tactical deployment and changed only
+        # the registered-domain holding operator and its workflow and tests.
+        rows = [doc(path) for path in (
+            '.github/workflows/project-onboarding.yml',
+            'scripts/project_registered_holding.py',
+            'tests/test_project_registered_holding.py',
+        )]
+        self.assertEqual(revision.fence(Reader([B,B], evidence(rows)), A), 'project-isolated')
+        for unsafe in (doc('scripts/project_onboarding.py'),
+                       doc('scripts/project_registered_holding.py', status='added'),
+                       doc('scripts/project_registered_holding.py', status='renamed', previous_filename='scripts/tactical_staging_publish.py')):
+            with self.subTest(unsafe=unsafe), self.assertRaises(revision.RevisionBlocked):
+                revision.fence(Reader([B,B], evidence([rows[0],unsafe])), A)
+
     def test_runtime_changes_and_renames_block(self):
         for row in (doc("scripts/project_onboarding.py"),
                     doc(".github/workflows/tactical-staging.yml"),
