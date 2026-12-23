@@ -109,6 +109,32 @@ def plan_promotion(reader, policy, canonical):
             "proof": proof}
 
 
+def plan_exact_promotion(reader, policy, canonical, candidate):
+    """Admit the requested immutable forward candidate; never substitute HEAD."""
+    require_sha(canonical)
+    require_sha(candidate)
+    if not policy.require_head_repository or not policy.require_artifact_run:
+        raise admission.AdmissionError("Promotion requires strict provenance")
+    head = admission.current_sha(reader, policy)
+    if distance(reader, policy, candidate, head) is None:
+        raise admission.AdmissionError("Queued candidate is outside current main lineage")
+    if distance(reader, policy, canonical, head) is None:
+        raise admission.AdmissionError("Canonical release is outside current main lineage")
+    report = {"canonical_sha": canonical, "observed_head_sha": head,
+              "publish_authorized": False, "archive": "not-verified"}
+    if candidate == canonical:
+        return {**report, "status": "no-forward-green-candidate"}
+    if distance(reader, policy, canonical, candidate) is None:
+        if distance(reader, policy, candidate, canonical) is not None:
+            return {**report, "status": "no-forward-green-candidate"}
+        raise admission.AdmissionError("Queued candidate diverges from canonical")
+    proof = admission._admit_evidence(reader, candidate, policy)
+    latest = admission.current_sha(reader, policy)
+    require_forward(reader, policy, canonical, candidate, latest)
+    return {**report, "status": "candidate-admitted", "source_sha": candidate,
+            "latest_head_sha": latest, "proof": proof}
+
+
 def revalidate_promotion(reader, policy, plan, observe_canonical, *, now=None):
     """Recheck a pinned candidate, never select another one or authorize writes.
 
@@ -268,7 +294,7 @@ def pinned_observer(observe, sha, deployment_id):
     return verify
 
 
-def select_pinned_candidate(reader, policy, observe, path, *, now=None):
+def select_pinned_candidate(reader, policy, observe, path, *, now=None, candidate=None):
     """Select and revalidate one green forward candidate, then persist its pin.
 
     The caller supplies its trusted ownership/private-policy observer. Returns
@@ -276,8 +302,10 @@ def select_pinned_candidate(reader, policy, observe, path, *, now=None):
     """
     canonical, deployment_id = pages.validate_identity_pair(observe())
     verify = pinned_observer(observe, canonical, deployment_id)
-    plan = plan_promotion(reader, policy, canonical)
+    plan = (plan_promotion(reader, policy, canonical) if candidate is None
+            else plan_exact_promotion(reader, policy, canonical, candidate))
     if plan["status"] == "no-forward-green-candidate":
+        verify()
         return None
     if plan["status"] != "candidate-admitted":
         raise admission.AdmissionError("Unexpected promotion plan")

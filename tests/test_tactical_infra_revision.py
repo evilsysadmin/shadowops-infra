@@ -178,18 +178,23 @@ if [[ "$*" == 'api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha' ]]
 elif [[ "$*" == "workflow run tactical-staging.yml --repo evilsysadmin/shadowops-infra --ref main -f mode=release -f recovery_from=123 -f recovery_infra_sha=$FRESH_SHA -f recovery_source_sha=$SOURCE_SHA" ]]; then
     echo sent >> "$CALLS"
     exit "$DISPATCH_RESULT"
+elif [[ "$*" == "workflow run tactical-staging.yml --repo evilsysadmin/shadowops-infra --ref main -f mode=release -f recovery_from=123 -f recovery_infra_sha=$FRESH_SHA -f recovery_source_sha=$SOURCE_SHA -f source_sha=$SOURCE_SHA" ]]; then
+    echo sent >> "$CALLS"
+    exit "$DISPATCH_RESULT"
 else
     exit 97
 fi
 """)
             gh.chmod(0o755)
-            for fresh, current, source, dispatch, rc, sent in (
-                (B, B, C, "0", 0, "sent\n"),
-                (B, C, C, "0", 0, ""),
-                (A, A, C, "0", 1, ""),
-                ("bad", B, C, "0", 1, ""),
-                (B, B, "bad", "0", 1, ""),
-                (B, B, C, "1", 1, "sent\n"),
+            for fresh, current, source, queued, dispatch, rc, sent in (
+                (B, B, C, "", "0", 0, "sent\n"),
+                (B, B, C, C, "0", 0, "sent\n"),
+                (B, B, C, A, "0", 1, ""),
+                (B, C, C, "", "0", 0, ""),
+                (A, A, C, "", "0", 1, ""),
+                ("bad", B, C, "", "0", 1, ""),
+                (B, B, "bad", "", "0", 1, ""),
+                (B, B, C, "", "1", 1, "sent\n"),
             ):
                 with self.subTest(fresh=fresh, current=current, source=source, dispatch=dispatch):
                     calls = root / "calls"
@@ -197,7 +202,7 @@ fi
                     env = dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"],
                                GITHUB_SHA=A, GITHUB_RUN_ID="123", FRESH_SHA=fresh,
                                CURRENT=current, CALLS=str(calls), DISPATCH_RESULT=dispatch,
-                               SOURCE_SHA=source)
+                               SOURCE_SHA=source, QUEUED_SOURCE_SHA=queued)
                     result = subprocess.run(["bash", "-c", shell], env=env, text=True,
                                             capture_output=True, timeout=5)
                     self.assertEqual(result.returncode, rc, result.stderr)
@@ -233,16 +238,31 @@ fi
             gh.write_text('#!/bin/bash\nprintf "%s\\n" "$CURRENT"\n')
             gh.chmod(0o755)
             output = root / "output"
-            for expected, rc in ((A, 0), (B, 1), ('', 0)):
-                with self.subTest(expected=expected):
+            for expected, queued, rc, target in ((A, '', 0, A), (B, '', 1, ''), ('', '', 0, A), (B, B, 0, B), (A, B, 1, '')):
+                with self.subTest(expected=expected, queued=queued):
                     output.write_text('')
                     env = dict(os.environ, PATH=directory + os.pathsep + os.environ['PATH'],
                                GH_TOKEN='test-token', CURRENT=A, RECOVERY_SOURCE_SHA=expected,
-                               GITHUB_OUTPUT=str(output))
+                               GITHUB_OUTPUT=str(output), QUEUED_SOURCE_SHA=queued)
                     result = subprocess.run(['bash', '-c', script], env=env, text=True,
                                             capture_output=True, timeout=5)
                     self.assertEqual(result.returncode, rc, result.stderr)
-                    self.assertEqual(output.read_text(), 'sha='+A+'\n' if rc == 0 else '')
+                    self.assertEqual(output.read_text(), 'sha='+target+'\n' if rc == 0 else '')
+
+    def test_exact_source_input_is_valid_only_for_release_mode(self):
+        import os
+        import subprocess
+        import textwrap
+        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/tactical-staging.yml').read_text()
+        step = workflow.split('name: Validate optional operator correlation ID', 1)[1]
+        script = textwrap.dedent(step.split('        run: |\n', 1)[1].split('\n      - ', 1)[0])
+        for mode, queued, rc in (('release', A, 0), ('release', 'bad', 1),
+                                 ('verify', A, 1), ('publish', A, 1), ('', '', 0)):
+            with self.subTest(mode=mode, queued=queued):
+                env = dict(os.environ, REQUEST_ID='', RECOVERY_FROM='', RECOVERY_INFRA_SHA='',
+                           RECOVERY_SOURCE_SHA='', QUEUED_SOURCE_SHA=queued, MODE=mode)
+                result = subprocess.run(['bash','-c',script], env=env, capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, rc, result.stderr)
 
 if __name__=="__main__":
     unittest.main()
