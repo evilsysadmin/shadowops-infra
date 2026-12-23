@@ -183,7 +183,7 @@ def main():
         def wait(request):
             nonlocal phase
             phase = "custody-observation"
-            end = time.monotonic() + 1200
+            end = time.monotonic() + 1800
             while time.monotonic() < end:
                 rows = json.loads(gh("run", "list", "--repo", REPO, "--workflow", WORKFLOW,
                                     "--commit", revision, "--event", "workflow_dispatch", "--limit", "50",

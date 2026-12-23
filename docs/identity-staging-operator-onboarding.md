@@ -17,6 +17,10 @@ main, then invokes the existing locked config-only Atlas reconciliation.
 The activation receipt must retain the exact previously observed image
 SHA and digest. An already-active verified project is a no-op. No Vault
 reference or credential is printed or transferred to the workstation.
+The OCI read-only fingerprint may wait up to nine minutes for the single
+command to be picked up; its execution limit remains 90 seconds. A real A1
+observation on 23 December completed after the prior four-minute polling
+limit had expired.
 Any ambiguous dispatch/activation or main drift stops; inspect receipts
 before starting another run. This reduces the four manual handoffs to one
 local invocation; it does not grant GitHub general host authority.

@@ -191,6 +191,40 @@ class FingerprintTests(unittest.TestCase):
             with self.assertRaises(InventoryError):
                 probe.trusted_registered_digests(root)
 
+    def test_delayed_agent_poll_can_complete_without_resubmitting(self):
+        expected = tuple(A for _ in probe.REGISTERED_SOURCES)
+        now = [0]
+        submissions = []
+        def model(**kw):
+            return SimpleNamespace(**kw)
+        def execution(**kw):
+            return SimpleNamespace(data=result(
+                "PORTAL_REGISTERED_READERS_DIGEST " + probe.registered_digest(expected),
+                "SUCCEEDED" if now[0] >= 260 else "ACCEPTED"))
+        client = SimpleNamespace(
+            create_instance_agent_command=lambda **kw: submissions.append(kw) or SimpleNamespace(
+                data=SimpleNamespace(id="one-command")),
+            get_instance_agent_command_execution=execution)
+        models = SimpleNamespace(**{name:model for name in (
+            "InstanceAgentCommandContent","InstanceAgentCommandSourceViaTextDetails",
+            "InstanceAgentCommandOutputViaTextDetails","CreateInstanceAgentCommandDetails",
+            "InstanceAgentCommandTarget")})
+        sdk = SimpleNamespace(compute_instance_agent=SimpleNamespace(
+            models=models, ComputeInstanceAgentClient=lambda _:client))
+        def pause(seconds):
+            now[0] += seconds
+        with patch.object(probe, "verified_run_command_host", return_value=("compartment","host")):
+            self.assertEqual(probe.diagnose_registered(sdk, {}, expected, pause=pause, clock=lambda:now[0]),
+                             "PORTAL_REGISTERED_READERS_CURRENT")
+            self.assertEqual(len(submissions), 1)
+            self.assertEqual(submissions[0]["create_instance_agent_command_details"].execution_time_out_in_seconds, 90)
+            now[0] = 0
+            client.get_instance_agent_command_execution = lambda **kw: SimpleNamespace(data=result("", "ACCEPTED"))
+            with self.assertRaisesRegex(InventoryError, "execution timed out"):
+                probe.diagnose_registered(sdk, {}, expected, pause=pause, clock=lambda:now[0])
+            self.assertEqual(now[0], probe.OBSERVATION_WAIT_SECONDS)
+            self.assertEqual(len(submissions), 2)  # one submission per observation, no retries
+
     def test_registered_profile_reuses_pinned_nonprivileged_oci_transport(self):
         expected=tuple(A for _ in probe.REGISTERED_SOURCES)
         captured=[]
