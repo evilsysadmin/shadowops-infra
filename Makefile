@@ -36,6 +36,7 @@ help:
 	  'OCI A1 access from an operator workstation (Cloudflare Access, no public TCP/22):' \
 	  '  make oci-a1-ssh-check      Check exact A1 Cloudflare DNS/TLS and local SSH tools' \
 	  '  make oci-a1-ssh            Open interactive SSH to ubuntu on the existing A1' \
+	  '  make identity-registered-onboard PROJECT=<slug>   One local staging Identity sequence' \
 	  '       Optional: OCI_SSH_KEY=~/.ssh/my_private_key (private file never uploaded)' \
 	  '' \
 	  'Bridge Squad / ShadowOps ID production (run on the authorized production host):' \
@@ -298,3 +299,9 @@ a1-atlas-evidence:
 # Staging-only facade: the domain makefile is not parsed by production targets.
 onboard-game onboard-game-help:
 	@$(MAKE) --no-print-directory -f make/onboarding.mk $@
+
+# Local operator only: existing Cloudflare SSH and exact registered custody workflow.
+.PHONY: identity-registered-onboard
+identity-registered-onboard: export REGISTERED_ONBOARD_PROJECT = $(PROJECT)
+identity-registered-onboard:
+	@$(PYTHON) scripts/project_registered_onboard_operator.py "$$REGISTERED_ONBOARD_PROJECT"

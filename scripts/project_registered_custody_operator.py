@@ -17,6 +17,8 @@ from identity_staging_registered_reader_policy import REGISTERED_SOURCES, ROOT_O
 from portal_registered_custody import (PROJECT as PORTAL, REPO, ROOT, PortalCustodyBlocked,
                                        reconcile_custody)
 from project_registered_identity import ConsumerPolicy, RegisteredIdentityBlocked
+from oci_control_plane import InventoryError
+from radar_identity_vault import CustodyBlocked
 
 SHA = re.compile(r"[a-f0-9]{40}\Z")
 SLUG = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
@@ -72,6 +74,37 @@ REASONS = {
 }
 
 
+AGENT_REASONS = {
+    "OCI Run Command plugin not healthy": "agent-unhealthy",
+    "Host fingerprint execution timed out": "agent-poll-timeout",
+    "Host fingerprint command receipt missing": "agent-command-receipt-missing",
+    "Host fingerprint FAILED": "agent-command-failed",
+    "Host fingerprint TIMED_OUT": "agent-command-timed-out",
+    "Host fingerprint CANCELED": "agent-command-canceled",
+    "Host fingerprint BAD_EXIT": "agent-command-exit",
+    "Unexpected registered host diagnostic output": "agent-receipt-invalid",
+    "Malformed registered reader diagnostic": "agent-receipt-invalid",
+    "Registered reader comparison source missing or unsafe": "reader-source-invalid",
+    "Registered reader catalog inventory differs": "reader-catalog-invalid",
+}
+VAULT_REASONS = {
+    "Update not verified; inspect before retry": "vault-update-unverified-inspect",
+    "Unexpected custody state; inspect before retry": "vault-state-unexpected-inspect",
+    "Custody readback mismatch": "vault-readback-mismatch-inspect",
+    "Unique existing active staging custody required": "vault-custody-ambiguous",
+}
+
+
+def blocked_reason(exc):
+    if isinstance(exc, InventoryError):
+        return AGENT_REASONS.get(str(exc), "inventory-unclassified")
+    if isinstance(exc, CustodyBlocked):
+        return VAULT_REASONS.get(str(exc), "vault-unclassified")
+    if isinstance(exc, PortalCustodyBlocked):
+        return REASONS.get(str(exc), "unclassified")
+    return "unclassified"
+
+
 def main():
     try:
         # Refuse nonmanual, mismatched or unregistered context before cloud tooling.
@@ -81,8 +114,7 @@ def main():
         return 0
     except Exception as exc:
         # Fixed classification only; no provider output or secret material.
-        reason = (REASONS.get(str(exc), "unclassified")
-                  if isinstance(exc, PortalCustodyBlocked) else "unclassified")
+        reason = blocked_reason(exc)
         print("REGISTERED_CUSTODY_BLOCKED type=" + type(exc).__name__ + " reason=" + reason,
               file=sys.stderr)
         return 1
