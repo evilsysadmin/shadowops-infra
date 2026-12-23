@@ -3,6 +3,7 @@ package websession
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/evilsysadmin/shadowops-infra/services/identity/admininventory"
 	"github.com/evilsysadmin/shadowops-infra/services/identity/issuance"
+	"github.com/evilsysadmin/shadowops-infra/services/identity/presence"
 )
 
 func adminInventoryRequest() *http.Request {
@@ -91,5 +93,42 @@ func TestAdminInventoryTransportDelegatesAuthorizationAndDoesNotExposeErrors(t *
 	}
 	if _, err := NewStagingAdminInventoryHandler(nil); err == nil {
 		t.Fatal("nil issuer accepted")
+	}
+}
+
+func TestObservatoryOnlyJoinsAuthorizedRoster(t *testing.T) {
+	tr, err := presence.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const subject = "12345678-1234-4234-8234-123456789abc"
+	if err := tr.Touch(subject, "pawn-action", "playing"); err != nil {
+		t.Fatal(err)
+	}
+	authorized := false
+	h := &adminInventoryHandler{tracker: tr, read: func(context.Context, string, string, int) (admininventory.Page, error) {
+		if !authorized {
+			return admininventory.Page{}, issuance.ErrDenied
+		}
+		return admininventory.Page{Accounts: []admininventory.Account{{Subject: subject, State: "active", Name: "fixture", CurrentSessions: 1}, {Subject: subject, State: "active", CredentialsDisabled: true, CurrentSessions: 0}}, RegisteredTotal: 2}, nil
+	}}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, adminInventoryRequest())
+	if w.Code != 401 || strings.Contains(w.Body.String(), "playing") || strings.Contains(w.Body.String(), "registeredTotal") {
+		t.Fatal("private activity exposed", w.Code)
+	}
+	authorized = true
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, adminInventoryRequest())
+	var payload struct {
+		RegisteredTotal int                      `json:"registeredTotal"`
+		Presence        presence.Snapshot        `json:"presence"`
+		AccountActivity []presence.AccountPhases `json:"accountActivity"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != 200 || payload.RegisteredTotal != 2 || payload.Presence.ActiveUsers != 1 || len(payload.AccountActivity) != 2 || payload.AccountActivity[0]["pawn-action"] != "playing" || len(payload.AccountActivity[1]) != 0 {
+		t.Fatal("invalid private snapshot", w.Body.String())
 	}
 }
