@@ -1,8 +1,11 @@
 name: Registered project staging Identity custody (manual)
+run-name: Registered custody ${{ inputs.request_id || github.run_id }}
 on:
   pull_request:
     paths:
       - 'scripts/project_registered_custody_operator.py'
+      - 'scripts/identity_staging_wrapper_fingerprint.py'
+      - 'tests/test_identity_staging_wrapper_fingerprint.py'
       - 'scripts/portal_registered_custody.py'
       - 'scripts/project_registered_custody.py'
       - 'scripts/project_registered_identity.py'
@@ -13,9 +16,17 @@ on:
       - 'host/identity-atlas-staging-cyberradar.py'
       - 'config/projects/**'
       - 'tests/test_project_registered_custody_operator.py'
+      - 'scripts/project_registered_onboard_operator.py'
+      - 'host/identity-registered-onboard-over-ssh.sh'
+      - 'tests/test_project_registered_onboard_operator.py'
+      - 'Makefile'
       - '.github/workflows/project-registered-custody.yml'
   workflow_dispatch:
     inputs:
+      request_id:
+        required: false
+        type: string
+        description: Optional unique local operator correlation ID
       project:
         required: true
         type: string
@@ -50,6 +61,9 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -p test_project_registered_custody_operator.py -v
+      - run: python3 -m unittest discover -s tests -p test_project_registered_onboard_operator.py -v
+      - run: python3 -m unittest discover -s tests -p test_identity_staging_wrapper_fingerprint.py -v
+      - run: bash -n host/identity-registered-onboard-over-ssh.sh
       - run: python3 -m unittest discover -s tests -p test_portal_registered_custody.py -v
       - run: python3 -m unittest discover -s tests -p test_identity_staging_portal_readers.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_identity.py -v
@@ -58,7 +72,7 @@ jobs:
     needs: contracts
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && inputs.confirm == 'CREATE_REGISTERED_STAGING_PROOF'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     environment: staging
     concurrency:
       group: shadowops-oci-host-operations

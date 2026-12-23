@@ -44,6 +44,11 @@ printf 'IDENTITY_WRAPPER_FINGERPRINT_SHA256 %s %s\n' "${hash1%% *}" "${hash2%% *
 FINGERPRINT = re.compile(r"IDENTITY_WRAPPER_FINGERPRINT_SHA256 ([0-9a-f]{64}) ([0-9a-f]{64})\Z")
 VERDICTS = {"IDENTITY_WRAPPER_FINGERPRINT_MISSING", "IDENTITY_WRAPPER_FINGERPRINT_UNSAFE"}
 TERMINAL = {"SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELED"}
+# OCI command execution timeout starts only after the agent picks up work.
+# A1 log 2026-12-23: queue pickup just after our previous 240s deadline;
+# execution <1s and acknowledged 7s later. Keep one read-only command
+# alive across the observed multi-minute poll interval plus jitter.
+OBSERVATION_WAIT_SECONDS = 540
 
 
 def trusted_digests(root=None):
@@ -173,12 +178,12 @@ def _diagnose(sdk, config, expected, *, mode, pause, clock):
     profiles = {
         "wrapper": (OBSERVATION, verdict, "shadowops-identity-read-only-wrapper-fingerprint", 3000),
         "registered": (REGISTERED_OBSERVATION, registered_verdict,
-                       "shadowops-identity-read-only-registered-readers", 8000),
+                       "shadowops-identity-read-only-registered-readers", 4096),
     }
     if mode not in profiles:
         raise InventoryError("Unknown fixed fingerprint profile")
     observation, interpret, name, maximum = profiles[mode]
-    if any(token in observation for token in ("sudo ", "docker ", "ssh ")) or len(observation) > maximum:
+    if any(token in observation for token in ("sudo ", "docker ", "ssh ")) or len(observation.encode("utf-8")) > maximum:
         raise InventoryError("Unsafe fixed host fingerprint request")
     compartment, instance = verified_run_command_host(sdk, config)
     models = sdk.compute_instance_agent.models
@@ -198,7 +203,7 @@ def _diagnose(sdk, config, expected, *, mode, pause, clock):
     command_id = getattr(command, "id", None)
     if not command_id:
         raise InventoryError("Host fingerprint command receipt missing")
-    deadline = clock() + 240
+    deadline = clock() + OBSERVATION_WAIT_SECONDS
     while clock() < deadline:
         result = client.get_instance_agent_command_execution(
             instance_agent_command_id=command_id,
