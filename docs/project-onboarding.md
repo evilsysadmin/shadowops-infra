@@ -188,6 +188,26 @@ gh workflow run project-private-r2-bucket.yml --ref main -f project=shadowops-bl
 gh workflow run project-private-r2-bucket.yml --ref main -f project=shadowops-black-protocol -f operation=create -f confirm_bucket=blackprotocol-staging-private
 ```
 
+### Offline private R2 candidate
+
+`scripts/project_private_r2_package.py` turns an admitted export ZIP into
+`runtime/` plus a deterministic `release.json`, without network access.
+The ZIP must match the admitted digest and may contain only the closed list
+of single-thread Godot Web files (HTML, JS, WASM and PCK required; icons and
+audio worklets optional; no folders, links or other names). The content ID
+is the first 16 hex characters of SHA-256 over each file's name, hash and
+size, like Pawn Action's. Keys are `releases/<id>/<file>` in the project's
+own bucket. `validate` recomputes everything from disk, and
+`publishAuthorized` is always false: uploading is a separate step.
+
+Black Protocol run 51303077437 (main e2d94d57) gives release
+`38ddb728f2dade2f`: 7 files, `index.wasm` (39.5 MB) too large for Pages.
+
+```sh
+python3 scripts/project_private_r2_package.py prepare shadowops-black-protocol --zip web.zip --source-sha SHA --run-id RUN --artifact-id ID --digest sha256:DIGEST --out candidate
+python3 scripts/project_private_r2_package.py validate shadowops-black-protocol --out candidate --source-sha SHA
+```
+
 ### Source-only release registrations
 
 `config/release-sources/` adds metadata-only registrations for projects whose
