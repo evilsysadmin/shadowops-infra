@@ -9,7 +9,9 @@ its historical `pending_accounts` name; native documents have an explicit
 Registration inserts a fresh random UUIDv4 and Argon2id password hash, with
 credential/session versions 1. Names are case-insensitive ASCII identifiers
 (3–32 characters, letter first, then letters/digits/underscore); passwords need
-at least 15 Unicode code points and at most 4096 UTF-8 bytes. The existing unique
+at least 8 Unicode code points, one punctuation or symbol code point (whitespace
+alone does not count), and at most 4096 UTF-8 bytes. This policy applies only to
+staging enrollment and password recovery; existing passwords remain valid. The existing unique
 `environment,source,alias_key` index prevents concurrent/case-only duplicates.
 No session or product profile is created until the respective login/use.
 
