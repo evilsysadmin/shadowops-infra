@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sys
 import unittest
@@ -19,6 +20,22 @@ class JourneyTests(unittest.TestCase):
   import tempfile
   temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup)
   return journey.JourneyCheckpoint(Path(temp.name)/'pending.json')
+ def test_configured_invitation_requires_exact_code_before_registration(self):
+  code='synthetic-invite-operator-2026'
+  configured={**CONFIG,'registration_invite_sha256':hashlib.sha256(code.encode()).hexdigest()}
+  for invalid in (None,'incorrect-invite-operator-2026'):
+   with self.assertRaises(journey.JourneyError):
+    journey.perform(PORT,NETWORK,'ca',configured,http=lambda *a,**k:self.fail('unexpected request'),nonce=NONCE,checkpoint=self.new_checkpoint(),invite_code=invalid)
+  sent=[]
+  def http(port,ca,path,payload,cookie=None):
+   if path.endswith('/register'):
+    sent.append(payload.get('inviteCode'))
+    return 401,''
+   self.fail('unexpected subsequent request')
+  with self.assertRaises(journey.JourneyError):
+   journey.perform(PORT,NETWORK,'ca',configured,http=http,nonce=NONCE,checkpoint=self.new_checkpoint(),invite_code=code)
+  self.assertEqual(sent,[code])
+
  def test_register_promote_admin_and_remove_only_synthetic_account(self):
   calls=[]
   def http(port,ca,path,payload,cookie=None):

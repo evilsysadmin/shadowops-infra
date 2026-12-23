@@ -3,7 +3,9 @@ package runtime
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -33,6 +35,8 @@ func runtimeFixture(t *testing.T) ServiceConfig {
 		t.Fatal(err)
 	}
 	cfg := syntheticServiceConfig(t)
+	digest := sha256.Sum256([]byte("synthetic-runtime-invite-2026"))
+	cfg.RegistrationInviteSHA256 = hex.EncodeToString(digest[:])
 	cfg.MongoURI = uri
 	cfg.MongoCA = string(ca)
 	return cfg
@@ -103,7 +107,8 @@ func TestServiceRuntimeStartsOnlyWithNarrowTLSRoleAndServesRealAccountFlow(t *te
 		t.Fatal("incorrect runtime source receipt")
 	}
 	credentials := `{"username":"runtime_player","password":"synthetic-runtime-password-2026"}`
-	_, registration := request("/api/identity/register", "https://"+serviceHost, credentials, "", nil, 201)
+	request("/api/identity/register", "https://"+serviceHost, credentials, "", nil, 401)
+	_, registration := request("/api/identity/register", "https://"+serviceHost, strings.TrimSuffix(credentials, "}")+`,"inviteCode":"synthetic-runtime-invite-2026"}`, "", nil, 201)
 	if !bytes.Contains(registration, []byte(`"recoveryCode":"sor1_`)) {
 		t.Fatal("runtime enrollment failed")
 	}
@@ -309,7 +314,7 @@ func TestServiceRuntimeAdminInventoryOptInAndRoles(t *testing.T) {
 		return response.Header, data
 	}
 	credentials := `{"username":"inventory_admin","password":"synthetic-inventory-password-2026"}`
-	request("/api/identity/register", credentials, nil, 201)
+	request("/api/identity/register", strings.TrimSuffix(credentials, "}")+`,"inviteCode":"synthetic-runtime-invite-2026"}`, nil, 201)
 	headers, _ := request("/api/identity/login", credentials, nil, 204)
 	cookies := (&http.Response{Header: headers}).Cookies()
 	if len(cookies) != 1 {
