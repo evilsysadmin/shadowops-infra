@@ -42,8 +42,9 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: bridgesquad-staging
+  group: ${{ github.event_name == 'pull_request' && format('bridgesquad-staging-pr-{0}', github.run_id) || 'bridgesquad-staging' }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   contracts:
