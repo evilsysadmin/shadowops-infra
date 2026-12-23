@@ -14,6 +14,7 @@ import urllib.request
 from github_evidence_retry import GithubReadMetrics, GithubUpstreamUnavailable, open_github_get
 
 SHA = re.compile(r"[a-f0-9]{40}\Z")
+RUN_EVENTS = ("push", "workflow_dispatch")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
 
 
@@ -68,9 +69,13 @@ class ReleasePolicy:
     # New consumers must retain the strict defaults.
     require_head_repository: bool = True
     require_artifact_run: bool = True
+    # The run event Infra accepts as evidence. Profiles fix it; a game can
+    # never widen it. workflow_dispatch means an explicit export on main.
+    event: str = "push"
 
     def __post_init__(self):
         if (not re.fullmatch(r"evilsysadmin/[a-z0-9][a-z0-9-]*", self.repository)
+                or self.event not in RUN_EVENTS
                 or not re.fullmatch(r"[a-zA-Z0-9_-]+\.ya?ml", self.workflow)
                 or not re.fullmatch(r"[a-z0-9-]+-", self.artifact_prefix)
                 or type(self.max_zip) is not int or not 0 < self.max_zip <= 50 * 1024 * 1024
@@ -98,6 +103,16 @@ SEALED_HTML_JOBS = (
     })),
 )
 SEALED_HTML_MAX_ZIP = 2_000_000
+# Godot Web: the build ships from a private R2 bucket behind Identity, never
+# as Pages files (WASM exceeds the Pages per-file limit). The source exports
+# on every run but uploads a candidate only from an explicit dispatch on main.
+PRIVATE_R2_GODOT_JOBS = (
+    ("export", frozenset({
+        "Import and export a non-published candidate",
+        "Boot the export in Chromium",
+        "Upload SHA-bound Web candidate for Infra admission",
+    })),
+)
 
 
 def profile_policy(profile, repository, artifact_namespace, max_zip):
@@ -114,6 +129,9 @@ def profile_policy(profile, repository, artifact_namespace, max_zip):
             raise AdmissionError("Sealed HTML artifact budget exceeded")
         return ReleasePolicy(repository, "pages.yml", SEALED_HTML_JOBS,
                              artifact_namespace + "-private-release-", max_zip)
+    if profile == "private-r2-godot-v1":
+        return ReleasePolicy(repository, "web-export.yml", PRIVATE_R2_GODOT_JOBS,
+                             artifact_namespace + "-", max_zip, event="workflow_dispatch")
     raise AdmissionError("Unknown trusted release profile")
 
 
@@ -137,7 +155,8 @@ class GithubEvidenceReader:
         return (
             re.escape(prefix) + r"(?:/commits/main|/actions/workflows/"
             + re.escape(self.policy.workflow)
-            + r"/runs\?head_sha=[a-f0-9]{40}&branch=main&event=push&per_page=50"
+            + r"/runs\?head_sha=[a-f0-9]{40}&branch=main&event="
+            + re.escape(self.policy.event) + r"&per_page=50"
             + r"|/actions/runs/[1-9][0-9]*/(?:jobs|artifacts)\?per_page=100)"
         )
 
@@ -192,7 +211,7 @@ def _admit_evidence(reader, expected_sha, policy):
     """Validate immutable CI and artifact provenance; caller must fence lineage."""
     prefix = "/repos/" + policy.repository
     query = urllib.parse.urlencode({
-        "head_sha": expected_sha, "branch": "main", "event": "push", "per_page": 50,
+        "head_sha": expected_sha, "branch": "main", "event": policy.event, "per_page": 50,
     })
     result = reader.get(f"{prefix}/actions/workflows/{policy.workflow}/runs?" + query)
     runs = result.get("workflow_runs") if isinstance(result, dict) else None
@@ -202,12 +221,12 @@ def _admit_evidence(reader, expected_sha, policy):
     # Invalid provenance, failed/cancelled CI and invalid proof stay hard errors.
     matching = [run for run in runs if isinstance(run, dict)
                 and run.get("head_sha") == expected_sha
-                and run.get("head_branch") == "main" and run.get("event") == "push"]
+                and run.get("head_branch") == "main" and run.get("event") == policy.event]
     for run in runs:
         if not isinstance(run, dict) or any((
             run.get("head_sha") != expected_sha,
             run.get("head_branch") != "main",
-            run.get("event") != "push",
+            run.get("event") != policy.event,
             run.get("status") != "completed",
             run.get("conclusion") != "success",
         )):

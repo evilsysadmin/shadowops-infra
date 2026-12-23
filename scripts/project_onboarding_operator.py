@@ -1093,8 +1093,7 @@ def run(env, *, root=onboarding.ROOT, runner=subprocess.run):
             for phase in report["phases"]:
                 if phase["id"] == "publish-frontend":
                     phase["status"] = "existing-football-reconciler"
-        elif (report.get("release", {}).get("profile") == "protected-web-v1"
-              or report.get("staging_domain") == onboarding.LOCKED_DOMAIN) and len(project) <= 45:
+        elif onboarding.locked_domain_eligible(report) and len(project) <= 45:
             report["operator_commands"].update({
                 "apply": "make onboard-game PROJECT=" + project + " MODE=apply",
                 "verify": "make onboard-game PROJECT=" + project + " MODE=verify",

@@ -129,6 +129,31 @@ verify mode stays unchanged. The shadow step cannot write deployment outputs
 and remains non-authoritative; a failed observation must not be interpreted
 as a successful parity result.
 
+### Godot Web from private R2: private-r2-godot-v1
+
+`{"profile": "private-r2-godot-v1", "max_zip": <= 52428800}` is the shared
+release profile for Godot Web games. Their WASM exceeds the Pages per-file
+limit, so the build is meant to ship from a private R2 bucket behind
+Identity, never as Pages files. It generalizes the Pawn Action path, which
+keeps its own scripts until it proves parity.
+
+Admission is the same strict exact-main metadata check, with the profile
+fixing the source contract: workflow `web-export.yml`, job `export`, steps
+`Import and export a non-published candidate`, `Boot the export in Chromium`
+and `Upload SHA-bound Web candidate for Infra admission`, and artifact
+`<pages-project>-<sha>`. Only a `workflow_dispatch` run on main counts: the
+game exports and boots on every push, but uploads a candidate only from an
+explicit export. `ReleasePolicy.event` carries this; existing profiles keep
+`push`, and the GitHub reader allowlist follows the policy's event.
+
+The profile is eligible for the shared locked-domain phases (empty Pages
+project, deny-all holding Worker, staging domain). Pages publication, the
+protected-web Identity Worker and the registered package adapter still
+require `protected-web-v1`, so `publish-frontend` stays
+`blocked-specialized-delivery` until the private delivery adapter is reviewed.
+Black Protocol will move to this profile once its first explicit export on
+main exists, with `max_zip` set from that artifact.
+
 ### Source-only release registrations
 
 `config/release-sources/` adds metadata-only registrations for projects whose
