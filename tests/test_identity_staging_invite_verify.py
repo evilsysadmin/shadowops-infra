@@ -51,3 +51,30 @@ class VerifyTests(unittest.TestCase):
         with self.assertRaises(op.VerifyBlocked):
             op.verify(ENV,request=req)
         self.assertEqual(calls[-1],"/api/identity/logout")
+
+    def test_release_http_status_is_redacted_and_phase_specific(self):
+        with self.assertRaises(op.VerifyBlocked) as cm:
+            op.verify(ENV,request=lambda *a:(403,b"private-body"))
+        self.assertEqual(cm.exception.phase,"release-before")
+        self.assertEqual(cm.exception.status,403)
+        self.assertNotIn("private-body",str(cm.exception))
+
+    def test_wrong_invite_phase_distinguished_from_correct_duplicate(self):
+        def req(path,body=None):
+            if path.endswith('/release'):
+                return 200,json.dumps({"service":"shadowops-identity","environment":"staging","source_sha":"a"*40}).encode()
+            if path.endswith(('/login','/logout')):
+                return 204,b''
+            return (401 if not body.get('inviteCode') else 403),b'private-body'
+        with self.assertRaises(op.VerifyBlocked) as cm:
+            op.verify(ENV,request=req)
+        self.assertEqual(cm.exception.phase,"invite-wrong")
+        self.assertEqual(cm.exception.status,403)
+
+    def test_transport_failure_has_constant_phase(self):
+        def req(*a):
+            raise OSError("private transport context")
+        with self.assertRaises(op.VerifyBlocked) as cm:
+            op.verify(ENV,request=req)
+        self.assertEqual(cm.exception.phase,"release-before-transport")
+        self.assertIsNone(cm.exception.status)
