@@ -157,7 +157,8 @@ class GithubEvidenceReader:
             + re.escape(self.policy.workflow)
             + r"/runs\?head_sha=[a-f0-9]{40}&branch=main&event="
             + re.escape(self.policy.event) + r"&per_page=50"
-            + r"|/actions/runs/[1-9][0-9]*/(?:jobs|artifacts)\?per_page=100)"
+            + r"|/actions/runs/[1-9][0-9]*/(?:jobs|artifacts)\?per_page=100"
+            + r"|/compare/[a-f0-9]{40}\.\.\.[a-f0-9]{40}\?per_page=1)"
         )
 
     def get(self, path):
@@ -196,14 +197,32 @@ def current_sha(reader, policy):
     return sha
 
 
-def admit(reader, expected_sha, policy):
+def _require_lineage(reader, expected_sha, policy, allow_ancestor):
+    current = current_sha(reader, policy)
+    if current == expected_sha:
+        return
+    if not allow_ancestor:
+        raise SourceSuperseded("Source main has advanced or does not match")
+    # Only an immutable upload of an explicit export may lag main, and only
+    # when main contains it: strictly ahead, never behind or diverged.
+    data = reader.get(f"/repos/{policy.repository}/compare/{expected_sha}...{current}?per_page=1")
+    base = data.get("base_commit") if isinstance(data, dict) else None
+    merge = data.get("merge_base_commit") if isinstance(data, dict) else None
+    if not (isinstance(data, dict) and data.get("status") == "ahead"
+            and type(data.get("ahead_by")) is int and data["ahead_by"] > 0
+            and type(data.get("behind_by")) is int and data["behind_by"] == 0
+            and isinstance(base, dict) and base.get("sha") == expected_sha
+            and isinstance(merge, dict) and merge.get("sha") == expected_sha):
+        raise AdmissionError("Source is not an ancestor of current main")
+
+
+def admit(reader, expected_sha, policy, *, allow_ancestor=False):
+    """Exact current main by default; allow_ancestor admits an older main commit."""
     if not isinstance(expected_sha, str) or not SHA.fullmatch(expected_sha):
         raise AdmissionError("Exact lowercase 40-hex source main SHA required")
-    if current_sha(reader, policy) != expected_sha:
-        raise SourceSuperseded("Source main has advanced or does not match")
+    _require_lineage(reader, expected_sha, policy, allow_ancestor)
     proof = _admit_evidence(reader, expected_sha, policy)
-    if current_sha(reader, policy) != expected_sha:
-        raise SourceSuperseded("Source main advanced during admission")
+    _require_lineage(reader, expected_sha, policy, allow_ancestor)
     return proof
 
 

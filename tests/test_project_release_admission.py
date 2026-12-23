@@ -189,6 +189,38 @@ class PrivateR2GodotProfileTests(unittest.TestCase):
         with self.assertRaises(shared.AdmissionError):
             push.get(base + "ci.yml" + query.format("workflow_dispatch"))
 
+    def test_ancestor_of_main_only_when_explicitly_allowed(self):
+        policy = self.policy()
+        main = "c" * 40
+        base = self.reader(policy, [self.run_row("workflow_dispatch")])
+
+        def reader(compare):
+            class Reader:
+                def get(_, path):
+                    if path.endswith("/commits/main"):
+                        return {"sha": main}
+                    if "/compare/" in path:
+                        self.assertEqual(path, "/repos/" + self.REPO + "/compare/"
+                                         + self.SHA + "..." + main + "?per_page=1")
+                        return compare
+                    return base.get(path)
+            return Reader()
+        ahead = {"status": "ahead", "ahead_by": 3, "behind_by": 0,
+                 "base_commit": {"sha": self.SHA}, "merge_base_commit": {"sha": self.SHA}}
+        proof = shared.admit(reader(ahead), self.SHA, policy, allow_ancestor=True)
+        self.assertEqual(proof["run_id"], 42)
+        with self.assertRaises(shared.SourceSuperseded):
+            shared.admit(reader(ahead), self.SHA, policy)
+        for bad in ({**ahead, "status": "diverged", "behind_by": 1}, {**ahead, "behind_by": 1},
+                    {**ahead, "merge_base_commit": {"sha": "d" * 40}}, {**ahead, "ahead_by": 0}, {}):
+            with self.subTest(bad=bad), self.assertRaises(shared.AdmissionError):
+                shared.admit(reader(bad), self.SHA, policy, allow_ancestor=True)
+        route = shared.GithubEvidenceReader(policy, private=False)._allowed_route()
+        import re
+        self.assertTrue(re.fullmatch(route, "/repos/" + self.REPO + "/compare/"
+                                     + self.SHA + "..." + main + "?per_page=1"))
+        self.assertFalse(re.fullmatch(route, "/repos/" + self.REPO + "/compare/main...HEAD?per_page=1"))
+
     def test_existing_profiles_keep_push_and_events_are_closed(self):
         for profile, budget in (("protected-web-v1", 1000), ("sealed-html-v1", 1000)):
             self.assertEqual(shared.profile_policy(profile, self.REPO, "game", budget).event, "push")
