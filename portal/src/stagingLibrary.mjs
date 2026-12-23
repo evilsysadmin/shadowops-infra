@@ -62,8 +62,8 @@ const GAMES = Object.freeze([
   [
     "bridge",
     "Matthias Bridge Squad",
-    "ESTRATEGIA · CARTAS",
-    "Cada baza cuenta. Juega con tu equipo.",
+    "ACCIÓN · ARCADE",
+    "Dirige tu escuadrón, cruza puertas de bonificación y supera cada misión.",
     "#bbaaec",
     "bridgesquad"
   ],
@@ -71,16 +71,16 @@ const GAMES = Object.freeze([
     "tactics",
     "Tactics of Matthias",
     "ESTRATEGIA · FANTASÍA",
-    "Modo integrado en Chronicles of Matthias.",
+    "Combate por casillas y progresión táctica en el universo de Matthias.",
     "#bfa58d",
     null,
-    "Dentro de Chronicles"
+    "Juego independiente en desarrollo"
   ],
   [
     "black-protocol",
     "ShadowOps: Black Protocol",
     "ACCIÓN · 3D",
-    "Un nuevo mundo está tomando forma.",
+    "Intriga, decisiones y espionaje en un mundo de sombras.",
     "#a0a9ba",
     null,
     "En desarrollo"
@@ -105,6 +105,8 @@ const COVERS = Object.freeze({
   pawn: new URL('./covers/pawn-cover.webp', import.meta.url).href,
   billiards: new URL('./covers/billiards-cover.webp', import.meta.url).href,
   bridge: new URL('./covers/bridge-cover.webp', import.meta.url).href,
+  tactics: new URL('./covers/tactics-cover.webp', import.meta.url).href,
+  'black-protocol': new URL('./covers/black-protocol-cover.webp', import.meta.url).href,
 });
 
 export function stagingGamesForHost(hostname) {

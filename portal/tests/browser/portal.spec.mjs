@@ -549,8 +549,8 @@ for (const width of [360,390,430,1440]) {
     await expect(page.locator('.library-card[data-game="tactics"] a')).toHaveCount(0);
     await expect(page.locator('.library-card[data-game="black-protocol"] a')).toHaveCount(0);
     await expect(page.locator('canvas')).toHaveCount(0);
-    await expect(page.locator('.library-cover')).toHaveCount(8);
-    for (const id of ['chess','chronicles','star','tactical','football','pawn','billiards','bridge']) {
+    await expect(page.locator('.library-cover')).toHaveCount(10);
+    for (const id of ['chess','chronicles','star','tactical','football','pawn','billiards','bridge','tactics','black-protocol']) {
       const cover=page.locator(`.library-card[data-game="${id}"] .library-cover`);
       await cover.scrollIntoViewIfNeeded();
       await expect.poll(()=>cover.evaluate(img=>img.complete && img.naturalWidth===960)).toBe(true);
