@@ -59,6 +59,19 @@ class CustodyOperatorTests(unittest.TestCase):
             write=write, inspect=lambda *_a, **_k: {**result, "changed": False})
         return calls, deps
 
+    def test_safe_finite_agent_and_vault_error_categories(self):
+        for error, expected in (
+            (operator.InventoryError("Host fingerprint execution timed out"), "agent-poll-timeout"),
+            (operator.InventoryError("OCI Run Command plugin not healthy"), "agent-unhealthy"),
+            (operator.InventoryError("Host fingerprint BAD_EXIT"), "agent-command-exit"),
+            (operator.CustodyBlocked("Update not verified; inspect before retry"), "vault-update-unverified-inspect"),
+            (operator.CustodyBlocked("Custody readback mismatch"), "vault-readback-mismatch-inspect"),
+            (operator.InventoryError("synthetic private output"), "inventory-unclassified"),
+            (operator.CustodyBlocked("synthetic private output"), "vault-unclassified"),
+        ):
+            with self.subTest(expected=expected):
+                self.assertEqual(operator.blocked_reason(error), expected)
+
     def test_registered_project_gets_fresh_readers_before_single_cas(self):
         calls, deps = self.fixture()
         result = operator.execute(object(), ENV, **deps)
