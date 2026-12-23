@@ -22,6 +22,7 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(len(result["products"]), len(registry.doctor.registered_audiences(self.contract)))
         self.assertFalse(result["live_ownership_verified"])
         self.assertEqual(self.data["products"]["universe-portal"], {"mode": "none-requested"})
+        self.assertEqual(self.data["products"]["tactics"], {"mode": "unclassified"})
         self.assertFalse(result["apply_admitted"])
 
     def test_unclassified_is_not_none_requested(self):
