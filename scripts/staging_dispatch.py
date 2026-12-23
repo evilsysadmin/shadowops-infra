@@ -93,10 +93,13 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def identity_release():
     req = urllib.request.Request("https://id-staging.shadowops.dpdns.org/api/identity/release",
-                                 headers={"Cache-Control": "no-cache"}, method="GET")
+                                 headers={"Cache-Control": "no-cache", "Accept": "application/json",
+                                          "User-Agent": "ShadowOps-Portal-Synthetic-Receipt/1"}, method="GET")
     with urllib.request.build_opener(NoRedirect()).open(req, timeout=10) as response:
         require(response.status == 200)
-        return json.loads(response.read(4097))
+        body = response.read(4097)
+        require(len(body) <= 4096)
+        return json.loads(body)
 
 
 def probe(env, read=identity_release):
