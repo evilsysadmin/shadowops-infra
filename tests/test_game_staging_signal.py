@@ -64,6 +64,9 @@ elif args[:2] == ["workflow", "run"]:
         "evilsysadmin/snooker-of-matthias": ("snooker-pages-release.yml", []),
         "evilsysadmin/matthias-bridge-squad": ("bridgesquad-source-admission.yml", []),
         "evilsysadmin/tactical-shadowops": ("tactical-staging.yml", ["-f", "mode=release"]),
+        "evilsysadmin/ShadowOps-black-protocol": ("project-private-r2-update.yml", [
+            "-f", "project=shadowops-black-protocol", "-f", "source_sha=" + os.environ["SOURCE_SHA"],
+            "-f", "previous_sha=", "-f", "confirm=UPDATE_PRIVATE_R2_STAGING"]),
     }
     publisher, inputs = routes[os.environ["SOURCE_REPO"]]
     assert args == ["workflow", "run", publisher, "--repo", "evilsysadmin/shadowops-infra", "--ref", "main"] + inputs
@@ -120,6 +123,7 @@ os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
             ("snooker-of-matthias", "ci.yml"),
             ("matthias-bridge-squad", "pages.yml"),
             ("tactical-shadowops", "ci.yml"),
+            ("ShadowOps-black-protocol", "web-export.yml"),
         ):
             with self.subTest(repo=repo, ci_path=ci_path):
                 result, calls = self.run_signal(repo="evilsysadmin/" + repo, ci_path=".github/workflows/" + ci_path)

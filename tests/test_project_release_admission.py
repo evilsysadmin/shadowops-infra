@@ -138,28 +138,28 @@ class PrivateR2GodotProfileTests(unittest.TestCase):
     def test_profile_fixes_workflow_job_event_and_namespace(self):
         policy = self.policy()
         self.assertEqual((policy.workflow, policy.event, policy.artifact_prefix),
-                         ("web-export.yml", "workflow_dispatch", "blackprotocol-staging-"))
+                         ("web-export.yml", "push", "blackprotocol-staging-"))
         self.assertEqual([name for name, _ in policy.jobs], ["export"])
         self.assertTrue(policy.require_head_repository and policy.require_artifact_run)
         with self.assertRaises(shared.AdmissionError):
             shared.profile_policy("private-r2-godot-v1", self.REPO, "blackprotocol-staging",
                                   50 * 1024 * 1024 + 1)
 
-    def test_admits_only_an_explicit_export_on_main(self):
+    def test_admits_only_an_export_pushed_to_main(self):
         policy = self.policy()
-        proof = shared.admit(self.reader(policy, [self.run_row("workflow_dispatch")]), self.SHA, policy)
+        proof = shared.admit(self.reader(policy, [self.run_row("push")]), self.SHA, policy)
         self.assertEqual(proof, {"source_sha": self.SHA, "run_id": 42, "artifact_id": 7,
                                  "artifact_digest": "sha256:" + "c" * 64,
                                  "artifact_name": "blackprotocol-staging-" + self.SHA})
-        # A push run (export without upload) is never evidence for this profile.
+        # A manual run is not evidence: only what was pushed to main is delivered.
         with self.assertRaises(shared.AdmissionError):
-            shared.admit(self.reader(policy, [self.run_row("push")]), self.SHA, policy)
+            shared.admit(self.reader(policy, [self.run_row("workflow_dispatch")]), self.SHA, policy)
         with self.assertRaises(shared.SourceCIPending):
             shared.admit(self.reader(policy, []), self.SHA, policy)
 
     def test_head_repository_matches_github_display_casing_only(self):
         policy = self.policy()
-        row = self.run_row("workflow_dispatch")
+        row = self.run_row("push")
         row["head_repository"] = {"full_name": "evilsysadmin/ShadowOps-black-protocol"}
         self.assertEqual(shared.admit(self.reader(policy, [row]), self.SHA, policy)["run_id"], 42)
         for other in ("evilsysadmin/ShadowOps-black-protocol-fork", "attacker/ShadowOps-black-protocol",
@@ -174,25 +174,25 @@ class PrivateR2GodotProfileTests(unittest.TestCase):
                         "Upload SHA-bound Web candidate for Infra admission"):
             steps = shared.PRIVATE_R2_GODOT_JOBS[0][1] - {missing}
             with self.assertRaises(shared.AdmissionError):
-                shared.admit(self.reader(policy, [self.run_row("workflow_dispatch")], steps),
+                shared.admit(self.reader(policy, [self.run_row("push")], steps),
                              self.SHA, policy)
 
     def test_reader_allowlist_follows_the_profile_event(self):
-        dispatch = shared.GithubEvidenceReader(self.policy(), private=False)
+        godot = shared.GithubEvidenceReader(self.policy(), private=False)
         push = shared.GithubEvidenceReader(
             shared.profile_policy("protected-web-v1", self.REPO, "blackprotocol-staging", 1000),
             private=False)
         query = "/runs?head_sha=" + self.SHA + "&branch=main&event={}&per_page=50"
         base = "/repos/" + self.REPO + "/actions/workflows/"
         with self.assertRaises(shared.AdmissionError):
-            dispatch.get(base + "web-export.yml" + query.format("push"))
+            godot.get(base + "web-export.yml" + query.format("workflow_dispatch"))
         with self.assertRaises(shared.AdmissionError):
             push.get(base + "ci.yml" + query.format("workflow_dispatch"))
 
     def test_ancestor_of_main_only_when_explicitly_allowed(self):
         policy = self.policy()
         main = "c" * 40
-        base = self.reader(policy, [self.run_row("workflow_dispatch")])
+        base = self.reader(policy, [self.run_row("push")])
 
         def reader(compare):
             class Reader:

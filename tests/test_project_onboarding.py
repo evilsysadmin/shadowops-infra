@@ -1362,7 +1362,7 @@ class OnboardingTests(unittest.TestCase):
         policy = onboarding.release_policy("shadowops-black-protocol")
         self.assertEqual((policy.repository, policy.workflow, policy.event, policy.artifact_prefix),
                          ("evilsysadmin/shadowops-black-protocol", "web-export.yml",
-                          "workflow_dispatch", "blackprotocol-staging-"))
+                          "push", "blackprotocol-staging-"))
         self.assertIn("shadowops-black-protocol", onboarding.release_catalog())
         report = onboarding.plan("shadowops-black-protocol")
         phases = {p["id"]: p["status"] for p in report["phases"]}
