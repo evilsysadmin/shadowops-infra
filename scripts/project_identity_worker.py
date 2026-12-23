@@ -14,8 +14,13 @@ COUNTS = {'HOST':1,'COOKIE':1,'BINDING':1,'AGENT':2,'API_PREFIX':5,'LOGIN_QUERY'
 
 
 def render(descriptor, identity):
+    return render_template(template_values(descriptor, identity))
+
+
+def template_values(descriptor, identity, profile="protected-web-v1"):
+    """Exact template fields for one validated descriptor of one release profile."""
     onboarding.validate(descriptor, identity)
-    if descriptor.get("release", {}).get("profile") != "protected-web-v1":
+    if descriptor.get("release", {}).get("profile") != profile:
         raise onboarding.OnboardingError("Unsupported Identity Worker profile")
     audience = descriptor["identity"]["audience"]
     if len(audience) > 45:
@@ -44,7 +49,7 @@ def render(descriptor, identity):
                    else "Una aplicación protegida mediante ShadowOps ID."),
         "HOST_COMMENT": "exact Tactical host" if tactical else "exact application host",
     }
-    return render_template(values)
+    return values
 
 
 def render_template(values):

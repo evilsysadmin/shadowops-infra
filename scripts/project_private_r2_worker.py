@@ -1,0 +1,172 @@
+"""Offline compiler for a private-r2-godot-v1 staging Worker.
+
+The Worker is the shared, reviewed protected-web Identity gate. Only its
+delivery step changes: instead of Pages static assets it streams one pinned
+release from the project's private R2 bucket. The release id, the exact file
+names, content types and byte sizes are compiled into the Worker from a
+validated candidate, so no binding, variable, query or header can select
+another object.
+
+Rendering or packaging does not provision a credential, bind a bucket,
+activate an Identity audience, deploy or authorize publication.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+import project_identity_worker as workers
+import project_onboarding as onboarding
+import project_private_r2 as private_r2
+import project_private_r2_package as package
+
+BINDING = "PRIVATE_R2"
+RELEASE = re.compile(r"[a-f0-9]{16}\Z")
+WORKER = "_worker.js"
+# Pinned Pages/Worker static assets are never part of this delivery.
+ROUTES = {"version": 1, "include": ["/*"], "exclude": []}
+CALLBACK = "?shadowops=central"
+
+ASSETS_BLOCK = b"""  let response;
+  try{response=await env.ASSETS.fetch(request);}catch{throw new Denied(503,'edge_assets');}
+  if(response.status>=500)throw new Denied(503,'edge_assets');
+  const next=new Response(response.body,response);
+  next.headers.set('Cache-Control','no-store');return next;
+"""
+HANDLE = b"export async function handle(request,env,options={}){\n"
+# Awaited inside the gate's try: a broken release must become its 503, not escape it.
+DELIVER = b"  return await privateAsset(url,request,env);\n"
+
+DELIVERY = """// Private R2 delivery: exactly one compiled release, never Pages assets.
+// Reached only after authorize() accepted this request's live session.
+const RELEASE='__RELEASE__';
+const FILES=Object.freeze(__FILES__);
+const GODOT_HEADERS={...headers,'Cache-Control':'private, no-store, max-age=0, no-transform',
+ 'X-Frame-Options':'DENY','Cross-Origin-Opener-Policy':'same-origin',
+ 'Cross-Origin-Embedder-Policy':'require-corp','Cross-Origin-Resource-Policy':'same-origin',
+ 'Content-Security-Policy':"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' "+ISSUER+"; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; media-src 'self' blob:"};
+async function privateAsset(url,request,env){
+ const file=url.pathname==='/'?'index.html':url.pathname.slice(1);
+ if(!Object.hasOwn(FILES,file)||(url.search&&!(url.pathname==='/'&&url.search==='__CALLBACK__')))
+  return json({error:'not_found'},404);
+ // Every byte comes through a newly verified session: no partial transfers.
+ if(request.headers.has('Range'))return json({error:'range_not_supported'},416);
+ const bucket=env.__BINDING__;
+ if(!bucket||typeof bucket.get!=='function'||typeof bucket.head!=='function')
+  throw new Denied(503,'edge_private_bucket');
+ const [type,size]=FILES[file];
+ let object;
+ try{object=request.method==='HEAD'?await bucket.head('releases/'+RELEASE+'/'+file):await bucket.get('releases/'+RELEASE+'/'+file);}
+ catch{throw new Denied(503,'edge_private_bucket');}
+ // A missing or resized object is a broken release, never a user error.
+ if(!object||object.size!==size)throw new Denied(503,'edge_private_release');
+ if(request.method!=='HEAD'&&typeof object.body?.getReader!=='function')throw new Denied(503,'edge_private_release');
+ const extra=file==='index.html'?{'X-ShadowOps-Release':RELEASE}:{};
+ // R2 streams are length-bound by object metadata; set no synthetic length.
+ return new Response(request.method==='HEAD'?null:object.body,
+  {status:200,headers:{...GODOT_HEADERS,'Content-Type':type,...extra}});
+}
+"""
+
+
+class WorkerError(ValueError):
+    pass
+
+
+def files_for(project, candidate, *, root=onboarding.ROOT):
+    """Compile only from an exact, revalidated candidate of this project."""
+    try:
+        value = json.loads((Path(candidate) / "release.json").read_bytes())
+        sha = value["sourceSha"]
+        value = package.validate(project, candidate, sha, root=root)
+    except (OSError, ValueError, KeyError, TypeError, package.PackageError):
+        raise WorkerError("Validated private R2 candidate required") from None
+    release = value["release"]
+    files = value["files"]
+    if (not RELEASE.fullmatch(release) or not package.REQUIRED <= set(files)
+            or not set(files) <= set(package.CONTENT_TYPES)):
+        raise WorkerError("Unexpected private R2 release")
+    pinned = {}
+    for name, item in sorted(files.items()):
+        if (item["key"] != "releases/" + release + "/" + name
+                or item["contentType"] != package.CONTENT_TYPES[name]
+                or type(item["bytes"]) is not int or not 0 < item["bytes"] <= package.MAX_FILE):
+            raise WorkerError("Unexpected private R2 release entry")
+        pinned[name] = [item["contentType"], item["bytes"]]
+    return value, release, pinned
+
+
+def render(project, candidate, *, root=onboarding.ROOT):
+    descriptor = onboarding.catalog(root).get(project)
+    if descriptor is None:
+        raise WorkerError("Unknown staging project")
+    identity = onboarding.load_json(root / "config/identity/platform-contract.json")
+    try:
+        values = workers.template_values(descriptor, identity, private_r2.PROFILE)
+        output = workers.render_template(values)
+    except onboarding.OnboardingError:
+        raise WorkerError("Identity Worker template blocked") from None
+    value, release, pinned = files_for(project, candidate, root=root)
+    if value["hostname"] != descriptor["frontend"]["hostname"]:
+        raise WorkerError("Candidate host differs from the descriptor")
+    if output.count(ASSETS_BLOCK) != 1 or output.count(HANDLE) != 1 or b"env.ASSETS" not in output:
+        raise WorkerError("Unexpected Identity Worker delivery contract")
+    delivery = (DELIVERY.replace("__RELEASE__", release)
+                .replace("__FILES__", json.dumps(pinned, sort_keys=True, separators=(",", ":")))
+                .replace("__CALLBACK__", CALLBACK)
+                .replace("__BINDING__", BINDING)).encode("utf-8")
+    output = output.replace(ASSETS_BLOCK, DELIVER)
+    output = output.replace(HANDLE, delivery + HANDLE)
+    if b"env.ASSETS" in output or b"__" + b"CFG_" in output or b"__RELEASE__" in output:
+        raise WorkerError("Unresolved private R2 Worker contract")
+    return release, output
+
+
+def package_worker(project, candidate, destination, *, root=onboarding.ROOT):
+    """Write a Worker-only Pages directory: never any Godot runtime byte."""
+    release, output = render(project, candidate, root=root)
+    destination = Path(destination)
+    if destination.exists() or destination.is_symlink():
+        raise WorkerError("Worker package destination must not exist")
+    staging = destination.with_name(destination.name + ".partial")
+    if staging.exists() or staging.is_symlink():
+        raise WorkerError("Worker package staging path must not exist")
+    staging.mkdir(parents=True)
+    (staging / WORKER).write_bytes(output)
+    (staging / "_routes.json").write_bytes((json.dumps(ROUTES, sort_keys=True) + "\n").encode())
+    os.replace(staging, destination)
+    return {"project": project, "release": release, "binding": BINDING,
+            "credentialBinding": "SHADOWOPS_" + onboarding.catalog(root)[project]["identity"][
+                "audience"].upper().replace("-", "_") + "_SERVICE_CREDENTIAL",
+            "files": sorted(p.name for p in destination.iterdir()),
+            "deployAuthorized": False}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("project")
+    parser.add_argument("operation", choices=("render", "package"))
+    parser.add_argument("--candidate", required=True)
+    parser.add_argument("--out")
+    args = parser.parse_args(argv)
+    try:
+        if args.operation == "render":
+            if args.out:
+                raise WorkerError("render writes to stdout")
+            sys.stdout.buffer.write(render(args.project, args.candidate)[1])
+        else:
+            if not args.out:
+                raise WorkerError("package requires --out")
+            print("PRIVATE_R2_WORKER_PACKAGE " + json.dumps(
+                package_worker(args.project, args.candidate, args.out), sort_keys=True))
+        return 0
+    except (OSError, ValueError) as exc:
+        reason = str(exc) if isinstance(exc, WorkerError) else "I/O failure"
+        print("PRIVATE_R2_WORKER_BLOCKED " + reason, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
