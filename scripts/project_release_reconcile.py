@@ -32,7 +32,7 @@ def observations(*, reader_factory, projects=None, references=None,
     """
     if observe_protection and pages_client_factory is None:
         raise onboarding.OnboardingError("Protection observation requires staging inventory")
-    registered = onboarding.release_catalog(root)
+    registered = onboarding.fleet_release_catalog(root)
     names = sorted(registered) if projects is None else sorted(projects)
     references = {} if references is None else references
     if (not names or len(names) > MAX_PROJECTS or len(names) != len(set(names))

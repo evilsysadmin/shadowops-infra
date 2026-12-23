@@ -15,5 +15,8 @@
   },
   "backend": null,
   "persistence": null,
-  "staging_domain": "locked-holding-v1"
+  "release": {
+    "profile": "private-r2-godot-v1",
+    "max_zip": 33554432
+  }
 }

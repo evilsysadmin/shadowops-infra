@@ -180,6 +180,17 @@ def _release_catalog(projects, root):
     return result
 
 
+def fleet_release_catalog(root=ROOT):
+    """Releases the fleet observer compares with canonical Pages metadata.
+
+    private-r2-godot-v1 builds never ship as Pages deployments; their own
+    release step observes them, as Pawn Action's does.
+    """
+    projects = catalog(root)
+    return {name: entry for name, entry in release_catalog(root).items()
+            if projects.get(name, {}).get("release", {}).get("profile") != "private-r2-godot-v1"}
+
+
 def release_registration(project, root=ROOT):
     registered = release_catalog(root)
     require(project in registered, "Unknown or unconfigured release project")

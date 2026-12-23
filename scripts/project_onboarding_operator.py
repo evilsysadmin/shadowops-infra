@@ -707,11 +707,13 @@ def registered_source(project, *, root, runner):
 
 
 def locked_source(item, *, runner):
-    """Exact source main only, for a locked domain with no release profile.
+    """Exact source main only, for the locked-domain phases.
 
     No CI or artifact admission is claimed: nothing is published from it.
+    Pages-published profiles must use admission; private R2 Godot releases
+    are admitted by their own release step, from an explicit export.
     """
-    onboarding.require("release" not in item, "Release profile requires source admission")
+    onboarding.require(not pages_published(item), "Release profile requires source admission")
     sha = runner(["gh", "api", "--hostname", "github.com",
                   "repos/" + item["source"]["repository"] + "/commits/main", "--jq", ".sha"],
                  capture_output=True, text=True, timeout=30, check=True).stdout.strip()
@@ -719,8 +721,12 @@ def locked_source(item, *, runner):
     return sha
 
 
+def pages_published(item):
+    return item.get("release", {}).get("profile") == "protected-web-v1"
+
+
 def admitted_or_locked_source(project, item, *, root, runner):
-    if "release" in item:
+    if pages_published(item):
         return registered_source(project, root=root, runner=runner), "metadata-admitted"
     return locked_source(item, runner=runner), "main-observed-not-admitted"
 
