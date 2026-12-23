@@ -777,6 +777,28 @@ succeeded on 2026-12-23 (Pages 51280701216, holding 51280865360, domain
 51281066908); this is historical runner evidence, not current state.
 
 
+### Tactics of Matthias: independent locked staging domain
+
+Register `tactics-of-matthias` with the locked holding profile, dedicated
+Pages project `tactics-staging`, hostname
+`staging.tactics.shadowops.dpdns.org` and inert staging-only audience
+`tactics`. This is independent of Tactical ShadowOps and Chronicles.
+The Go API and its dedicated Mongo database are deferred; no release
+profile, application credentials, login activation or gameplay publication
+is authorized by DNS registration.
+
+```sh
+make onboard-game PROJECT=tactics-of-matthias MODE=plan
+make onboard-game PROJECT=tactics-of-matthias MODE=apply
+make onboard-game PROJECT=tactics-of-matthias MODE=verify
+```
+
+The same locked-domain contract requires a dedicated empty Pages project,
+verified deny-all shell, and dedicated project deploy and provision tokens
+before attaching DNS. Verify the canonical HTTPS 404 holding marker and
+provider receipt; no game launch link until independent authenticated
+gameplay is verified. Production remains unchanged.
+
 ### Pawn Action: from DNS to protected gameplay
 
 The existing locked-domain audit succeeded in run 49175788663 on 2026-12-13
