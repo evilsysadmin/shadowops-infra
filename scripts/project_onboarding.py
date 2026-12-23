@@ -263,7 +263,20 @@ def _plan(project, item):
     }
 
  
-def scaffold(project, *, access="private", root=ROOT):
+def project_pages_credentials(project):
+    require(matches(SLUG, project) and len(project) <= 45, "Invalid project credential identity")
+    prefix = "SHADOWOPS_" + project.upper().replace("-", "_") + "_PAGES_"
+    return {purpose.lower(): prefix + purpose + "_TOKEN" for purpose in ("DEPLOY", "PROVISION")}
+
+
+def locked_operator_commands(project):
+    require(matches(SLUG, project) and len(project) <= 45, "Invalid project credential identity")
+    prefix = "make onboard-game PROJECT=" + project + " MODE="
+    return {"apply": prefix + "apply", "credentials": prefix + "credentials",
+            "verify": prefix + "verify", "resume": prefix + "resume REQUEST_ID=PRINTED_REQUEST_ID"}
+
+
+def scaffold(project, *, access="private", profile="protected-web-v1", host_slug=None, root=ROOT):
     """Propose a new frontend-only staging descriptor and Identity registration.
 
     Never write files, request credentials, activate consumers or provision Pages.
@@ -272,38 +285,58 @@ def scaffold(project, *, access="private", root=ROOT):
     require(matches(SLUG, project) and len(project) <= 45,
             "Invalid scaffold project slug")
     require(access in ("private", "public"), "Invalid scaffold source access")
+    require(profile in ("protected-web-v1", LOCKED_DOMAIN), "Unsupported scaffold profile")
+    host_slug = project if host_slug is None else host_slug
+    require(matches(SLUG, host_slug) and len(host_slug) <= 45, "Invalid scaffold hostname slug")
     projects = catalog(root)
     registered = _release_catalog(projects, root)
     require(project not in projects and project not in registered,
             "Project already registered; use existing onboarding plan")
     identity = load_json(root / "config/identity/platform-contract.json")
-    frontend = {"provider": "cloudflare-pages", "project": project + "-staging",
-                "hostname": "staging." + project + ".shadowops.dpdns.org"}
-    consumer = {"audience": project, "origin": "https://" + frontend["hostname"],
+    frontend = {"provider": "cloudflare-pages", "project": host_slug + "-staging",
+                "hostname": "staging." + host_slug + ".shadowops.dpdns.org"}
+    consumer = {"audience": host_slug, "origin": "https://" + frontend["hostname"],
                 "status": "explicit-opt-in-required-not-activated"}
     read_secret = project.upper().replace("-", "_") + "_SOURCE_READ_TOKEN" if access == "private" else None
     descriptor = {"schema_version": 1, "project": project, "environment": "staging",
                   "source": {"repository": "evilsysadmin/" + project,
                              "access": access, "read_secret": read_secret},
-                  "identity": {"audience": project}, "frontend": frontend,
+                  "identity": {"audience": host_slug}, "frontend": frontend,
                   "backend": None, "persistence": None,
-                  "release": {"profile": "protected-web-v1", "max_zip": 30 * 1024 * 1024}}
+                  **({"staging_domain": LOCKED_DOMAIN} if profile == LOCKED_DOMAIN else
+                     {"release": {"profile": "protected-web-v1", "max_zip": 30 * 1024 * 1024}})}
     for other in projects.values():
         require(other["frontend"]["project"] != frontend["project"]
                 and other["frontend"]["hostname"] != frontend["hostname"]
-                and other["identity"]["audience"] != project
+                and other["identity"]["audience"] != host_slug
                 and (read_secret is None or other["source"]["read_secret"] != read_secret),
                 "Scaffold collides with existing project resources")
     try:
         consumers = identity["environments"]["staging"]["consumers"]
         require(isinstance(consumers, list), "Invalid staging consumer registry")
-        matches_existing = [c for c in consumers if c["audience"] == project
+        matches_existing = [c for c in consumers if c["audience"] == host_slug
                             or c["origin"] == consumer["origin"]]
         require(not matches_existing, "Scaffold collides with existing Identity registration")
         consumers.append(consumer)
     except (KeyError, TypeError):
         raise OnboardingError("Invalid canonical Identity contract") from None
     validate(descriptor, identity)
+    if profile == LOCKED_DOMAIN:
+        # Even without a release contract, reserve the prospective Pages namespace.
+        require(all(existing.artifact_prefix != frontend["project"] + "-"
+                    for existing, _ in registered.values()), "Scaffold collides with release namespace")
+        return {"schema_version": 1, "mode": "scaffold-only", "project": project,
+                "descriptor_path": "config/projects/" + project + ".json",
+                "descriptor": descriptor,
+                "identity_proposal": {"path": "config/identity/platform-contract.json",
+                                      "environment": "staging", "consumer": consumer},
+                "source_contract": {"repository": descriptor["source"]["repository"],
+                                    "admission": "main-observed-not-admitted"},
+                "required_project_credentials": project_pages_credentials(project),
+                "operator_commands": locked_operator_commands(project),
+                "remaining": ["review-and-register-descriptor", "review-and-register-identity-consumer",
+                              "reconcile-empty-pages-and-credentials", "verify-deny-only-holding-and-dns"],
+                "publication_authorized": False, "deployment": "not-executed"}
     policy = _release_policy(descriptor)
     require(all(existing.artifact_prefix != policy.artifact_prefix
                 for existing, _ in registered.values()), "Scaffold collides with release namespace")
@@ -482,6 +515,8 @@ def main():
     operation.add_argument("--catalog", action="store_true", help="Offline validated plan for every registered project")
     operation.add_argument("--scaffold", action="store_true", help="Propose new staging configuration without writing")
     parser.add_argument("--source-access", choices=("private", "public"), help="Source access for --scaffold (default private)")
+    parser.add_argument("--profile", choices=("protected-web-v1", LOCKED_DOMAIN), help="Scaffold profile")
+    parser.add_argument("--host-slug", help="Scaffold hostname, Pages and audience slug")
     operation.add_argument("--check-public", action="store_true", help="Read-only DNS and HTTPS reachability from this workstation")
     operation.add_argument("--inspect-pages", action="store_true", help="Read-only live Cloudflare inventory")
     operation.add_argument("--plan-pages-provision", action="store_true",
@@ -489,15 +524,16 @@ def main():
     operation.add_argument("--admit-release", metavar="SHA", help="Read-only strict exact-main metadata admission")
     operation.add_argument("--admit-current-release", action="store_true", help="Read-only strict current-main metadata admission")
     args = parser.parse_args()
-    if args.source_access is not None and not args.scaffold:
-        parser.error("--source-access requires --scaffold")
+    if any(v is not None for v in (args.source_access, args.profile, args.host_slug)) and not args.scaffold:
+        parser.error("Scaffold options require --scaffold")
     if args.catalog and args.project is not None:
         parser.error("--catalog cannot be combined with a project")
     if not args.catalog and args.project is None:
         parser.error("project is required unless --catalog is used")
     try:
         if args.scaffold:
-            print(json.dumps(scaffold(args.project, access=args.source_access or "private"),
+            print(json.dumps(scaffold(args.project, access=args.source_access or "private",
+                                     profile=args.profile or "protected-web-v1", host_slug=args.host_slug),
                              indent=2, sort_keys=True))
             return 0
         if args.catalog:

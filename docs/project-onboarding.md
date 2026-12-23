@@ -742,6 +742,25 @@ For a new project, use MODE=scaffold (optionally SOURCE_ACCESS=public), then
 review and register the proposed descriptor and Identity audience before
 calling plan/inspect. Generic publication is not granted by registration.
 
+For a game without a reviewed delivery profile, generate a safe locked-domain
+proposal in one command (no files, provider calls, or permission grants):
+
+```sh
+make onboard-game PROJECT=example-game MODE=scaffold SOURCE_ACCESS=public PROFILE=locked-holding-v1 HOST_SLUG=example
+```
+
+The proposal includes the exact descriptor, inert Identity registration,
+unique host and Pages namespace, required project-scoped token names and
+the operator commands. Review and merge those declarative changes first.
+Then `MODE=credentials` checks both token names in one read-only operation
+using the authenticated ShadowOps GitHub CLI account. It reports names and
+presence only; no token values or scope claims. After the empty Pages project
+exists, prepare both missing project credentials together and re-run
+`MODE=apply`; the same durable journal resumes, without replaying unknown
+writes. `MODE=verify` reports the locked HTTPS surface, not gameplay.
+The published CI and Identity gates remain independent.
+
+
 
 ### Locked staging domain without a release profile: Black Protocol
 
