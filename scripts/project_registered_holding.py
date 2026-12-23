@@ -54,7 +54,7 @@ def verify_shell(project, directory, *, root=onboarding.ROOT):
             "game_files": 0, "deployment": "not-executed"}
 
 
-def inventory(project, client, *, root=onboarding.ROOT, empty, allow_routing=False, bound=False):
+def inventory(project, client, *, root=onboarding.ROOT, empty, allow_routing=False, bound=False, private_r2_bound=False):
     name, host = registered._locked_target(project, root)
     state, snapshot = pages._inspect(client, project_name=name, hostname=host)
     state_tuple = tuple(state[k] for k in ("project", "domain", "dns"))
@@ -65,6 +65,12 @@ def inventory(project, client, *, root=onboarding.ROOT, empty, allow_routing=Fal
     if bound:
         from project_registered_identity import ConsumerPolicy
         binding = ConsumerPolicy(project, root=root).plan()["credential_binding"]
+    buckets = {}
+    if private_r2_bound:
+        import project_private_r2 as private_r2
+        if not bound:
+            raise HoldingBlocked("Private R2 binding requires the isolated Identity binding")
+        buckets = {"PRIVATE_R2": {"name": private_r2.target(project, root=root)["bucket"]}}
     configs = snapshot.get("deployment_configs") if isinstance(snapshot, dict) else None
     if not isinstance(configs, dict):
         raise HoldingBlocked("Pages protection unavailable")
@@ -83,7 +89,10 @@ def inventory(project, client, *, root=onboarding.ROOT, empty, allow_routing=Fal
                 raise HoldingBlocked("Expected isolated secret binding absent")
         elif variables:
             raise HoldingBlocked("Unexpected Pages binding")
-        for field in ("r2_buckets", "kv_namespaces", "d1_databases",
+        expected_buckets = buckets if mode == "production" else {}
+        if (cfg.get("r2_buckets") or {}) != expected_buckets:
+            raise HoldingBlocked("Unexpected Pages R2 binding")
+        for field in ("kv_namespaces", "d1_databases",
                       "durable_object_namespaces", "services", "ai_bindings",
                       "analytics_engine_datasets", "queues"):
             if cfg.get(field):
@@ -122,10 +131,11 @@ def probe(host, path, method):
         raise HoldingBlocked("Holding alias unavailable") from None
 
 
-def postflight(project, sha, client, *, root=onboarding.ROOT, check=probe, allow_routing=False, require_owned=False, bound=False):
+def postflight(project, sha, client, *, root=onboarding.ROOT, check=probe, allow_routing=False, require_owned=False, bound=False, private_r2_bound=False):
     if not isinstance(sha, str) or not SHA.fullmatch(sha):
         raise HoldingBlocked("Exact Infra revision required")
-    name, snapshot = inventory(project, client, root=root, empty=False, allow_routing=allow_routing, bound=bound)
+    name, snapshot = inventory(project, client, root=root, empty=False, allow_routing=allow_routing,
+                               bound=bound, **({"private_r2_bound": True} if private_r2_bound else {}))
     latest, canonical = snapshot.get("latest_deployment"), snapshot.get("canonical_deployment")
     if (not isinstance(canonical, dict) or not canonical.get("id")
             or not isinstance(latest, dict) or latest.get("id") != canonical["id"]
