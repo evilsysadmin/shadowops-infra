@@ -196,3 +196,10 @@ proof, and revise public integrity/browser tests to require guest denial
 and real account login, refresh and revocation. Stop before publishing if
 those requirements cannot be verified.
 
+# Delivery queue
+
+Protected staging delivery requests use a queue separate from PR checks. This
+prevents pending runs from evicting each other; it does not yet queue immutable
+game candidates. Ordinary delivery still resolves current Star Adventures main,
+and the exact-source and verified-predecessor migration remains outstanding.
+
