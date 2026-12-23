@@ -157,6 +157,17 @@ class PrivateR2GodotProfileTests(unittest.TestCase):
         with self.assertRaises(shared.SourceCIPending):
             shared.admit(self.reader(policy, []), self.SHA, policy)
 
+    def test_head_repository_matches_github_display_casing_only(self):
+        policy = self.policy()
+        row = self.run_row("workflow_dispatch")
+        row["head_repository"] = {"full_name": "evilsysadmin/ShadowOps-black-protocol"}
+        self.assertEqual(shared.admit(self.reader(policy, [row]), self.SHA, policy)["run_id"], 42)
+        for other in ("evilsysadmin/ShadowOps-black-protocol-fork", "attacker/ShadowOps-black-protocol",
+                      None):
+            row["head_repository"] = {"full_name": other}
+            with self.assertRaises(shared.AdmissionError):
+                shared.admit(self.reader(policy, [row]), self.SHA, policy)
+
     def test_skipped_boot_or_upload_step_is_refused(self):
         policy = self.policy()
         for missing in ("Boot the export in Chromium",
