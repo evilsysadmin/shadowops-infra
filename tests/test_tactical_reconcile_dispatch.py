@@ -45,7 +45,8 @@ class ReconcileDispatchTests(unittest.TestCase):
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.mode == 'verify' && 'tactical-staging-verify'", group)
         self.assertIn("|| 'tactical-staging-delivery'", group)
         self.assertIn("tactical-staging-pr-{0}", group)
-        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", group)
+        self.assertIn("cancel-in-progress: false", group)
+        self.assertIn("queue: max", group)
         self.assertEqual(self.decision("workflow_dispatch", "verify", "b"*40), (0, "publish=false\n"))
 
     def test_historical_sha_is_verify_only(self):

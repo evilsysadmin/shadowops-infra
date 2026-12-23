@@ -40,8 +40,9 @@ permissions:
   actions: read
 concurrency:
   # Verify is strictly read-only; a pending audit must not be evicted by a release.
-  group: ${{ github.event_name == 'pull_request' && format('tactical-staging-pr-{0}', github.event.pull_request.number) || (github.event_name == 'workflow_dispatch' && inputs.mode == 'verify' && 'tactical-staging-verify') || 'tactical-staging-delivery' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'pull_request' && format('tactical-staging-pr-{0}', github.run_id) || (github.event_name == 'workflow_dispatch' && inputs.mode == 'verify' && 'tactical-staging-verify') || 'tactical-staging-delivery' }}
+  cancel-in-progress: false
+  queue: max
 jobs:
   contracts:
     runs-on: ubuntu-24.04

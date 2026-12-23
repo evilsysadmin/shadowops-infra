@@ -211,6 +211,14 @@ fi
         self.assertLess(workflow.rindex("python3 scripts/tactical_infra_revision.py"),
                         workflow.index("project_pages_publish.py tactical-staging"))
 
+    def test_delivery_requests_are_queued_separately_from_pr_and_verify(self):
+        workflow=(Path(__file__).resolve().parents[1]/".github/workflows/tactical-staging.yml").read_text()
+        concurrency=workflow.split("\nconcurrency:\n",1)[1].split("\njobs:\n",1)[0]
+        for token in ("tactical-staging-delivery", "tactical-staging-verify",
+                      "format('tactical-staging-pr-{0}', github.run_id)",
+                      "cancel-in-progress: false", "queue: max"):
+            self.assertIn(token, concurrency)
+
     def test_recovery_source_resolution_refuses_a_different_game_revision(self):
         import os
         import subprocess
