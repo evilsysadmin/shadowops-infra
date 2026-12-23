@@ -591,8 +591,9 @@ class PublishTests(unittest.TestCase):
         publish = workflow.split("  publish:", 1)[1].split("  post_publish_audit:", 1)[0]
         self.assertNotIn("github.event_name == 'pull_request'", publish)
         self.assertIn("|| 'shadowops-snooker-private-pages-delivery' }}", workflow)
-        self.assertIn("format('shadowops-snooker-pages-pr-{0}', github.event.pull_request.number)", workflow)
-        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", workflow)
+        self.assertIn("format('shadowops-snooker-pages-pr-{0}', github.run_id)", workflow)
+        self.assertIn("cancel-in-progress: false", workflow)
+        self.assertIn("queue: max", workflow)
 
     def test_prewrite_revision_fence_and_bounded_recovery(self):
         import json
@@ -610,6 +611,8 @@ class PublishTests(unittest.TestCase):
         self.assertIn("github.run_attempt == 1", recovery)
         self.assertIn("inputs.recovery_from == ''", recovery)
         self.assertIn("inputs.recovery_infra_sha == ''", recovery)
+        self.assertIn("inputs.recovery_source_sha == ''", recovery)
+        self.assertIn("needs.publish.outputs.recovery_source != ''", recovery)
         self.assertIn("vars.SNOOKER_INFRA_RECOVERY != 'disabled'", recovery)
         self.assertIn("actions: write", recovery)
         self.assertNotIn("secrets.", recovery)
@@ -635,7 +638,7 @@ case "$*" in
     if [[ -f "$SEEN" ]]; then echo "$INFRA_AFTER"; else touch "$SEEN"; echo "$INFRA_MAIN"; fi;;
   "api repos/evilsysadmin/shadowops-infra/compare/$GITHUB_SHA...$INFRA_MAIN?per_page=1")
     echo "$COMPARE";;
-  "workflow run snooker-pages-release.yml --repo evilsysadmin/shadowops-infra --ref main -f recovery_from=123 -f recovery_infra_sha=$FRESH_SHA")
+  "workflow run snooker-pages-release.yml --repo evilsysadmin/shadowops-infra --ref main -f recovery_from=123 -f recovery_infra_sha=$FRESH_SHA -f recovery_source_sha=$SOURCE_SHA")
     echo sent >> "$CALLS"; exit "$DISPATCH_RC";;
   *) exit 97;;
 esac
@@ -672,6 +675,31 @@ esac
                         capture_output=True, text=True, timeout=5)
                     self.assertEqual(result.returncode, rc, result.stderr)
                     self.assertEqual(calls.read_text(), expected)
+
+    def test_recovery_source_resolution_refuses_another_revision(self):
+        import os
+        import sys
+        import tempfile
+        import textwrap
+        import types
+        from unittest.mock import patch
+        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/snooker-pages-release.yml').read_text()
+        step = workflow.split('name: Read exact current game main before deciding whether to publish', 1)[1]
+        code = textwrap.dedent(step.split("python3 - <<'PY'\n", 1)[1].split('\n          PY', 1)[0])
+        source, other = 'a'*40, 'b'*40
+        fake = types.SimpleNamespace(GithubReader=lambda token: token, current_sha=lambda reader: source)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'output'
+            for expected, accepted in ((source, True), (other, False), ('', True)):
+                with self.subTest(expected=expected):
+                    output.write_text('')
+                    env = {'GH_TOKEN':'test', 'GITHUB_OUTPUT':str(output), 'RECOVERY_SOURCE_SHA':expected}
+                    with patch.dict(os.environ, env), patch.dict(sys.modules, {'snooker_source_admission':fake}):
+                        if accepted:
+                            exec(code, {})
+                        else:
+                            with self.assertRaises(SystemExit): exec(code, {})
+                    self.assertEqual(output.read_text(), 'source_sha='+source+'\n' if accepted else '')
 
     def test_foreign_or_missing_deployment_alias_blocks_domain_writes(self):
         for candidate in ("https://foreign.pages.dev", "http://release.snooker-staging.pages.dev",
