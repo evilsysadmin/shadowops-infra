@@ -12,6 +12,7 @@ import project_onboarding as onboarding
 import project_registered_domain as domain
 import project_registered_holding as holding
 import project_registered_holding_evidence as evidence
+import project_locked_recovery as recovery
 
 PROJECT, HOST, ALIAS = "example-game", "staging.example-game.shadowops.dpdns.org", "example-game-staging.pages.dev"
 SHA, REQUEST = "b"*40, "c"*32
@@ -204,6 +205,110 @@ class DomainTests(unittest.TestCase):
                 with self.assertRaises(evidence.EvidenceBlocked):
                     reader.get(path)
             network.assert_not_called()
+
+    def _locked_recovery_fixture(self):
+        path = self.root / ("config/projects/" + PROJECT + ".json")
+        item = json.loads(path.read_text())
+        item.pop("release")
+        item["staging_domain"] = onboarding.LOCKED_DOMAIN
+        path.write_text(json.dumps(item))
+        deployment = {"id": "12345678-1234-4234-8234-123456789abc", "environment": "production",
+                      "is_skipped": False, "latest_stage": {"status": "success"},
+                      "deployment_trigger": {"type": "ad_hoc", "metadata": {
+                          "commit_hash": SHA, "branch": "main", "commit_dirty": False}}}
+        self.snapshot.update(canonical_deployment=deployment, latest_deployment=deepcopy(deployment))
+        return recovery.HoldingReceipt(SHA, REQUEST)
+
+    def test_locked_recovery_classifies_exact_state_without_write_authority(self):
+        with self.assertRaises(onboarding.OnboardingError):
+            recovery.observe(PROJECT, client=self.client, root=self.root)
+        prior = self._locked_recovery_fixture()
+        with patch.object(recovery.pages, "_inspect", side_effect=self.inspect), \
+             patch.object(recovery.holding, "inventory") as empty, \
+             patch.object(recovery.holding, "postflight") as live, \
+             patch.object(recovery.HoldingReceipt, "verify", return_value=123) as proof:
+            self.state.update(project="absent", domain="absent", dns="absent")
+            absent = recovery.observe(PROJECT, client=self.client, root=self.root)
+            self.assertEqual(absent["candidate_phase"], "pages")
+            unknown = recovery.observe(PROJECT, client=self.client, root=self.root, uncertain_write=True)
+            self.assertIsNone(unknown["candidate_phase"])
+            self.state["project"] = "present"
+            saved = deepcopy(self.snapshot)
+            self.snapshot.update(canonical_deployment=None, latest_deployment=None)
+            empty_result = recovery.observe(PROJECT, client=self.client, root=self.root)
+            self.assertEqual(empty_result["candidate_phase"], "holding")
+            empty.assert_called_once()
+            self.snapshot = saved
+            no_proof = recovery.observe(PROJECT, client=self.client, root=self.root)
+            self.assertEqual(no_proof["reason"], "exact-holding-receipt-required")
+            holding_result = recovery.observe(PROJECT, client=self.client, root=self.root,
+                                              reader=self.actions, receipt=prior)
+            self.assertEqual(holding_result["candidate_phase"], "domain")
+            self.assertEqual(holding_result["holding_run_id"], 123)
+            uncertain = recovery.observe(PROJECT, client=self.client, root=self.root,
+                                          reader=self.actions, receipt=prior, uncertain_write=True)
+            self.assertIsNone(uncertain["candidate_phase"])
+            self.state["domain"] = "present"
+            partial = recovery.observe(PROJECT, client=self.client, root=self.root,
+                                        reader=self.actions, receipt=prior)
+            self.assertEqual(partial["reason"], "partial-domain-observed-review-required")
+            self.assertIsNone(partial["candidate_phase"])
+            self.state["dns"] = "present"
+            owned = recovery.observe(PROJECT, client=self.client, root=self.root,
+                                      reader=self.actions, receipt=prior, uncertain_write=True)
+            self.assertEqual(owned["status"], "locked-domain-observed")
+            self.assertEqual(owned["recovery"], "no-write-needed")
+            self.assertTrue(live.call_args.kwargs["require_owned"])
+            self.assertGreaterEqual(proof.call_count, 4)
+        for report in (absent, unknown, empty_result, no_proof, holding_result, uncertain, partial, owned):
+            self.assertFalse(report["write_authorized"])
+            self.assertFalse(report["publication_authorized"])
+            self.assertFalse(report["game_ready"])
+        self.writer.create.assert_not_called()
+
+    def test_locked_recovery_rejects_bad_receipt_or_changed_provider_identity(self):
+        prior = self._locked_recovery_fixture()
+        with patch.object(recovery.pages, "_inspect", side_effect=self.inspect), \
+             patch.object(recovery.HoldingReceipt, "verify", side_effect=evidence.EvidenceBlocked()), \
+             patch.object(recovery.holding, "postflight") as live:
+            blocked = recovery.observe(PROJECT, client=self.client, root=self.root,
+                                        reader=self.actions, receipt=prior)
+            self.assertEqual(blocked["reason"], "provider-or-receipt-unverified")
+            live.assert_not_called()
+        def diverge(*args, **kwargs):
+            self.snapshot["canonical_deployment"]["id"] = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        with patch.object(recovery.pages, "_inspect", side_effect=self.inspect), \
+             patch.object(recovery.HoldingReceipt, "verify", return_value=123), \
+             patch.object(recovery.holding, "postflight", side_effect=diverge):
+            blocked = recovery.observe(PROJECT, client=self.client, root=self.root,
+                                        reader=self.actions, receipt=prior)
+        self.assertEqual(blocked["status"], "review-required")
+        self.assertFalse(blocked["write_authorized"])
+
+    def test_completed_combined_receipt_only_proves_successful_prior_steps(self):
+        row = {"id": 123, "display_title": "Project Locked " + PROJECT + " reconcile " + REQUEST,
+               "head_sha": SHA, "head_branch": "main", "event": "workflow_dispatch",
+               "status": "completed", "conclusion": "failure", "run_attempt": 1,
+               "actor": {"login": "evilsysadmin"}, "head_repository": {"full_name": evidence.REPO},
+               "path": ".github/workflows/" + evidence.WORKFLOW}
+        def complete(name, names=()):
+            return {"name": name, "status": "completed", "conclusion": "success",
+                    "steps": [{"name": step, "status": "completed", "conclusion": "success"} for step in names]}
+        jobs = [complete("plan-contract"), complete("registered-pages-reconcile-empty", evidence.PAGES_STEPS),
+                complete("registered-holding-shell", evidence.STEPS),
+                {"name": "registered-domain", "status": "completed", "conclusion": "failure"}]
+        def reader(run, work):
+            return Mock(**{"get.side_effect": [run, {"total_count": len(work), "jobs": work}]})
+        self.assertEqual(evidence.verify_historical_combined_holding(reader(row, jobs),
+                         PROJECT, SHA, REQUEST, 123), 123)
+        for bad in (dict(row, id=124), dict(row, run_attempt=2), dict(row, status="in_progress"),
+                    dict(row, head_sha="d"*40), dict(row, actor={"login": "other"})):
+            with self.assertRaises(evidence.EvidenceBlocked):
+                evidence.verify_historical_combined_holding(reader(bad, jobs), PROJECT, SHA, REQUEST, 123)
+        bad_jobs = deepcopy(jobs)
+        bad_jobs[2]["steps"][-1]["conclusion"] = "skipped"
+        with self.assertRaises(evidence.EvidenceBlocked):
+            evidence.verify_historical_combined_holding(reader(row, bad_jobs), PROJECT, SHA, REQUEST, 123)
 
     def test_workflow_fences_domain_and_does_not_receive_deploy_token(self):
         workflow = (onboarding.ROOT / ".github/workflows/project-onboarding.yml").read_text()

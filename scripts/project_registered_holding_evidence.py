@@ -135,3 +135,23 @@ def verify_same_run(reader, project, sha, request_id, run_id):
             or domain[0].get("conclusion") is not None):
         raise EvidenceBlocked("Exact current domain job required")
     return run_id
+
+
+def verify_historical_combined_holding(reader, project, sha, request_id, run_id):
+    """Observe completed prior jobs, even when a later combined phase failed.
+
+    This is recovery evidence only; it grants no mutation authority.
+    """
+    _validate_request(project, sha, request_id)
+    if type(run_id) is not int or run_id <= 0:
+        raise EvidenceBlocked("Exact historical run identity required")
+    title = "Project Locked " + project + " reconcile " + request_id
+    row = reader.get("/repos/" + REPO + "/actions/runs/" + str(run_id))
+    _run_identity(row, sha, title)
+    if (row["id"] != run_id or row.get("status") != "completed"
+            or row.get("conclusion") not in ("success", "failure", "cancelled", "timed_out")):
+        raise EvidenceBlocked("Exact completed locked execution required")
+    _completed_jobs(reader, run_id, {"plan-contract": (),
+                    "registered-pages-reconcile-empty": PAGES_STEPS,
+                    "registered-holding-shell": STEPS})
+    return run_id
