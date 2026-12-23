@@ -92,6 +92,13 @@ VAULT_REASONS = {
     "Unexpected custody state; inspect before retry": "vault-state-unexpected-inspect",
     "Custody readback mismatch": "vault-readback-mismatch-inspect",
     "Unique existing active staging custody required": "vault-custody-ambiguous",
+    "Existing active staging custody required": "vault-custody-invalid",
+    "Current secret identity changed": "vault-secret-identity-changed",
+    "Current secret version has not converged": "vault-read-lag",
+    "Current secret version changed": "vault-version-changed",
+    "Concurrent custody change": "vault-concurrent-change",
+    "Exact observed custody version required": "vault-version-invalid",
+    "Invalid bundle size": "vault-bundle-size-invalid",
 }
 
 

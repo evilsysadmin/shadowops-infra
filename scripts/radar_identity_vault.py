@@ -18,6 +18,11 @@ class CustodyBlocked(ValueError):
     pass
 
 
+class VaultReadLag(CustodyBlocked):
+    """Same secret's CURRENT data plane is behind its metadata version."""
+    pass
+
+
 def require(ok, message):
     if not ok:
         raise CustodyBlocked(message)
@@ -35,8 +40,10 @@ def snapshot(client, reader, secret_id, vault, compartment, *, validator=validat
             and isinstance(etag, str) and bool(etag.strip()),
             "Existing active staging custody required")
     current = reader.get_secret_bundle(secret_id, stage="CURRENT").data
-    require(current.secret_id == secret_id and current.version_number == version,
-            "Current secret version changed")
+    require(current.secret_id == secret_id, "Current secret identity changed")
+    if type(current.version_number) is int and 0 < current.version_number < version:
+        raise VaultReadLag("Current secret version has not converged")
+    require(current.version_number == version, "Current secret version changed")
     encoded = current.secret_bundle_content.content
     require(isinstance(encoded, str) and len(encoded) <= 32000, "Invalid bundle size")
     raw = base64.b64decode(encoded, validate=True)
@@ -91,10 +98,17 @@ def commit_candidate(sdk, client, reader, secret_id, vault, compartment, new, *,
     # CAS, no automatic retry of mutations. A lost response requires fresh check.
     client.update_secret(secret_id, sdk.vault.models.UpdateSecretDetails(secret_content=content),
                          if_match=etag, retry_strategy=sdk.retry.NoneRetryStrategy())
-    for _ in range(30):
+    for _ in range(90):
         current = client.get_secret(secret_id).data
         if current.lifecycle_state == "ACTIVE" and current.current_version_number != version:
-            stored, stored_version, _ = snapshot(client, reader, secret_id, vault, compartment, validator=validator)
+            try:
+                stored, stored_version, _ = snapshot(client, reader, secret_id, vault, compartment, validator=validator)
+            except VaultReadLag:
+                # The CAS already happened. Retry ONLY the observation of the
+                # same secret when metadata is ahead of CURRENT. No retries
+                # on wrong identity, concurrent change, or mismatched bytes.
+                sleep(2)
+                continue
             require(stored == new and stored_version > version, "Custody readback mismatch")
             return stored_version
         if current.lifecycle_state not in ("ACTIVE", "UPDATING"):

@@ -35,11 +35,13 @@ class Blocked(ValueError):
     pass
 
 
-def output(args, *, data=None, timeout=60):
+def output(args, *, data=None, timeout=60, interactive_stderr=False):
     # No raw output or provider errors on failure.
     result = subprocess.run(args, input=data, text=True, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, timeout=timeout, check=False)
+                            stderr=None if interactive_stderr else subprocess.PIPE, timeout=timeout, check=False)
     if result.returncode or len(result.stdout) > 2_000_000:
+        if interactive_stderr:
+            print("REGISTERED_ONBOARD_SSH_EXIT code=" + str(result.returncode), file=sys.stderr)
         raise Blocked("Subprocess failed; inspect before retry")
     return result.stdout.strip()
 
@@ -114,6 +116,14 @@ def custody_receipt(raw, project, revision):
         raise Blocked("Custody receipt differs")
 
 
+def recoverable_custody_failure(raw):
+    # Only the known AFTER-write ambiguous result can be reconciled, never a
+    # failed contract, agent failure, wrong secret identity or mismatched bytes.
+    matches = [line.split("REGISTERED_CUSTODY_BLOCKED ", 1)[1].strip()
+               for line in raw.splitlines() if "REGISTERED_CUSTODY_BLOCKED " in line]
+    return matches == ["type=CustodyBlocked reason=vault-update-unverified-inspect"]
+
+
 def reconcile(project, revision, *, fence, host, dispatch, wait, log, report=print):
     fence()
     report("REGISTERED_ONBOARD_PREPARING")
@@ -126,9 +136,22 @@ def reconcile(project, revision, *, fence, host, dispatch, wait, log, report=pri
     fence()
     report("REGISTERED_ONBOARD_CUSTODY_REQUEST " + request)
     dispatch(request, source)
-    run = wait(request)
-    custody_receipt(log(run), project, revision)
-    report("REGISTERED_ONBOARD_CUSTODY_OK run=" + str(run))
+    run, conclusion = wait(request)
+    raw = log(run)
+    if conclusion == "success":
+        custody_receipt(raw, project, revision)
+        report("REGISTERED_ONBOARD_CUSTODY_OK run=" + str(run))
+    elif conclusion == "failure" and recoverable_custody_failure(raw):
+        # The provider mutation is never repeated. The root-host read-only
+        # prospective proof verifies exact reviewed readers, existing consumer
+        # custody and unchanged live image before the existing locked operator.
+        fence()
+        after_source, after_digest, after_custody, after_active = read_proof(host("prepare"), project, revision)
+        if (after_source, after_digest, after_custody, after_active) != (source, digest, "present", "false"):
+            raise Blocked("Post-write custody not independently verified")
+        report("REGISTERED_ONBOARD_CUSTODY_RECOVERED run=" + str(run))
+    else:
+        raise Blocked("Custody workflow failed; inspect before retry")
     fence()
     report("REGISTERED_ONBOARD_ACTIVATING")
     status = verify_activation(host("activate"), project, source, digest)
@@ -172,7 +195,7 @@ def main():
             nonlocal phase
             phase = mode
             return output(base + ["sudo --non-interactive bash -se -- " + mode + " " + cli.project + " " + revision],
-                          data=payload, timeout=900)
+                          data=payload, timeout=900, interactive_stderr=True)
         def dispatch(request, source):
             nonlocal phase
             phase = "custody-dispatch"
@@ -190,9 +213,7 @@ def main():
                                     "--json", "databaseId,displayTitle,status,conclusion,headSha,headBranch,event"))
                 run = matching_run(rows, "Registered custody " + request, revision)
                 if run and run.get("status") == "completed":
-                    if run.get("conclusion") != "success":
-                        raise Blocked("Custody workflow failed; inspect before retry")
-                    return run["databaseId"]
+                    return run["databaseId"], run.get("conclusion")
                 time.sleep(10)
             raise Blocked("Custody observation timed out; inspect before retry")
         def log(run):
