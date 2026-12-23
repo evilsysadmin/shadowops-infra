@@ -1290,18 +1290,31 @@ class OnboardingTests(unittest.TestCase):
         with self.assertRaises(onboarding.OnboardingError):
             onboarding.pages_provision_plan("pawn-action", client=MagicMock())
 
-    def test_black_protocol_locked_domain_without_publication_authority(self):
+    def locked_only(self):
+        """Black Protocol's shape before its release profile: domain phases only."""
+        item = deepcopy(onboarding.catalog()["shadowops-black-protocol"])
+        item.pop("release")
+        item["staging_domain"] = onboarding.LOCKED_DOMAIN
+        return item
+
+    def test_black_protocol_private_r2_profile_without_publication_authority(self):
+        import project_identity_worker as identity_worker
         import project_registered_pages_provision as provision
+        identity = onboarding.load_json(onboarding.ROOT / "config/identity/platform-contract.json")
         item = onboarding.catalog()["shadowops-black-protocol"]
         host = "staging.blackprotocol.shadowops.dpdns.org"
         self.assertEqual(item["frontend"], {"provider": "cloudflare-pages",
                                             "project": "blackprotocol-staging", "hostname": host})
         self.assertEqual(item["identity"], {"audience": "blackprotocol"})
-        self.assertEqual(item["staging_domain"], onboarding.LOCKED_DOMAIN)
-        self.assertNotIn("release", item)
-        self.assertNotIn("shadowops-black-protocol", onboarding.release_catalog())
+        self.assertEqual(item["release"], {"profile": "private-r2-godot-v1", "max_zip": 32 * 1024 * 1024})
+        self.assertNotIn("staging_domain", item)
+        self.assertTrue(onboarding.locked_domain_eligible(item))
+        policy = onboarding.release_policy("shadowops-black-protocol")
+        self.assertEqual((policy.repository, policy.workflow, policy.event, policy.artifact_prefix),
+                         ("evilsysadmin/shadowops-black-protocol", "web-export.yml",
+                          "workflow_dispatch", "blackprotocol-staging-"))
+        self.assertIn("shadowops-black-protocol", onboarding.release_catalog())
         report = onboarding.plan("shadowops-black-protocol")
-        self.assertEqual(report["staging_domain"], "locked-holding-v1")
         phases = {p["id"]: p["status"] for p in report["phases"]}
         self.assertEqual(phases["publish-frontend"], "blocked-specialized-delivery")
         self.assertEqual(provision._locked_target("shadowops-black-protocol", onboarding.ROOT),
@@ -1313,7 +1326,11 @@ class OnboardingTests(unittest.TestCase):
         with self.assertRaises(provision.ProvisionError):
             provision._locked_target("tactical-shadowops", onboarding.ROOT)
         with self.assertRaises(onboarding.OnboardingError):
-            onboarding.release_policy("shadowops-black-protocol")
+            identity_worker.render(deepcopy(item), identity)
+        for bad in ({"profile": "private-r2-godot-v2", "max_zip": 1024},
+                    {"profile": "private-r2-godot-v1", "max_zip": 50 * 1024 * 1024 + 1}):
+            with self.assertRaises(onboarding.OnboardingError):
+                onboarding.validate(dict(deepcopy(item), release=bad), identity)
         commands = operator.run({"PROJECT": "shadowops-black-protocol", "MODE": "plan"})
         self.assertFalse(commands["publication_authorized"])
         self.assertEqual(commands["operator_commands"]["apply"],
@@ -1321,16 +1338,20 @@ class OnboardingTests(unittest.TestCase):
 
     def test_locked_domain_profile_is_exact_and_exclusive_with_release(self):
         identity = onboarding.load_json(onboarding.ROOT / "config/identity/platform-contract.json")
-        item = onboarding.catalog()["shadowops-black-protocol"]
+        item = self.locked_only()
         onboarding.validate(deepcopy(item), identity)
+        self.assertTrue(onboarding.locked_domain_eligible(item))
+        phases = {p["id"]: p["status"] for p in onboarding._plan("shadowops-black-protocol", item)["phases"]}
+        self.assertEqual(phases["publish-frontend"], "blocked-specialized-delivery")
         for value in ("locked-holding-v2", "", None, True):
             with self.assertRaises(onboarding.OnboardingError):
                 onboarding.validate(dict(deepcopy(item), staging_domain=value), identity)
-        both = dict(deepcopy(item), release={"profile": "protected-web-v1", "max_zip": 1024})
-        with self.assertRaises(onboarding.OnboardingError):
-            onboarding.validate(both, identity)
+        for profile in ("protected-web-v1", "private-r2-godot-v1"):
+            both = dict(deepcopy(item), release={"profile": profile, "max_zip": 1024})
+            with self.assertRaises(onboarding.OnboardingError):
+                onboarding.validate(both, identity)
 
-    def test_locked_domain_verify_observes_main_without_claiming_admission(self):
+    def test_black_protocol_verify_observes_main_without_claiming_admission(self):
         runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
                                        SimpleNamespace(stdout="a" * 40 + "\n")])
         env = {"PROJECT": "shadowops-black-protocol", "MODE": "verify"}
@@ -1351,46 +1372,17 @@ class OnboardingTests(unittest.TestCase):
         self.assertEqual(result["deployment"], "not-verified")
         self.assertFalse(operator.journal.state_directory().exists())
 
-    def test_private_r2_godot_profile_reuses_locked_domain_but_not_publication(self):
-        import project_identity_worker as identity_worker
-        import project_registered_pages_provision as provision
-        identity = onboarding.load_json(onboarding.ROOT / "config/identity/platform-contract.json")
-        item = deepcopy(onboarding.catalog()["shadowops-black-protocol"])
-        item.pop("staging_domain")
-        item["release"] = {"profile": "private-r2-godot-v1", "max_zip": 40 * 1024 * 1024}
-        onboarding.validate(deepcopy(item), identity)
-        self.assertTrue(onboarding.locked_domain_eligible(item))
-        policy = onboarding._release_policy(item)
-        self.assertEqual((policy.workflow, policy.event, policy.artifact_prefix),
-                         ("web-export.yml", "workflow_dispatch", "blackprotocol-staging-"))
-        phases = {p["id"]: p["status"] for p in onboarding._plan("shadowops-black-protocol", item)["phases"]}
-        self.assertEqual(phases["publish-frontend"], "blocked-specialized-delivery")
-        with self.assertRaises(onboarding.OnboardingError):
-            identity_worker.render(deepcopy(item), identity)
-        for bad in ({"profile": "private-r2-godot-v2", "max_zip": 1024},
-                    {"profile": "private-r2-godot-v1", "max_zip": 50 * 1024 * 1024 + 1}):
-            with self.assertRaises(onboarding.OnboardingError):
-                onboarding.validate(dict(deepcopy(item), release=bad), identity)
-        with self.assertRaises(onboarding.OnboardingError):
-            onboarding.validate(dict(deepcopy(item), staging_domain=onboarding.LOCKED_DOMAIN), identity)
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "config/identity").mkdir(parents=True)
-            (root / "config/projects").mkdir()
-            (root / "config/identity/platform-contract.json").write_text(json.dumps(identity))
-            (root / "config/projects/shadowops-black-protocol.json").write_text(json.dumps(item))
-            self.assertEqual(provision._locked_target("shadowops-black-protocol", root),
-                             ("blackprotocol-staging", "staging.blackprotocol.shadowops.dpdns.org"))
-            with self.assertRaises(provision.ProvisionError):
-                provision._target("shadowops-black-protocol", root)
-
-    def test_locked_source_refuses_release_profile_and_bad_sha(self):
+    def test_locked_source_refuses_pages_published_profile_and_bad_sha(self):
         item = onboarding.catalog()["shadowops-black-protocol"]
+        main = SimpleNamespace(stdout="a" * 40 + "\n")
+        self.assertEqual(operator.locked_source(item, runner=MagicMock(return_value=main)), "a" * 40)
+        self.assertEqual(operator.locked_source(self.locked_only(), runner=MagicMock(return_value=main)),
+                         "a" * 40)
         with self.assertRaises(onboarding.OnboardingError):
-            operator.locked_source(dict(item, release={}), runner=MagicMock())
+            operator.locked_source(dict(item, release={"profile": "protected-web-v1", "max_zip": 1024}),
+                                   runner=MagicMock())
         with self.assertRaises(onboarding.OnboardingError):
             operator.locked_source(item, runner=MagicMock(return_value=SimpleNamespace(stdout="main")))
-
     def test_public_dns_https_distinguishes_transport_from_game_readiness(self):
         host = "staging.pawnaction.shadowops.dpdns.org"
         resolve = MagicMock(return_value=[("fixture",)])

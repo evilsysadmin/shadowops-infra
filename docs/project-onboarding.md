@@ -151,8 +151,15 @@ project, deny-all holding Worker, staging domain). Pages publication, the
 protected-web Identity Worker and the registered package adapter still
 require `protected-web-v1`, so `publish-frontend` stays
 `blocked-specialized-delivery` until the private delivery adapter is reviewed.
-Black Protocol will move to this profile once its first explicit export on
-main exists, with `max_zip` set from that artifact.
+Black Protocol uses it (`max_zip` 32 MiB; its first explicit export,
+run 51303077437, was a 13.0 MB ZIP with a 39.5 MB `index.wasm`).
+
+For the locked-domain phases the operator still only observes the exact
+current main (`main-observed-not-admitted`) for this profile: those phases
+publish nothing, and the game's main moves faster than explicit exports.
+Admission of an exported build belongs to the private release step. The
+fleet release observer (`fleet_release_catalog`) leaves the profile out, as
+it compares canonical Pages deployments that these games never have.
 
 ### Source-only release registrations
 
@@ -667,7 +674,8 @@ calling plan/inspect. Generic publication is not granted by registration.
 ### Locked staging domain without a release profile: Black Protocol
 
 `"staging_domain": "locked-holding-v1"` is an explicit descriptor opt-in for
-a project that has no reviewed release profile yet. It may only reuse the
+a project that has no reviewed release profile yet. Black Protocol started
+here and now uses `private-r2-godot-v1`, which keeps the same domain phases. It may only reuse the
 shared phases empty Pages project, deny-all holding Worker (404 with
 `x-shadowops-holding-shell: deny-only-v1`) and staging domain. It cannot be combined with `release`, and publication keeps requiring
 `protected-web-v1`: `project_registered_pages_provision._target` and first
