@@ -1,5 +1,6 @@
 import './style.css';
 import { mountStagingLibrary } from './stagingLibrary.mjs';
+import { mountReleaseNotice } from './releaseNotice.mjs';
 import { RESERVED_WORLDS, isLaunchable, worldById, worldsForHost, portalEnvironmentForHost } from './catalog.mjs';
 
 const portalEnvironment = portalEnvironmentForHost(window.location.hostname);
@@ -38,6 +39,7 @@ shell.appendChild(header);
 
 if (portalEnvironment === 'staging') {
   mountStagingLibrary(shell, el, window.location.hostname);
+  mountReleaseNotice(__PORTAL_BUILD_SHA__);
 } else {
   mountLegacyObservatory();
 }
