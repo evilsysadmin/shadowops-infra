@@ -33,7 +33,7 @@ class BucketError(ValueError):
 
 
 def target(project, root=onboarding.ROOT):
-    """Derive the bucket and credential name from the reviewed descriptor only."""
+    """Derive the bucket from the reviewed descriptor only."""
     item = onboarding.catalog(root).get(project)
     if (item is None or project == "pawn-action"
             or item.get("release", {}).get("profile") != PROFILE):
@@ -41,8 +41,7 @@ def target(project, root=onboarding.ROOT):
     bucket = item["frontend"]["project"] + "-private"
     if not BUCKET.fullmatch(bucket) or bucket in RESERVED:
         raise BucketError("Private bucket identity outside the reviewed pattern")
-    secret = "SHADOWOPS_" + project.upper().replace("-", "_") + "_PAGES_PROVISION_TOKEN"
-    return {"project": project, "bucket": bucket, "secret": secret}
+    return {"project": project, "bucket": bucket}
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -174,11 +173,11 @@ def main(argv=None, env=None):
     try:
         spec = target(args.project)
         if args.operation == "plan":
-            # Offline: names only, never a credential value.
+            # Offline: the bucket name only.
             result = {**spec, "writes": 0, "requires_exact_confirmation": True}
             if args.github_output:
                 with open(args.github_output, "a", encoding="utf-8") as output:
-                    output.write("bucket=" + spec["bucket"] + "\nsecret=" + spec["secret"] + "\n")
+                    output.write("bucket=" + spec["bucket"] + "\n")
         elif args.operation == "inventory":
             result = {"project": args.project, **inspect(Client(env, spec["bucket"])), "writes": 0}
         else:

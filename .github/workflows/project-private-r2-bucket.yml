@@ -69,7 +69,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Resolve the bucket and credential from the reviewed descriptor
+      - name: Resolve the bucket from the reviewed descriptor
         id: target
         shell: bash
         run: |
@@ -81,7 +81,9 @@ jobs:
         shell: bash
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          PAGES_PROVISION_TOKEN: ${{ secrets[steps.target.outputs.secret] }}
+          # One reviewed line per private-r2-godot-v1 project, so the runner
+          # only ever receives that project's provisioning token.
+          PAGES_PROVISION_TOKEN: ${{ (inputs.project == 'shadowops-black-protocol' && secrets.SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN) || '' }}
           BUCKET: ${{ steps.target.outputs.bucket }}
         run: |
           set -euo pipefail

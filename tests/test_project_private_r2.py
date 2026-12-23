@@ -58,10 +58,9 @@ class Response(io.BytesIO):
 
 
 class TargetTests(unittest.TestCase):
-    def test_black_protocol_bucket_and_secret_come_from_the_descriptor(self):
-        self.assertEqual(r2.target("shadowops-black-protocol"), {
-            "project": "shadowops-black-protocol", "bucket": BUCKET,
-            "secret": "SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN"})
+    def test_black_protocol_bucket_comes_from_the_descriptor(self):
+        self.assertEqual(r2.target("shadowops-black-protocol"),
+                         {"project": "shadowops-black-protocol", "bucket": BUCKET})
 
     def test_projects_without_the_profile_are_refused(self):
         for project in ("pawn-action", "tactical-shadowops", "football-of-matthias", "unknown"):
@@ -197,8 +196,17 @@ class CliAndWorkflowTests(unittest.TestCase):
         self.assertIn("github.ref == 'refs/heads/main'", text)
         self.assertIn("name: staging", text)
         self.assertIn('= "$GITHUB_SHA"', text)
-        self.assertIn("PAGES_PROVISION_TOKEN: ${{ secrets[steps.target.outputs.secret] }}", text)
+        self.assertNotIn("secrets[", text)
         self.assertNotIn("CLOUDFLARE_API_TOKEN", text)
+        import project_onboarding as onboarding
+        profile = sorted(name for name, item in onboarding.catalog().items()
+                         if item.get("release", {}).get("profile") == r2.PROFILE)
+        self.assertEqual(profile, ["shadowops-black-protocol"])
+        import re
+        pairs = re.findall(r"inputs\.project == '([a-z0-9-]+)' && secrets\.([A-Z0-9_]+)\)", text)
+        self.assertEqual(pairs, [(name, "SHADOWOPS_" + name.upper().replace("-", "_")
+                                  + "_PAGES_PROVISION_TOKEN") for name in profile])
+        self.assertEqual(text.count("secrets.SHADOWOPS_"), len(profile))
         self.assertNotIn("${{ inputs.", text.split("run: |", 1)[1])
 
 
