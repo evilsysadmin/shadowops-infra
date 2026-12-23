@@ -14,6 +14,9 @@ OWNER = "evilsysadmin"
 OWNER_ID = 12677236
 WORKFLOW = "staging-dispatch-probe.yml"
 INVITE_WORKFLOW = "identity-staging-invite-verify.yml"
+UPGRADE_WORKFLOW = "identity-staging-registered-upgrade.yml"
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+UPGRADE_COMMAND = re.compile(r"/shadowops staging identity-upgrade ([0-9a-f]{40}) ([0-9a-f]{40}) (sha256:[0-9a-f]{64}) ([0-9a-f]{40}) (sha256:[0-9a-f]{64})")
 SHA = re.compile(r"[0-9a-f]{40}")
 NUMBER = re.compile(r"[1-9][0-9]{0,18}")
 COMMAND = re.compile(r"/shadowops staging (identity-probe|invite-verify) ([0-9a-f]{40}) ([0-9a-f]{40})")
@@ -56,6 +59,11 @@ def authorize(event, env, now):
     require(comment["created_at"] == comment["updated_at"])
     timestamp = dt.datetime.fromisoformat(comment["created_at"].replace("Z", "+00:00"))
     require(dt.timedelta(0) <= now - timestamp <= dt.timedelta(minutes=15))
+    upgrade = UPGRADE_COMMAND.fullmatch(comment["body"])
+    if upgrade is not None:
+        infra, old_sha, old_digest, new_sha, new_digest = upgrade.groups()
+        require(infra == env["GITHUB_SHA"] and old_sha != new_sha and old_digest != new_digest)
+        return issue_number, str(comment["id"]), "identity-upgrade", infra, (old_sha, old_digest, new_sha, new_digest)
     match = COMMAND.fullmatch(comment["body"])
     require(match is not None)
     operation, infra, identity = match.groups()
@@ -82,12 +90,19 @@ def dispatch(event, env, now, call=gh):
     # A dispatch is attempted once. Ambiguous failures require inspection,
     # never a blind POST retry. The child verifies its own exact main SHA.
     fields = ["-f", "ref=main", "-f", f"inputs[request_id]={request_id}",
-              "-f", f"inputs[infra_sha]={infra}", "-f", f"inputs[identity_sha]={identity}"]
+              "-f", f"inputs[infra_sha]={infra}"]
+    if operation != "identity-upgrade":
+        fields.extend(["-f", f"inputs[identity_sha]={identity}"])
     if operation == "identity-probe":
         target = WORKFLOW
     elif operation == "invite-verify":
         target = INVITE_WORKFLOW
         fields.extend(["-f", "inputs[confirm]=VERIFY_STAGING_INVITATION"])
+    elif operation == "identity-upgrade":
+        target = UPGRADE_WORKFLOW
+        for key, value in zip(("old_sha", "old_digest", "new_sha", "new_digest"), identity):
+            fields.extend(["-f", f"inputs[{key}]={value}"])
+        fields.extend(["-f", "inputs[confirm]=UPGRADE_REGISTERED_STAGING_IMAGE"])
     else:
         raise Blocked("unknown fixed operation")
     call("--method", "POST", f"{prefix}/actions/workflows/{target}/dispatches", *fields)
