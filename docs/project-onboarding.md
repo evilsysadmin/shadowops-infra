@@ -208,6 +208,31 @@ python3 scripts/project_private_r2_package.py prepare shadowops-black-protocol -
 python3 scripts/project_private_r2_package.py validate shadowops-black-protocol --out candidate --source-sha SHA
 ```
 
+### Immutable upload to the private bucket
+
+`project-private-r2-release.yml` (manual, exact Infra main, `staging`)
+admits an explicit export, downloads it, prepares the candidate and then:
+
+- `plan`: checks bucket privacy and inventory, reports the release ID and
+  `confirm` value, and writes nothing.
+- `upload` with `confirm_release=releases/<id>`: create-only PUTs
+  (`If-None-Match: *`) of `releases/<id>/<file>`, SHA-256 readback of every
+  object, and a final privacy check. Existing objects must match byte for
+  byte and are never overwritten. The bucket may hold only release objects,
+  within 1 GiB. An uncertain PUT stops for a re-inventory, never a retry.
+
+Admission here (`allow_ancestor=True`) accepts an exported SHA that main
+has moved past, proved with the compare API (strictly ahead, never behind
+or diverged). Everything else still requires the exact current main. S3
+keys are derived from the project's provisioning token (token ID and
+SHA-256 of its value), so no other credential is used. Nothing is served:
+no pointer, Worker or Identity change happens in this step.
+
+```sh
+gh workflow run project-private-r2-release.yml --ref main -f project=shadowops-black-protocol -f source_sha=SHA -f operation=plan
+gh workflow run project-private-r2-release.yml --ref main -f project=shadowops-black-protocol -f source_sha=SHA -f operation=upload -f confirm_release=releases/ID
+```
+
 ### Source-only release registrations
 
 `config/release-sources/` adds metadata-only registrations for projects whose
