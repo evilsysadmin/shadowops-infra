@@ -235,15 +235,15 @@ fi
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             gh = root / "gh"
-            gh.write_text('#!/bin/bash\nprintf "%s\\n" "$CURRENT"\n')
+            gh.write_text('#!/bin/bash\nif [[ "$2" == *"/compare/"* ]]; then printf "%s\\n" "$ANCESTOR"; else printf "%s\\n" "$CURRENT"; fi\n')
             gh.chmod(0o755)
             output = root / "output"
-            for expected, queued, rc, target in ((A, '', 0, A), (B, '', 1, ''), ('', '', 0, A), (B, B, 0, B), (A, B, 1, '')):
-                with self.subTest(expected=expected, queued=queued):
+            for expected, queued, ancestor, rc, target in ((A, '', 'true', 0, A), (B, '', 'true', 1, ''), ('', '', 'true', 0, A), (B, B, 'true', 0, B), (A, B, 'true', 1, ''), ('', B, 'false', 1, '')):
+                with self.subTest(expected=expected, queued=queued, ancestor=ancestor):
                     output.write_text('')
                     env = dict(os.environ, PATH=directory + os.pathsep + os.environ['PATH'],
                                GH_TOKEN='test-token', CURRENT=A, RECOVERY_SOURCE_SHA=expected,
-                               GITHUB_OUTPUT=str(output), QUEUED_SOURCE_SHA=queued)
+                               GITHUB_OUTPUT=str(output), QUEUED_SOURCE_SHA=queued, ANCESTOR=ancestor)
                     result = subprocess.run(['bash', '-c', script], env=env, text=True,
                                             capture_output=True, timeout=5)
                     self.assertEqual(result.returncode, rc, result.stderr)
