@@ -315,10 +315,12 @@ def scaffold(project, *, access="private", profile="protected-web-v1", host_slug
                 "hostname": "staging." + host_slug + ".shadowops.dpdns.org"}
     consumer = {"audience": host_slug, "origin": "https://" + frontend["hostname"],
                 "status": "explicit-opt-in-required-not-activated"}
-    read_secret = project.upper().replace("-", "_") + "_SOURCE_READ_TOKEN" if access == "private" else None
+    # This is a deterministic configuration identifier, not a credential.
+    # No environment variables or secret providers are accessed by scaffold.
+    source_reference_name = project.upper().replace("-", "_") + "_SOURCE_READ_TOKEN" if access == "private" else None
     descriptor = {"schema_version": 1, "project": project, "environment": "staging",
                   "source": {"repository": "evilsysadmin/" + project,
-                             "access": access, "read_secret": read_secret},
+                             "access": access, "read_secret": source_reference_name},
                   "identity": {"audience": host_slug}, "frontend": frontend,
                   "backend": None, "persistence": None,
                   **({"staging_domain": LOCKED_DOMAIN} if profile == LOCKED_DOMAIN else
@@ -327,7 +329,7 @@ def scaffold(project, *, access="private", profile="protected-web-v1", host_slug
         require(other["frontend"]["project"] != frontend["project"]
                 and other["frontend"]["hostname"] != frontend["hostname"]
                 and other["identity"]["audience"] != host_slug
-                and (read_secret is None or other["source"]["read_secret"] != read_secret),
+                and (source_reference_name is None or other["source"]["read_secret"] != source_reference_name),
                 "Scaffold collides with existing project resources")
     try:
         consumers = identity["environments"]["staging"]["consumers"]

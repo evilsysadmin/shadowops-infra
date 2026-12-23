@@ -1542,6 +1542,19 @@ class OnboardingTests(unittest.TestCase):
                 operator.run({"PROJECT": "example-game", "MODE": "credentials"}, root=root, runner=runner)
         check.assert_not_called()
 
+    def test_scaffold_only_outputs_reference_names_not_secret_values(self):
+        with patch.dict(operator.os.environ, {
+            "EXAMPLE_GAME_SOURCE_READ_TOKEN": "synthetic-sensitive-value",
+            onboarding.SHARED_ONBOARDING_SECRET: "synthetic-onboarding-value",
+        }), patch.object(sys, "argv", ["project_onboarding.py", "example-game",
+                                       "--scaffold", "--profile", "locked-holding-v1"]), redirect_stdout(StringIO()) as out:
+            self.assertEqual(onboarding.main(), 0)
+        printed = out.getvalue()
+        self.assertNotIn("synthetic-sensitive-value", printed)
+        self.assertNotIn("synthetic-onboarding-value", printed)
+        self.assertEqual(json.loads(printed)["descriptor"]["source"]["read_secret"],
+                         "EXAMPLE_GAME_SOURCE_READ_TOKEN")
+
     def test_scaffold_public_cli_and_existing_registration_rejection(self):
         with patch.object(sys, "argv", ["project_onboarding.py", "example-game",
                                        "--scaffold", "--source-access", "public"]), redirect_stdout(StringIO()) as out:
