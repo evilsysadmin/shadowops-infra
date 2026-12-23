@@ -278,6 +278,55 @@ Registration grants no authority: custody, Atlas activation and Pages
 publication are separate, explicitly authorized steps, and the Pages
 publisher still requires `protected-web-v1`.
 
+### Registered custody and activation (non-portal projects)
+
+The same sequence as the portal, generalised to any project admitted by
+`ConsumerPolicy` except `universe-portal` (which keeps its own commands and
+`portal-registered-custody.yml`). Main must not move between steps 1 and 3:
+the root receipt names the exact reviewed Infra SHA, and the workflow refuses
+any other.
+
+1. Operator SSH on the A1, root, from a clean protected checkout:
+
+   ```sh
+   cd /opt/shadowops-infra
+   sudo git fetch origin main
+   sha="$(sudo git rev-parse origin/main)"
+   sudo git checkout --detach "$sha"
+   sudo bash host/install-identity-staging.sh "$sha"
+   ```
+
+2. Read-only proof that the installed readers accept this project's proof
+   (a synthetic, in-memory proof if custody is still absent):
+
+   ```sh
+   sudo /usr/local/sbin/shadowops-identity-atlas-project verify-registered-readers shadowops-black-protocol "$VAULT_OCID"
+   ```
+
+   It prints `REGISTERED_READERS_LOCAL_VERIFIED project=… reader_sha=…
+   files=… source_sha=… digest=… custody=absent active=false`.
+
+3. `project-registered-custody.yml` with that `project`, `reader_sha`,
+   `reader_files`, `identity_sha` (the receipt's `source_sha`) and
+   `confirm=CREATE_REGISTERED_STAGING_PROOF`. It rechecks current main,
+   the live Identity release and a fresh installed-reader fingerprint, then
+   makes one compare-and-swap that adds only this project's proof. It never
+   rotates another proof and never activates.
+
+4. Root on the A1, config-only activation behind a fresh reader proof:
+
+   ```sh
+   sudo /usr/local/sbin/shadowops-identity-atlas-project reconcile-registered shadowops-black-protocol "$VAULT_OCID"
+   ```
+
+   It reuses the locked registered Atlas transition (same image, new
+   registered config, rollback to the exact previous release) and prints
+   `REGISTERED_RECONCILE_OK project=… status=activated`.
+
+The reader catalog pin (`identity_staging_registered_reader_policy.CATALOG`)
+must list every descriptor in `config/projects/`; a test enforces it, since a
+drift breaks every custody probe.
+
 ### Source-only release registrations
 
 `config/release-sources/` adds metadata-only registrations for projects whose

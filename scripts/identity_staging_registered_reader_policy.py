@@ -27,7 +27,8 @@ REGISTERED_WRAPPERS = (
     ("host/identity-atlas-staging-preflight.py", "/usr/local/sbin/shadowops-identity-atlas-preflight", "755"),
     ("host/identity-atlas-staging-deploy.py", "/usr/local/sbin/shadowops-identity-atlas-deploy", "755"),
 )
-CATALOG = ("football-of-matthias.json", "pawn-action.json", "tactical-shadowops.json")
+CATALOG = ("football-of-matthias.json", "pawn-action.json", "shadowops-black-protocol.json",
+           "tactical-shadowops.json", "tactics-of-matthias.json")
 REGISTERED_SOURCES = REGISTERED_WRAPPERS + tuple(
     ("scripts/" + name + ".py", "/usr/local/lib/shadowops/" + name + ".py", "644")
     for name in REGISTERED_MODULES) + (
