@@ -29,6 +29,11 @@ El smoke público normal prueba denegación anónima y tokens falsos en desktop/
 
 The dedicated Pages runtime enables `global_fetch_strictly_public` for its existing public Identity HTTPS hostname (behind the shared zone's Tunnel). This avoids same-zone origin routing for JWKS/freshness without adding another origin, bypassing TLS, or relaxing server authorization. Other compatibility flags and secret bindings are preserved; `fail_open` stays false. See Cloudflare's [public fetch routing contract](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#global-fetch-strictly-public).
 
+La publicación protegida mantiene una cola independiente de las comprobaciones
+de PR y no desplaza peticiones pendientes. Las peticiones ordinarias todavía
+resuelven el `main` actual de Football al ejecutarse: la migración a una cola
+de candidatos exactos y verificación del predecesor sigue pendiente.
+
 ## Atlas WebP canónicos · Publicación manual en R2
 
 Los atlas 3D de Football (carrera lateral, cuatro direcciones y porteros para ambos clubes) se exportan en el repositorio de Football mediante el job `football-r2-atlas-candidates`. Cada ejecución acredita fidelidad RGBA sin pérdida y SHA-256 por hoja. **Generar el ZIP no significa publicarlo**.
