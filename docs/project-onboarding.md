@@ -233,6 +233,34 @@ gh workflow run project-private-r2-release.yml --ref main -f project=shadowops-b
 gh workflow run project-private-r2-release.yml --ref main -f project=shadowops-black-protocol -f source_sha=SHA -f operation=upload -f confirm_release=releases/ID
 ```
 
+### Private R2 Worker (compiled, not deployed)
+
+`scripts/project_private_r2_worker.py` compiles the staging Worker for a
+private-r2-godot-v1 project from a validated candidate. It is the shared
+`edge/protected-web-identity-gate.template.mjs` (same login, session
+exchange, cookie and live freshness check per request). Only the delivery
+step differs: instead of `env.ASSETS` it streams from the `PRIVATE_R2`
+binding.
+
+- The release ID, file names, content types and exact byte sizes are
+  compiled into the Worker. No binding, variable, query or header selects
+  another object. A missing or resized object is a 503, never a 404.
+- Signed-out visitors get only the login page and the bucket is never read.
+  `Range` is refused, every request re-verifies the session.
+- Godot responses carry `no-store`, COOP/COEP/CORP and a CSP that allows
+  only same-origin scripts, `wasm-unsafe-eval` and the staging issuer.
+- `package` writes only `_worker.js` and `_routes.json`; no Godot byte.
+
+`plan` and `upload` compile it for every admitted release, so a release
+cannot reach the bucket without a Worker that can serve it. Deploying it
+needs the project's Identity consumer and its service credential binding
+(`SHADOWOPS_<AUDIENCE>_SERVICE_CREDENTIAL`), which this step does not
+create.
+
+```sh
+python3 scripts/project_private_r2_worker.py shadowops-black-protocol package --candidate DIR --out EDGE_DIR
+```
+
 ### Source-only release registrations
 
 `config/release-sources/` adds metadata-only registrations for projects whose

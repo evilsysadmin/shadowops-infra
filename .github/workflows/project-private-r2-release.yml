@@ -8,7 +8,12 @@ on:
       - 'scripts/project_private_r2_package.py'
       - 'scripts/project_private_r2.py'
       - 'scripts/project_release_admission.py'
+      - 'scripts/project_private_r2_worker.py'
+      - 'scripts/project_identity_worker.py'
+      - 'edge/protected-web-identity-gate.template.mjs'
       - 'tests/test_project_private_r2_publish.py'
+      - 'tests/test_project_private_r2_worker.py'
+      - 'tests/project-private-r2-worker*.test.mjs'
   push:
     branches: [main]
     paths:
@@ -17,7 +22,12 @@ on:
       - 'scripts/project_private_r2_package.py'
       - 'scripts/project_private_r2.py'
       - 'scripts/project_release_admission.py'
+      - 'scripts/project_private_r2_worker.py'
+      - 'scripts/project_identity_worker.py'
+      - 'edge/protected-web-identity-gate.template.mjs'
       - 'tests/test_project_private_r2_publish.py'
+      - 'tests/test_project_private_r2_worker.py'
+      - 'tests/project-private-r2-worker*.test.mjs'
   workflow_dispatch:
     inputs:
       project:
@@ -57,6 +67,15 @@ jobs:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -p 'test_project_private_r2*.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_project_release_admission.py' -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compiled Worker behaviour against a synthetic candidate
+        run: node --test tests/project-private-r2-worker.test.mjs tests/project-identity-worker.test.mjs
+      - name: Install pinned real workerd harness, offline test only
+        run: npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund miniflare@4.20260730.0
+      - name: Stream a >25 MiB private object in real workerd
+        run: node --test tests/project-private-r2-worker-workerd.test.mjs
 
   release:
     name: Private R2 release · admitted export into the private bucket
@@ -100,3 +119,10 @@ jobs:
           python3 scripts/project_private_r2_publish.py "$PROJECT" "$OPERATION" \
             --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/candidate" \
             --confirm-release "$CONFIRM_RELEASE"
+      - name: Compile the Worker-only package for this release (not deployed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/project_private_r2_worker.py "$PROJECT" package \
+            --candidate "$RUNNER_TEMP/candidate" --out "$RUNNER_TEMP/edge"
+          test "$(ls -A "$RUNNER_TEMP/edge" | sort | tr '\n' ' ')" = "_routes.json _worker.js "
