@@ -5,14 +5,18 @@ on:
     paths:
       - '.github/workflows/project-private-r2-bucket.yml'
       - 'scripts/project_private_r2.py'
+      - 'scripts/project_private_r2_package.py'
       - 'tests/test_project_private_r2.py'
+      - 'tests/test_project_private_r2_package.py'
       - 'config/projects/**'
   push:
     branches: [main]
     paths:
       - '.github/workflows/project-private-r2-bucket.yml'
       - 'scripts/project_private_r2.py'
+      - 'scripts/project_private_r2_package.py'
       - 'tests/test_project_private_r2.py'
+      - 'tests/test_project_private_r2_package.py'
       - 'config/projects/**'
   workflow_dispatch:
     inputs:
@@ -40,14 +44,14 @@ concurrency:
 
 jobs:
   contracts:
-    name: Private R2 bucket · offline contracts
+    name: Private R2 bucket and candidate · offline contracts
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - run: python3 -m unittest discover -s tests -p 'test_project_private_r2.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_project_private_r2*.py' -v
 
   bucket:
     name: Private R2 bucket · exact project, no objects or domains
