@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Owner-only, fixed-operation dispatch; only a public read-only probe in v1."""
+import datetime as dt
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.request
+
+REPO = "evilsysadmin/shadowops-infra"
+REPO_ID = 1421049151
+OWNER = "evilsysadmin"
+OWNER_ID = 12677236
+WORKFLOW = "staging-dispatch-probe.yml"
+SHA = re.compile(r"[0-9a-f]{40}")
+NUMBER = re.compile(r"[1-9][0-9]{0,18}")
+COMMAND = re.compile(r"/shadowops staging identity-probe ([0-9a-f]{40}) ([0-9a-f]{40})")
+
+
+class Blocked(ValueError):
+    pass
+
+
+def require(condition):
+    if not condition:
+        raise Blocked("dispatch contract")
+
+
+def owner(user):
+    return user.get("id") == OWNER_ID and user.get("login") == OWNER and user.get("type") == "User"
+
+
+def check_context(env, event_name):
+    require(env.get("GITHUB_REPOSITORY") == REPO)
+    require(env.get("GITHUB_REPOSITORY_ID") == str(REPO_ID))
+    require(env.get("GITHUB_REF") == "refs/heads/main")
+    require(env.get("GITHUB_EVENT_NAME") == event_name)
+    require(env.get("GITHUB_RUN_ATTEMPT") == "1")
+    require(SHA.fullmatch(env.get("GITHUB_SHA", "")))
+
+
+def authorize(event, env, now):
+    check_context(env, "issue_comment")
+    require(env.get("GITHUB_ACTOR") == OWNER and env.get("GITHUB_TRIGGERING_ACTOR") == OWNER)
+    issue, comment = event["issue"], event["comment"]
+    require(event["action"] == "created")
+    require(event["repository"]["id"] == REPO_ID and event["repository"]["full_name"] == REPO)
+    require(owner(event["sender"]) and owner(comment["user"]) and owner(issue["user"]))
+    require(comment["author_association"] == "OWNER" and issue["author_association"] == "OWNER")
+    issue_number = env.get("DISPATCH_ISSUE", "")
+    require(NUMBER.fullmatch(issue_number) and str(issue["number"]) == issue_number)
+    require(issue["state"] == "open" and "pull_request" not in issue)
+    require(type(comment["id"]) is int and NUMBER.fullmatch(str(comment["id"])))
+    require(comment["created_at"] == comment["updated_at"])
+    timestamp = dt.datetime.fromisoformat(comment["created_at"].replace("Z", "+00:00"))
+    require(dt.timedelta(0) <= now - timestamp <= dt.timedelta(minutes=15))
+    match = COMMAND.fullmatch(comment["body"])
+    require(match is not None)
+    infra, identity = match.groups()
+    require(infra == env["GITHUB_SHA"])
+    return issue_number, str(comment["id"]), infra, identity
+
+
+def gh(*args):
+    # No shell, never print provider output (could include untrusted comment body).
+    completed = subprocess.run(["gh", "api", *args], capture_output=True, check=True, timeout=30)
+    return json.loads(completed.stdout) if completed.stdout.strip() else None
+
+
+def dispatch(event, env, now, call=gh):
+    issue, request_id, infra, identity = authorize(event, env, now)
+    prefix = f"repos/{REPO}"
+    current = call(f"{prefix}/issues/{issue}")
+    comment = call(f"{prefix}/issues/comments/{request_id}")
+    require(current["state"] == "open" and "pull_request" not in current and owner(current["user"]))
+    require(comment["issue_url"] == f"https://api.github.com/{prefix}/issues/{issue}")
+    require(comment["id"] == int(request_id) and owner(comment["user"]))
+    require(comment["body"] == event["comment"]["body"] and comment["updated_at"] == event["comment"]["created_at"])
+    require(call(f"{prefix}/git/ref/heads/main")["object"]["sha"] == infra)
+    # A dispatch is attempted once. Ambiguous failures require inspection,
+    # never a blind POST retry. The child verifies its own exact main SHA.
+    call("--method", "POST", f"{prefix}/actions/workflows/{WORKFLOW}/dispatches",
+         "-f", "ref=main", "-f", f"inputs[request_id]={request_id}",
+         "-f", f"inputs[infra_sha]={infra}", "-f", f"inputs[identity_sha]={identity}")
+    return f"STAGING_DISPATCH_ACCEPTED request_id={request_id} infra_sha={infra}"
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def identity_release():
+    req = urllib.request.Request("https://id-staging.shadowops.dpdns.org/api/identity/release",
+                                 headers={"Cache-Control": "no-cache"}, method="GET")
+    with urllib.request.build_opener(NoRedirect()).open(req, timeout=10) as response:
+        require(response.status == 200)
+        return json.loads(response.read(4097))
+
+
+def probe(env, read=identity_release):
+    check_context(env, "workflow_dispatch")
+    request_id, infra, identity = (env.get(key, "") for key in ("REQUEST_ID", "INFRA_SHA", "IDENTITY_SHA"))
+    require(NUMBER.fullmatch(request_id) and SHA.fullmatch(infra) and SHA.fullmatch(identity))
+    require(infra == env["GITHUB_SHA"])
+    require(read() == {"service": "shadowops-identity", "environment": "staging", "source_sha": identity})
+    return f"STAGING_DISPATCH_PROBE_OK request_id={request_id} infra_sha={infra} identity_sha={identity}"
+
+
+def main():
+    try:
+        if sys.argv[1:] == ["dispatch"]:
+            with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as file:
+                event = json.load(file)
+            print(dispatch(event, os.environ, dt.datetime.now(dt.timezone.utc)))
+        elif sys.argv[1:] == ["probe"]:
+            print(probe(os.environ))
+        else:
+            raise Blocked("unknown mode")
+        return 0
+    except Exception:
+        print("STAGING_DISPATCH_BLOCKED: contract, stale request or transport; inspect before retry", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

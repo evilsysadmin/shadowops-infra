@@ -1,0 +1,128 @@
+import copy
+import datetime as dt
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import Mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import staging_dispatch as d
+
+INFRA = "a" * 40
+IDENTITY = "b" * 40
+TIME = "2026-12-23T21:24:00Z"
+NOW = dt.datetime.fromisoformat("2026-12-23T21:25:00+00:00")
+USER = {"id": d.OWNER_ID, "login": d.OWNER, "type": "User"}
+
+
+class DispatchTests(unittest.TestCase):
+    def setUp(self):
+        self.env = {"GITHUB_REPOSITORY": d.REPO, "GITHUB_REPOSITORY_ID": str(d.REPO_ID),
+                    "GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "issue_comment",
+                    "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": INFRA,
+                    "GITHUB_ACTOR": d.OWNER, "GITHUB_TRIGGERING_ACTOR": d.OWNER,
+                    "DISPATCH_ISSUE": "123"}
+        self.event = {"action": "created", "repository": {"id": d.REPO_ID, "full_name": d.REPO},
+                      "sender": dict(USER),
+                      "issue": {"number": 123, "state": "open", "user": dict(USER), "author_association": "OWNER"},
+                      "comment": {"id": 456, "user": dict(USER), "author_association": "OWNER",
+                                  "created_at": TIME, "updated_at": TIME,
+                                  "body": f"/shadowops staging identity-probe {INFRA} {IDENTITY}"}}
+        self.current_comment = dict(self.event["comment"], issue_url=f"https://api.github.com/repos/{d.REPO}/issues/123")
+        self.call = Mock(side_effect=[self.event["issue"], self.current_comment,
+                                     {"object": {"sha": INFRA}}, None])
+
+    def test_exact_owner_dispatch(self):
+        self.assertIn("request_id=456", d.dispatch(self.event, self.env, NOW, self.call))
+        self.assertEqual(self.call.call_count, 4)
+        self.call.assert_called_with("--method", "POST", f"repos/{d.REPO}/actions/workflows/{d.WORKFLOW}/dispatches",
+                                     "-f", "ref=main", "-f", "inputs[request_id]=456",
+                                     "-f", f"inputs[infra_sha]={INFRA}", "-f", f"inputs[identity_sha]={IDENTITY}")
+
+    def test_env_rejections_do_not_call_api(self):
+        for key, value in [("DISPATCH_ISSUE",""), ("DISPATCH_ISSUE","124"), ("GITHUB_RUN_ATTEMPT","2"),
+                           ("GITHUB_ACTOR","attacker"), ("GITHUB_TRIGGERING_ACTOR","attacker"),
+                           ("GITHUB_REF","refs/heads/test"), ("GITHUB_REPOSITORY_ID","99"),
+                           ("GITHUB_SHA","c"*40), ("GITHUB_EVENT_NAME","issues")]:
+            with self.subTest(key=key, value=value):
+                call = Mock()
+                with self.assertRaises(d.Blocked):
+                    d.dispatch(self.event, dict(self.env, **{key:value}), NOW, call)
+                call.assert_not_called()
+
+    def test_event_rejections_do_not_call_api(self):
+        mutations = [
+            ("action", None, "edited"), ("sender","id",99), ("repository","id",99),
+            ("issue","pull_request",{}), ("issue","state","closed"), ("issue","number",999),
+            ("issue","user",{"id":99,"login":d.OWNER,"type":"User"}),
+            ("comment","user",{"id":99,"login":d.OWNER,"type":"User"}),
+            ("comment","author_association","COLLABORATOR"), ("comment","updated_at","2026-12-23T21:24:01Z"),
+            ("comment","body",self.event["comment"]["body"]+"\n echo hacked"),
+            ("comment","body",f"/shadowops production identity-probe {INFRA} {IDENTITY}"),
+            ("comment","body",f"/shadowops staging arbitrary {INFRA} {IDENTITY}"),
+        ]
+        for key, subkey, value in mutations:
+            with self.subTest(key=key, subkey=subkey, value=value):
+                event = copy.deepcopy(self.event)
+                if subkey is None:
+                    event[key] = value
+                else:
+                    event[key][subkey] = value
+                call = Mock()
+                with self.assertRaises(d.Blocked):
+                    d.dispatch(event, self.env, NOW, call)
+                call.assert_not_called()
+
+    def test_stale_event(self):
+        with self.assertRaises(d.Blocked):
+            d.dispatch(self.event, self.env, NOW+dt.timedelta(minutes=15), self.call)
+        self.call.assert_not_called()
+
+    def test_live_comment_changed_no_post(self):
+        self.current_comment["body"] = "withdrawn"
+        with self.assertRaises(d.Blocked):
+            d.dispatch(self.event, self.env, NOW, self.call)
+        self.assertEqual(self.call.call_count, 2)
+
+    def test_main_advanced_no_post(self):
+        self.call.side_effect = [self.event["issue"], self.current_comment, {"object":{"sha":"c"*40}}]
+        with self.assertRaises(d.Blocked):
+            d.dispatch(self.event, self.env, NOW, self.call)
+        self.assertEqual(self.call.call_count, 3)
+
+    def test_ambiguous_dispatch_not_retried(self):
+        self.call.side_effect = [self.event["issue"], self.current_comment, {"object":{"sha":INFRA}}, TimeoutError()]
+        with self.assertRaises(TimeoutError):
+            d.dispatch(self.event, self.env, NOW, self.call)
+        self.assertEqual(self.call.call_count, 4)
+
+    def test_probe_exact_release(self):
+        env = dict(self.env, GITHUB_EVENT_NAME="workflow_dispatch", REQUEST_ID="456", INFRA_SHA=INFRA, IDENTITY_SHA=IDENTITY)
+        release = {"service":"shadowops-identity", "environment":"staging","source_sha":IDENTITY}
+        self.assertIn("STAGING_DISPATCH_PROBE_OK", d.probe(env, lambda: release))
+        with self.assertRaises(d.Blocked):
+            d.probe(env, lambda: dict(release, environment="production"))
+        read = Mock()
+        with self.assertRaises(d.Blocked):
+            d.probe(dict(env, INFRA_SHA="c"*40), read)
+        read.assert_not_called()
+
+    def test_workflow_guard_and_permissions(self):
+        root = Path(__file__).resolve().parents[1] / ".github/workflows"
+        dispatcher = (root / "staging-dispatcher.yml").read_text()
+        probe = (root / "staging-dispatch-probe.yml").read_text()
+        for guard in ["github.event.sender.id == 12677236", "github.event.comment.user.id == 12677236",
+                      "github.event.issue.user.id == 12677236", "github.event.issue.state == 'open'",
+                      "!github.event.issue.pull_request", "vars.SHADOWOPS_STAGING_DISPATCH_ISSUE != ''",
+                      "github.run_attempt == '1'", "types: [created]", "actions: write"]:
+            self.assertIn(guard, dispatcher)
+        for workflow in [dispatcher, probe]:
+            self.assertNotIn("secrets.", workflow)
+            self.assertNotIn("environment: staging", workflow)
+            self.assertIn("persist-credentials: false", workflow)
+        self.assertNotIn("actions: write", probe)
+        self.assertIn("permissions: {}", dispatcher)
+
+
+if __name__ == "__main__":
+    unittest.main()
