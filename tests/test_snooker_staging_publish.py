@@ -64,6 +64,40 @@ class Fake:
         raise AssertionError(path)
 
 class PublishTests(unittest.TestCase):
+    def test_real_binding_client_only_allows_the_dedicated_production_secret(self):
+        client = pub.BindingClient({'CLOUDFLARE_ACCOUNT_ID':ACCOUNT, 'CLOUDFLARE_API_TOKEN':'synthetic'})
+        good = {'deployment_configs': {'production': {'env_vars': {
+            pub.KEY: {'type':'secret_text', 'value':PROOF}}}}}
+        import copy
+        bad = []
+        for mutate in (
+            lambda x: x['deployment_configs']['production']['env_vars'][pub.KEY].update(value='invalid'),
+            lambda x: x['deployment_configs']['production']['env_vars'][pub.KEY].update(type='plain_text'),
+            lambda x: x['deployment_configs'].update(preview={}),
+            lambda x: x['deployment_configs']['production'].update(fail_open=True),
+            lambda x: x['deployment_configs']['production']['env_vars'].update(OTHER={'type':'plain_text','value':'x'}),
+        ):
+            candidate=copy.deepcopy(good);mutate(candidate);bad.append(candidate)
+        with patch.object(pub, 'write_authorized', return_value={'ok':True}) as transport:
+            for candidate in bad:
+                with self.subTest(candidate=str(candidate)[:60]), self.assertRaises(ProvisionError):
+                    client.write('PATCH', P, candidate)
+            with self.assertRaises(ProvisionError):client.write('PATCH', P+'/other', good)
+            with self.assertRaises(ProvisionError):client.write('POST', P, good)
+            transport.assert_not_called()
+            self.assertEqual(client.write('PATCH', P, good), {'ok':True})
+            transport.assert_called_once()
+
+    def test_binding_flow_reaches_transport_and_confirms_policy(self):
+        client = pub.BindingClient({'CLOUDFLARE_ACCOUNT_ID':ACCOUNT, 'CLOUDFLARE_API_TOKEN':'synthetic'})
+        cloud = Fake()
+        def persist(**request):
+            cloud.project['deployment_configs']['production']['env_vars'] = request['value']['deployment_configs']['production']['env_vars']
+            return cloud.project
+        with patch.object(client, 'get', side_effect=cloud.get), patch.object(pub, 'write_authorized', side_effect=persist) as transport:
+            self.assertEqual(pub.bind(client, PROOF), {'identity':'bound', 'value_logged':'false'})
+            transport.assert_called_once()
+
     def test_isolated_proof_only_binds_to_private_production(self):
         cloud = Fake()
         pub.bind(cloud, PROOF)
