@@ -31,13 +31,18 @@ on:
         description: Internal expected Infra main SHA for that one recovery
         type: string
         required: false
+      recovery_source_sha:
+        description: Internal exact Tactical SHA for that recovery
+        type: string
+        required: false
 permissions:
   contents: read
   actions: read
 concurrency:
   # Verify is strictly read-only; a pending audit must not be evicted by a release.
-  group: ${{ github.event_name == 'pull_request' && format('tactical-staging-pr-{0}', github.event.pull_request.number) || (github.event_name == 'workflow_dispatch' && inputs.mode == 'verify' && 'tactical-staging-verify') || 'tactical-staging-delivery' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'pull_request' && format('tactical-staging-pr-{0}', github.run_id) || (github.event_name == 'workflow_dispatch' && inputs.mode == 'verify' && 'tactical-staging-verify') || 'tactical-staging-delivery' }}
+  cancel-in-progress: false
+  queue: max
 jobs:
   contracts:
     runs-on: ubuntu-24.04
@@ -57,6 +62,7 @@ jobs:
     needs: contracts
     outputs:
       recovery_candidate: ${{ steps.infra_fence.outputs.fresh_infra_sha }}
+      recovery_source: ${{ steps.source.outputs.sha }}
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -87,12 +93,13 @@ jobs:
           REQUEST_ID: ${{ inputs.request_id }}
           RECOVERY_FROM: ${{ inputs.recovery_from }}
           RECOVERY_INFRA_SHA: ${{ inputs.recovery_infra_sha }}
+          RECOVERY_SOURCE_SHA: ${{ inputs.recovery_source_sha }}
           MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
           [[ -z "$REQUEST_ID" || "$REQUEST_ID" =~ ^[a-f0-9]{32}$ ]]
-          if [[ -n "$RECOVERY_FROM" || -n "$RECOVERY_INFRA_SHA" ]]; then
-            [[ "$MODE" == release && "$RECOVERY_FROM" =~ ^[1-9][0-9]*$ && "$RECOVERY_INFRA_SHA" =~ ^[a-f0-9]{40}$ ]]
+          if [[ -n "$RECOVERY_FROM" || -n "$RECOVERY_INFRA_SHA" || -n "$RECOVERY_SOURCE_SHA" ]]; then
+            [[ "$MODE" == release && -z "$REQUEST_ID" && "$RECOVERY_FROM" =~ ^[1-9][0-9]*$ && "$RECOVERY_INFRA_SHA" =~ ^[a-f0-9]{40}$ && "$RECOVERY_SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
             [[ "$GITHUB_SHA" == "$RECOVERY_INFRA_SHA" ]] || {
               echo 'TACTICAL_REVISION_RECOVERY_SUPERSEDED: Infra moved before the recovery run started' >&2
               exit 1
@@ -102,11 +109,16 @@ jobs:
         name: Resolve current private Tactical main (read-only)
         env:
           GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
+          RECOVERY_SOURCE_SHA: ${{ inputs.recovery_source_sha }}
         run: |
           set -euo pipefail
           test -n "$GH_TOKEN" || { echo "TACTICAL_SOURCE_READ_TOKEN missing (private repository)"; exit 1; }
           sha="$(gh api repos/evilsysadmin/tactical-shadowops/commits/main --jq .sha)"
           [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
+          [[ -z "$RECOVERY_SOURCE_SHA" || "$sha" == "$RECOVERY_SOURCE_SHA" ]] || {
+            echo 'TACTICAL_REVISION_RECOVERY_SOURCE_SUPERSEDED' >&2
+            exit 1
+          }
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - id: decide
         name: Reconcile current staging or dedicated first activation
@@ -375,10 +387,9 @@ jobs:
       failure() && needs.publish.result == 'failure' &&
       github.repository == 'evilsysadmin/shadowops-infra' &&
       github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
-      vars.TACTICAL_INFRA_RECOVERY == 'enabled' &&
-      vars.TACTICAL_INFRA_RECOVERY_UNTIL != '' &&
-      inputs.recovery_from == '' && inputs.recovery_infra_sha == '' &&
-      needs.publish.outputs.recovery_candidate != '' &&
+      inputs.request_id == '' && inputs.recovery_from == '' &&
+      inputs.recovery_infra_sha == '' && inputs.recovery_source_sha == '' &&
+      needs.publish.outputs.recovery_candidate != '' && needs.publish.outputs.recovery_source != '' &&
       (github.event_name == 'push' ||
        (github.event_name == 'workflow_dispatch' && inputs.mode == 'release'))
     runs-on: ubuntu-24.04
@@ -391,21 +402,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FRESH_SHA: ${{ needs.publish.outputs.recovery_candidate }}
-          RECOVERY_UNTIL: ${{ vars.TACTICAL_INFRA_RECOVERY_UNTIL }}
+          SOURCE_SHA: ${{ needs.publish.outputs.recovery_source }}
         run: |
           set -euo pipefail
-          pilot_open() {
-            local until now
-            [[ "$RECOVERY_UNTIL" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 1
-            until="$(date -u -d "$RECOVERY_UNTIL" +%s 2>/dev/null)" || return 1
-            now="$(date -u +%s)" || return 1
-            (( until > now && until - now <= 7200 ))
-          }
-          if ! pilot_open; then
-            echo 'TACTICAL_REVISION_RECOVERY_WINDOW_CLOSED'
-            exit 0
-          fi
-          [[ "$FRESH_SHA" =~ ^[a-f0-9]{40}$ && "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$FRESH_SHA" =~ ^[a-f0-9]{40}$ && "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ && "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$FRESH_SHA" != "$GITHUB_SHA" ]]
           current="$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)"
           [[ "$current" =~ ^[a-f0-9]{40}$ ]]
@@ -413,10 +413,6 @@ jobs:
             echo 'TACTICAL_REVISION_RECOVERY_SUPERSEDED: Infra moved after the fence'
             exit 0
           fi
-          if ! pilot_open; then
-            echo 'TACTICAL_REVISION_RECOVERY_WINDOW_CLOSED'
-            exit 0
-          fi
           gh workflow run tactical-staging.yml --repo evilsysadmin/shadowops-infra --ref main \
-            -f mode=release -f "recovery_from=$GITHUB_RUN_ID" -f "recovery_infra_sha=$FRESH_SHA"
+            -f mode=release -f "recovery_from=$GITHUB_RUN_ID" -f "recovery_infra_sha=$FRESH_SHA" -f "recovery_source_sha=$SOURCE_SHA"
           echo "TACTICAL_REVISION_RECOVERY_REQUESTED parent=$GITHUB_RUN_ID infra=$FRESH_SHA"
