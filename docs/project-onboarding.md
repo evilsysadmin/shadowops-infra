@@ -888,9 +888,17 @@ still independently revalidate the canonical deny-only shell and domain
 ownership before any write. The existing separate completed-holding-run
 proof remains unchanged.
 
-Recovery remains a distinct gate: prefer inspection of canonical inventory
-and exact prior completed-phase receipts; if any write outcome is unknown,
-stop and observe rather than replay. A successful locked-domain verification
+Recovery remains a distinct gate. The read-only
+`project_locked_recovery.observe` classifier distinguishes absent project,
+empty fail-closed project, exact previously verified holding, partial domain,
+and fully owned deny-only HTTPS. It corroborates a prior separate holding
+receipt or a completed combined workflow's successful earlier jobs even
+when a later phase failed; matching canonical deployment SHA/ID and live
+perimeter are rechecked. An absent/empty project or exact holding may
+suggest a candidate phase only when no write outcome is uncertain; a partial,
+changed or unverified state requires review. Every report has
+`write_authorized: false`; these observations cannot replay a write.
+If any write outcome is unknown, stop and observe rather than replay. A successful locked-domain verification
 is not Identity or game release evidence. Do not activate the consolidated
 writer until those interruption and contention cases have offline coverage
 and a real new-game pilot is available. Existing provisioning and production
