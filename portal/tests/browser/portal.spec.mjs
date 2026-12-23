@@ -549,10 +549,21 @@ for (const width of [360,390,430,1440]) {
     await expect(page.locator('.library-card[data-game="tactics"] a')).toHaveCount(0);
     await expect(page.locator('.library-card[data-game="black-protocol"] a')).toHaveCount(0);
     await expect(page.locator('canvas')).toHaveCount(0);
+    await expect(page.locator('.library-cover')).toHaveCount(8);
+    for (const id of ['chess','chronicles','star','tactical','football','pawn','billiards','bridge']) {
+      const cover=page.locator(`.library-card[data-game="${id}"] .library-cover`);
+      await cover.scrollIntoViewIfNeeded();
+      await expect.poll(()=>cover.evaluate(img=>img.complete && img.naturalWidth===960)).toBe(true);
+      expect(new URL(await cover.getAttribute('src'),page.url()).hostname).toBe('staging.shadowops.dpdns.org');
+      await expect(cover).toHaveAttribute('alt','');
+      await expect(cover).toHaveAttribute('loading',id==='chess'?'eager':'lazy');
+    }
+    await page.evaluate(()=>window.scrollTo(0,0));
     const search = page.getByRole('searchbox',{name:'Buscar un juego'});
     await search.fill('futbol');
     await expect(page.locator('.library-card:visible')).toHaveCount(1);
     await expect(page.locator('.library-card[data-game="football"]')).toBeVisible();
+    await expect(page.locator('.library-cover:visible')).toHaveCount(1);
     await search.fill('no existe');
     await expect(page.getByText('No hay juegos con esos filtros. Prueba otra búsqueda o género.')).toBeVisible();
     await search.clear();

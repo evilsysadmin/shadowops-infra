@@ -95,6 +95,18 @@ const GAMES = Object.freeze([
   })
 ));
 
+// R2-sourced, SHA-256 verified and bundled at build; no browser cross-origin fetch.
+const COVERS = Object.freeze({
+  chess: new URL('./covers/chess-cover.webp', import.meta.url).href,
+  chronicles: new URL('./covers/chronicles-cover.webp', import.meta.url).href,
+  star: new URL('./covers/star-cover.webp', import.meta.url).href,
+  tactical: new URL('./covers/tactical-cover.webp', import.meta.url).href,
+  football: new URL('./covers/football-cover.webp', import.meta.url).href,
+  pawn: new URL('./covers/pawn-cover.webp', import.meta.url).href,
+  billiards: new URL('./covers/billiards-cover.webp', import.meta.url).href,
+  bridge: new URL('./covers/bridge-cover.webp', import.meta.url).href,
+});
+
 export function stagingGamesForHost(hostname) {
   return hostname === PORTAL_HOSTS.staging ? GAMES : Object.freeze([]);
 }
@@ -138,6 +150,19 @@ export function mountStagingLibrary(shell, el, hostname) {
     const card = el('article','library-card');
     card.dataset.game = game.id;
     card.style.setProperty('--game-tone',game.tone);
+    if (COVERS[game.id]) {
+      card.classList.add('library-card--illustrated');
+      const frame = el('div','library-cover-frame');
+      const cover = el('img','library-cover');
+      cover.src = COVERS[game.id];
+      cover.alt = ''; // Decorative key art; the card title is the accessible name.
+      cover.width = 960;
+      cover.height = game.id === 'tactical' ? 540 : 640;
+      cover.loading = index === 0 ? 'eager' : 'lazy';
+      cover.decoding = 'async';
+      frame.append(cover);
+      card.append(frame);
+    }
     const meta = el('div','library-meta');
     meta.append(el('span','library-number',String(index+1).padStart(2,'0')),
       el('span','library-genre',game.genre));
