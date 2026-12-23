@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import project_registered_onboard_operator as op
@@ -23,7 +23,7 @@ class OperatorTests(unittest.TestCase):
         self.host = Mock(side_effect=[READER, ACTIVE])
         self.fence = Mock()
         self.dispatch = Mock()
-        self.wait = Mock(return_value=4)
+        self.wait = Mock(return_value=(4, "success"))
         self.log = Mock(return_value=CAS)
 
     def call(self):
@@ -83,6 +83,40 @@ class OperatorTests(unittest.TestCase):
         for rows in ([row, row], [dict(row, headSha=SOURCE)], [dict(row, event="push")]):
             with self.assertRaises(op.Blocked):
                 op.matching_run(rows, title, REV)
+
+    def test_after_write_failure_recovers_from_exact_root_receipt_without_dispatch_again(self):
+        self.wait.return_value = (4, "failure")
+        self.log.return_value = "timestamp REGISTERED_CUSTODY_BLOCKED type=CustodyBlocked reason=vault-update-unverified-inspect"
+        self.host.side_effect = [READER, READER.replace("custody=absent", "custody=present"), ACTIVE]
+        self.assertEqual(self.call(), "activated")
+        self.dispatch.assert_called_once()
+        self.assertEqual([x.args[0] for x in self.host.call_args_list], ["prepare", "prepare", "activate"])
+
+    def test_other_failures_and_absent_custody_cannot_activate(self):
+        self.wait.return_value = (4, "failure")
+        self.log.return_value = "timestamp REGISTERED_CUSTODY_BLOCKED type=InventoryError reason=agent-poll-timeout"
+        with self.assertRaises(op.Blocked):
+            self.call()
+        self.host.assert_called_once_with("prepare")
+        self.dispatch.assert_called_once()
+        self.host.reset_mock(side_effect=True)
+        self.dispatch.reset_mock()
+        self.log.return_value = "timestamp REGISTERED_CUSTODY_BLOCKED type=CustodyBlocked reason=vault-update-unverified-inspect"
+        self.host.side_effect = [READER, READER]
+        with self.assertRaises(op.Blocked):
+            self.call()
+        self.assertEqual([x.args[0] for x in self.host.call_args_list], ["prepare", "prepare"])
+        self.dispatch.assert_called_once()
+
+    def test_interactive_ssh_stderr_visible_no_raw_receipt_output(self):
+        import contextlib
+        import io
+        with patch.object(op.subprocess, "run", return_value=Mock(returncode=66, stdout="private receipt")) as run:
+            stream = io.StringIO()
+            with contextlib.redirect_stderr(stream), self.assertRaises(op.Blocked):
+                op.output(["ssh", "fixture"], data="payload", interactive_stderr=True)
+            self.assertIsNone(run.call_args.kwargs["stderr"])
+            self.assertEqual(stream.getvalue().strip(), "REGISTERED_ONBOARD_SSH_EXIT code=66")
 
     def test_fixed_route_never_grants_new_sudo(self):
         text = (op.ROOT / "host/identity-registered-onboard-over-ssh.sh").read_text()

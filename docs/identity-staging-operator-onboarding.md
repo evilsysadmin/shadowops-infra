@@ -21,7 +21,16 @@ The OCI read-only fingerprint may wait up to nine minutes for the single
 command to be picked up; its execution limit remains 90 seconds. A real A1
 observation on 23 December completed after the prior four-minute polling
 limit had expired.
-Any ambiguous dispatch/activation or main drift stops; inspect receipts
+During Vault convergence, metadata may advertise the new version before
+the CURRENT data plane serves it. The operator retries only reads of that
+same lagging secret, never the CAS; a wrong identity, concurrent change or
+mismatched bytes remains a hard stop. If the single write is acknowledged
+but its bounded readback expires, the workstation can independently prove
+the exact same root reader revision, existing custody and unchanged active
+release before activating. Other workflow failures remain blocked.
+SSH diagnostics are visible only in the local operator terminal; the host
+payload emits a fixed stage label on rejection and no custody value.
+Any other ambiguous dispatch/activation or main drift stops; inspect receipts
 before starting another run. This reduces the four manual handoffs to one
 local invocation; it does not grant GitHub general host authority.
 
