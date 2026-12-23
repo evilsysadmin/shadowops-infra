@@ -136,13 +136,14 @@ class HoldingTests(unittest.TestCase):
 
     def test_workflow_uses_fixed_fences_and_project_scoped_secret_name(self):
         text = (onboarding.ROOT / ".github/workflows/project-onboarding.yml").read_text()
-        job = text.split("  registered-holding-shell:", 1)[1]
+        job = text.split("  registered-holding-shell:", 1)[1].split("\n  registered-domain:", 1)[0]
         for value in ("inputs.mode == 'holding-shell'", "vars.SHADOWOPS_REGISTERED_PAGES_APPLY == 'enabled'",
                       "inputs.confirm == 'RECONCILE_REGISTERED_STAGING_PAGES'", "name: staging",
-                      'onboarding_credential_name(sys.argv[1],"deploy")', "secrets[steps.target.outputs.secret]",
+                      'onboarding_credential_name(sys.argv[1],"deploy")', "secrets.SHADOWOPS_STAGING_ONBOARDING_TOKEN", "secrets.SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_DEPLOY_TOKEN",
                       "project_registered_holding.py preflight", "project_registered_holding.py postflight"):
             self.assertIn(value, job)
         self.assertNotIn("secrets.CLOUDFLARE_API_TOKEN", job)
+        self.assertNotIn("secrets[", job)
         self.assertLess(job.index("project_registered_holding.py preflight"), job.index("wrangler@"))
         release = text.split("\n  registered-package:", 1)[1]
         self.assertNotIn("onboarding_credential_name", release)

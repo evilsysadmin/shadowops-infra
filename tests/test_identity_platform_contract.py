@@ -45,8 +45,8 @@ class IdentityPlatformContractTests(unittest.TestCase):
     def test_explicit_staging_only_consumers_and_distinct_environment_origins(self):
         stage = {a["audience"]: a["origin"] for a in self.stage["consumers"]}
         prod = {a["audience"]: a["origin"] for a in self.prod["consumers"]}
-        self.assertEqual(set(stage), {"chess-studio", "chronicles", "cka-simulator", "football", "pawn-action", "snooker", "staradvs", "bridgesquad", "cyberradar", "tactical", "blackprotocol", "universe-portal"})
-        self.assertEqual(set(stage) - set(prod), {"football", "pawn-action", "snooker", "staradvs", "cyberradar", "tactical", "blackprotocol", "universe-portal"})
+        self.assertEqual(set(stage), {"chess-studio", "chronicles", "cka-simulator", "football", "pawn-action", "snooker", "staradvs", "bridgesquad", "cyberradar", "tactical", "blackprotocol", "tactics", "universe-portal"})
+        self.assertEqual(set(stage) - set(prod), {"football", "pawn-action", "snooker", "staradvs", "cyberradar", "tactical", "blackprotocol", "tactics", "universe-portal"})
         self.assertEqual(set(prod), {"chess-studio", "chronicles", "cka-simulator", "bridgesquad"})
         self.assertEqual(stage['pawn-action'], 'https://staging.pawnaction.shadowops.dpdns.org')
         self.assertEqual(next(c for c in self.stage['consumers'] if c['audience'] == 'pawn-action')['status'], 'explicit-opt-in-required-not-activated')
@@ -59,6 +59,9 @@ class IdentityPlatformContractTests(unittest.TestCase):
         self.assertEqual(stage["blackprotocol"], "https://staging.blackprotocol.shadowops.dpdns.org")
         self.assertEqual(next(c for c in self.stage["consumers"] if c["audience"] == "blackprotocol")["status"], "explicit-opt-in-required-not-activated")
         self.assertNotIn("blackprotocol", prod)
+        self.assertEqual(stage["tactics"], "https://staging.tactics.shadowops.dpdns.org")
+        self.assertEqual(next(c for c in self.stage["consumers"] if c["audience"] == "tactics")["status"], "explicit-opt-in-required-not-activated")
+        self.assertNotIn("tactics", prod)
         self.assertEqual(stage["universe-portal"], "https://staging.shadowops.dpdns.org")
         self.assertNotIn("universe-portal", prod)
         self.assertEqual(next(c for c in self.stage["consumers"] if c["audience"] == "universe-portal")["status"], "explicit-opt-in-required-not-activated")

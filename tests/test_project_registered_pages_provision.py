@@ -307,10 +307,11 @@ class RegisteredProvisionTests(unittest.TestCase):
                          "environment:\n      name: staging", "CLOUDFLARE_INVENTORY_READ_TOKEN",
                          "project_registered_pages_provision.py reconcile-empty",
                          'onboarding_credential_name(sys.argv[1],"create")',
-                         "secrets[steps.target.outputs.secret]"):
+                         "secrets.SHADOWOPS_STAGING_ONBOARDING_TOKEN", "secrets.CLOUDFLARE_API_TOKEN"):
             self.assertIn(expected, job)
         self.assertLess(job.index("commits/main --jq .sha"), job.index("reconcile-empty \"$PROJECT\""))
         self.assertNotIn("wrangler", job)
+        self.assertNotIn("secrets[", job)
 
     def test_workflow_manual_plan_and_apply_keep_credentials_separate(self):
         text = (onboarding.ROOT / ".github/workflows/project-onboarding.yml").read_text()

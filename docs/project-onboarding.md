@@ -751,7 +751,7 @@ make onboard-game PROJECT=example-game MODE=scaffold SOURCE_ACCESS=public PROFIL
 
 The proposal includes the exact descriptor, inert Identity registration,
 unclassified persistence registry entry (no storage provisioning),
-unique host and Pages namespace, required onboarding token name and
+unique host and Pages namespace, onboarding credential profile and
 the operator commands. Review and merge those declarative changes first.
 Then `MODE=credentials` checks the required token metadata using the
 authenticated ShadowOps GitHub CLI account. It reports names and presence
@@ -765,7 +765,9 @@ writer to application repos, PR jobs, Identity activation or release
 publication. The reviewed registered target, exact-main fence, empty-project
 checks, fixed deny-only Worker bytes and domain ownership checks remain
 mandatory. There is no fallback to another token. Existing release profiles
-keep their previous credential selection; no forced migration or revocation.
+keep their previous credential selection; the current Black Protocol
+legacy credentials are explicitly named. Any future legacy binding requires
+review; there is no dynamic secret lookup. No forced migration or revocation.
 
 Once the common token exists, `MODE=apply` orchestrates all three locked
 phases from one command; the durable journal resumes without replaying
@@ -807,6 +809,29 @@ domain, not Identity, a release or gameplay. The first complete apply
 succeeded on 2026-12-23 (Pages 51280701216, holding 51280865360, domain
 51281066908); this is historical runner evidence, not current state.
 
+
+### Tactics of Matthias: independent locked staging domain
+
+Register `tactics-of-matthias` with the locked holding profile, dedicated
+Pages project `tactics-staging`, hostname
+`staging.tactics.shadowops.dpdns.org` and inert staging-only audience
+`tactics`. This is independent of Tactical ShadowOps and Chronicles.
+The Go API and its dedicated Mongo database are deferred; no release
+profile, application credentials, login activation or gameplay publication
+is authorized by DNS registration.
+
+```sh
+make onboard-game PROJECT=tactics-of-matthias MODE=plan
+make onboard-game PROJECT=tactics-of-matthias MODE=apply
+make onboard-game PROJECT=tactics-of-matthias MODE=verify
+```
+
+The same locked-domain contract requires a dedicated empty Pages project,
+verified deny-all shell, and the shared staging onboarding writer
+before attaching DNS. `MODE=credentials` checks its staging metadata once;
+no per-game onboarding token is required. Verify the canonical HTTPS 404 holding marker and
+provider receipt; no game launch link until independent authenticated
+gameplay is verified. Production remains unchanged.
 
 ### Pawn Action: from DNS to protected gameplay
 

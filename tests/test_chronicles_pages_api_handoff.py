@@ -50,8 +50,9 @@ class ApiCompletionHandoff(unittest.TestCase):
         self.assertEqual(gate["if"], "needs.staging-candidate.outputs.publish == 'true'")
         self.assertIn("workflow_run", workflow["jobs"]["release"]["steps"][0]["run"])
         self.assertIn("github.event_name == 'workflow_dispatch'", workflow["jobs"]["production"]["if"])
-        self.assertIn("github.event_name == 'pull_request'",
-                      workflow["concurrency"]["cancel-in-progress"])
+        self.assertIn("github.event_name == 'pull_request'", workflow["concurrency"]["group"])
+        self.assertEqual(workflow["concurrency"]["cancel-in-progress"], "false")
+        self.assertEqual(workflow["concurrency"]["queue"], "max")
 
     def run_gate(self, *, event="workflow_run", only_if_new="false",
                  code=3, owner=OWNER, source=SHA):

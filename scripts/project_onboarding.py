@@ -352,7 +352,7 @@ def scaffold(project, *, access="private", profile="protected-web-v1", host_slug
                                          "audience": host_slug, "entry": {"mode": "unclassified"}},
                 "source_contract": {"repository": descriptor["source"]["repository"],
                                     "admission": "main-observed-not-admitted"},
-                "required_project_credentials": project_pages_credentials(project, shared=True),
+                "credential_profile": "shared-onboarding-v1",
                 "operator_commands": locked_operator_commands(project),
                 "remaining": ["review-and-register-descriptor", "review-and-register-identity-consumer",
                               "review-and-register-unclassified-persistence",

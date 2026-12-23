@@ -160,6 +160,9 @@ class DomainTests(unittest.TestCase):
                       "project_registered_domain.py audit", "CLOUDFLARE_INVENTORY_READ_TOKEN"):
             self.assertIn(value, job)
         self.assertNotIn("PAGES_DEPLOY_TOKEN", job)
+        self.assertNotIn("secrets[", job)
+        self.assertIn("secrets.SHADOWOPS_STAGING_ONBOARDING_TOKEN", job)
+        self.assertIn("secrets.SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN", job)
         self.assertNotIn("wrangler", job)
 
 

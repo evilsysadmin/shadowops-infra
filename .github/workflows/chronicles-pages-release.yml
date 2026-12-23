@@ -72,8 +72,9 @@ permissions:
 # Only real publish/reconcile events contend for the staging/production lock.
 # PR contracts never mutate Pages and must not block, or be blocked by, a deploy.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('shadowops-chronicles-pages-pr-{0}', github.event.pull_request.number) || format('shadowops-cloudflare-chronicles-pages-{0}', inputs.environment || 'staging') }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'pull_request' && format('shadowops-chronicles-pages-pr-{0}', github.run_id) || format('shadowops-cloudflare-chronicles-pages-{0}', inputs.environment || 'staging') }}
+  cancel-in-progress: false
+  queue: max
 jobs:
   contracts:
     name: Static Pages ownership and DNS boundary

@@ -359,7 +359,7 @@ jobs:
           REGISTERED_PAGES_APPLY_ENABLED: ${{ vars.SHADOWOPS_REGISTERED_PAGES_APPLY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets[steps.target.outputs.secret] }}
+          CLOUDFLARE_API_TOKEN: ${{ (steps.target.outputs.secret == 'SHADOWOPS_STAGING_ONBOARDING_TOKEN' && secrets.SHADOWOPS_STAGING_ONBOARDING_TOKEN) || (steps.target.outputs.secret == 'CLOUDFLARE_API_TOKEN' && secrets.CLOUDFLARE_API_TOKEN) || '' }}
         run: |
           set -euo pipefail
           python3 scripts/project_registered_pages_provision.py reconcile-empty "$PROJECT" | tee "$RUNNER_TEMP/registered-pages-receipt.json"
@@ -411,7 +411,7 @@ jobs:
           PROJECT: ${{ inputs.project }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
-          PAGES_DEPLOY_TOKEN: ${{ secrets[steps.target.outputs.secret] }}
+          PAGES_DEPLOY_TOKEN: ${{ (steps.target.outputs.secret == 'SHADOWOPS_STAGING_ONBOARDING_TOKEN' && secrets.SHADOWOPS_STAGING_ONBOARDING_TOKEN) || (steps.target.outputs.secret == 'SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_DEPLOY_TOKEN' && secrets.SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_DEPLOY_TOKEN) || '' }}
         run: python3 scripts/project_registered_holding.py preflight "$PROJECT" "$RUNNER_TEMP/registered-holding"
       - name: Deploy only the deny-all holding Worker
         env:
@@ -419,7 +419,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets[steps.target.outputs.secret] }}
+          CLOUDFLARE_API_TOKEN: ${{ (steps.target.outputs.secret == 'SHADOWOPS_STAGING_ONBOARDING_TOKEN' && secrets.SHADOWOPS_STAGING_ONBOARDING_TOKEN) || (steps.target.outputs.secret == 'SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_DEPLOY_TOKEN' && secrets.SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_DEPLOY_TOKEN) || '' }}
         run: |
           set -euo pipefail
           test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
@@ -485,7 +485,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
-          PAGES_PROVISION_TOKEN: ${{ secrets[steps.target.outputs.secret] }}
+          PAGES_PROVISION_TOKEN: ${{ (steps.target.outputs.secret == 'SHADOWOPS_STAGING_ONBOARDING_TOKEN' && secrets.SHADOWOPS_STAGING_ONBOARDING_TOKEN) || (steps.target.outputs.secret == 'SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN' && secrets.SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN) || '' }}
         run: |
           set -euo pipefail
           test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
