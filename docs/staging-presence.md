@@ -52,3 +52,14 @@ The staged service adds a POST-only ingress with the existing Pawn Action servic
 This contract does not alter production, move DNS, provision credentials or
 migrate game deployment workflows. Tactical phase vocabulary is reserved for
 future expansion; it does not claim Tactical integration.
+
+The fixed protected Pawn presence verifier also observes a fresh Chromium
+navigation through the real central callback. The browser does not inject
+Godot events, send a heartbeat itself, start a mission or restore a save.
+The receipt requires the exact private release in the document header and
+navigation timing, a visible ready canvas, and the actual lobby heartbeat
+HTTP 204. It closes the page and revokes only the dedicated synthetic
+session. No screenshots, traces, account list or credential values are
+retained. A separate transport receipt still checks revoked/invalid access;
+admin roster rendering and 90-second expiry require a separately authorized
+admin session, not a promoted test account.
