@@ -191,7 +191,10 @@ func validLifecycleConfiguration(cfg ServiceConfig, runtimeURL *url.URL) bool {
 		(writer.Path != "" && writer.Path != "/" && writer.Path != "/"+serviceDatabase) {
 		return false
 	}
-	if pwd, ok := writer.User.Password(); !ok || pwd == "" {
+	pwd, ok := writer.User.Password()
+	runtimePassword, _ := runtimeURL.User.Password()
+	inventoryPassword, _ := inventory.User.Password()
+	if !ok || pwd == "" || pwd == runtimePassword || pwd == inventoryPassword {
 		return false
 	}
 	query, err := url.ParseQuery(writer.RawQuery)
