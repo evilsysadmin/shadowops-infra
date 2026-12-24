@@ -1287,3 +1287,24 @@ characters, no spaces); never put the code into workflow inputs or Git.
    account: existing login, missing/wrong invitation denied, correct invitation
    reaches the duplicate-name guard (no intended account creation), and logout.
    The final receipt contains statuses and source SHA, not any credentials.
+
+### Private R2 delivery: Vite candidate profile (offline expansion)
+
+The Black Protocol immutable private-R2 publisher is the common delivery
+system for additional web engines. Do not copy its publisher or fall back to
+public Pages assets. The new `private-r2-vite-v1` profile defines source CI
+metadata and candidate bytes only: `ci.yml`, job
+`Validate private Vite candidate`, tests/build/Chromium/source-package/upload
+steps fixed in Infra, artifact namespace from the existing descriptor.
+Packages use the same release ID, receipt and manifest algorithm as Godot,
+with an exact `index.html` plus bounded, hashed `assets/` files. Every HTML
+module/stylesheet reference must resolve to one of those admitted files.
+Godot's flat closed filename profile remains unchanged.
+
+Tactics stays on its existing locked holding descriptor for now. This
+expansion does not register Tactics for publication, create a bucket, bind
+Identity, publish a Worker or run any workflow with credentials. Before
+changing its descriptor, wire the common immutable upload/worker/first/update
+adapters to the Vite path policy, prove exact source candidate CI, and review
+the private API route and backend/persistence readiness. Source CI must
+never deploy directly.
