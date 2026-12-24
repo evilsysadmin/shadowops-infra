@@ -21,7 +21,7 @@ CAPACITY_COMMAND = re.compile(r"/shadowops staging a1-production-(capacity|candi
 BACKEND_PLAN_WORKFLOW = "project-onboarding.yml"
 BACKEND_PLAN_COMMAND = re.compile(r"/shadowops staging backend-plan (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40})")
 LIFECYCLE_PLAN_WORKFLOW = "identity-staging-lifecycle-role-plan.yml"
-LIFECYCLE_PLAN_COMMAND = re.compile(r"/shadowops staging identity-lifecycle-role-(plan|prepare) ([0-9a-f]{40})")
+LIFECYCLE_PLAN_COMMAND = re.compile(r"/shadowops staging identity-lifecycle-role-(plan|prepare|principals) ([0-9a-f]{40})")
 LIFECYCLE_WORKFLOW = "identity-staging-lifecycle-v3.yml"
 LIFECYCLE_COMMAND = re.compile(r"/shadowops staging identity-lifecycle-v3-(verify|refresh) ([0-9a-f]{40}) ([0-9a-f]{40})")
 UPGRADE_WORKFLOW = "identity-staging-registered-upgrade.yml"
@@ -126,7 +126,7 @@ def dispatch(event, env, now, call=gh):
     # never a blind POST retry. The child verifies its own exact main SHA.
     fields = ["-f", "ref=main", "-f", f"inputs[request_id]={request_id}",
               "-f", f"inputs[infra_sha]={infra}"]
-    if operation not in ("identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "backend-plan"):
+    if operation not in ("identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "backend-plan"):
         fields.extend(["-f", f"inputs[identity_sha]={identity}"])
     if operation == "identity-probe":
         target = WORKFLOW
@@ -147,9 +147,11 @@ def dispatch(event, env, now, call=gh):
                        "-f", f"inputs[source_sha]={identity[1]}",
                        "-f", "inputs[mode]=backend-plan",
                        "-f", "inputs[confirm]=OBSERVE_REGISTERED_STAGING_BACKEND"])
-    elif operation in ("identity-lifecycle-role-plan", "identity-lifecycle-role-prepare"):
+    elif operation in ("identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals"):
         target = LIFECYCLE_PLAN_WORKFLOW
-        confirmation = "OBSERVE_STAGING_LIFECYCLE_ROLES" if operation.endswith("-plan") else "CREATE_STAGING_LIFECYCLE_ROLE_DEFINITIONS"
+        confirmation = {"identity-lifecycle-role-plan":"OBSERVE_STAGING_LIFECYCLE_ROLES",
+                        "identity-lifecycle-role-prepare":"CREATE_STAGING_LIFECYCLE_ROLE_DEFINITIONS",
+                        "identity-lifecycle-role-principals":"CREATE_STAGING_LIFECYCLE_CANDIDATE_PRINCIPALS"}[operation]
         fields.extend(["-f", "inputs[confirm]="+confirmation])
     elif operation in ("identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh"):
         target = LIFECYCLE_WORKFLOW

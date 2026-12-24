@@ -40,6 +40,15 @@ class Plan(unittest.TestCase):
             p.admitted(ENV|{'GITHUB_ACTOR':d.OWNER},now=NOW,call=c)
         c.assert_not_called()
 
+    def test_candidate_principals_child_admits_only_distinct_owner_command(self):
+        env=ENV|{'CONFIRM':p.PRINCIPAL_CONFIRM}
+        comment=COMMENT|{'body':f'/shadowops staging {p.PRINCIPAL_ACTION} {SHA}'}
+        self.assertEqual(p.admitted(env,now=NOW,call=Mock(side_effect=[ISSUE,comment,{'object':{'sha':SHA}}])),('456',SHA))
+        with self.assertRaises(d.Blocked):
+            p.admitted(env,now=NOW,call=Mock(side_effect=[ISSUE,COMMENT,{'object':{'sha':SHA}}]))
+        with self.assertRaises(ValueError):
+            p.observe(env,admit=Mock(return_value=('456',SHA)),factory=Mock())
+
     def test_missing_config_no_client_and_denied_no_details(self):
         admit=Mock(return_value=('456',SHA))
         factory=Mock(side_effect=RuntimeError('sensitive raw data'))
