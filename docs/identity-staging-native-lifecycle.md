@@ -116,3 +116,29 @@ policies, session/token creation and unrelated game data). It is isolated to
 the test replica and does not provision any live principal. The database
 role can update account and policy documents at collection scope, not just
 specific fields; that limitation remains an independent trust boundary.
+
+## Owner-approved ordinary account authority
+
+The staging owner selected single current platform admin plus password step-up for
+ordinary native users only. The offline dual-signed executor is unchanged for
+its own policy, and role enrollment and incident suspension retain their separate
+existing governance. The new browser handler is opt-in and not mounted by any
+runtime. Prepare inspects the exact target and generates a one-minute per-process
+HMAC challenge bound to the current session, immutable actor/target, action and
+versions. Execute requires the exact alias and current admin password, fences
+both accounts and the exact still-live session, revokes target sessions/tokens
+and journals the nonce in the same majority transaction. No password, credential
+hash, recovery code, raw session or challenge is in the audit.
+
+The existing runtime issuer verifies reauthentication; the inventory principal
+is not reused. The new operator requires only update on pending_accounts,
+update/remove on sessions, update on staging_cka_tokens, and insert/listIndexes
+on admin_native_stepup_journal. Its separate schema owner must provision the
+non-TTL unique environment/action/nonce index staging_native_stepup_nonce_unique.
+No runtime credential, role, collection, index or route has been provisioned.
+The handler shares the existing browser KDF and socket-peer limiter, mandates
+exact staging HTTPS Origin and JSON POST, and does not enable CORS. Separate
+backup/restore anti-replay review, admission, live privilege verification and
+operator config must precede activation. An HMAC key is process-local; restart or
+routing to another instance rejects the old challenge rather than accepting stale
+approval. Retire preserves the alias and UUID and never cascades to game saves.

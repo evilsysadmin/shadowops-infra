@@ -222,3 +222,8 @@ func (r *StagingNativeLifecycleExecutor) ApplyApprovedNativeLifecycle(ctx contex
 	}
 	return ErrApprovalStore
 }
+
+// NativeLifecycleCAS is a pure, exact scalar Mongo predicate, not an authorization.
+func NativeLifecycleCAS(subject, role, state string, credential, session int64, alias any) bson.D {
+	return nativeLifecycleCAS(subject, role, state, credential, session, alias)
+}

@@ -189,3 +189,8 @@ func (v *ApprovalVerifier) PreviewNativeLifecycle(s SignedLifecycle, actor, targ
 		RevokeSessions: true, EraseCredentials: erase,
 	}, nil
 }
+
+// NativeLifecycleTransition returns the allowed ordinary-user staging transition.
+func NativeLifecycleTransition(action LifecycleAction, current string) (string, bool) {
+	return lifecycleTransition(action, current)
+}
