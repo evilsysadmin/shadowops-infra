@@ -1,0 +1,109 @@
+"""Actual local Git tree tests; no network or installed-root mutations."""
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import project_registered_backend as backend
+import project_registered_backend_snapshot as snapshot
+
+PROJECT = "tactics-of-matthias"
+
+
+class SnapshotTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.repo = self.root / "source"
+        self.repo.mkdir()
+        (self.repo / "config").mkdir()
+        for name in ("identity", "projects", "registered-backends"):
+            (self.repo / "config" / name).mkdir()
+        shutil.copyfile(ROOT / "config/identity/platform-contract.json",
+                        self.repo / "config/identity/platform-contract.json")
+        for group in ("projects", "registered-backends"):
+            for path in (ROOT / "config" / group).glob("*.json"):
+                shutil.copyfile(path, self.repo / "config" / group / path.name)
+        self.git("init", "-q")
+        self.git("config", "user.email", "fixture@example.invalid")
+        self.git("config", "user.name", "Fixture")
+        self.commit()
+
+    def git(self, *args):
+        return subprocess.check_output(["git", "-C", str(self.repo), *args], stderr=subprocess.DEVNULL)
+
+    def commit(self):
+        self.git("add", ".")
+        self.git("commit", "-qm", "fixture")
+        self.sha = self.git("rev-parse", "HEAD").decode().strip()
+        self.git("update-ref", snapshot.MAIN_REF, self.sha)
+
+    def extract(self, sha=None):
+        data = Path(tempfile.mkdtemp(dir=self.root))
+        snapshot.extract(self.git, sha or self.sha, data)
+        return data
+
+    def test_exact_data_only_and_runtime_from_installed_parser(self):
+        (self.repo / "untrusted.py").write_text("raise Exception('not executed')")
+        self.commit()
+        data = self.extract()
+        self.assertFalse((data / "untrusted.py").exists())
+        self.assertFalse((data / ".git").exists())
+        self.assertEqual(backend.target(PROJECT, data)["loopback_port"], 18083)
+
+    def test_new_main_stops_previous_candidate(self):
+        old = self.sha
+        (self.repo / "untrusted.py").write_text("fixture")
+        self.commit()
+        with self.assertRaisesRegex(snapshot.SnapshotBlocked, "infra-revision-changed"):
+            self.extract(old)
+
+    def test_symlink_and_executable_rejected(self):
+        path = self.repo / "config/registered-backends/tactics-of-matthias.json"
+        path.chmod(0o755)
+        self.commit()
+        with self.assertRaisesRegex(snapshot.SnapshotBlocked, "unreviewed-data-entry"):
+            self.extract()
+        path.unlink()
+        path.symlink_to("../identity/platform-contract.json")
+        self.commit()
+        with self.assertRaisesRegex(snapshot.SnapshotBlocked, "unreviewed-data-entry"):
+            self.extract()
+
+    def test_unexpected_and_oversize_data_refused(self):
+        unexpected = self.repo / "config/projects/evil.py"
+        unexpected.write_text("fixture")
+        self.commit()
+        with self.assertRaisesRegex(snapshot.SnapshotBlocked, "unreviewed-data-entry"):
+            self.extract()
+        unexpected.unlink()
+        (self.repo / "config/projects/huge.json").write_text("X" * (snapshot.MAX_BLOB + 1))
+        self.commit()
+        with self.assertRaisesRegex(snapshot.SnapshotBlocked, "invalid-data-size"):
+            self.extract()
+
+    def test_fixed_fetch_and_invalid_request(self):
+        calls = []
+        def substitute(repo, *args):
+            calls.append(args)
+            if args[0] in ("init", "fetch"):
+                return b""
+            return self.git(*args)
+        with snapshot.snapshot(PROJECT, self.sha, git_call=substitute) as data:
+            self.assertEqual(backend.target(PROJECT, data)["database"], "shadowops_tactics_staging")
+        self.assertFalse(data.exists())
+        self.assertEqual(calls[0], ("init", "--bare", "--template="))
+        self.assertEqual(calls[1][-2:], (snapshot.REMOTE, "refs/heads/main:" + snapshot.MAIN_REF))
+        self.assertFalse(any(args[0] in ("checkout", "reset", "pull") for args in calls))
+        with self.assertRaisesRegex(snapshot.SnapshotBlocked, "invalid-request"):
+            with snapshot.snapshot("../evil", self.sha, git_call=substitute):
+                self.fail("unexpected admission")
+
+
+if __name__ == "__main__":
+    unittest.main()

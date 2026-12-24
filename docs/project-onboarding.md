@@ -1361,3 +1361,27 @@ functions feed the read-only onboarding plan and the registered host adapter;
 they perform no provider writes. A trusted root operator must install the
 bounded adapter once; the existing image-upgrade-only sudo rule must not
 be expanded into a general remote installer.
+
+
+### Registered backend host admission (offline contract)
+
+The host adapter will consume only the data from the exact reviewed Infra main.
+`project_registered_backend_snapshot.py` fetches the fixed protected main into
+a private temporary bare repository, matches the requested revision and reads
+only bounded normal JSON blobs from the catalog, registered backend specs and
+Identity platform contract. It never checks out or executes the fetched revision;
+the already-installed trusted parser validates the snapshot. Symlinks,
+executables, unexpected paths and stale revisions are rejected.
+
+Before a **first** deployment, `project_registered_backend_host_plan.py`
+retains the shared A1 guard, checks for even stopped containers reserving the
+assigned port, conflicting network/project/runtime state, actual ARM64,
+loopback bind availability, at least 1 GiB memory left after the configured
+API and tunnel limits, and at least 2 GiB free Docker storage. These are
+conservative eligibility checks, not a deployment authorization or CPU load
+guarantee. Existing registered backends need a separate explicit update and
+rollback contract. Recheck under the deployment lock immediately before mutation.
+
+These modules are offline contracts until the reviewed root-owned operator is
+installed. No sudoers, host installation, live provider calls, Docker changes,
+Vault writes or publication are introduced by this change.
