@@ -46,6 +46,8 @@ type RecentApplication struct {
 
 type Page struct {
 	Accounts               []Account `json:"accounts"`
+	RegisteredTotal        int64     `json:"registeredTotal"`
+	RegisteredLast7Days    int64     `json:"registeredLast7Days"`
 	Next                   string    `json:"next,omitempty"`
 	RecentAccessAvailable  bool      `json:"recentAccessAvailable"`
 	AccessHistoryAvailable bool      `json:"accessHistoryAvailable"`
@@ -90,6 +92,15 @@ func (i *Inventory) List(ctx context.Context, after string, limit int) (Page, er
 		return Page{}, ErrInvalid
 	}
 	filter := bson.D{{Key: "environment", Value: "staging"}, {Key: "source", Value: "shadowops-identity"}}
+	total, err := i.accounts.CountDocuments(ctx, filter)
+	if err != nil {
+		return Page{}, err
+	}
+	recentFilter := append(append(bson.D{}, filter...), bson.E{Key: "created_at", Value: bson.D{{Key: "$gte", Value: time.Now().UTC().Add(-7 * 24 * time.Hour)}}})
+	recent, err := i.accounts.CountDocuments(ctx, recentFilter)
+	if err != nil {
+		return Page{}, err
+	}
 	if after != "" {
 		filter = append(filter, bson.E{Key: "_id", Value: bson.D{{Key: "$gt", Value: after}}})
 	}
@@ -113,7 +124,7 @@ func (i *Inventory) List(ctx context.Context, after string, limit int) (Page, er
 	if err := cursor.Err(); err != nil {
 		return Page{}, err
 	}
-	page := Page{Accounts: rows, RecentAccessAvailable: i.tokens != nil, AccessHistoryAvailable: i.history != nil}
+	page := Page{Accounts: rows, RegisteredTotal: total, RegisteredLast7Days: recent, RecentAccessAvailable: i.tokens != nil, AccessHistoryAvailable: i.history != nil}
 	if len(rows) > limit {
 		page.Accounts = rows[:limit]
 		page.Next = rows[limit-1].Subject

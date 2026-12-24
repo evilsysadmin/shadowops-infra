@@ -240,7 +240,7 @@ func NewStagingService(ctx context.Context, cfg ServiceConfig) (*RunningService,
 		if err != nil {
 			return nil, ErrUnsafeConfiguration
 		}
-		inventoryHandler, err = websession.NewStagingAdminInventoryHandler(reader)
+		inventoryHandler, err = h.NewStagingAdminObservatoryHandler(reader)
 		if err != nil {
 			return nil, ErrUnsafeConfiguration
 		}

@@ -36,9 +36,9 @@ on:
         type: string
         required: true
       previous_sha:
-        description: Exact currently published source SHA
+        description: Exact currently published source SHA (empty reads it from the live deployment)
         type: string
-        required: true
+        required: false
       confirm:
         description: Protected staging update only
         type: choice

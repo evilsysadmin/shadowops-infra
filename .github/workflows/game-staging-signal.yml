@@ -57,6 +57,12 @@ jobs:
             evilsysadmin/snooker-of-matthias:.github/workflows/ci.yml)
               publisher=snooker-pages-release.yml
               ;;
+            evilsysadmin/ShadowOps-black-protocol:.github/workflows/web-export.yml)
+              # The publisher reads the live predecessor itself and never goes back.
+              publisher=project-private-r2-update.yml
+              dispatch_args=(-f project=shadowops-black-protocol -f "source_sha=$SOURCE_SHA"
+                -f previous_sha= -f confirm=UPDATE_PRIVATE_R2_STAGING)
+              ;;
             evilsysadmin/tactical-shadowops:.github/workflows/ci.yml)
               publisher=tactical-staging.yml
               dispatch_args=(-f mode=release)
