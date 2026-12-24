@@ -1,6 +1,6 @@
 # Native account lifecycle: staging observatory contract
 
-Status: **offline preview only**. No browser mutation route, DB writer,
+Status: **offline executor and preview; no live activation**. No browser mutation route, DB writer,
 workflow dispatch, signer enrollment, role provisioning or production change.
 
 The Identity platform `admin` role is already checked by the protected
@@ -61,10 +61,10 @@ enrolled signer policy. No caller may treat it as permission to write.
    here. Do not copy private keys into the web service/CI. A protected admin
    step-up, anti-CSRF and rate limiting remain necessary for any eventual
    browser request; they are not substitutes for independent approval.
-2. Build an isolated, bounded executor: validate the signed request on every
-   transaction retry; read current actor and target rows in one majority
-   snapshot transaction; check role, environment, source, state, credential
-   and session versions (with strict CAS); write-fence the actor and current
+2. The isolated executor implements the following transaction: validate the signed request on every
+   transaction retry; CAS the current actor and target rows in one majority snapshot
+   transaction with explicit scalar BSON type predicates; check role,
+   environment, source, state, credential and session versions; write-fence the actor and current
    signer policy to conflict with concurrent role changes or key rotation;
    update target; delete target sessions; erase credential_hash and
    recovery_digest only on retirement; insert a minimal append-only audit
@@ -72,8 +72,8 @@ enrolled signer policy. No caller may treat it as permission to write.
    stale actor/target, commit failures and unexpected state must roll back all
    mutations. No session handles, credential material, raw signatures, or
    private evidence in the audit/dispatch logs.
-3. Separately provision a least-privilege staging operator principal (account
-   find/update, session remove, policy find/update fence, journal insert and
+3. Separately provision a least-privilege staging operator principal (account update-only,
+   session remove, token update, policy update-only fence, journal insert and
    listIndexes; no account delete, no app data access, no journal
    update/remove). Mongo collection RBAC cannot limit fields; treat account
    update as sensitive and isolate the executor from public runtime,
@@ -99,3 +99,12 @@ Current contracts:
 - [Native account enrollment and recovery](../services/identity/issuance/NATIVE-ACCOUNTS.md)
 - [Existing role operator and Atlas handoff](identity-staging-role-handoff.md)
 - [Read-only inventory](../services/identity/admininventory/README.md)
+
+The offline executor uses a separate `admin_native_lifecycle_policy` and
+`admin_native_lifecycle_journal` with the required non-TTL unique compound
+index `staging_lifecycle_nonce_unique` (`environment`, `action`, `nonce`).
+The action and pinned key fingerprints are matched against the current policy;
+no policy or index is created by the executor. It does not need `find` on
+accounts and cannot read credential material. An independently provisioned
+schema and signer ceremony, authenticated operator-only DB principal and
+protected request handoff still gate any live use.

@@ -135,11 +135,7 @@ func lifecycleAccountValid(account LifecycleAccount) bool {
 		account.HasCredential && account.HasRecovery
 }
 
-// PreviewNativeLifecycle verifies the two independently pinned signatures and
-// current snapshots, then computes an immutable-identity transition. This pure
-// function neither consumes a nonce nor checks the persisted signer policy:
-// a preview, even a successful one, MUST NOT be executed as authorization.
-func (v *ApprovalVerifier) PreviewNativeLifecycle(s SignedLifecycle, actor, target LifecycleAccount, now time.Time) (LifecyclePlan, error) {
+func (v *ApprovalVerifier) verifyLifecycleSignature(s SignedLifecycle, now time.Time) error {
 	a := s.Approval
 	message, err := LifecycleApprovalMessage(a)
 	if err != nil || v == nil || len(v.operator) != ed25519.PublicKeySize ||
@@ -147,8 +143,20 @@ func (v *ApprovalVerifier) PreviewNativeLifecycle(s SignedLifecycle, actor, targ
 		now.IsZero() || now.Unix() < a.IssuedAt-int64(approvalClockSkew.Seconds()) || now.Unix() >= a.ExpiresAt ||
 		!ed25519.Verify(v.operator, message, s.OperatorSignature) ||
 		!ed25519.Verify(v.security, message, s.SecuritySignature) {
-		return LifecyclePlan{}, ErrApprovalDenied
+		return ErrApprovalDenied
 	}
+	return nil
+}
+
+// PreviewNativeLifecycle verifies the two independently pinned signatures and
+// current snapshots, then computes an immutable-identity transition. This pure
+// function neither consumes a nonce nor checks the persisted signer policy:
+// a preview, even a successful one, MUST NOT be executed as authorization.
+func (v *ApprovalVerifier) PreviewNativeLifecycle(s SignedLifecycle, actor, target LifecycleAccount, now time.Time) (LifecyclePlan, error) {
+	if err := v.verifyLifecycleSignature(s, now); err != nil {
+		return LifecyclePlan{}, err
+	}
+	a := s.Approval
 	if !lifecycleAccountValid(actor) || actor.Subject != a.Actor || actor.Role != "admin" ||
 		actor.State != activeState || actor.CredentialsDisabled ||
 		actor.CredentialVersion != a.ActorCredentialVersion || actor.SessionVersion != a.ActorSessionVersion {
