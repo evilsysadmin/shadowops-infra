@@ -57,6 +57,53 @@ printf 'CHRONICLES_API_WRAPPER_SHA256 %s\n' "${hash%% *}"
 WRAPPER_HASH = re.compile(r"CHRONICLES_API_WRAPPER_SHA256 ([0-9a-f]{64})")
 WRAPPER_ABSENT = {"CHRONICLES_API_WRAPPER_MISSING", "CHRONICLES_API_WRAPPER_UNSAFE"}
 
+# Fixed read-only shared A1 capacity observation, not production admission.
+# No Docker socket, identity material, caller-controlled path or raw command
+# output. A nonprivileged process may be unable to inspect Docker's filesystem.
+CAPACITY_COMMAND = """set -eu
+test "$(uname -m)" = aarch64
+total="$(awk '$1=="MemTotal:" {print int($2/1024)}' /proc/meminfo)"
+available="$(awk '$1=="MemAvailable:" {print int($2/1024)}' /proc/meminfo)"
+cpus="$(getconf _NPROCESSORS_ONLN)"
+root="$(df -Pk -- / | awk 'NR==2 {print int($4/1024)}')"
+docker=unknown
+if [ -d /var/lib/docker ] && [ ! -L /var/lib/docker ]; then
+  candidate="$(df -Pk -- /var/lib/docker 2>/dev/null | awk 'NR==2 {print int($4/1024)}')"
+  case "$candidate" in ''|*[!0-9]*) ;; *) docker="$candidate" ;; esac
+fi
+printf 'SHADOWOPS_A1_CAPACITY_OBSERVED memory_total_mib=%s memory_available_mib=%s cpus=%s root_free_mib=%s docker_free_mib=%s\\n' "$total" "$available" "$cpus" "$root" "$docker"
+"""
+CAPACITY_OUTPUT = re.compile(
+    r"SHADOWOPS_A1_CAPACITY_OBSERVED memory_total_mib=([0-9]{1,9}) "
+    r"memory_available_mib=([0-9]{1,9}) cpus=([0-9]{1,4}) "
+    r"root_free_mib=([0-9]{1,12}) docker_free_mib=([0-9]{1,12}|unknown)"
+)
+# Combined pinned Compose caps: Mongo 768 MiB, origin 512 MiB, tunnel 128 MiB.
+# Add 1 GiB currently available for the existing workloads; 8 GiB is an
+# initial free-space review floor, NOT a database sizing or IO guarantee.
+MEMORY_REVIEW_FLOOR_MIB = 768 + 512 + 128 + 1024
+DISK_REVIEW_FLOOR_MIB = 8192
+
+
+def capacity_verdict(output: str) -> str:
+    lines = output.splitlines()
+    m = CAPACITY_OUTPUT.fullmatch(lines[0]) if len(lines) == 1 else None
+    if not m:
+        raise InventoryError("Untrusted capacity observation")
+    total, available, cpus, root = map(int, m.groups()[:4])
+    docker = m.group(5)
+    if total < 1 or available > total or not 1 <= cpus <= 4096:
+        raise InventoryError("Invalid capacity observation")
+    memory = "above-review-floor" if available >= MEMORY_REVIEW_FLOOR_MIB else "below-review-floor"
+    disk = ("unverified" if docker == "unknown" else
+            "above-review-floor" if int(docker) >= DISK_REVIEW_FLOOR_MIB else "below-review-floor")
+    # Render only canonical fields. No raw remote output or production-ready claim.
+    return ("SHADOWOPS_A1_CAPACITY_OBSERVED arch=arm64 "
+            f"memory_total_mib={total} memory_available_mib={available} cpus={cpus} "
+            f"root_free_mib={root} docker_free_mib={docker} memory={memory} storage={disk} "
+            "production_admission=not-verified host_mutations=none")
+
+
 
 def local_wrapper_digest() -> str:
     """Hash trusted checkout bytes, not a remote-supplied path."""
@@ -86,7 +133,7 @@ TERMINAL = {"SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELED"}
 
 
 def assert_command_safe(command: str) -> None:
-    if command not in (HOST_COMMAND, WRAPPER_COMMAND) or len(command.encode()) > 4096:
+    if command not in (HOST_COMMAND, WRAPPER_COMMAND, CAPACITY_COMMAND) or len(command.encode()) > 4096:
         raise InventoryError("Only the fixed host observation command is permitted")
     for forbidden in ("sudo ", "docker run", "docker compose up", "docker compose down",
                       "docker rm", "systemctl restart", "terraform", "ssh ", "git fetch",
@@ -97,13 +144,13 @@ def assert_command_safe(command: str) -> None:
 
 def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
             clock=time.monotonic, probe: str = "host", expected_digest: str = "") -> None:
-    if probe not in ("host", "wrapper"):
+    if probe not in ("host", "wrapper", "capacity"):
         raise InventoryError("Unknown host probe")
     if probe == "wrapper" and not re.fullmatch(r"[0-9a-f]{64}", expected_digest):
         raise InventoryError("Missing trusted wrapper digest")
-    if probe == "host" and expected_digest:
+    if probe != "wrapper" and expected_digest:
         raise InventoryError("Host readiness probe does not accept a digest")
-    fixed = HOST_COMMAND if probe == "host" else WRAPPER_COMMAND
+    fixed = {"host": HOST_COMMAND, "wrapper": WRAPPER_COMMAND, "capacity": CAPACITY_COMMAND}[probe]
     assert_command_safe(fixed)
     # Fixed host identity, shape and plugin health validated before any command.
     compartment_id, instance_id = verified_run_command_host(sdk, config)
@@ -117,8 +164,9 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
         execution_time_out_in_seconds=120,
         target=models.InstanceAgentCommandTarget(instance_id=instance_id),
         content=command,
-        display_name=("shadowops-existing-a1-read-only-probe" if probe == "host"
-                      else "shadowops-chronicles-wrapper-read-only-probe"),
+        display_name={"host": "shadowops-existing-a1-read-only-probe",
+                      "wrapper": "shadowops-chronicles-wrapper-read-only-probe",
+                      "capacity": "shadowops-a1-capacity-read-only-probe"}[probe],
     )
     client = sdk.compute_instance_agent.ComputeInstanceAgentClient(config)
     created = client.create_instance_agent_command(create_instance_agent_command_details=details).data
@@ -140,7 +188,7 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
             # missing exit_code. A wrapper CURRENT verdict is a stronger claim:
             # require OCI to attest an actual integer zero, not None, False,
             # a string or a partial/malformed execution response.
-            valid_exit = (type(code) is int and code == 0) if probe == "wrapper" else code in (0, None)
+            valid_exit = (type(code) is int and code == 0) if probe in ("wrapper", "capacity") else code in (0, None)
             if state != "SUCCEEDED" or not valid_exit:
                 raise InventoryError("OCI host probe execution failed")
             if probe == "wrapper":
@@ -148,6 +196,8 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
                 print(verdict, flush=True)
                 if verdict != "CHRONICLES_API_WRAPPER_CURRENT":
                     raise InventoryError("Installed Chronicles wrapper not current")
+            elif probe == "capacity":
+                print(capacity_verdict(output), flush=True)
             else:
                 if HOST_READY not in {line.strip() for line in output.splitlines()}:
                     raise InventoryError("OCI host probe success marker missing")
@@ -167,6 +217,7 @@ def self_test() -> None:
     else:
         raise AssertionError("Arbitrary command accepted")
     assert_command_safe(WRAPPER_COMMAND)
+    assert_command_safe(CAPACITY_COMMAND)
     digest = "a" * 64
     assert wrapper_verdict("CHRONICLES_API_WRAPPER_SHA256 " + digest, digest) == "CHRONICLES_API_WRAPPER_CURRENT"
     print("SHADOWOPS_OCI_HOST_PROBE_SELF_TEST_OK")
@@ -174,7 +225,7 @@ def self_test() -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=("run", "self-test", "wrapper"))
+    parser.add_argument("operation", choices=("run", "self-test", "wrapper", "capacity"))
     args = parser.parse_args()
     if args.operation == "self-test":
         self_test()
@@ -184,7 +235,7 @@ def main() -> int:
         import os
         digest = local_wrapper_digest() if args.operation == "wrapper" else ""
         execute(oci, config_from_env(oci, os.environ),
-                probe=("wrapper" if args.operation == "wrapper" else "host"),
+                probe={"wrapper": "wrapper", "capacity": "capacity", "run": "host"}[args.operation],
                 expected_digest=digest)
     except (InventoryError, Exception) as exc:
         # Fail closed without logging SDK exception details or remote output.

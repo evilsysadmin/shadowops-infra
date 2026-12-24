@@ -25,7 +25,8 @@ jobs:
       (startsWith(github.event.comment.body, '/shadowops staging identity-probe ') ||
       startsWith(github.event.comment.body, '/shadowops staging invite-verify ') ||
       startsWith(github.event.comment.body, '/shadowops staging identity-upgrade ') ||
-      startsWith(github.event.comment.body, '/shadowops staging pawn-presence-verify '))
+      startsWith(github.event.comment.body, '/shadowops staging pawn-presence-verify ') ||
+      startsWith(github.event.comment.body, '/shadowops staging a1-production-capacity '))
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:
