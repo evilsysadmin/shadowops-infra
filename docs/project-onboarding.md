@@ -1453,3 +1453,40 @@ rechecks the installed reader and current main/source before mutation and before
 publication-independent receipt. No new Vault, Atlas, DNS, OCI or Cloudflare
 mutation is introduced by this change; deployment is not live until the
 controller verifies custody, Identity, and private tunnel ownership.
+
+### Registered backend provider resource ownership
+
+The controller-side `project_registered_backend_provider.py` adapter uses
+the existing Cloudflare account and adopted Frankfurt host's staging Vault
+and key. It has no standalone CLI or live workflow; the dispatcher must
+still bind a protected, serialized controller and the actual prerequisites.
+It checks complete exact-name inventories, the zone/account, and the
+registered project's fixed tunnel name and flat API hostname. It never
+adopts by name. A new tunnel ID must be durably recorded by that controller
+before configuring it. Only a proven-owned, inactive, empty tunnel can be
+configured; a replay with exact readback does no writes, and conflicting
+ingress, existing DNS, ambiguous inventories or missing receipts fail shut.
+A lost create response is not permission to adopt or delete a resource.
+
+The tunnel admits only the registered game's fixed routes to the isolated
+`api:8080` service, with a final deny-only rule and no private-network
+routing. Health, release and readiness stay on A1 loopback. DNS is inspected
+but **not created** by this preparation; it belongs to a later verified
+activation. The API must still independently verify the signed request and
+live user session. Reference: [Cloudflare ingress configuration](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/configuration-file/).
+
+The Vault adapter accepts the exact same per-project validated runtime
+bundle as the host reader, derives the secret name, checks exact project tags,
+compartment, Vault and key, and creates only when absent. After obtaining
+and recording the exact secret OCID, it reads CURRENT for that name and
+compares the private bytes without logging them. Replay checks that same
+receipt and content; it never creates another version, overwrites, rotates
+or deletes a secret. The request-specific OCI retry token is bounded to that
+one creation call. References: [OCI Vault SDK](https://docs.oracle.com/en-us/iaas/tools/python/latest/api/vault/client/oci.vault.VaultsClient.html),
+[OCI Secrets SDK](https://docs.oracle.com/en-us/iaas/tools/python/latest/api/secrets/client/oci.secrets.SecretsClient.html).
+
+These offline contracts exercise ownership conflicts, incomplete inventory,
+failed admission, interrupted receipt persistence, ambiguous configuration
+response and repeat readback. The missing Tactics Mongo configuration and
+the reviewed controller/host installation remain blockers; no provider
+was called and the existing staging holding page and production are unchanged.
