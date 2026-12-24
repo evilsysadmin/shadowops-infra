@@ -1,8 +1,9 @@
 #!/usr/bin/python3 -I
-"""Fixed read-only root entrypoint for registered staging backends.
+"""Fixed root entrypoint for registered staging backends.
 
-No deployment, Vault read, arbitrary command/URL/path or production operation.
-The first-release transaction remains uncallable through this entrypoint.
+Only inspect is delegated. The first-only transaction requires root and a
+separately reviewed custody/controller path; no update, arbitrary commands,
+caller URLs/paths or production operation.
 """
 from __future__ import annotations
 
@@ -26,6 +27,7 @@ PROJECT = re.compile(r"[a-z][a-z0-9-]{1,39}\Z")
 MODULES = frozenset({
     "project_registered_backend.py", "project_registered_backend_snapshot.py",
     "project_registered_backend_host_plan.py", "project_registered_backend_host_admission.py",
+    "project_registered_backend_host_custody.py", "project_registered_backend_first.py",
     "project_onboarding.py", "project_staging_protection.py", "project_pages_inventory.py",
     "project_pages_provision.py", "project_release_admission.py", "github_evidence_retry.py",
     "shared_a1_host_guard.py",
@@ -42,10 +44,10 @@ def require(condition, reason):
 
 
 def parse(args):
-    require(len(args) == 5 and args[0] == "inspect" and PROJECT.fullmatch(args[1])
+    require(len(args) == 5 and args[0] in ("inspect", "first") and PROJECT.fullmatch(args[1])
             and SHA.fullmatch(args[2]) and SHA.fullmatch(args[3]) and DIGEST.fullmatch(args[4]),
             "invalid-request")
-    return tuple(args[1:])
+    return tuple(args)
 
 
 def trusted(path, mode=None, *, directory=False):
@@ -108,8 +110,24 @@ def observe(request, reader_sha, *, snapshot, target, admit, plan):
                 "deployment_authorized": False}
 
 
+def perform_first(request, reader_sha, *, snapshot, target, admit, plan, bundle_reader, pull, release, policy):
+    """Root-only candidate operation; NOT delegated by sudoers."""
+    project, infra_sha, source_sha, digest = request
+    with snapshot(project, infra_sha) as data:
+        spec = target(project, data)
+        def fence(spec, infra_sha, source_sha, digest):
+            require(policy() == reader_sha, "installed-reader-changed")
+            return admit(spec, infra_sha, source_sha, digest)
+        # Read the one bundle only after signed image and capacity preflight.
+        fence(spec, infra_sha, source_sha, digest)
+        plan(project, data)
+        bundle = bundle_reader(project, data)
+        return release(project, infra_sha, source_sha, digest, data, bundle, admit=fence,
+                       pull=lambda api, tunnel: pull(spec, source_sha, digest, api, tunnel))
+
+
 def execute(args):
-    request = parse(args)
+    action, *request = parse(args)
     require(os.geteuid() == 0, "root-required")
     with locked():
         reader_sha = verify_policy()
@@ -118,22 +136,37 @@ def execute(args):
         from project_registered_backend import target
         from project_registered_backend_host_admission import admit
         from project_registered_backend_host_plan import plan_first
-        output = observe(request, reader_sha, snapshot=snapshot, target=target, admit=admit, plan=plan_first)
+        if action == "inspect":
+            output = observe(tuple(request), reader_sha, snapshot=snapshot, target=target, admit=admit, plan=plan_first)
+        else:
+            from project_registered_backend_host_custody import read_bundle, pull_exact
+            from project_registered_backend_first import first_release
+            output = perform_first(tuple(request), reader_sha, snapshot=snapshot, target=target, admit=admit,
+                                   plan=plan_first, bundle_reader=read_bundle, pull=pull_exact,
+                                   release=first_release, policy=verify_policy)
         require(verify_policy() == reader_sha, "installed-reader-changed")
         return output
 
 
 def main():
+    marker = "REGISTERED_BACKEND_FIRST_RECEIPT" if len(sys.argv) > 1 and sys.argv[1] == "first" else "REGISTERED_BACKEND_HOST_PLAN"
     try:
-        print("REGISTERED_BACKEND_HOST_PLAN " + json.dumps(execute(sys.argv[1:]), sort_keys=True))
+        print(marker + " " + json.dumps(execute(sys.argv[1:]), sort_keys=True))
         return 0
     except BlockingIOError:
-        print("REGISTERED_BACKEND_HOST_PLAN_BLOCKED reason=lock-busy", file=sys.stderr)
+        print(marker + "_BLOCKED reason=lock-busy", file=sys.stderr)
     except Blocked as exc:
         # All values in this exception are fixed local diagnostics.
-        print("REGISTERED_BACKEND_HOST_PLAN_BLOCKED reason=" + str(exc), file=sys.stderr)
-    except Exception:
-        print("REGISTERED_BACKEND_HOST_PLAN_BLOCKED reason=unverified-host-state", file=sys.stderr)
+        print(marker + "_BLOCKED reason=" + str(exc), file=sys.stderr)
+    except Exception as exc:
+        # Explicit finite reasons only; never output a provider or secret error.
+        allowed = {"first-release-rollback-unverified-stop", "first-release-blocked-rollback-verified",
+                   "runtime-bundle-unverified", "vault-locator-unverified", "image-pull-unverified",
+                   "infra-revision-changed", "source-revision-changed", "image-attestation-unverified",
+                   "existing-backend-requires-update-admission", "host-memory-insufficient", "host-disk-insufficient",
+                   "backend-port-reserved", "backend-network-already-exists"}
+        reason = str(exc) if str(exc) in allowed else "unverified-host-state"
+        print(marker + "_BLOCKED reason=" + reason, file=sys.stderr)
     return 1
 
 
