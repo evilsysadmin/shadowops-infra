@@ -1,0 +1,54 @@
+name: GitHub governance (read-only)
+# Deliberately has no apply path and no write credential. See docs/github-governance.md
+on:
+  pull_request:
+    paths:
+      - 'config/github-governance/**'
+      - 'ops/github-governance/**'
+      - 'scripts/github_governance.py'
+      - 'tests/test_github_governance.py'
+      - '.github/workflows/github-governance.yml'
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+    inputs:
+      command:
+        description: Read-only command
+        type: choice
+        default: audit
+        options: [audit, discover, plan, verify]
+permissions:
+  contents: read
+concurrency:
+  group: github-governance-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  offline:
+    name: GitHub governance · offline contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install --disable-pip-version-check 'PyYAML==6.0.2'
+      - run: python3 -B scripts/github_governance.py validate
+      - run: python3 -B -m unittest discover -s tests -p 'test_github_governance.py' -v
+  live:
+    name: GitHub governance · live read-only
+    needs: offline
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install --disable-pip-version-check 'PyYAML==6.0.2'
+      - name: Read public governance state (no writes)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMAND: ${{ inputs.command || (github.event_name == 'schedule' && 'verify') || 'plan' }}
+        run: |
+          set -euo pipefail
+          python3 -B scripts/github_governance.py "$COMMAND" | tee -a "$GITHUB_STEP_SUMMARY"
