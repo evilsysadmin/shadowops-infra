@@ -1329,3 +1329,16 @@ a spurious user relogin. Only game routes may be exposed by the private
 tunnel; health/readiness and source probes stay in the private A1 network.
 Neither the staging descriptor nor a live domain/worker/backend is changed
 by this offline expansion.
+
+The common onboarding workflow also provides a read-only `backend-plan`
+mode for the reviewed Tactics descriptor. The existing owner dispatcher
+accepts only `/shadowops staging backend-plan tactics-of-matthias <infra-sha> <source-sha>`
+on the control issue; both SHAs must still be exact main. The plan checks
+the API image's immutable ARM64/AMD64 manifest and GitHub source
+attestation, and reports only missing configuration **names**. Existing
+OCI/Cloudflare secrets are passed as presence booleans, not values. The
+dedicated `TACTICS_STAGING_MONGO_URI` is checked for its exact database
+and explicit TLS settings without connecting to Atlas. It is not a
+proof of database privileges, wrapper installation, custody, readiness
+or tunnel ownership. No provider write or publication is authorized by
+this plan.

@@ -1,5 +1,5 @@
 name: ShadowOps project onboarding contracts
-run-name: ${{ inputs.mode == 'locked-onboard' && format('Project Locked {0} reconcile {1}', inputs.project, github.run_id) || inputs.mode == 'reconcile-empty' && format('Project Pages {0} reconcile {1}', inputs.project, inputs.request_id) || inputs.mode == 'holding-shell' && format('Project Holding {0} deploy {1}', inputs.project, inputs.request_id) || inputs.mode == 'domain' && format('Project Domain {0} reconcile {1}', inputs.project, inputs.request_id) || github.workflow }}
+run-name: ${{ inputs.mode == 'backend-plan' && format('Project Backend {0} plan {1}', inputs.project, inputs.request_id) || inputs.mode == 'locked-onboard' && format('Project Locked {0} reconcile {1}', inputs.project, github.run_id) || inputs.mode == 'reconcile-empty' && format('Project Pages {0} reconcile {1}', inputs.project, inputs.request_id) || inputs.mode == 'holding-shell' && format('Project Holding {0} deploy {1}', inputs.project, inputs.request_id) || inputs.mode == 'domain' && format('Project Domain {0} reconcile {1}', inputs.project, inputs.request_id) || github.workflow }}
 on:
   pull_request:
     paths:
@@ -7,6 +7,10 @@ on:
       - 'config/release-sources/**'
       - 'config/identity/platform-contract.json'
       - 'scripts/project_onboarding.py'
+      - 'scripts/project_registered_backend_plan.py'
+      - 'tests/test_project_registered_backend_plan.py'
+      - 'scripts/staging_dispatch.py'
+      - 'tests/test_staging_dispatch.py'
       - 'scripts/project_onboarding_operator.py'
       - 'scripts/project_staging_events.py'
       - 'tests/test_project_staging_events.py'
@@ -80,6 +84,10 @@ on:
       - 'config/release-sources/**'
       - 'config/identity/platform-contract.json'
       - 'scripts/project_onboarding.py'
+      - 'scripts/project_registered_backend_plan.py'
+      - 'tests/test_project_registered_backend_plan.py'
+      - 'scripts/staging_dispatch.py'
+      - 'tests/test_staging_dispatch.py'
       - 'scripts/project_onboarding_operator.py'
       - 'scripts/project_staging_events.py'
       - 'tests/test_project_staging_events.py'
@@ -155,7 +163,7 @@ on:
       mode:
         description: Read-only inspect/plan or explicitly reviewed project-only apply
         type: choice
-        options: [inspect, plan, apply, reconcile-empty, holding-shell, domain, locked-onboard, package, publish-first]
+        options: [inspect, plan, apply, reconcile-empty, holding-shell, domain, locked-onboard, package, publish-first, backend-plan]
         default: plan
         required: true
       review_status:
@@ -208,6 +216,8 @@ jobs:
           MANUAL_HOLDING_REQUEST_ID: ${{ inputs.holding_request_id }}
         run: python3 scripts/project_locked_recovery.py check-request "$PROJECT"
       - run: python3 -m unittest discover -s tests -p test_project_onboarding.py -v
+      - run: python3 -m unittest discover -s tests -p test_project_registered_backend_plan.py -v
+      - run: python3 -m unittest discover -s tests -p test_staging_dispatch.py -v
       - run: python3 -m unittest discover -s tests -p test_pawn_action_source_admission.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_web_package.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_first_publish.py -v
@@ -232,6 +242,51 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_staging_vault_locator.py -v
       - run: bash -n scripts/staging-vault-locate.sh
       - run: python3 scripts/project_onboarding.py --catalog
+  registered-backend-plan:
+    name: Observe registered staging backend prerequisites (read-only)
+    needs: plan-contract
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.repository_id == '1421049151' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'github-actions[bot]' &&
+      github.triggering_actor == 'github-actions[bot]' &&
+      github.run_attempt == '1' &&
+      inputs.mode == 'backend-plan' &&
+      inputs.project == 'tactics-of-matthias' &&
+      inputs.infra_sha == github.sha &&
+      inputs.confirm == 'OBSERVE_REGISTERED_STAGING_BACKEND'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: staging
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Observe exact signed API image and required staging configuration names
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          PROJECT: ${{ inputs.project }}
+          CONFIRM: ${{ inputs.confirm }}
+          TACTICS_STAGING_MONGO_URI: ${{ secrets.TACTICS_STAGING_MONGO_URI }}
+          OCI_TENANCY_OCID_PRESENT: ${{ secrets.OCI_TENANCY_OCID != '' }}
+          OCI_USER_OCID_PRESENT: ${{ secrets.OCI_USER_OCID != '' }}
+          OCI_FINGERPRINT_PRESENT: ${{ secrets.OCI_FINGERPRINT != '' }}
+          OCI_PRIVATE_KEY_PRESENT: ${{ secrets.OCI_PRIVATE_KEY != '' }}
+          CLOUDFLARE_ACCOUNT_ID_PRESENT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+          CLOUDFLARE_API_TOKEN_PRESENT: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+          SHADOWOPS_STAGING_ONBOARDING_TOKEN_PRESENT: ${{ secrets.SHADOWOPS_STAGING_ONBOARDING_TOKEN != '' }}
+        run: python3 -B scripts/project_registered_backend_plan.py
+
   registered-staging-inspect:
     needs: plan-contract
     if: >-

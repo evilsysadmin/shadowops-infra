@@ -93,6 +93,21 @@ class DispatchTests(unittest.TestCase):
                 d.dispatch(bad,self.env,NOW,call)
             call.assert_not_called()
 
+    def test_registered_backend_plan_dispatch_is_fixed_read_only_mode(self):
+        body=f"/shadowops staging backend-plan tactics-of-matthias {INFRA} {IDENTITY}"
+        self.event["comment"]["body"]=body
+        self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.BACKEND_PLAN_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[project]=tactics-of-matthias","-f",f"inputs[source_sha]={IDENTITY}",
+            "-f","inputs[mode]=backend-plan","-f","inputs[confirm]=OBSERVE_REGISTERED_STAGING_BACKEND")
+        for invalid in (body+" extra",body.replace("tactics-of-matthias","unreviewed"),body.replace(INFRA,"c"*40)):
+            bad=copy.deepcopy(self.event)
+            bad["comment"]["body"]=invalid
+            with self.assertRaises(d.Blocked):
+                d.dispatch(bad,self.env,NOW,Mock())
+
     def test_lifecycle_candidate_dispatch_exact_modes_only(self):
         for mode in ('verify','refresh'):
             body=f"/shadowops staging identity-lifecycle-v3-{mode} {INFRA} {IDENTITY}"
