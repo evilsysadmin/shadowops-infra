@@ -17,7 +17,7 @@ INVITE_WORKFLOW = "identity-staging-invite-verify.yml"
 PRESENCE_WORKFLOW = "pawn-staging-presence-verify.yml"
 PRESENCE_COMMAND = re.compile(r"/shadowops staging pawn-presence-verify ([0-9a-f]{40}) ([0-9a-f]{40}) ([0-9a-f]{16})")
 CAPACITY_WORKFLOW = "oci-host-probe.yml"
-CAPACITY_COMMAND = re.compile(r"/shadowops staging a1-production-capacity ([0-9a-f]{40})")
+CAPACITY_COMMAND = re.compile(r"/shadowops staging a1-production-(capacity|candidate) ([0-9a-f]{40})")
 LIFECYCLE_WORKFLOW = "identity-staging-lifecycle-v3.yml"
 LIFECYCLE_COMMAND = re.compile(r"/shadowops staging identity-lifecycle-v3-(verify|refresh) ([0-9a-f]{40}) ([0-9a-f]{40})")
 UPGRADE_WORKFLOW = "identity-staging-registered-upgrade.yml"
@@ -77,9 +77,9 @@ def authorize(event, env, now):
         return issue_number, str(comment["id"]), "pawn-presence-verify", infra, (identity, release)
     capacity = CAPACITY_COMMAND.fullmatch(comment["body"])
     if capacity is not None:
-        infra = capacity.group(1)
+        mode, infra = capacity.groups()
         require(infra == env["GITHUB_SHA"])
-        return issue_number, str(comment["id"]), "a1-production-capacity", infra, None
+        return issue_number, str(comment["id"]), "a1-production-"+mode, infra, None
     lifecycle = LIFECYCLE_COMMAND.fullmatch(comment["body"])
     if lifecycle is not None:
         mode, infra, reader = lifecycle.groups()
@@ -112,7 +112,7 @@ def dispatch(event, env, now, call=gh):
     # never a blind POST retry. The child verifies its own exact main SHA.
     fields = ["-f", "ref=main", "-f", f"inputs[request_id]={request_id}",
               "-f", f"inputs[infra_sha]={infra}"]
-    if operation not in ("identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh"):
+    if operation not in ("identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh"):
         fields.extend(["-f", f"inputs[identity_sha]={identity}"])
     if operation == "identity-probe":
         target = WORKFLOW
@@ -124,9 +124,9 @@ def dispatch(event, env, now, call=gh):
         fields.extend(["-f", f"inputs[identity_sha]={identity[0]}",
                        "-f", f"inputs[pawn_release]={identity[1]}",
                        "-f", "inputs[confirm]=VERIFY_PAWN_STAGING_PRESENCE"])
-    elif operation == "a1-production-capacity":
+    elif operation in ("a1-production-capacity", "a1-production-candidate"):
         target = CAPACITY_WORKFLOW
-        fields.extend(["-f", "inputs[probe]=production-capacity"])
+        fields.extend(["-f", f"inputs[probe]={operation.removeprefix('a1-')}"])
     elif operation in ("identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh"):
         target = LIFECYCLE_WORKFLOW
         fields.extend(["-f", f"inputs[reader_sha]={identity}", "-f", f"inputs[mode]={operation.removeprefix('identity-lifecycle-v3-')}",

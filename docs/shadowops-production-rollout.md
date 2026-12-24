@@ -41,3 +41,83 @@ Independent corroboration: [Bridge production Identity public readiness, run 513
 - For each catalog entry: exact source and artifact, required CI, isolated persistence, canonical host and audience, guest/alias denial, login/play/save/logout and rollback, then catalog link. Preserve existing DNS/traffic unless explicitly approved for that cutover. Track staging rollback audit separately; no expansion of staging migrations while that audit is blocked.
 
 The next reversible engineering increment is a consolidated read-only production host/Identity readiness report using the existing least-privilege operator contracts (not another secret or generic command runner), followed by an offline protected production catalog/landing candidate only when the production Identity admission path is reviewed.
+
+## Dedicated A1 candidate, before considering shared-host production
+
+Read-only tenancy inventory [run 51560401393](https://github.com/evilsysadmin/shadowops-infra/actions/runs/51560401393)
+observed three active compartments, 1 OCPU, 6 GB memory and 50 GB boot/block
+storage already consumed (no dedicated CKA runner). The adopted shared-host
+[capacity receipt](https://github.com/evilsysadmin/shadowops-infra/actions/runs/51560463675)
+reported 1 online CPU, 3907 MiB available RAM and 17199 MiB free root/conventional
+Docker disk. The conservative [Always Free envelope](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm)
+permits arithmetic projection of one more VM.Standard.A1.Flex with 1 OCPU,
+6 GB and a 50 GB boot volume (2 OCPU / 12 GB / 100 GB combined). This is
+not an allocation, a physical availability claim or a verified cost quote.
+The shared CKA lab is the selected topology; the older dedicated-runner
+projection is not a second VM allocation entitlement.
+
+**Preferred candidate:** a separate production host, not a rescale or move of
+  the adopted A1. Check real current limits and placement before choosing it.
+The fixed owner-only planning probe uses the existing OCI credential, complete
+home-region inventory, and each Frankfurt AD's root-compartment A1 OCPU and
+memory availability. Only if free-envelope and root quota observations fit
+does it request one [Compute capacity report](https://docs.oracle.com/en-us/iaas/tools/python/latest/api/core/models/oci.core.models.ComputeCapacityReport.html)
+for precisely 1 OCPU / 6 GB in that AD. The report API generates a point-in-time
+observation, not a reservation or launch; errors/denials/malformed responses
+are unknown and no IAM permission is added. There is no host command,
+instance allocation, resize, deletion, network or DNS mutation. AD names and
+provider identifiers are redacted; a report is never approval or launch
+guarantee. No automatic retry of the report API.
+
+```
+/shadowops staging a1-production-candidate <exact current Infra main SHA>
+```
+
+The staging owner issue is only the existing authenticated transport for this
+read-only production **planning** operation. Require the exact correlated
+`SHADOWOPS_PRODUCTION_HOST_CANDIDATE_RECEIPT` as well as validated report.
+A successful Actions run is an observation, even if every AD is unknown or
+unavailable. The root quota is not the eventual production compartment quota.
+Actual physical headroom can change between report and launch.
+
+### Proposed isolation and cost gates
+
+- No creation until owner-approved shape, image, cost envelope, region,
+  target compartment, VCN/subnet, security groups, routing and separate
+  host identity have been inventoried. Verify Free Tier-eligible ARM64
+  image, billing/account eligibility, actual boot and backup storage totals,
+  subnet egress/IP/gateway costs, VCN limits and current compartment quotas.
+  No paid fallback, resizing, app migration or capacity reservation.
+- Prefer separate production compartment and private network/path with
+  deny-by-default ingress, a narrowly scoped outbound-only tunnel and no
+  public SSH or Mongo port. Verify route/NSG separation from the shared A1,
+  least-privilege instance principal, no shared staging keys/DB/Vault or
+  generic remote-root authority. If a distinct VCN is not available in
+  the free envelope, review isolated subnet/NSG and route constraints
+  explicitly rather than silently relaxing them.
+- Budget initially for Identity only: Mongo 768 MiB + origin 512 MiB +
+  tunnel 128 MiB plus system overhead, disk/backup and growth. The existing
+  Compose limits Mongo to 0.75 CPU and tunnel to 0.25 CPU; the origin has
+  no CPU cap, so they may contend on *one* CPU even on a separate host.
+  Define measured CPU/IO, login/refresh latency and backup impact gates
+  before adding app backends. Mongo here remains single-member replica
+  set for transactions, not HA. Off-host independently recoverable backup
+  and a restore rehearsal remain mandatory.
+- Reuse the production Mongo/start, PKI, origin and tunnel contracts on
+  the newly verified dedicated host, not the existing staging SSH target.
+  Their current manual root/TTY confirmations are deliberate safety
+  gates; do not repoint the shared host wrapper or automate arbitrary
+  root shell. First install only reviewed fixed production operators and
+  signed source, with separate production approval, exact host identity
+  and independent credentials/custody. Verify restore, TLS/JWKS,
+  synthetic account/session isolation and revocation before DNS/portal.
+- If all ADs are unavailable, missing or denied, keep the production
+  candidate blocked rather than trying launch repeatedly. The fallback
+  is a *separate* shared-host review (historical CPU load and IO, real
+  cgroup/port/network isolation, and load/rollback evidence), not an
+  automatic move to the adopted host. Existing Chess/Chronicles and
+  staging remain untouched.
+
+Only after host authorization and live production Identity proof should the
+protected portal and Bridge pilot proceed. No new game backend, link or
+publication is implied by candidate availability.
