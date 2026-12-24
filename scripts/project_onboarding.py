@@ -22,10 +22,10 @@ DATABASE = re.compile(r"shadowops_[a-z][a-z0-9_]*_staging\Z")
 # Opt-in for the shared Pages/deny-all holding/domain phases without any
 # release profile: a locked staging hostname, never publication authority.
 LOCKED_DOMAIN = "locked-holding-v1"
-# Pages-published protected web, and Godot Web delivered from private R2.
-# Only protected-web-v1 has a publication adapter; the other one stops at
-# the locked domain until its private delivery adapter is reviewed.
-RELEASE_PROFILES = ("protected-web-v1", "private-r2-godot-v1")
+# Pages-published protected web and private-R2 web profiles. Vite has
+# offline candidate admission only; a reviewed delivery adapter is still
+# required before any registered project can publish it.
+RELEASE_PROFILES = ("protected-web-v1", "private-r2-godot-v1", "private-r2-vite-v1")
 
 
 class OnboardingError(ValueError):
@@ -188,7 +188,8 @@ def fleet_release_catalog(root=ROOT):
     """
     projects = catalog(root)
     return {name: entry for name, entry in release_catalog(root).items()
-            if projects.get(name, {}).get("release", {}).get("profile") != "private-r2-godot-v1"}
+            if projects.get(name, {}).get("release", {}).get("profile") not in
+               ("private-r2-godot-v1", "private-r2-vite-v1")}
 
 
 def release_registration(project, root=ROOT):

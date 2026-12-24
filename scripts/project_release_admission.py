@@ -141,6 +141,21 @@ PRIVATE_R2_GODOT_JOBS = (
 )
 
 
+# Vite consumer of the same private-R2 publication system. Source CI retains
+# a single built distribution and proves the protected browser contract before
+# handing bytes to Infra; it never receives publication credentials.
+PRIVATE_R2_VITE_JOBS = (
+    ("Validate private Vite candidate", frozenset({
+        "Test confirmed server browser contracts",
+        "Build immutable Vite distribution",
+        "Boot protected browser candidate in Chromium",
+        "Verify source-pinned release package",
+        "Upload SHA-bound Web candidate for Infra admission",
+    })),
+)
+PRIVATE_R2_VITE_MAX_ZIP = 16 * 1024 * 1024
+
+
 def profile_policy(profile, repository, artifact_namespace, max_zip):
     """Build a strict metadata policy from an Infra-owned release profile."""
     if not isinstance(artifact_namespace, str) or not re.fullmatch(
@@ -164,6 +179,11 @@ def profile_policy(profile, repository, artifact_namespace, max_zip):
                              artifact_namespace + "-private-release-", max_zip)
     if profile == "private-r2-godot-v1":
         return ReleasePolicy(repository, "web-export.yml", PRIVATE_R2_GODOT_JOBS,
+                             artifact_namespace + "-", max_zip)
+    if profile == "private-r2-vite-v1":
+        if type(max_zip) is not int or not 0 < max_zip <= PRIVATE_R2_VITE_MAX_ZIP:
+            raise AdmissionError("Private Vite artifact budget exceeded")
+        return ReleasePolicy(repository, "ci.yml", PRIVATE_R2_VITE_JOBS,
                              artifact_namespace + "-", max_zip)
     raise AdmissionError("Unknown trusted release profile")
 

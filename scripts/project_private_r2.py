@@ -20,6 +20,8 @@ from project_pages_provision import safe_provider_code
 
 API = "https://api.cloudflare.com/client/v4"
 PROFILE = "private-r2-godot-v1"
+VITE_PROFILE = "private-r2-vite-v1"
+PROFILES = frozenset({PROFILE, VITE_PROFILE})
 ACCOUNT = re.compile(r"[a-f0-9]{32}\Z")
 BUCKET = re.compile(r"[a-z][a-z0-9-]{1,40}-staging-private\Z")
 # Buckets with another owner or a public purpose; never a project's private bucket.
@@ -36,7 +38,7 @@ def target(project, root=onboarding.ROOT):
     """Derive the bucket from the reviewed descriptor only."""
     item = onboarding.catalog(root).get(project)
     if (item is None or project == "pawn-action"
-            or item.get("release", {}).get("profile") != PROFILE):
+            or item.get("release", {}).get("profile") not in PROFILES):
         raise BucketError("No private R2 profile registered for this project")
     bucket = item["frontend"]["project"] + "-private"
     if not BUCKET.fullmatch(bucket) or bucket in RESERVED:
