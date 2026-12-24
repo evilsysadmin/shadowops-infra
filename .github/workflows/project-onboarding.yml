@@ -4,10 +4,13 @@ on:
   pull_request:
     paths:
       - 'config/projects/**'
+      - 'config/registered-backends/**'
       - 'config/release-sources/**'
       - 'config/identity/platform-contract.json'
       - 'scripts/project_onboarding.py'
       - 'scripts/project_registered_backend_plan.py'
+      - 'scripts/project_registered_backend.py'
+      - 'tests/test_project_registered_backend.py'
       - 'tests/test_project_registered_backend_plan.py'
       - 'scripts/staging_dispatch.py'
       - 'tests/test_staging_dispatch.py'
@@ -81,10 +84,13 @@ on:
     branches: [main]
     paths:
       - 'config/projects/**'
+      - 'config/registered-backends/**'
       - 'config/release-sources/**'
       - 'config/identity/platform-contract.json'
       - 'scripts/project_onboarding.py'
       - 'scripts/project_registered_backend_plan.py'
+      - 'scripts/project_registered_backend.py'
+      - 'tests/test_project_registered_backend.py'
       - 'tests/test_project_registered_backend_plan.py'
       - 'scripts/staging_dispatch.py'
       - 'tests/test_staging_dispatch.py'
@@ -217,6 +223,7 @@ jobs:
         run: python3 scripts/project_locked_recovery.py check-request "$PROJECT"
       - run: python3 -m unittest discover -s tests -p test_project_onboarding.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_backend_plan.py -v
+      - run: python3 -m unittest discover -s tests -p test_project_registered_backend.py -v
       - run: python3 -m unittest discover -s tests -p test_staging_dispatch.py -v
       - run: python3 -m unittest discover -s tests -p test_pawn_action_source_admission.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_web_package.py -v

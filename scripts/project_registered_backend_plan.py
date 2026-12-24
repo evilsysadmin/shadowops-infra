@@ -10,9 +10,9 @@ import os
 import re
 import subprocess
 import sys
-from urllib.parse import parse_qs, urlsplit
 
 import project_onboarding as onboarding
+import project_registered_backend as backend
 import staging_dispatch as dispatch
 
 PROJECT = "tactics-of-matthias"
@@ -53,25 +53,7 @@ def admitted(env, *, now=None, call=dispatch.gh):
 
 
 def valid_mongo_uri(value):
-    """Match the staged Go runtime's database and TLS boundary, without connecting."""
-    try:
-        if not isinstance(value, str) or not value or len(value) > 4096:
-            return False
-        url = urlsplit(value)
-        if (url.scheme != "mongodb+srv" or not url.username or not url.password
-                or url.port is not None or not url.hostname or not url.hostname.endswith(".mongodb.net")
-                or url.path != "/" + DATABASE or url.fragment):
-            return False
-        query = parse_qs(url.query, keep_blank_values=True, strict_parsing=True)
-        allowed = {"tls", "authSource", "retryWrites", "w", "appName"}
-        if not query.keys() <= allowed or any(len(v) != 1 or not v[0] for v in query.values()):
-            return False
-        return (query.get("tls") == ["true"] and query.get("authSource") in (["admin"], [DATABASE])
-                and query.get("retryWrites", ["true"])[0] in ("true", "false")
-                and query.get("w", ["majority"])[0] == "majority"
-                and len(query.get("appName", [""])[0]) <= 128)
-    except (ValueError, TypeError):
-        return False
+    return backend.valid_mongo_uri(value, DATABASE)
 
 
 def image_observation(source, *, call=dispatch.gh, runner=subprocess.run):
@@ -125,10 +107,11 @@ def observe(env, *, admit=admitted, image=image_observation, root=onboarding.ROO
     uri = env.get("TACTICS_STAGING_MONGO_URI", "")
     mongo = "missing" if not uri else ("syntax-valid" if valid_mongo_uri(uri) else "invalid")
     candidate = image(source)
+    runtime = backend.summary(PROJECT, root=root)
     if admit(env) != (request, infra, source):
         raise ValueError("stale observation")
     return {"request_id": request, "infra_sha": infra, "source_sha": source, "project": PROJECT,
-            "environment": "staging", "image": candidate,
+            "environment": "staging", "image": candidate, "runtime_plan": runtime,
             "missing_configuration_names": missing, "mongo_uri": mongo,
             "mongo_privileges_verified": False, "oci_wrapper_verified": False,
             "tunnel_ownership_verified": False, "identity_custody_verified": False,
