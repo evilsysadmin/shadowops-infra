@@ -7,6 +7,7 @@ import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
 import identity_staging_atlas_restore as restore
 from identity_staging_backup import BackupError, COLLECTIONS, quarantine_restore
+from test_identity_staging_backup import snapshot_v3
 
 
 def fixture():
@@ -27,7 +28,7 @@ def container():
 
 
 class RestoreTests(unittest.TestCase):
- def runner(self,*,mismatch=False,fail=False,fail_cleanup=False,unsafe=False,orphan=False):
+ def runner(self,*,mismatch=False,fail=False,fail_cleanup=False,unsafe=False,orphan=False,source_snapshot=None):
   calls=[];cid='a'*64
   def run(args,data=None,timeout=120):
    calls.append((args,data))
@@ -46,7 +47,7 @@ class RestoreTests(unittest.TestCase):
    if data and data.startswith('if(!db.'):return 'UNCHANGED'
    if data and 'const restoreUser' in data:return 'IDENTITY_STAGING_QUARANTINE_RESTORE_OK'
    if data and 'print(JSON.stringify(out))' in data:
-    value=quarantine_restore(fixture())['collections']
+    value=quarantine_restore(source_snapshot if source_snapshot is not None else fixture())['collections']
     if mismatch:value['pending_accounts'][0]['role']='admin'
     return json.dumps(value)
    return ''
@@ -89,3 +90,16 @@ class RestoreTests(unittest.TestCase):
  def test_invalid_snapshot_and_nonce_never_start_docker(self):
   for value,nonce in [({**fixture(),'environment':'production'},'b'*24),(fixture(),'bad'),({**fixture(),'schema':1},'b'*24)]:
    with self.assertRaises(BackupError):restore.rehearse(value,nonce=nonce,runner=lambda *args,**kwargs:self.fail('unsafe request reached Docker'))
+
+ def test_schema3_requires_explicit_lifecycle_rehearsal_and_preserves_journal(self):
+  value=snapshot_v3()
+  calls,run=self.runner(source_snapshot=value)
+  self.assertEqual(restore.rehearse(value,require_lifecycle=True,runner=run,nonce='c'*24,pause=lambda _:None),restore.MARKER)
+  transmitted=''.join(data or '' for args,data in calls)
+  self.assertIn('admin_native_stepup_journal',transmitted)
+  self.assertIn('admin-retired',transmitted)
+  for secret in ('synthetic-hash','synthetic-old-proof','synthetic-handle-digest','synthetic-token'):
+   self.assertNotIn(secret,transmitted)
+  for snapshot,required in ((value,False),(fixture(),True)):
+   with self.assertRaises(BackupError):
+    restore.rehearse(snapshot,require_lifecycle=required,runner=lambda *a,**kw:self.fail('schema mismatch reached Docker'))
