@@ -4,9 +4,9 @@
 default branch of every public ShadowOps repository. `scripts/github_governance.py`
 compares that declaration with GitHub and, only when an operator asks, reconciles it.
 
-**Current state: audit-only.** Every repository has `mode: audit`, so `apply` refuses all
-of them. The workflow has no apply path and no write credential. Merging a change here
-does not change any GitHub setting.
+**Current state: one pilot.** `snooker-of-matthias` has `mode: enforce`; every other
+repository has `mode: audit`, so `apply` refuses it. The workflow has no apply path and no
+write credential. Merging a change here does not change any GitHub setting.
 
 ## What it manages
 

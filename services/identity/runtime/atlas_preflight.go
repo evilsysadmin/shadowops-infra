@@ -38,5 +38,18 @@ func PreflightStagingConnections(ctx context.Context, cfg ServiceConfig) error {
 		return ErrServiceUnavailable
 	}
 	defer inventory.Disconnect(context.Background())
-	return verifyConfiguredInventoryRole(ctx, inventory, cfg)
+	if err := verifyConfiguredInventoryRole(ctx, inventory, cfg); err != nil {
+		return err
+	}
+	// A separately staged writer URI may be preflighted while its route flag
+	// remains disabled. No mutation or schema creation occurs.
+	if cfg.AdminLifecycleMongoURI != "" {
+		writer, err := connect(cfg.AdminLifecycleMongoURI)
+		if err != nil {
+			return ErrServiceUnavailable
+		}
+		defer writer.Disconnect(context.Background())
+		return nativeLifecycleWriterReady(ctx, writer)
+	}
+	return nil
 }

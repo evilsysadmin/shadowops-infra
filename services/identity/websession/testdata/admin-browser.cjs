@@ -52,6 +52,56 @@ let browser;
     check((await page.locator('#chronicles-list').innerText()).includes('Misiones completadas: 3'), 'completed quests missing');
     check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'admin page overflows viewport');
     if (artifacts) await page.screenshot({path:path.join(artifacts,`identity-admin-${name}.png`)});
+    // Exercise the real Observatorio browser UI with an isolated action transport.
+    // The backend verifies permissions, exact target versions and one-time challenge
+    // separately against a disposable Mongo replica.
+    const rows=page.locator('#account-list li.account');
+    const protectedRow=rows.filter({has:page.getByRole('button',{name:'Gestionar cuenta admin_browser',exact:true})});
+    const ordinaryRow=rows.filter({hasNot:page.getByRole('button',{name:'Gestionar cuenta admin_browser',exact:true})}).first();
+    const target=await ordinaryRow.getAttribute('data-subject');
+    const targetName=await ordinaryRow.locator('strong').first().textContent();
+    let prepareCalls=0, executeCalls=0, executeStatus=401;
+    await page.route('**/api/identity/admin/accounts/manage/prepare',async route=>{
+      const body=route.request().postDataJSON();prepareCalls++;
+      const actions=body.subject===target?['native-retire','native-suspend']:[];
+      const result={subject:body.subject,name:body.subject===target?targetName:'admin_browser',state:'active',credentialVersion:1,sessionVersion:1,actions};
+      if(body.action && actions.includes(body.action)){result.challenge='synthetic-one-time-challenge';result.expiresAt=new Date(Date.now()+60000).toISOString();}
+      await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(result)});
+    });
+    await page.route('**/api/identity/admin/accounts/manage/execute',async route=>{
+      const body=route.request().postDataJSON();executeCalls++;
+      check(body.challenge==='synthetic-one-time-challenge' && body.confirmation===targetName && body.password==='synthetic-admin-step-up','execution must bind selected alias and challenge');
+      await route.fulfill({status:executeStatus});
+    });
+    await protectedRow.getByRole('button',{name:'Gestionar cuenta admin_browser',exact:true}).click();
+    await page.getByText('Esta cuenta está protegida o no admite cambios.').waitFor();
+    check(await page.locator('#manage-actions').isHidden(),'protected account action shown');
+    await page.locator('#manage-cancel').click();
+    await ordinaryRow.getByRole('button',{name:'Gestionar cuenta '+targetName,exact:true}).click();
+    await page.getByRole('button',{name:'Borrar cuenta',exact:true}).click();
+    await page.getByText('El alias queda reservado;', {exact:false}).waitFor();
+    check(await page.locator('#manage-submit').isDisabled(),'confirmation must start disabled');
+    await page.locator('#manage-alias').fill('wrong');
+    await page.locator('#manage-password').fill('synthetic-admin-step-up');
+    check(await page.locator('#manage-submit').isDisabled(),'wrong alias accepted');
+    await page.locator('#manage-cancel').click();
+    check(executeCalls===0 && (await page.locator('#manage-password').inputValue())==='','cancel must not execute or retain password');
+    await ordinaryRow.getByRole('button',{name:'Gestionar cuenta '+targetName,exact:true}).click();
+    await page.getByRole('button',{name:'Borrar cuenta',exact:true}).click();
+    await page.locator('#manage-alias').fill(targetName);
+    await page.locator('#manage-password').fill('synthetic-admin-step-up');
+    await page.locator('#manage-submit').click();
+    await page.getByText('Sesión o contraseña no válida.',{exact:false}).waitFor();
+    check(executeCalls===1 && (await page.locator('#manage-password').inputValue())==='','failed action leaves credential or retries');
+    await page.locator('#manage-cancel').click();
+    executeStatus=204;
+    await ordinaryRow.getByRole('button',{name:'Gestionar cuenta '+targetName,exact:true}).click();
+    await page.getByRole('button',{name:'Borrar cuenta',exact:true}).click();
+    await page.locator('#manage-alias').fill(targetName);await page.locator('#manage-password').fill('synthetic-admin-step-up');
+    await page.locator('#manage-submit').click();
+    await page.getByText('Cambio aplicado a '+targetName+'.',{exact:true}).waitFor();
+    check(executeCalls===2 && prepareCalls===7 && await page.locator('#manage-account').isHidden(),'confirmation did not close or was duplicated');
+    check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'management UI overflow');
     check(await page.locator('#account-list > li').count()===20,'first page is not bounded');
     await page.getByRole('button',{name:'Ver más cuentas'}).click();
     await page.waitForFunction(()=>document.querySelectorAll('#account-list > li').length===21);

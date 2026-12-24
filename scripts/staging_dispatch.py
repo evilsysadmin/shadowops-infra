@@ -16,6 +16,8 @@ WORKFLOW = "staging-dispatch-probe.yml"
 INVITE_WORKFLOW = "identity-staging-invite-verify.yml"
 PRESENCE_WORKFLOW = "pawn-staging-presence-verify.yml"
 PRESENCE_COMMAND = re.compile(r"/shadowops staging pawn-presence-verify ([0-9a-f]{40}) ([0-9a-f]{40}) ([0-9a-f]{16})")
+CAPACITY_WORKFLOW = "oci-host-probe.yml"
+CAPACITY_COMMAND = re.compile(r"/shadowops staging a1-production-capacity ([0-9a-f]{40})")
 UPGRADE_WORKFLOW = "identity-staging-registered-upgrade.yml"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 UPGRADE_COMMAND = re.compile(r"/shadowops staging identity-upgrade ([0-9a-f]{40}) ([0-9a-f]{40}) (sha256:[0-9a-f]{64}) ([0-9a-f]{40}) (sha256:[0-9a-f]{64})")
@@ -71,6 +73,11 @@ def authorize(event, env, now):
         infra, identity, release = presence.groups()
         require(infra == env["GITHUB_SHA"])
         return issue_number, str(comment["id"]), "pawn-presence-verify", infra, (identity, release)
+    capacity = CAPACITY_COMMAND.fullmatch(comment["body"])
+    if capacity is not None:
+        infra = capacity.group(1)
+        require(infra == env["GITHUB_SHA"])
+        return issue_number, str(comment["id"]), "a1-production-capacity", infra, None
     match = COMMAND.fullmatch(comment["body"])
     require(match is not None)
     operation, infra, identity = match.groups()
@@ -98,7 +105,7 @@ def dispatch(event, env, now, call=gh):
     # never a blind POST retry. The child verifies its own exact main SHA.
     fields = ["-f", "ref=main", "-f", f"inputs[request_id]={request_id}",
               "-f", f"inputs[infra_sha]={infra}"]
-    if operation not in ("identity-upgrade", "pawn-presence-verify"):
+    if operation not in ("identity-upgrade", "pawn-presence-verify", "a1-production-capacity"):
         fields.extend(["-f", f"inputs[identity_sha]={identity}"])
     if operation == "identity-probe":
         target = WORKFLOW
@@ -110,6 +117,9 @@ def dispatch(event, env, now, call=gh):
         fields.extend(["-f", f"inputs[identity_sha]={identity[0]}",
                        "-f", f"inputs[pawn_release]={identity[1]}",
                        "-f", "inputs[confirm]=VERIFY_PAWN_STAGING_PRESENCE"])
+    elif operation == "a1-production-capacity":
+        target = CAPACITY_WORKFLOW
+        fields.extend(["-f", "inputs[probe]=production-capacity"])
     elif operation == "identity-upgrade":
         target = UPGRADE_WORKFLOW
         for key, value in zip(("old_sha", "old_digest", "new_sha", "new_digest"), identity):

@@ -21,3 +21,34 @@ with real OCI credentials is required to demonstrate host readiness.
 
 This is one incremental step toward the transfer of all Matthias
 infrastructure operations to ShadowOps without a second competing owner.
+
+## Production planning capacity observation
+
+The optional `production-capacity` mode uses the **same pinned shared A1**,
+same OCI identities, operator concurrency group and nonprivileged Run Command.
+It reports only validated memory total/available, online CPU count, root
+filesystem free and the free-space observation of the fixed conventional
+Docker data path (or `unknown`). There is no Docker socket access, workload
+restart, password/file-content read, tunnel, deployment or new token.
+
+The owner may dispatch the fixed command through the existing staging owner
+control issue (this is shared-host inventory, not a production deploy):
+
+```
+/shadowops staging a1-production-capacity <exact current Infra main SHA>
+```
+
+The child verifies the exact Infra SHA and request ID, checks main immediately
+before and after the observation and emits a correlated
+`SHADOWOPS_A1_CAPACITY_RECEIPT`. Do not use a partial observation without that
+receipt. Existing host and Chronicles wrapper probes remain separate.
+
+The conservative initial review floors are 2,432 MiB available RAM (1,408 MiB
+current production Mongo/Identity/tunnel memory caps plus 1 GiB headroom) and
+8 GiB free at the conventional Docker data path. These are **not** sizing,
+disk-IO, workload isolation or production admission guarantees. A filesystem
+reading does not prove Docker actually uses that path; if inaccessible, the
+report says unverified, never infers it from root free space. Existing Chess,
+Chronicles and staging service health, reserved-port ownership, independent
+TLS/Mongo/tunnel/backup and a restore rehearsal remain separately necessary.
+There are no automatic writes based on this observation.
