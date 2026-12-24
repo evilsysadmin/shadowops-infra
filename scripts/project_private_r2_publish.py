@@ -3,8 +3,8 @@
 
 Writes only releases/<id>/<file> objects into the project's own private
 bucket, with create-only PUTs and SHA-256 readback. Never overwrites or
-deletes an object, writes a pointer, changes Pages, DNS or domains, or
-makes anything public. Serving the release is a separate, later step.
+deletes an object (see project_private_r2_retention for that), writes a
+pointer, changes Pages, DNS or domains, or makes anything public. Serving the release is a separate, later step.
 """
 import argparse
 import hashlib
@@ -83,7 +83,7 @@ def _provider_error(exc):
     return "provider-or-transport-error"
 
 
-def inventory(s3, bucket, profile=private_r2.PROFILE):
+def inventory(s3, bucket, profile=private_r2.PROFILE, *, uploaded=None):
     package.limits(profile)
     keys, cursor, seen = {}, None, set()
     for _ in range(MAX_PAGES):
@@ -101,6 +101,8 @@ def inventory(s3, bucket, profile=private_r2.PROFILE):
                     or type(size) is not int or size <= 0:
                 raise PublishError("Private bucket holds a foreign or malformed object")
             keys[key] = size
+            if uploaded is not None and row.get("LastModified") is not None:
+                uploaded[key] = row["LastModified"]
         if not response["IsTruncated"]:
             return keys
         cursor = response.get("NextContinuationToken")
