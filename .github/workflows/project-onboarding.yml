@@ -14,6 +14,12 @@ on:
       - 'scripts/project_registered_backend_snapshot.py'
       - 'scripts/project_registered_backend_host_plan.py'
       - 'scripts/project_registered_backend_first.py'
+      - 'scripts/project_registered_backend_host_admission.py'
+      - 'tests/test_project_registered_backend_host_admission.py'
+      - 'tests/test_registered_backend_staging_host.py'
+      - 'host/registered-backend-staging.py'
+      - 'host/registered-backend-staging.sudoers'
+      - 'host/install-registered-backend-staging.sh'
       - 'tests/test_project_registered_backend_first.py'
       - 'scripts/shared_a1_host_guard.py'
       - 'tests/test_project_registered_backend_snapshot.py'
@@ -101,6 +107,12 @@ on:
       - 'scripts/project_registered_backend_snapshot.py'
       - 'scripts/project_registered_backend_host_plan.py'
       - 'scripts/project_registered_backend_first.py'
+      - 'scripts/project_registered_backend_host_admission.py'
+      - 'tests/test_project_registered_backend_host_admission.py'
+      - 'tests/test_registered_backend_staging_host.py'
+      - 'host/registered-backend-staging.py'
+      - 'host/registered-backend-staging.sudoers'
+      - 'host/install-registered-backend-staging.sh'
       - 'tests/test_project_registered_backend_first.py'
       - 'scripts/shared_a1_host_guard.py'
       - 'tests/test_project_registered_backend_snapshot.py'
@@ -241,6 +253,9 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_project_registered_backend_snapshot.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_backend_host_plan.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_backend_first.py -v
+      - run: python3 -m unittest discover -s tests -p test_project_registered_backend_host_admission.py -v
+      - run: python3 -m unittest discover -s tests -p test_registered_backend_staging_host.py -v
+      - run: bash -n host/install-registered-backend-staging.sh && sudo visudo -cf host/registered-backend-staging.sudoers
       - run: python3 -m unittest discover -s tests -p test_staging_dispatch.py -v
       - run: python3 -m unittest discover -s tests -p test_pawn_action_source_admission.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_web_package.py -v

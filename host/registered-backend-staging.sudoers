@@ -1,0 +1,3 @@
+# Only the fixed read-only registered backend inspector; no deployment/installer/shell.
+Cmnd_Alias SHADOWOPS_REGISTERED_BACKEND_PLAN = /usr/local/sbin/shadowops-registered-backend inspect *
+ocarun ALL=(root) NOPASSWD: SHADOWOPS_REGISTERED_BACKEND_PLAN

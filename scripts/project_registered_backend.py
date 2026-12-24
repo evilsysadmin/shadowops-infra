@@ -65,9 +65,10 @@ def target(project, root=onboarding.ROOT):
     ports = set()
     for path in sorted((root / "config/registered-backends").glob("*.json")):
         data = onboarding.load_json(path)
-        keys = {"schema_version","project","profile","environment","loopback_port",
+        keys = {"schema_version","project","source_repository_id","profile","environment","loopback_port",
                 "api_cpu_millis","api_memory_mib","tunnel_cpu_millis","tunnel_memory_mib"}
         require(set(data) == keys and type(data["schema_version"]) is int and data["schema_version"] == 1
+                and type(data["source_repository_id"]) is int and 0 < data["source_repository_id"] <= 2**53-1
                 and data["profile"] == PROFILE and data["environment"] == "staging", "invalid backend specification")
         name = data["project"]
         require(isinstance(name,str) and SLUG.fullmatch(name) and path.stem == name
