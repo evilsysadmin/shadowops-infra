@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One-time reviewed root operator install. Never run through OCI Run Command.
-# Read-only inspector only; no runtime, service, Vault, or Docker mutation.
+# Only inspect is delegated; no runtime, service, Vault, or Docker mutation on install.
 set -euo pipefail
 export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 export LC_ALL=C
@@ -13,6 +13,7 @@ readonly wrapper=/usr/local/sbin/shadowops-registered-backend
 readonly sudoers=/etc/sudoers.d/106-shadowops-registered-backend
 readonly modules=(project_registered_backend project_registered_backend_snapshot
   project_registered_backend_host_plan project_registered_backend_host_admission
+  project_registered_backend_host_custody project_registered_backend_first
   project_onboarding project_staging_protection project_pages_inventory
   project_pages_provision project_release_admission github_evidence_retry shared_a1_host_guard)
 

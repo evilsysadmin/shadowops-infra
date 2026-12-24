@@ -1410,9 +1410,9 @@ separate reviewed contracts.
 
 ### Root-owned registered backend inspector
 
-The first dedicated host entrypoint accepts exactly
-`inspect PROJECT INFRA_SHA SOURCE_SHA sha256:DIGEST` and delegates only this
-operation to the existing OCI agent user. The reviewed operator installs fixed
+The dedicated host entrypoint delegates exactly
+`inspect PROJECT INFRA_SHA SOURCE_SHA sha256:DIGEST` to the existing OCI agent
+user. The reviewed operator installs fixed
 modules in an isolated root-owned library, binds every module and the wrapper
 to a local SHA-256 manifest, and refuses mismatched or unexpected installed
 files. The read-only inspector verifies that policy before imports and after
@@ -1428,6 +1428,28 @@ and provenance type; it checks both Infra and source main before and after the
 attestation. No GitHub/Docker personal credential, arbitrary URL or command is
 accepted. The resulting host receipt confirms first capacity and image
 attestation only; Vault, Identity, tunnel ownership, and deployment remain
-explicitly unverified. First-release mutation is **not** delegated by this
-installer. Batch this bootstrap with the remaining reviewed deployment and
-Identity operator changes; do not install merely to run offline tests.
+explicitly unverified. First-release mutation is **not** delegated by this installer. Batch this
+bootstrap with the remaining reviewed deployment and Identity operator changes;
+do not install merely to run offline tests.
+
+
+### Root-only first-release binding
+
+The uninstalled root entrypoint also binds the first-only transaction to
+`first PROJECT INFRA_SHA SOURCE_SHA sha256:DIGEST`. This operation is
+deliberately **not** in sudoers; the provider custody and owner-controlled
+dispatch gates must be reviewed before delegation. No invocation is authorized
+merely by installing the inspector.
+
+After the signed exact candidate and capacity checks, the root operator reads
+only the derived staging runtime bundle name through the existing OCI Instance
+Principal and fixed root-private Frankfurt Vault locator. The JSON must be
+duplicate-free, bounded, and pass the project/environment/database credential
+contract. No caller-supplied Vault ID, secret name, provider credential,
+registry login or raw output. It pins the admitted API digest and existing
+tunnel image, pulls only linux/arm64, checks OS/architecture and exact API
+revision/non-root user without inspecting environment values. The transaction
+rechecks the installed reader and current main/source before mutation and before
+publication-independent receipt. No new Vault, Atlas, DNS, OCI or Cloudflare
+mutation is introduced by this change; deployment is not live until the
+controller verifies custody, Identity, and private tunnel ownership.
