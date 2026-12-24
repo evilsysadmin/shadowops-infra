@@ -342,7 +342,18 @@ class RegisteredProvisionTests(unittest.TestCase):
 
     def test_workflow_manual_plan_and_apply_keep_credentials_separate(self):
         text = (onboarding.ROOT / ".github/workflows/project-onboarding.yml").read_text()
-        contracts, rest = text.split("  registered-staging-inspect:", 1)
+        contracts, rest = text.split("  registered-backend-plan:", 1)
+        backend, rest = rest.split("  registered-staging-inspect:", 1)
+        # Separate independent jobs: the contract job is credential-free;
+        # the read-only backend job sees presence flags (except its own URI),
+        # not actual Cloudflare/OCI secrets or any publish/apply operation.
+        self.assertIn("inputs.mode == 'backend-plan'", backend)
+        self.assertIn("github.actor == 'github-actions[bot]'", backend)
+        self.assertIn("secrets.TACTICS_STAGING_MONGO_URI", backend)
+        self.assertNotIn("OCI_PRIVATE_KEY: ", backend)
+        self.assertNotIn("CLOUDFLARE_API_TOKEN: ", backend)
+        self.assertNotIn("wrangler", backend)
+        self.assertNotIn("project_registered_pages_provision.py apply", backend)
         inspect, rest = rest.split("  registered-pages-plan:", 1)
         plan, apply = rest.split("  registered-pages-apply:", 1)
         apply = apply.split("  registered-pages-reconcile-empty:", 1)[0]
