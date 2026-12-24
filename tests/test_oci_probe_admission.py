@@ -30,7 +30,7 @@ class LiveProbeAdmission(unittest.TestCase):
 
     def test_chronicles_wrapper_probe_requires_manual_protected_main_and_fresh_sha(self):
         body = (ROOT / ".github/workflows/oci-host-probe.yml").read_text()
-        self.assertIn("options: [host, chronicles-wrapper, production-capacity]", body)
+        self.assertIn("options: [host, chronicles-wrapper, production-capacity, production-candidate]", body)
         self.assertIn("default: host", body)
         self.assertIn("if: inputs.probe == 'host'", body)
         self.assertIn("if: inputs.probe == 'chronicles-wrapper'", body)
@@ -121,7 +121,15 @@ class LiveProbeAdmission(unittest.TestCase):
                                       (root / "summary").read_text())
 
     def test_capacity_exact_sha_guards_before_and_after_one_fixed_probe(self):
-        script=self.workflow_shell_step("Observe existing A1 production capacity without privileged access")
+        self.assert_fixed_planning_probe("Observe existing A1 production capacity without privileged access",
+                                         "scripts/oci_host_probe.py capacity")
+
+    def test_production_candidate_exact_sha_guards(self):
+        self.assert_fixed_planning_probe("Observe dedicated production A1 placement without allocating compute",
+                                         "scripts/oci_production_host_candidate.py")
+
+    def assert_fixed_planning_probe(self, name, command):
+        script=self.workflow_shell_step(name)
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp); log=root/"calls"
             gh=root/"gh";gh.write_text("#!/bin/sh\nprintf '%s\n' \"$MOCK_MAIN\"\n");gh.chmod(0o755)
@@ -130,7 +138,7 @@ class LiveProbeAdmission(unittest.TestCase):
                      GITHUB_RUN_ATTEMPT="1",REQUEST_ID="123",INFRA_SHA="a"*40,GITHUB_SHA="a"*40,MOCK_MAIN="a"*40)
             result=subprocess.run(["bash","-c",script],env=env,text=True,capture_output=True)
             self.assertEqual(result.returncode,0,result.stderr)
-            self.assertEqual(log.read_text().splitlines(),["scripts/oci_host_probe.py capacity"])
+            self.assertEqual(log.read_text().splitlines(),[command])
             self.assertIn("request_id=123 infra_sha="+("a"*40),result.stdout)
             log.unlink()
             for mutation in ({"MOCK_MAIN":"b"*40},{"REQUEST_ID":"123;id"},{"INFRA_SHA":"b"*40},{"GITHUB_RUN_ATTEMPT":"2"}):
