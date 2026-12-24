@@ -1,0 +1,77 @@
+# Desired GitHub governance for ShadowOps. Contract: docs/github-governance.md
+# This repository is public: never add the name of a private repository here.
+version: 1
+owner: evilsysadmin
+# The only ruleset this tool creates or updates. Do not rename once applied.
+managed_ruleset: ShadowOps governance (managed)
+
+discovery:
+  sample_pull_requests: 15   # merged PRs inspected per repository
+  required_streak: 10        # a required check must appear in each of the newest N
+  minimum_pull_requests: 5   # less history than this is not evidence
+
+defaults:
+  mode: audit                # audit | enforce (enforce only per repository)
+  rules:
+    block_deletion: true
+    block_force_push: true
+    require_pull_request: true
+    required_approvals: 0
+    strict_checks: false
+  required_checks: []        # exact check names, repository-specific
+  ci_gate: shadow            # none | shadow | dual | only (shadow reports, never requires)
+
+# Overrides: `rules` merges key by key; `required_checks` replaces the list.
+repositories:
+  # Every workflow is path-filtered: no check exists on every PR yet.
+  ShadowOps-black-protocol: {}
+  Shadowops-spriteforge:
+    required_checks: [test]
+  chess-studio:
+    required_checks:
+      - Preflight · contracts
+      - Security · Trivy + Docker
+      - Tests · Backend
+      - Tests · Frontend
+      - Tests · Playwright
+  chronicles-of-matthias:
+    required_checks: [api-e2e, frontend-vitest-build-chromium, repository-contract]
+  cka-exam-simulator:
+    required_checks:
+      - Live Kubernetes scenario smoke
+      - frontend
+      - go-scenario-contract
+      - playable
+      - scenario-core
+  football-of-matthias:
+    # The visual gate already aggregates manager, validate and the web runtime.
+    required_checks: [Football · required visual gate, XI · 60s live match and restart recovery]
+  matthias-bridge-squad:
+    required_checks: [smoke]
+  pawn-action:
+    required_checks: ["Godot · gates, gameplay, 4 stages and Web export"]
+  # `validate` is seen on recent PRs, but its workflow is path-filtered.
+  shadowops-cyber-radar: {}
+  # `contracts` is emitted by several workflows; it needs the gate to be unambiguous.
+  shadowops-infra:
+    required_checks: [compose]
+  snooker-of-matthias:
+    required_checks: [verify]
+  # The matrix shards are left out: their names change with the shard count.
+  star-adventures:
+    required_checks: [Core rules and episode tests, React build and browser smoke]
+  tactical-shadowops:
+    required_checks: [compose-smoke, validate]
+  tactics-of-matthias:
+    required_checks: [Portable tactics profiles]
+
+# Public repositories deliberately outside ShadowOps governance.
+excluded:
+  aws-eks-dummycorp: personal lab, not ShadowOps
+  docker-otel-lgtm: fork, not ShadowOps
+  dummycorp-store-code: personal lab, not ShadowOps
+  kube-devenv: personal lab, not ShadowOps
+  local-ia-setup: personal setup, not ShadowOps
+  openshift-local-o11y: personal lab, not ShadowOps
+  platform-lab: personal lab, not ShadowOps
+  the-real-devops-challenge: fork, not ShadowOps
