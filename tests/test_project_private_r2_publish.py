@@ -218,5 +218,26 @@ class CliAndWorkflowTests(unittest.TestCase):
         self.assertNotIn("${{ inputs.", text.split("run: |", 1)[1])
 
 
+
+class ProfileIsolationTests(unittest.TestCase):
+    def test_inventory_accepts_only_the_selected_profile(self):
+        release = "a" * 16
+        godot = "releases/" + release + "/index.wasm"
+        vite = "releases/" + release + "/assets/index-C392E1Y7.js"
+        self.assertTrue(publish.valid_key(package.private_r2.PROFILE, godot))
+        self.assertFalse(publish.valid_key(package.private_r2.PROFILE, vite))
+        self.assertTrue(publish.valid_key(package.private_r2.VITE_PROFILE, vite))
+        self.assertFalse(publish.valid_key(package.private_r2.VITE_PROFILE, godot))
+        self.assertEqual(publish.inventory(FakeS3({vite: b"vite"}), BUCKET,
+                                          package.private_r2.VITE_PROFILE), {vite: 4})
+        with self.assertRaises(publish.PublishError):
+            publish.inventory(FakeS3({godot: b"wasm"}), BUCKET, package.private_r2.VITE_PROFILE)
+        with self.assertRaises(publish.PublishError):
+            publish.inventory(FakeS3({vite: b"vite"}), BUCKET, package.private_r2.PROFILE)
+        for key in ("releases/" + release + "/assets/../index.js",
+                    "releases/" + release + "/assets/private-abcdefgh.json",
+                    "releases/" + release + "/assets/index-C392E1Y7.js.map"):
+            self.assertFalse(publish.valid_key(package.private_r2.VITE_PROFILE, key))
+
 if __name__ == "__main__":
     unittest.main()

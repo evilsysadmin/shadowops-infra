@@ -157,14 +157,34 @@ class VitePackageTests(unittest.TestCase):
         self.assertEqual((policy.workflow, policy.artifact_prefix), ("ci.yml", "tactics-staging-"))
         self.assertTrue(policy.require_artifact_run)
         self.assertNotIn("tactics-of-matthias", package.onboarding.fleet_release_catalog(self.root))
-        # Existing upload/worker adapters deliberately remain closed to this
-        # new profile until the next reviewed expand step.
+        # The very same offline object/Worker adapters handle this profile;
+        # private first/update workflow allowlists remain unchanged.
         import project_private_r2_publish as publish
         import project_private_r2_worker as worker
-        with self.assertRaises(publish.PublishError):
-            publish.entries_for("tactics-of-matthias", self.dir / "vite", SHA, root=self.root)
-        with self.assertRaises(worker.WorkerError):
-            worker.files_for("tactics-of-matthias", self.dir / "vite", root=self.root)
+        manifest, entries = publish.entries_for("tactics-of-matthias", self.dir / "vite", SHA, root=self.root)
+        self.assertEqual(manifest, result)
+        self.assertEqual(set(entries), {entry["key"] for entry in result["files"].values()})
+        import test_project_private_r2_publish as fixtures
+        from unittest.mock import patch
+        with patch.object(fixtures, "BUCKET", "tactics-staging-private"):
+            s3, target = fixtures.FakeS3(), fixtures.Bucket()
+            published = publish.publish(s3, target, manifest, entries)
+            self.assertEqual(published["created"], len(entries))
+            self.assertEqual({key: data for key, data in s3.objects.items()},
+                {result["files"][name]["key"]: data for name, data in self.files.items()})
+            again = publish.publish(s3, target, manifest, entries)
+            self.assertEqual(again["reused"], len(entries))
+            self.assertEqual(len(s3.puts), len(entries))
+        release, output = worker.render("tactics-of-matthias", self.dir / "vite", root=self.root)
+        self.assertEqual(release, result["release"])
+        source = output.decode()
+        self.assertIn("staging.tactics.shadowops.dpdns.org", source)
+        self.assertIn("assets/index-C392E1Y7.js", source)
+        self.assertNotIn("env.ASSETS", source)
+        self.assertNotIn("'wasm-unsafe-eval'", source)
+        self.assertIn("script-src 'self'; worker-src 'self';", source)
+        self.assertEqual(worker.package_worker("tactics-of-matthias", self.dir / "vite",
+            self.dir / "worker", root=self.root)["files"], ["_routes.json", "_worker.js"])
         # Live descriptor remains locked; offline candidate cannot grant authority.
         with self.assertRaises(package.PackageError):
             package.context("tactics-of-matthias")
