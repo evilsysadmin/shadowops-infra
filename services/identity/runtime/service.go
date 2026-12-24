@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/evilsysadmin/shadowops-infra/services/identity/issuance"
+	"github.com/evilsysadmin/shadowops-infra/services/identity/revocation"
 	"github.com/evilsysadmin/shadowops-infra/services/identity/websession"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -51,6 +52,8 @@ type ServiceConfig struct {
 	AdminInventoryMongoURI      string                         `json:"admin_inventory_mongo_uri,omitempty"`
 	AdminInventoryRecentAccess  bool                           `json:"admin_inventory_recent_access,omitempty"`
 	AdminInventoryAccessHistory bool                           `json:"admin_inventory_access_history,omitempty"`
+	AdminLifecycleEnabled       bool                           `json:"admin_lifecycle_enabled,omitempty"`
+	AdminLifecycleMongoURI      string                         `json:"admin_lifecycle_mongo_uri,omitempty"`
 }
 
 func LoadServiceConfig(filename string) (ServiceConfig, error) {
@@ -146,6 +149,9 @@ func (cfg ServiceConfig) validate(now time.Time) ([]byte, tls.Certificate, *tls.
 			}
 		}
 	}
+	if !validLifecycleConfiguration(cfg, u) {
+		return bad()
+	}
 	certificate, err := tls.X509KeyPair([]byte(cfg.TLSCertificate), []byte(cfg.TLSPrivateKey))
 	if err != nil || len(certificate.Certificate) == 0 {
 		return bad()
@@ -167,11 +173,63 @@ func (cfg ServiceConfig) validate(now time.Time) ([]byte, tls.Certificate, *tls.
 	return seed, certificate, &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}, nil
 }
 
+// validLifecycleConfiguration requires exact collection-scoped runtime and
+// inventory principals. A database-scoped readWrite user could overwrite the
+// append-only step-up journal; that deployment mode cannot enable management.
+func validLifecycleConfiguration(cfg ServiceConfig, runtimeURL *url.URL) bool {
+	if cfg.AdminLifecycleMongoURI == "" {
+		return !cfg.AdminLifecycleEnabled
+	}
+	if cfg.MongoPrivilegeMode != "" || cfg.AdminInventoryMongoURI == "" || runtimeURL == nil || runtimeURL.User == nil {
+		return false
+	}
+	writer, err := url.Parse(cfg.AdminLifecycleMongoURI)
+	inventory, inventoryErr := url.Parse(cfg.AdminInventoryMongoURI)
+	if err != nil || inventoryErr != nil || inventory.User == nil || writer.User == nil || writer.User.Username() == "" ||
+		writer.Scheme != runtimeURL.Scheme || writer.Host != runtimeURL.Host || writer.User.Username() == runtimeURL.User.Username() ||
+		writer.User.Username() == inventory.User.Username() || writer.Fragment != "" ||
+		(writer.Path != "" && writer.Path != "/" && writer.Path != "/"+serviceDatabase) {
+		return false
+	}
+	if pwd, ok := writer.User.Password(); !ok || pwd == "" {
+		return false
+	}
+	query, err := url.ParseQuery(writer.RawQuery)
+	if err != nil {
+		return false
+	}
+	seen := map[string]bool{}
+	tlsEnabled := false
+	for key, values := range query {
+		name := strings.ToLower(key)
+		if seen[name] || len(values) != 1 || values[0] == "" {
+			return false
+		}
+		seen[name] = true
+		switch name {
+		case "tls", "ssl":
+			if tlsEnabled || values[0] != "true" {
+				return false
+			}
+			tlsEnabled = true
+		case "authsource":
+			if values[0] != "admin" && values[0] != serviceDatabase {
+				return false
+			}
+		case "replicaset", "directconnection", "retrywrites", "w", "appname":
+		default:
+			return false
+		}
+	}
+	return tlsEnabled
+}
+
 type RunningService struct {
-	Server      *http.Server
-	Client      *mongo.Client
-	AdminClient *mongo.Client
-	Certificate tls.Certificate
+	Server          *http.Server
+	Client          *mongo.Client
+	AdminClient     *mongo.Client
+	LifecycleClient *mongo.Client
+	Certificate     tls.Certificate
 }
 
 // NewStagingService refuses unauthenticated/admin Mongo clients and requires
@@ -191,9 +249,12 @@ func NewStagingService(ctx context.Context, cfg ServiceConfig) (*RunningService,
 		return nil, ErrServiceUnavailable
 	}
 	failed := true
-	var adminClient *mongo.Client
+	var adminClient, lifecycleClient *mongo.Client
 	defer func() {
 		if failed {
+			if lifecycleClient != nil {
+				_ = lifecycleClient.Disconnect(context.Background())
+			}
 			if adminClient != nil {
 				_ = adminClient.Disconnect(context.Background())
 			}
@@ -251,6 +312,20 @@ func NewStagingService(ctx context.Context, cfg ServiceConfig) (*RunningService,
 			}
 		}
 	}
+	var lifecycleHandler http.Handler
+	if cfg.AdminLifecycleEnabled {
+		lifecycleClient, err = mongo.Connect(options.Client().ApplyURI(cfg.AdminLifecycleMongoURI).SetTLSConfig(mongoTLS).SetServerSelectionTimeout(3 * time.Second).SetConnectTimeout(3 * time.Second))
+		if err != nil {
+			return nil, ErrServiceUnavailable
+		}
+		if err = nativeLifecycleWriterReady(ctx, lifecycleClient); err != nil {
+			return nil, err
+		}
+		lifecycleHandler, err = h.NewStagingAdminLifecycleHandler(ctx, lifecycleClient)
+		if err != nil {
+			return nil, ErrUnsafeConfiguration
+		}
+	}
 	var aliases *adminAliasHandler
 	if cfg.AdminAliasCredential != "" {
 		aliases, err = newAdminAliasHandler(cfg.AdminAliasCredential,
@@ -270,6 +345,10 @@ func NewStagingService(ctx context.Context, cfg ServiceConfig) (*RunningService,
 		}
 		if r.URL.Path == websession.AdminChroniclesPath && chroniclesHandler != nil {
 			chroniclesHandler.ServeHTTP(w, r)
+			return
+		}
+		if lifecycleHandler != nil && (r.URL.Path == websession.AdminLifecyclePreparePath || r.URL.Path == websession.AdminLifecycleExecutePath) {
+			lifecycleHandler.ServeHTTP(w, r)
 			return
 		}
 		if r.URL.Path == AdminAliasesPath && aliases != nil {
@@ -299,7 +378,7 @@ func NewStagingService(ctx context.Context, cfg ServiceConfig) (*RunningService,
 		if r.URL.Path == "/readyz" {
 			probe, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 			defer cancel()
-			if serviceReady(probe, client) != nil {
+			if serviceReady(probe, client) != nil || (lifecycleClient != nil && nativeLifecycleWriterReady(probe, lifecycleClient) != nil) {
 				http.Error(w, "identity unavailable", 503)
 				return
 			}
@@ -309,10 +388,10 @@ func NewStagingService(ctx context.Context, cfg ServiceConfig) (*RunningService,
 	})
 	server := &http.Server{Addr: ServiceAddress, Handler: mux, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}}, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 << 10}
 	failed = false
-	return &RunningService{Server: server, Client: client, AdminClient: adminClient, Certificate: certificate}, nil
+	return &RunningService{Server: server, Client: client, AdminClient: adminClient, LifecycleClient: lifecycleClient, Certificate: certificate}, nil
 }
 
-func serviceReady(ctx context.Context, client *mongo.Client) error {
+func replicaReady(ctx context.Context, client *mongo.Client) error {
 	if err := client.Ping(ctx, readpref.Primary()); err != nil {
 		return ErrServiceUnavailable
 	}
@@ -322,6 +401,13 @@ func serviceReady(ctx context.Context, client *mongo.Client) error {
 	}
 	if client.Database("admin").RunCommand(ctx, bson.D{{Key: "hello", Value: 1}}).Decode(&hello) != nil || hello.SetName == "" || !hello.Primary {
 		return ErrServiceUnavailable
+	}
+	return nil
+}
+
+func serviceReady(ctx context.Context, client *mongo.Client) error {
+	if err := replicaReady(ctx, client); err != nil {
+		return err
 	}
 	// A missing fixed non-user key is expected, but read permission is not.
 	err := client.Database(serviceDatabase).Collection("pending_accounts").FindOne(ctx, bson.D{{Key: "_id", Value: "__identity_readiness__"}}, options.FindOne().SetProjection(bson.D{{Key: "_id", Value: 1}})).Err()
@@ -401,6 +487,26 @@ func verifyAdminInventoryRole(ctx context.Context, client *mongo.Client, recentA
 		required["staging_application_access_history"] = map[string]bool{"find": false}
 	}
 	return verifyMongoPrivileges(ctx, client, required)
+}
+
+// Native management has a separate exact writer. In particular it cannot
+// read credentials, create accounts, mutate audit history or create indexes.
+func nativeLifecycleWriterReady(ctx context.Context, client *mongo.Client) error {
+	if err := verifyMongoPrivileges(ctx, client, map[string]map[string]bool{
+		"pending_accounts":            {"update": false},
+		"sessions":                    {"update": false, "remove": false},
+		"staging_cka_tokens":          {"update": false},
+		"admin_native_stepup_journal": {"insert": false, "listIndexes": false},
+	}); err != nil {
+		return err
+	}
+	if err := replicaReady(ctx, client); err != nil {
+		return err
+	}
+	if err := revocation.VerifyStagingNativeStepUpJournal(ctx, client.Database(serviceDatabase).Collection("admin_native_stepup_journal")); err != nil {
+		return ErrUnsafeConfiguration
+	}
+	return nil
 }
 
 func verifyMongoPrivileges(ctx context.Context, client *mongo.Client, required map[string]map[string]bool) error {
