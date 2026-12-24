@@ -31,6 +31,102 @@ class StackTests(unittest.TestCase):
   from test_identity_staging_atlas_restore import fixture
   from identity_staging_atlas_restore import rehearse, MARKER
   self.assertEqual(rehearse(fixture()),MARKER)
+  from test_identity_staging_backup import snapshot_v3
+  self.assertEqual(rehearse(snapshot_v3(),require_lifecycle=True),MARKER)
+
+ def rehearse_lifecycle_v3_tls(self,shell,bundle,legacy_backup_password,legacy_restore_password):
+  """Synthetic roles on this test's already isolated TLS replica only."""
+  from identity_staging_atlas_roles import lifecycle_payloads
+  def auth(user,password):
+   return 'const admin=db.getSiblingDB("admin");const a=admin.auth('+json.dumps(user)+','+json.dumps(password)+');if(!(a===true||a===1||a.ok===1))throw Error("fixture auth");\n'
+  root=auth('identity_root',bundle['mongo_root_password'])
+  actions={'FIND':'find','INSERT':'insert','UPDATE':'update','REMOVE':'remove','CREATE_INDEX':'createIndex','LIST_INDEXES':'listIndexes'}
+  passwords={}
+  for role in lifecycle_payloads():
+   name=role['roleName'];passwords[name]=secrets.token_hex(24)
+   by_collection={}
+   for action in role['actions']:
+    for resource in action['resources']:
+     self.assertEqual(resource['db'],backup.DATABASE)
+     by_collection.setdefault(resource['collection'],[]).append(actions[action['action']])
+   privileges=[{'resource':{'db':backup.DATABASE,'collection':collection},'actions':value} for collection,value in by_collection.items()]
+   shell(root+'admin.createRole('+json.dumps({'role':name,'roles':[],'privileges':privileges})+');\n'
+         'admin.createUser('+json.dumps({'user':name,'pwd':passwords[name],'roles':[{'role':name,'db':'admin'}]})+');')
+  schema='shadowops_identity_staging_lifecycle_schema'
+  writer='shadowops_identity_staging_lifecycle_writer'
+  backup_v3='shadowops_identity_staging_backup_v3'
+  restore_v3='shadowops_identity_staging_restore_v3'
+  shell(root+'db.getSiblingDB("shadowops_identity_staging").createCollection("admin_native_stepup_journal");')
+  shell(auth(schema,passwords[schema])+'const d=db.getSiblingDB("shadowops_identity_staging");'
+        'd.admin_native_stepup_journal.createIndex({environment:1,action:1,nonce:1},{name:"staging_native_stepup_nonce_unique",unique:true});')
+  actor='7f111111-1111-4111-8111-111111111111'
+  subject='7f222222-2222-4222-8222-222222222222'
+  shell(root+'const d=db.getSiblingDB("shadowops_identity_staging");'
+        'd.pending_accounts.insertMany([{_id:'+json.dumps(actor)+',environment:"staging",source:"shadowops-identity",'
+        'alias_key:"v3_fixture_actor",state:"active",credentials_disabled:false,role:"admin",session_version:NumberLong(7),'
+        'credential_version:NumberLong(3),credential_hash:"synthetic-actor-hash",recovery_digest:"a".repeat(64),created_at:new Date()},'
+        '{_id:'+json.dumps(subject)+',environment:"staging",source:"shadowops-identity",alias_key:"v3_fixture_target",'
+        'state:"active",credentials_disabled:false,role:"user",session_version:NumberLong(6),credential_version:NumberLong(2),'
+        'credential_hash:"synthetic-target-hash",recovery_digest:"b".repeat(64),created_at:new Date()}]);'
+        'd.sessions.insertOne({environment:"staging",subject:'+json.dumps(subject)+',digest:"e".repeat(64),session_version:NumberLong(6),issued_at:new Date(),expires_at:new Date(Date.now()+3600000)});'
+        'd.staging_cka_tokens.insertOne({_id:"v3-fixture-token",issuer:"https://id-staging.shadowops.dpdns.org",subject:'+json.dumps(subject)+',active:true,expires_at:new Date(Date.now()+3600000)});')
+  # Mirror the independently tested Go step-up transaction here to produce a
+  # real journal from the reviewed writer role before exporting it.
+  script=auth(writer,passwords[writer])+'''
+const session=db.getMongo().startSession();
+try {
+ session.withTransaction(()=>{
+  const d=session.getDatabase('shadowops_identity_staging');
+  const actor=ACTOR,subject=SUBJECT;
+  if(d.pending_accounts.updateOne({_id:actor,environment:'staging',source:'shadowops-identity',role:'admin',state:'active',session_version:NumberLong(7),credential_version:NumberLong(3)},{$inc:{native_stepup_fence:NumberLong(1)}}).modifiedCount!==1)throw Error('actor fence');
+  if(d.pending_accounts.updateOne({_id:subject,environment:'staging',source:'shadowops-identity',role:'user',state:'active',alias_key:'v3_fixture_target',session_version:NumberLong(6),credential_version:NumberLong(2)},{$set:{state:'admin-retired',credentials_disabled:true},$inc:{session_version:NumberLong(1),credential_version:NumberLong(1)},$unset:{credential_hash:'',recovery_digest:''}}).modifiedCount!==1)throw Error('target fence');
+  if(d.sessions.deleteMany({environment:'staging',subject:subject}).deletedCount!==1)throw Error('fixture session');
+  if(d.staging_cka_tokens.updateMany({issuer:'https://id-staging.shadowops.dpdns.org',subject:subject,active:true},{$set:{active:false}}).modifiedCount!==1)throw Error('fixture token');
+  const nonce='c'.repeat(32);
+  d.admin_native_stepup_journal.insertOne({_id:'staging:native-stepup:'+nonce,environment:'staging',action:'native-retire',nonce:nonce,actor:actor,subject:subject,from_state:'active',to_state:'admin-retired',actor_credential_version:NumberLong(3),actor_session_version:NumberLong(7),expected_credential_version:NumberLong(2),expected_session_version:NumberLong(6),authority:'current-native-admin-password',executed_at:new Date()});
+ },{readConcern:{level:'snapshot'},writeConcern:{w:'majority'}});
+ print('FIXTURE_LIFECYCLE_WRITER_COMMITTED');
+} finally {session.endSession();}
+'''
+  script=script.replace('ACTOR',json.dumps(actor)).replace('SUBJECT',json.dumps(subject))
+  self.assertIn('FIXTURE_LIFECYCLE_WRITER_COMMITTED',shell(script))
+  with self.assertRaises(AssertionError):
+   shell(auth(writer,passwords[writer])+'db.getSiblingDB("shadowops_identity_staging").pending_accounts.findOne({});')
+  with self.assertRaises(AssertionError):
+   shell(auth(backup_v3,passwords[backup_v3])+'db.getSiblingDB("shadowops_identity_staging").admin_native_stepup_journal.insertOne({_id:"forbidden"});')
+  with self.assertRaises(AssertionError):
+   shell(backup.atlas_export_script('fixture_atlas_backup',legacy_backup_password,include_lifecycle=True))
+  legacy=json.loads(shell(backup.atlas_export_script('fixture_atlas_backup',legacy_backup_password)))
+  self.assertEqual(legacy['schema'],2)
+  fresh=json.loads(shell(backup.atlas_export_script(backup_v3,passwords[backup_v3],include_lifecycle=True)))
+  self.assertEqual(fresh['schema'],3)
+  fresh=backup.decrypt_snapshot(backup.encrypt_snapshot(fresh,bundle['backup_key']),bundle['backup_key'])
+  tombstone=next(row for row in fresh['collections']['pending_accounts'] if row['_id']==subject)
+  self.assertEqual(tombstone['state'],'admin-retired')
+  self.assertNotIn('credential_hash',tombstone);self.assertNotIn('recovery_digest',tombstone)
+  self.assertFalse(any(row.get('subject')==subject for row in fresh['collections']['sessions']))
+  self.assertEqual([row['active'] for row in fresh['collections']['staging_cka_tokens'] if row.get('subject')==subject],[False])
+  self.assertEqual(len(fresh['collections'][backup.LIFECYCLE_JOURNAL]),1)
+  with self.assertRaises(backup.BackupError):
+   backup.atlas_restore_script(restore_v3,passwords[restore_v3],legacy,require_lifecycle=True)
+  # This is the newly created TLS fixture database, with the IdP stopped.
+  shell(root+'const d=db.getSiblingDB("shadowops_identity_staging");for(const c of '+json.dumps(sorted(backup.LIFECYCLE_COLLECTIONS))+') d.getCollection(c).deleteMany({});')
+  with self.assertRaises(AssertionError):
+   shell(backup.atlas_restore_script('fixture_atlas_restore',legacy_restore_password,fresh,require_lifecycle=True))
+  with self.assertRaises(AssertionError):
+   shell(backup.atlas_restore_script(backup_v3,passwords[backup_v3],fresh,require_lifecycle=True))
+  self.assertIn('IDENTITY_STAGING_QUARANTINE_RESTORE_OK',shell(
+   backup.atlas_restore_script(restore_v3,passwords[restore_v3],fresh,require_lifecycle=True)))
+  after=json.loads(shell(backup.atlas_export_script(backup_v3,passwords[backup_v3],include_lifecycle=True)))
+  backup.validate_snapshot(after)
+  expected=backup.quarantine_restore(fresh,require_lifecycle=True)
+  for name in backup.LIFECYCLE_COLLECTIONS:
+   self.assertEqual(sorted(json.dumps(row,sort_keys=True) for row in after['collections'][name]),
+                    sorted(json.dumps(row,sort_keys=True) for row in expected['collections'][name]))
+  with self.assertRaises(AssertionError):
+   shell(auth(restore_v3,passwords[restore_v3])+'db.getSiblingDB("shadowops_identity_staging").admin_native_stepup_journal.deleteMany({});')
+  with self.assertRaises(AssertionError):
+   shell(backup.atlas_restore_script(restore_v3,passwords[restore_v3],fresh,require_lifecycle=True))
 
  def test_normalized_compose_rejects_host_authority_and_foreign_images(self):
   import yaml
@@ -315,6 +411,8 @@ print('REAL_IMAGE_ACCOUNT_SESSION_AND_REVOCATION_OK');
     shell(prefix+"await call('/api/identity/login',credentials,central,null,null,401);\n"+
         "await call('/api/identity/token',{},origin,"+json.dumps(saved['cookie'])+",null,401);\n"+
         "await call('/api/identity/freshness',"+json.dumps(saved['proof'])+",null,null,credential,401);\n"+ending)
+    docker('stop',identity)
+    self.rehearse_lifecycle_v3_tls(shell,bundle,backup_password,restore_password)
     self.assertEqual(json.loads(docker('inspect','--format','{{json .HostConfig.PortBindings}}',mongo)),{})
     self.assertEqual(json.loads(docker('inspect','--format','{{json .HostConfig.PortBindings}}',identity)),{})
   finally:
