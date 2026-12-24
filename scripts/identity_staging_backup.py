@@ -10,6 +10,14 @@ DATABASE='shadowops_identity_staging'
 LEGACY_COLLECTIONS={'pending_accounts','sessions','staging_cka_tokens'}
 ADMIN_COLLECTIONS={'admin_inventory_audit','staging_application_access_history'}
 COLLECTIONS=LEGACY_COLLECTIONS | ADMIN_COLLECTIONS
+LIFECYCLE_JOURNAL='admin_native_stepup_journal'
+LIFECYCLE_COLLECTIONS=COLLECTIONS | {LIFECYCLE_JOURNAL}
+LIFECYCLE_TRANSITIONS={
+    'native-suspend':{('active','admin-suspended')},
+    'native-reactivate':{('admin-suspended','active')},
+    'native-revoke-sessions':{('active','active')},
+    'native-retire':{('active','admin-retired'),('admin-suspended','admin-retired')},
+}
 APPLICATIONS=frozenset({'chess-studio','chronicles','cka-simulator','football','pawn-action',
                         'snooker','staradvs','bridgesquad','cyberradar','tactical'})
 # The explicit root portal is a registered staging-only audience, not a
@@ -23,10 +31,10 @@ class BackupError(ValueError):pass
 
 
 def validate_snapshot(value):
-    if not isinstance(value,dict) or set(value) != {'schema','environment','database','collections'} or type(value['schema']) is not int or value['schema'] not in (1,2) or value['environment'] != 'staging' or value['database'] != DATABASE:
+    if not isinstance(value,dict) or set(value) != {'schema','environment','database','collections'} or type(value['schema']) is not int or value['schema'] not in (1,2,3) or value['environment'] != 'staging' or value['database'] != DATABASE:
         raise BackupError('Invalid staging snapshot envelope')
     collections=value['collections']
-    expected=LEGACY_COLLECTIONS if value['schema']==1 else COLLECTIONS
+    expected={1:LEGACY_COLLECTIONS,2:COLLECTIONS,3:LIFECYCLE_COLLECTIONS}[value['schema']]
     if not isinstance(collections,dict) or set(collections) != expected:
         raise BackupError('Invalid staging snapshot collections')
     for rows in collections.values():
@@ -40,7 +48,7 @@ def validate_snapshot(value):
             raise BackupError('Invalid staging account reference') from None
         if parsed.version != 4 or str(parsed) != subject or row.get('environment') != 'staging':
             raise BackupError('Invalid staging account reference')
-    if value['schema']==2:
+    if value['schema']>=2:
         for row in collections['staging_application_access_history']:
             subject=valid_subject(row.get('subject'))
             application=row.get('application')
@@ -53,6 +61,40 @@ def validate_snapshot(value):
             if row.get('environment')!='staging' or row.get('action')!='list_accounts' or not isinstance(row.get('_id'),str) or not re.fullmatch('[a-f0-9]{32}',row['_id']) or integer(row.get('returned'))>50:
                 raise BackupError('Invalid inventory audit record')
             ejson_date(row.get('at'))
+    if value['schema']==3:
+        validate_lifecycle_journal(collections)
+
+
+def validate_lifecycle_journal(collections):
+    fields={'_id','environment','action','nonce','actor','subject','from_state','to_state',
+            'actor_credential_version','actor_session_version','expected_credential_version',
+            'expected_session_version','authority','executed_at'}
+    accounts={row['_id']:row for row in collections['pending_accounts']}
+    if len(accounts)!=len(collections['pending_accounts']):
+        raise BackupError('Duplicate account reference in lifecycle snapshot')
+    seen=set()
+    for row in collections[LIFECYCLE_JOURNAL]:
+        nonce=row.get('nonce')
+        if (set(row)!=fields or row.get('environment')!='staging' or row.get('authority')!='current-native-admin-password'
+                or not isinstance(nonce,str) or not re.fullmatch('[a-f0-9]{32}',nonce)
+                or row.get('_id')!='staging:native-stepup:'+nonce or nonce in seen):
+            raise BackupError('Invalid native lifecycle journal record')
+        seen.add(nonce)
+        actor,subject=valid_subject(row.get('actor')),valid_subject(row.get('subject'))
+        action=row.get('action')
+        if (actor==subject or actor not in accounts or subject not in accounts or not isinstance(action,str) or action not in LIFECYCLE_TRANSITIONS
+                or not isinstance(row.get('from_state'),str) or not isinstance(row.get('to_state'),str)
+                or (row.get('from_state'),row.get('to_state')) not in LIFECYCLE_TRANSITIONS[action]):
+            raise BackupError('Invalid native lifecycle journal transition')
+        for field in ('actor_credential_version','actor_session_version','expected_credential_version','expected_session_version'):
+            if integer(row.get(field))<1: raise BackupError('Invalid native lifecycle journal version')
+        ejson_date(row.get('executed_at'))
+        if action=='native-retire':
+            target=accounts[subject]
+            if (target.get('state')!='admin-retired' or target.get('credentials_disabled') is not True
+                    or integer(target.get('credential_version'))<=integer(row.get('expected_credential_version'))
+                    or integer(target.get('session_version'))<=integer(row.get('expected_session_version'))):
+                raise BackupError('Retirement journal and account tombstone disagree')
 
 
 def valid_subject(value):
@@ -101,13 +143,15 @@ def integer(value):
     return value
 
 
-def quarantine_restore(value):
+def quarantine_restore(value, *, require_lifecycle=False):
     """Restoration never revives a session, password or recovery proof.
 
     UUID/product bindings survive; accounts require a separate ownership review
     and new credentials before any later reactivation.
     """
     validate_snapshot(value)
+    if require_lifecycle and value['schema']!=3:
+        raise BackupError('Lifecycle-enabled restore requires a journal-bearing snapshot')
     restored=copy.deepcopy(value)
     restored['collections']['sessions']=[]
     restored['collections']['staging_cka_tokens']=[]
@@ -127,18 +171,18 @@ def quarantine_restore(value):
     return restored
 
 
-def export_script(root_password):
-    return _snapshot_export_script('identity_root', root_password)
+def export_script(root_password, *, include_lifecycle=False):
+    return _snapshot_export_script('identity_root', root_password, include_lifecycle=include_lifecycle)
 
 
-def atlas_export_script(username, password):
+def atlas_export_script(username, password, *, include_lifecycle=False):
     """Build a bounded export for a dedicated Atlas backup principal.
 
     Only send the returned script over an isolated process's standard input.
     Never put its credentials in a URI, argv, environment, logs or artifacts.
     """
     _validate_atlas_operator(username,password)
-    return _snapshot_export_script(username,password)
+    return _snapshot_export_script(username,password, include_lifecycle=include_lifecycle)
 
 
 def _validate_atlas_operator(username,password):
@@ -148,8 +192,10 @@ def _validate_atlas_operator(username,password):
         raise BackupError('Invalid Atlas operator credential')
 
 
-def _snapshot_export_script(username,password):
-    return 'const backupUser='+json.dumps(username)+';\nconst backupPassword='+json.dumps(password)+';\n'+'''
+def _snapshot_export_script(username,password, *, include_lifecycle=False):
+    names=sorted(LIFECYCLE_COLLECTIONS if include_lifecycle else COLLECTIONS)
+    schema=3 if include_lifecycle else 2
+    return 'const backupUser='+json.dumps(username)+';\nconst backupPassword='+json.dumps(password)+';\nconst snapshotNames='+json.dumps(names)+';\nconst snapshotSchema='+str(schema)+';\n'+'''
 const admin=db.getSiblingDB('admin');
 const auth=admin.auth(backupUser,backupPassword);
 if (!(auth === true || auth === 1 || auth.ok === 1)) throw new Error('backup authentication denied');
@@ -158,44 +204,46 @@ session.startTransaction({readConcern:{level:'snapshot'}});
 try {
  const stage=session.getDatabase('shadowops_identity_staging');
  const collections={};
- for (const name of ['pending_accounts','sessions','staging_cka_tokens','admin_inventory_audit','staging_application_access_history']) {
+ for (const name of snapshotNames) {
   const rows=stage.getCollection(name).find({}).limit(10001).toArray();
   if (rows.length>10000) throw new Error('pilot snapshot bound exceeded');
   collections[name]=EJSON.serialize(rows,{relaxed:false});
  }
  session.commitTransaction();
- print(JSON.stringify({schema:2,environment:'staging',database:'shadowops_identity_staging',collections}));
+ print(JSON.stringify({schema:snapshotSchema,environment:'staging',database:'shadowops_identity_staging',collections}));
 } catch (error) { try { session.abortTransaction(); } catch (_) {} throw error; }
 finally { session.endSession(); }
 '''
 
 
-def restore_script(root_password,value):
-    return _quarantine_restore_script('identity_root',root_password,value)
+def restore_script(root_password,value, *, require_lifecycle=False):
+    return _quarantine_restore_script('identity_root',root_password,value,require_lifecycle=require_lifecycle)
 
 
-def atlas_restore_script(username,password,value):
+def atlas_restore_script(username,password,value, *, require_lifecycle=False):
     """Restore to an empty Atlas staging database using a dedicated operator."""
     _validate_atlas_operator(username,password)
-    return _quarantine_restore_script(username,password,value)
+    return _quarantine_restore_script(username,password,value,require_lifecycle=require_lifecycle)
 
 
-def _quarantine_restore_script(username,password,value):
+def _quarantine_restore_script(username,password,value, *, require_lifecycle=False):
     # Only a quarantine plan is sent to Mongo; live credentials never reappear.
-    restored=quarantine_restore(value)
-    return 'const restoreUser='+json.dumps(username)+';\nconst restorePassword='+json.dumps(password)+';\nconst snapshot='+json.dumps(restored)+';\n'+'''
+    restored=quarantine_restore(value,require_lifecycle=require_lifecycle)
+    names=sorted(LIFECYCLE_COLLECTIONS if restored['schema']==3 else COLLECTIONS)
+    audit_names=sorted((ADMIN_COLLECTIONS | {LIFECYCLE_JOURNAL}) if restored['schema']==3 else ADMIN_COLLECTIONS)
+    return 'const restoreUser='+json.dumps(username)+';\nconst restorePassword='+json.dumps(password)+';\nconst snapshot='+json.dumps(restored)+';\nconst snapshotNames='+json.dumps(names)+';\nconst auditNames='+json.dumps(audit_names)+';\n'+'''
 const auth=db.getSiblingDB('admin').auth(restoreUser,restorePassword);
 if (!(auth === true || auth === 1 || auth.ok === 1)) throw new Error('restore authentication denied');
 const session=db.getMongo().startSession();
 try {
  session.withTransaction(()=>{
   const stage=session.getDatabase('shadowops_identity_staging');
-  for (const name of ['pending_accounts','sessions','staging_cka_tokens','admin_inventory_audit','staging_application_access_history']) {
+  for (const name of snapshotNames) {
    if (stage.getCollection(name).findOne({}) !== null) throw new Error('restore refuses nonempty destination');
   }
   const rows=EJSON.deserialize(snapshot.collections.pending_accounts,{relaxed:false});
   if (rows.length) stage.getCollection('pending_accounts').insertMany(rows);
-  for (const name of ['admin_inventory_audit','staging_application_access_history']) {
+  for (const name of auditNames) {
    const saved=EJSON.deserialize(snapshot.collections[name] || [],{relaxed:false});
    if (saved.length) stage.getCollection(name).insertMany(saved);
   }
