@@ -21,7 +21,7 @@ CAPACITY_COMMAND = re.compile(r"/shadowops staging a1-production-(capacity|candi
 BACKEND_PLAN_WORKFLOW = "project-onboarding.yml"
 BACKEND_PLAN_COMMAND = re.compile(r"/shadowops staging backend-plan (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40})")
 LIFECYCLE_PLAN_WORKFLOW = "identity-staging-lifecycle-role-plan.yml"
-LIFECYCLE_PLAN_COMMAND = re.compile(r"/shadowops staging identity-lifecycle-role-plan ([0-9a-f]{40})")
+LIFECYCLE_PLAN_COMMAND = re.compile(r"/shadowops staging identity-lifecycle-role-(plan|prepare) ([0-9a-f]{40})")
 LIFECYCLE_WORKFLOW = "identity-staging-lifecycle-v3.yml"
 LIFECYCLE_COMMAND = re.compile(r"/shadowops staging identity-lifecycle-v3-(verify|refresh) ([0-9a-f]{40}) ([0-9a-f]{40})")
 UPGRADE_WORKFLOW = "identity-staging-registered-upgrade.yml"
@@ -91,9 +91,9 @@ def authorize(event, env, now):
         return issue_number, str(comment["id"]), "backend-plan", infra, (project, source)
     plan = LIFECYCLE_PLAN_COMMAND.fullmatch(comment["body"])
     if plan is not None:
-        infra = plan.group(1)
+        mode, infra = plan.groups()
         require(infra == env["GITHUB_SHA"])
-        return issue_number, str(comment["id"]), "identity-lifecycle-role-plan", infra, None
+        return issue_number, str(comment["id"]), "identity-lifecycle-role-"+mode, infra, None
     lifecycle = LIFECYCLE_COMMAND.fullmatch(comment["body"])
     if lifecycle is not None:
         mode, infra, reader = lifecycle.groups()
@@ -126,7 +126,7 @@ def dispatch(event, env, now, call=gh):
     # never a blind POST retry. The child verifies its own exact main SHA.
     fields = ["-f", "ref=main", "-f", f"inputs[request_id]={request_id}",
               "-f", f"inputs[infra_sha]={infra}"]
-    if operation not in ("identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-role-plan", "backend-plan"):
+    if operation not in ("identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "backend-plan"):
         fields.extend(["-f", f"inputs[identity_sha]={identity}"])
     if operation == "identity-probe":
         target = WORKFLOW
@@ -147,9 +147,10 @@ def dispatch(event, env, now, call=gh):
                        "-f", f"inputs[source_sha]={identity[1]}",
                        "-f", "inputs[mode]=backend-plan",
                        "-f", "inputs[confirm]=OBSERVE_REGISTERED_STAGING_BACKEND"])
-    elif operation == "identity-lifecycle-role-plan":
+    elif operation in ("identity-lifecycle-role-plan", "identity-lifecycle-role-prepare"):
         target = LIFECYCLE_PLAN_WORKFLOW
-        fields.extend(["-f", "inputs[confirm]=OBSERVE_STAGING_LIFECYCLE_ROLES"])
+        confirmation = "OBSERVE_STAGING_LIFECYCLE_ROLES" if operation.endswith("-plan") else "CREATE_STAGING_LIFECYCLE_ROLE_DEFINITIONS"
+        fields.extend(["-f", "inputs[confirm]="+confirmation])
     elif operation in ("identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh"):
         target = LIFECYCLE_WORKFLOW
         fields.extend(["-f", f"inputs[reader_sha]={identity}", "-f", f"inputs[mode]={operation.removeprefix('identity-lifecycle-v3-')}",
