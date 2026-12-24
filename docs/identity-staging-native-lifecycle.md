@@ -1,6 +1,6 @@
 # Native account lifecycle: staging observatory contract
 
-Status: **offline executor and preview; no live activation**. No browser mutation route, deployed operator,
+Status: **offline executor and opt-in browser handler; no live activation**. No mounted mutation route, deployed operator,
 workflow dispatch, signer enrollment, role provisioning or production change.
 
 The Identity platform `admin` role is already checked by the protected
@@ -15,7 +15,8 @@ registration always assigns `user`. Legacy aliases are not native accounts.
 | Suspend | active | admin-suspended | retained, disabled |
 | Reactivate | admin-suspended | active | retained |
 | Revoke sessions | active | active | retained |
-| Retire account | admin-suspended | admin-retired | erased |
+| Retire account (browser step-up) | active or admin-suspended | admin-retired | erased |
+| Retire account (offline dual-signed) | admin-suspended | admin-retired | erased |
 
 All commands advance the session version and revoke every Identity browser
 session, including reactivation. Retirement additionally advances the
@@ -33,11 +34,11 @@ legacy principals, production and `credential-staged-disabled` incident
 accounts are excluded. This prevents a convenience reactivation from undoing
 the existing offline administrative suspension.
 
-## Confirmation and approval
+## Offline dual-signed alternative
 
-The user-facing observatory should display the selected account's state and
+The user-facing observatory displays the selected account's state and
 specific consequences, require an explicit action and exact alias confirmation
-(no automatic execution), and warn that saved games are not erased. Retirement
+(no automatic execution), and warn that saved games are not erased. The separate offline dual-signed retirement command
 requires a prior confirmed suspension. The UUID, expected alias, current state,
 credential and session versions, requesting admin UUID and both of their
 versions, action, environment, review/evidence, nonce, action-specific policy
@@ -54,9 +55,9 @@ enrolled signer policy. No caller may treat it as permission to write.
 
 ## Implementation and remaining gates before enabling writes
 
-1. Decide and review lifecycle authorization and governance. Preserve dual
-   signing for these new commands unless a separately approved policy
-   explicitly changes it. Provision independent public trust roots and
+1. Preserve independent dual signing for the offline executor and existing
+   role and incident workflows. The owner-approved browser step-up policy is
+   separately scoped below. Provision independent public trust roots and
    action-specific current policies; the old suspension policy is not valid
    here. Do not copy private keys into the web service/CI. A protected admin
    step-up, anti-CSRF and rate limiting remain necessary for any eventual
@@ -123,7 +124,11 @@ The staging owner selected single current platform admin plus password step-up f
 ordinary native users only. The offline dual-signed executor is unchanged for
 its own policy, and role enrollment and incident suspension retain their separate
 existing governance. The new browser handler is opt-in and not mounted by any
-runtime. Prepare inspects the exact target and generates a one-minute per-process
+runtime. Direct retirement of an active ordinary account is allowed only in
+this browser policy: the same majority transaction revokes all target
+sessions/tokens and erases credentials, so no separate suspension is needed. A
+suspended ordinary account can also be retired; an incident-disabled account
+or any administrator cannot. Prepare inspects the exact target and generates a one-minute per-process
 HMAC challenge bound to the current session, immutable actor/target, action and
 versions. Execute requires the exact alias and current admin password, fences
 both accounts and the exact still-live session, revokes target sessions/tokens

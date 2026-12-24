@@ -123,10 +123,20 @@ func (m *StagingNativeLifecycle) decode(raw string, digest [32]byte, now time.Ti
 		!validStepUpVersion(claim.ActorSession) || !validStepUpVersion(claim.CredentialVersion) || !validStepUpVersion(claim.SessionVersion) {
 		return stepUpClaim{}, false
 	}
-	if _, ok := revocation.NativeLifecycleTransition(claim.Action, claim.State); !ok {
+	if _, ok := stepUpTransition(claim.Action, claim.State); !ok {
 		return stepUpClaim{}, false
 	}
 	return claim, true
+}
+
+// The owner-approved browser policy allows direct retirement of an ACTIVE
+// ordinary account: revocation and credential erasure commit together. The
+// independent offline dual-signed policy retains its prior suspension guard.
+func stepUpTransition(action revocation.LifecycleAction, state string) (string, bool) {
+	if action == revocation.LifecycleRetire && (state == "active" || state == "admin-suspended") {
+		return "admin-retired", true
+	}
+	return revocation.NativeLifecycleTransition(action, state)
 }
 
 func validStepUpVersion(v int64) bool { return v > 0 && v < math.MaxInt64 }
@@ -229,14 +239,14 @@ func (m *StagingNativeLifecycle) Prepare(ctx context.Context, handle, subject st
 		return preview, nil
 	}
 	for _, candidate := range []revocation.LifecycleAction{revocation.LifecycleSuspend, revocation.LifecycleReactivate, revocation.LifecycleRevoke, revocation.LifecycleRetire} {
-		if _, ok := revocation.NativeLifecycleTransition(candidate, target.State); ok {
+		if _, ok := stepUpTransition(candidate, target.State); ok {
 			preview.Actions = append(preview.Actions, candidate)
 		}
 	}
 	if action == "" {
 		return preview, nil
 	}
-	if _, ok := revocation.NativeLifecycleTransition(action, target.State); !ok {
+	if _, ok := stepUpTransition(action, target.State); !ok {
 		return NativeLifecyclePreview{}, ErrLifecycleConflict
 	}
 	var nonce [16]byte
@@ -277,7 +287,7 @@ func (m *StagingNativeLifecycle) Execute(ctx context.Context, handle, challenge,
 		!password.Verify(candidate, actor.Hash) {
 		return ErrDenied
 	}
-	next, eligible := revocation.NativeLifecycleTransition(claim.Action, claim.State)
+	next, eligible := stepUpTransition(claim.Action, claim.State)
 	if !eligible {
 		return ErrLifecycleConflict
 	}

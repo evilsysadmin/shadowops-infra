@@ -36,6 +36,13 @@ func TestNativeStepUpChallengeBindsSessionPurposeAndExpiry(t *testing.T) {
 	if _, ok := m.decode("x"+token, digest, now); ok {
 		t.Fatal("tampered challenge accepted")
 	}
+	claim.State = "active"
+	if got, ok := m.decode(m.encode(claim), digest, now); !ok || got.State != "active" {
+		t.Fatal("direct ordinary-account retirement rejected")
+	}
+	if _, ok := revocation.NativeLifecycleTransition(revocation.LifecycleRetire, "active"); ok {
+		t.Fatal("offline dual-signed guard changed")
+	}
 	claim.State = "credential-staged-disabled"
 	if _, ok := m.decode(m.encode(claim), digest, now); ok {
 		t.Fatal("incident account admitted")

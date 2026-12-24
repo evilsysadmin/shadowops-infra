@@ -147,8 +147,9 @@ func TestNativeLifecycleHTTPConfirmedStepUp(t *testing.T) {
 	}
 	p = prepare(revocation.LifecycleRevoke)
 	execute(p, p.Name, testPassword, 204)
-	p = prepare(revocation.LifecycleSuspend)
-	execute(p, p.Name, testPassword, 204)
+	if _, err := native.Login(ctx, "fixture_target", testPassword); err != nil {
+		t.Fatal("target active session failed before direct retirement")
+	}
 	p = prepare(revocation.LifecycleRetire)
 	execute(p, p.Name, testPassword, 204)
 	if _, err := native.Login(ctx, "fixture_target", testPassword); err == nil {
@@ -163,7 +164,7 @@ func TestNativeLifecycleHTTPConfirmedStepUp(t *testing.T) {
 		t.Fatal("retirement not terminal")
 	}
 	count, err := journal.CountDocuments(ctx, bson.M{"actor": subjects["fixture_admin"], "subject": target})
-	if err != nil || count != 5 {
+	if err != nil || count != 4 {
 		t.Fatal("missing or duplicate audit")
 	}
 }
