@@ -14,6 +14,7 @@ import urllib.request
 
 import project_onboarding as onboarding
 import project_registered_backend as backend
+import project_registered_backend_journal as journal
 from shadowops_tls_policy import require_flat_hostname, validate_tunnel_ingress, ZONE
 
 HEX = re.compile(r"[a-f0-9]{32}\Z")
@@ -113,9 +114,27 @@ class Tunnel:
                 and isinstance(row.get("id"), str) and HEX.fullmatch(row["id"]), "staging zone ownership unverified")
         return row["id"]
 
-    def tunnel(self, owned=None):
+    def _tunnel_rows(self):
         rows = collection(self.client, self.tunnels, {"name": self.name, "is_deleted": "false"})
         require(len(rows) <= 1, "ambiguous backend tunnel")
+        return rows
+
+    def resolve_owned(self, digest):
+        """Recover the private provider ID only from verified hash evidence."""
+        if digest is None:
+            self.tunnel()
+            return None
+        require(isinstance(digest,str) and journal.HEX.fullmatch(digest), "invalid tunnel receipt")
+        rows=self._tunnel_rows()
+        require(len(rows)==1 and journal.valid_id("tunnel",rows[0].get("id"))
+                and journal.resource_hash(self.project,"tunnel",rows[0]["id"])==digest,
+                "tunnel receipt does not match provider inventory")
+        owned=rows[0]["id"]
+        self.tunnel(owned)
+        return owned
+
+    def tunnel(self, owned=None):
+        rows=self._tunnel_rows()
         if not rows:
             require(owned is None, "previously recorded tunnel missing")
             return None
@@ -223,7 +242,7 @@ class Vault:
             raise ProviderBlocked("staging Vault ownership unverified") from None
         self.tags = {"application": project, "environment": "staging", "managed-by": "shadowops-infra"}
 
-    def _row(self, owned=None):
+    def _rows(self):
         try:
             rows = self.sdk.pagination.list_call_get_all_results(
                 self.client.list_secrets, self.compartment, vault_id=self.vault,
@@ -231,6 +250,23 @@ class Vault:
         except Exception:
             raise ProviderBlocked("Vault inventory unavailable") from None
         require(isinstance(rows, list) and len(rows) <= 1, "ambiguous runtime Vault secret")
+        return rows
+
+    def resolve_owned(self,digest):
+        if digest is None:
+            self._row()
+            return None
+        require(isinstance(digest,str) and journal.HEX.fullmatch(digest), "invalid runtime custody receipt")
+        rows=self._rows()
+        require(len(rows)==1 and journal.valid_id("vault",getattr(rows[0],"id",None))
+                and journal.resource_hash(self.project,"vault",rows[0].id)==digest,
+                "runtime custody receipt does not match provider inventory")
+        owned=rows[0].id
+        self._row(owned)
+        return owned
+
+    def _row(self, owned=None):
+        rows=self._rows()
         if not rows:
             require(owned is None, "recorded runtime secret missing")
             return None

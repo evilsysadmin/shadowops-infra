@@ -1490,3 +1490,32 @@ failed admission, interrupted receipt persistence, ambiguous configuration
 response and repeat readback. The missing Tactics Mongo configuration and
 the reviewed controller/host installation remain blockers; no provider
 was called and the existing staging holding page and production are unchanged.
+
+### Hash-only provider ownership journal
+
+The uninstalled controller's journal contract uses the existing owner control
+issue rather than introducing a new token, storage service or secret per
+operation. A resource's raw identifier stays inside the controller process.
+The recorded bot comment contains only its domain-separated SHA-256, project,
+kind, source/Infra revisions, owner request and workflow run IDs. No tunnel
+token, OCI OCID, Mongo URI, Identity proof or bundle bytes enter the issue.
+
+Only the exact protected `project-registered-backend-prepare.yml` workflow
+(contract not yet wired) on main, via an original owner-only
+`backend-prepare PROJECT INFRA_SHA SOURCE_SHA` request, can record a receipt.
+The verified run name is `Registered backend prepare PROJECT REQUEST_ID`.
+The journal verifies immutable owner and bot identities, exact issue, run,
+request and timestamps, reads the newly recorded comment back before any
+next mutation, and rejects duplicate, edited, missing or malformed evidence.
+Public comments cannot nominate an owned resource. Pagination is bounded
+and incomplete inventories block. Existing receipts remain valid across
+unrelated main advances. A deleted receipt does not authorize adoption.
+
+On a subsequent run, the exact filtered provider inventory must match the
+recorded hash before the private ID is recovered, with the original scope
+and ownership checks repeated. An ambiguous issue POST can be recovered
+only by finding and verifying that exact receipt; a lost provider create
+with no receipt still requires review. This offline change grants no live
+permissions or action dispatch. The protected controller, actual service
+credential custody and host readiness remain prerequisites. No production
+or staging deployment is part of this test.
