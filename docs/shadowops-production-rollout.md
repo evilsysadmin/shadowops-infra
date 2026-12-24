@@ -80,6 +80,18 @@ A successful Actions run is an observation, even if every AD is unknown or
 unavailable. The root quota is not the eventual production compartment quota.
 Actual physical headroom can change between report and launch.
 
+The report also records the exact available OCPU/memory values returned by
+the root Limits API, and the finite provider status enum(s) and coverage
+scope from the capacity response. Quota values across ADs need not be
+additive; the independent tenancy inventory and free envelope remain the
+conservative bound. `OUT_OF_HOST_CAPACITY` means the requested shape has
+no available host capacity in the observed scope; `HARDWARE_NOT_SUPPORTED`
+means that shape configuration is unsupported, not necessarily a busy
+region. Neither says that every hardware class or billing plan is out of
+capacity. A partial negative response, a denial or malformed data is
+unknown, never exhausted capacity. Raw provider identifiers, responses,
+host counts and exception details stay redacted.
+
 ### Proposed isolation and cost gates
 
 - No creation until owner-approved shape, image, cost envelope, region,
