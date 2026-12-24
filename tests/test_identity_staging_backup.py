@@ -99,6 +99,28 @@ class BackupTests(unittest.TestCase):
   self.assertEqual(result['collections']['sessions'],[])
   self.assertEqual(result['collections']['staging_cka_tokens'],[])
 
+ def test_retired_account_stays_terminal_after_authenticated_quarantine_restore(self):
+  for factory in (snapshot,snapshot_v2):
+   with self.subTest(schema=factory()['schema']):
+    value=factory();row=value['collections']['pending_accounts'][0]
+    row.update(state='admin-retired',alias_key='retired_fixture',credentials_disabled=True,role='user')
+    original=copy.deepcopy(value); key=Fernet.generate_key()
+    restored=backup.quarantine_restore(backup.decrypt_snapshot(backup.encrypt_snapshot(value,key),key))
+    tombstone=restored['collections']['pending_accounts'][0]
+    self.assertEqual(value,original)
+    self.assertEqual(tombstone['_id'],row['_id'])
+    self.assertEqual(tombstone['alias_key'],'retired_fixture')
+    self.assertEqual(tombstone['state'],'admin-retired')
+    self.assertTrue(tombstone['credentials_disabled'])
+    self.assertEqual(tombstone['role'],'user')
+    self.assertNotIn('credential_hash',tombstone)
+    self.assertNotIn('recovery_digest',tombstone)
+    self.assertEqual(tombstone['session_version'],{'$numberLong':'8'})
+    self.assertEqual(tombstone['credential_version'],{'$numberLong':'4'})
+    self.assertEqual(restored['collections']['sessions'],[])
+    self.assertEqual(restored['collections']['staging_cka_tokens'],[])
+    self.assertEqual(backup.quarantine_restore(restored)['collections']['pending_accounts'][0]['state'],'admin-retired')
+
  def test_cross_environment_and_corrupt_versions_cannot_be_restored(self):
   for mutate in [lambda v:v.update(environment='production'),lambda v:v.update(database='chronicles_staging'),lambda v:v['collections']['pending_accounts'][0].update(session_version={'$numberLong':'9223372036854775807'}),lambda v:v['collections']['pending_accounts'][0].update(environment='production')]:
    value=snapshot();mutate(value)

@@ -112,7 +112,11 @@ def quarantine_restore(value):
     restored['collections']['sessions']=[]
     restored['collections']['staging_cka_tokens']=[]
     for row in restored['collections']['pending_accounts']:
-        row['state']='restore-review'
+        # Retirement is terminal, including after a quarantine restore. Keep
+        # the alias and immutable subject reserved; never turn a tombstone
+        # into a recoverable account. Every other state remains quarantined.
+        if row.get('state') != 'admin-retired':
+            row['state']='restore-review'
         row['credentials_disabled']=True
         # Restored accounts must not recover platform privileges implicitly.
         row['role']='user'
