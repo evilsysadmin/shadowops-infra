@@ -159,7 +159,9 @@ func TestLifecycleRejectsMalformedOrSubstitutedApprovals(t *testing.T) {
 		{"different review", func(s *SignedLifecycle) { s.Approval.ReviewIssue += "4" }},
 		{"different nonce", func(s *SignedLifecycle) { s.Approval.Nonce = strings.Repeat("c", 32) }},
 		{"one signer", func(s *SignedLifecycle) { s.SecuritySignature = nil }},
-		{"role substitution", func(s *SignedLifecycle) { s.OperatorSignature, s.SecuritySignature = s.SecuritySignature, s.OperatorSignature }},
+		{"role substitution", func(s *SignedLifecycle) {
+			s.OperatorSignature, s.SecuritySignature = s.SecuritySignature, s.OperatorSignature
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bad := signed
