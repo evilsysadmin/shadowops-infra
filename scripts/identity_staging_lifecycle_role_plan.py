@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 import staging_dispatch as dispatch
 import identity_staging_atlas_role_manager as manager
-from identity_staging_atlas_roles import lifecycle_payloads
+from identity_staging_atlas_roles import lifecycle_payloads, payloads
 
 CONFIRM = 'OBSERVE_STAGING_LIFECYCLE_ROLES'
 ACTION = 'identity-lifecycle-role-plan'
@@ -54,7 +54,7 @@ class ReadOnly:
         return self.client.request('GET',path,allow_missing=allow_missing)
 
 
-def role_plan(client, project, uris):
+def _read_role_state(client, project, uris):
     # Reuse the audited staging cluster/project binding and existing user
     # classification. The wrapper prohibits any write even if reused code
     # were accidentally changed to request one.
@@ -79,24 +79,45 @@ def role_plan(client, project, uris):
         current=ro.request('GET',prefix+quote(name,safe=''),allow_missing=True)
         versioned[name]=('missing' if current is None else
                          'exact' if manager.canonical_role(current)==manager.canonical_role(role) else 'conflict')
-    return {'existing_assignments':assignments,'versioned_roles':versioned,
-            'effective_privileges_verified':False,'journal_verified':False,'writes':0}
+    legacy={manager.ROLE_BY_KIND[kind]: 'exact' if exists else 'missing'
+            for kind,exists in role_exists.items()}
+    return ({'existing_assignments':assignments,'legacy_roles':legacy,'versioned_roles':versioned,
+             'effective_privileges_verified':False,'journal_verified':False,'writes':0}, users)
+
+
+def role_plan(client, project, uris):
+    # Private old-role, scope and username/path snapshot is never in receipt.
+    return _read_role_state(client, project, uris)[0]
+
+
+def definition_payloads():
+    legacy = {row['roleName']:row for row in payloads()
+              if row['roleName'] in set(manager.ROLE_BY_KIND.values())}
+    return {**legacy, **{row['roleName']:row for row in lifecycle_payloads()}}
+
+
+def definitions(report):
+    return {**report['legacy_roles'], **report['versioned_roles']}
+
 
 
 def prepare_roles(client, project, uris, *, fence, pause=time.sleep):
     """Only create missing, fixed staging custom role definitions.
 
     No database-user grant, role modification, account mutation or journal
-    creation. Fail before any write on conflicts or non-exact old assignments.
+    creation. Existing database-scoped users are an explicitly supported
+    staging predecessor; leave them untouched while expanding new definitions.
+    Refuse unknown assignments, conflicts or drift of the private user snapshot.
     After ambiguous mutation, stop; a new request must re-observe definitions.
     """
-    before = role_plan(client, project, uris)
-    expected = {role['roleName']: role for role in lifecycle_payloads()}
+    before, old_users = _read_role_state(client, project, uris)
+    expected = definition_payloads()
+    observed = definitions(before)
     assignments = before['existing_assignments']
     if (set(assignments) != {'runtime', 'inventory', 'backup'}
-            or set(assignments.values()) != {'collection-scoped'}
-            or set(before['versioned_roles']) != set(expected)
-            or not set(before['versioned_roles'].values()) <= {'exact', 'missing'}):
+            or not set(assignments.values()) <= {'collection-scoped','database-scoped'}
+            or set(observed) != set(expected)
+            or not set(observed.values()) <= {'exact', 'missing'}):
         raise ValueError('staging role preparation prerequisites not verified')
     prefix = '/api/atlas/v2/groups/' + project + '/customDBRoles/roles'
     created = []
@@ -107,19 +128,20 @@ def prepare_roles(client, project, uris, *, fence, pause=time.sleep):
         if current is None:
             # A role disappearing after the original observation is drift,
             # not implicit authorization to recreate or restore it.
-            if before['versioned_roles'][name] != 'missing':
+            if observed[name] != 'missing':
                 raise ValueError('staging role drift')
             fence()
             # Re-observe the complete project and existing user assignments
             # immediately before every POST, including roles not yet created.
-            check = role_plan(client, project, uris)
-            if (check['existing_assignments'] != assignments
-                    or set(check['versioned_roles']) != set(expected)
-                    or not set(check['versioned_roles'].values()) <= {'exact','missing'}
-                    or any(check['versioned_roles'][old] != 'exact'
-                           for old in expected if before['versioned_roles'][old] == 'exact' or old in created)):
+            check, users = _read_role_state(client, project, uris)
+            current_definitions = definitions(check)
+            if (check['existing_assignments'] != assignments or users != old_users
+                    or set(current_definitions) != set(expected)
+                    or not set(current_definitions.values()) <= {'exact','missing'}
+                    or any(current_definitions[old] != 'exact'
+                           for old in expected if observed[old] == 'exact' or old in created)):
                 raise ValueError('staging role drift')
-            if check['versioned_roles'][name] == 'missing':
+            if current_definitions[name] == 'missing':
                 fence()
                 client.request('POST', prefix, role)
                 created.append(name)
@@ -134,9 +156,9 @@ def prepare_roles(client, project, uris, *, fence, pause=time.sleep):
             if attempt == 29:
                 raise ValueError('staging role readback unavailable')
             pause(2)
-    after = role_plan(client, project, uris)
-    if (after['existing_assignments'] != assignments
-            or after['versioned_roles'] != {name: 'exact' for name in expected}):
+    after, users = _read_role_state(client, project, uris)
+    if (after['existing_assignments'] != assignments or users != old_users
+            or definitions(after) != {name: 'exact' for name in expected}):
         raise ValueError('staging role preparation not verified')
     fence()
     return {**after, 'writes':len(created), 'created_roles':created,

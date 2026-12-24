@@ -91,7 +91,7 @@ class Plan(unittest.TestCase):
 
 class Prepare(unittest.TestCase):
     def setUp(self):
-        self.payloads={role['roleName']:role for role in p.lifecycle_payloads()}
+        self.payloads=p.definition_payloads()
         self.existing={}
         self.calls=[]
         self.client=Mock()
@@ -99,17 +99,22 @@ class Prepare(unittest.TestCase):
         self.fence=Mock()
         self.project='a'*24
         self.uris=['synthetic-uri']*3
-        self.assignments=dict.fromkeys(('runtime','inventory','backup'),'collection-scoped')
-        self.observe_patch=patch.object(p,'role_plan',side_effect=self.plan)
+        self.assignments=dict.fromkeys(('runtime','inventory','backup'),'database-scoped')
+        self.private_snapshot=['fixture-principal-and-scope']
+        self.observe_patch=patch.object(p,'_read_role_state',side_effect=self.plan)
         self.observe_patch.start()
         self.addCleanup(self.observe_patch.stop)
 
     def plan(self,client,project,uris):
         assert client is self.client and project==self.project and uris==self.uris
-        return {'existing_assignments':dict(self.assignments),'versioned_roles':{
-            name: 'exact' if name in self.existing and self.existing[name]==role else
-            'conflict' if name in self.existing else 'missing' for name,role in self.payloads.items()},
-            'writes':0,'effective_privileges_verified':False,'journal_verified':False}
+        states={name: 'exact' if name in self.existing and self.existing[name]==role else
+                'conflict' if name in self.existing else 'missing' for name,role in self.payloads.items()}
+        legacy=set(p.manager.ROLE_BY_KIND.values())
+        return ({'existing_assignments':dict(self.assignments),
+                 'legacy_roles':{name:state for name,state in states.items() if name in legacy},
+                 'versioned_roles':{name:state for name,state in states.items() if name not in legacy},
+                 'writes':0,'effective_privileges_verified':False,'journal_verified':False},
+                list(self.private_snapshot))
 
     def request(self,method,path,body=None,allow_missing=False):
         self.calls.append((method,path))
@@ -128,16 +133,18 @@ class Prepare(unittest.TestCase):
     def writes(self):
         return [call for call in self.calls if call[0]!='GET']
 
-    def test_create_only_four_roles_idempotent_no_grants(self):
+    def test_create_only_seven_roles_with_database_scoped_predecessor_no_grants(self):
         result=self.run_prepare()
-        self.assertEqual(result['writes'],4)
+        self.assertEqual(result['writes'],7)
         self.assertEqual(set(result['created_roles']),set(self.payloads))
         self.assertFalse(result['assignments_changed'])
+        self.assertNotIn('fixture-principal-and-scope',str(result))
+        self.assertEqual(set(result['existing_assignments'].values()),{'database-scoped'})
         self.assertFalse(result['account_mutation_authorized'])
         self.assertFalse(result['effective_privileges_verified'])
         self.assertFalse(result['journal_verified'])
         self.assertEqual(self.run_prepare()['writes'],0)
-        self.assertEqual(len(self.writes()),4)
+        self.assertEqual(len(self.writes()),7)
         self.assertTrue(all(path.endswith('/customDBRoles/roles') for _,path in self.writes()))
 
     def test_conflicts_and_broad_existing_users_block_before_create(self):
@@ -145,7 +152,7 @@ class Prepare(unittest.TestCase):
         self.existing[name]={**self.payloads[name],'actions':[]}
         with self.assertRaises(ValueError):self.run_prepare()
         self.existing.clear()
-        self.assignments['backup']='database-scoped'
+        self.assignments['backup']='other-not-admitted'
         with self.assertRaises(ValueError):self.run_prepare()
         self.assertEqual(self.writes(),[])
 
@@ -157,10 +164,20 @@ class Prepare(unittest.TestCase):
         self.client.request.side_effect=changed
         with self.assertRaises(ValueError):self.run_prepare()
         self.assertEqual(len(self.writes()),1)
-        self.assignments['runtime']='collection-scoped'
+        self.assignments['runtime']='database-scoped'
         self.fence.side_effect=ValueError('stale revision')
         with self.assertRaises(ValueError):self.run_prepare()
         self.assertEqual(len(self.writes()),1)
+
+    def test_private_user_scope_drift_blocks_even_with_same_public_classification(self):
+        def changed(method,path,body=None,allow_missing=False):
+            result=self.request(method,path,body,allow_missing)
+            if method=='POST':self.private_snapshot.append('changed-scope')
+            return result
+        self.client.request.side_effect=changed
+        with self.assertRaises(ValueError):self.run_prepare()
+        self.assertEqual(len(self.writes()),1)
+        self.assertEqual(set(self.assignments.values()),{'database-scoped'})
 
     def test_ambiguous_post_not_retried_and_fresh_observation_recovers(self):
         def lost(method,path,body=None,allow_missing=False):
@@ -171,8 +188,8 @@ class Prepare(unittest.TestCase):
         with self.assertRaises(RuntimeError): self.run_prepare()
         self.assertEqual(len(self.writes()),1)
         self.client.request.side_effect=self.request
-        self.assertEqual(self.run_prepare()['writes'],3)
-        self.assertEqual(len(self.writes()),4)
+        self.assertEqual(self.run_prepare()['writes'],6)
+        self.assertEqual(len(self.writes()),7)
 
     def test_ambiguity_report_never_claims_zero_or_logs_error(self):
         env={k:'synthetic-value' for k in p.KEYS}|{'CONFIRM':p.PREPARE_CONFIRM}
