@@ -1,0 +1,73 @@
+name: ShadowOps ID staging invitation custody
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/identity-staging-invite-custody.yml'
+      - 'scripts/identity_staging_invite_custody.py'
+      - 'tests/test_identity_staging_invite_custody.py'
+      - 'scripts/identity_staging_bundle.py'
+  workflow_dispatch:
+    inputs:
+      reader_sha:
+        required: true
+        type: string
+        description: Exact reviewed installed reader SHA from root receipt
+      reader_files:
+        required: true
+        type: string
+        description: Exact reader count from root receipt
+      identity_sha:
+        required: true
+        type: string
+        description: Exact live invitation-capable staging Identity source SHA
+      confirm:
+        required: true
+        type: choice
+        options: [REVIEW_ONLY, CONFIGURE_STAGING_INVITATION]
+        default: REVIEW_ONLY
+        description: Stage only the invitation digest in existing staging custody
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_identity_staging_invite_custody.py -v
+      - run: python3 -m unittest discover -s tests -p test_identity_staging_registered_bundle.py -v
+  custody:
+    needs: contracts
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && inputs.confirm == 'CONFIGURE_STAGING_INVITATION'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: staging
+    concurrency:
+      group: shadowops-oci-host-operations
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      INVITE_READER_SHA: ${{ inputs.reader_sha }}
+      INVITE_READER_FILES: ${{ inputs.reader_files }}
+      INVITE_IDENTITY_SHA: ${{ inputs.identity_sha }}
+      INVITE_CONFIRM: ${{ inputs.confirm }}
+      OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+      OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+      OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+      OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+      OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate exact root receipt before cloud tooling
+        run: PYTHONPATH=scripts python3 -c 'import os; from identity_staging_invite_custody import admitted; admitted(os.environ)'
+      - uses: ./.github/actions/setup-oci-sdk
+      - name: Stage only the hashed invitation in existing custody
+        env:
+          SHADOWOPS_STAGING_INVITE_CODE: ${{ secrets.SHADOWOPS_STAGING_INVITE_CODE }}
+        run: python3 scripts/identity_staging_invite_custody.py

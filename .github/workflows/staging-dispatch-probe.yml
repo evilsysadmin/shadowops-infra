@@ -1,0 +1,36 @@
+name: Staging dispatch probe (public release GET only)
+run-name: Staging dispatch probe ${{ inputs.request_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        required: true
+        type: string
+      infra_sha:
+        required: true
+        type: string
+      identity_sha:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: >-
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.repository_id == '1421049151' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the exact public staging Identity release
+        env:
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          IDENTITY_SHA: ${{ inputs.identity_sha }}
+        run: python3 -B scripts/staging_dispatch.py probe

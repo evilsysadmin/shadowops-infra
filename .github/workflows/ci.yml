@@ -18,6 +18,9 @@ jobs:
           node-version: '22'
       - run: node scripts/validate-compose.mjs
 
+      - name: Owner-only staging dispatcher contracts (offline)
+        run: python3 -B -m unittest discover -s tests -p test_staging_dispatch.py -v
+
       - name: GapForge isolated runner bootstrap contracts (offline)
         run: python3 -B -m unittest discover -s tests -p 'test_gapforge_runner.py' -v
 

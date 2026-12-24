@@ -41,3 +41,9 @@ ocarun ALL=(root) NOPASSWD: SHADOWOPS_IDENTITY_ATLAS_SNOOKER_STAGE
 # StarAdvs staging-only, exact admitted image; root wrapper validates Vault argument.
 Cmnd_Alias SHADOWOPS_IDENTITY_ATLAS_STARADVS = /usr/local/sbin/shadowops-identity-atlas-staradvs deploy ocid1.vault.* sha256\:3cdbaf423208e82ca13364de100acfc7ba57f8f1302bc4537d59cf0f964de92e 9c1c269dc42fe1430d5a0981ded9751aa360521a
 ocarun ALL=(root) NOPASSWD: SHADOWOPS_IDENTITY_ATLAS_STARADVS
+
+# Registered Identity image ONLY. Exact predecessor, candidate ancestry,
+# immutable signed image, compatible root readers, existing rollback.
+# Does not expose the generic root-only project/custody operator.
+Cmnd_Alias SHADOWOPS_IDENTITY_REGISTERED_UPGRADE = /usr/local/sbin/shadowops-identity-registered-upgrade upgrade *
+ocarun ALL=(root) NOPASSWD: SHADOWOPS_IDENTITY_REGISTERED_UPGRADE

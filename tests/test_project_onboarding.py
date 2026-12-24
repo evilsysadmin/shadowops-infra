@@ -436,6 +436,56 @@ class OnboardingTests(unittest.TestCase):
         with operator.journal.session("example-game") as state:
             self.assertEqual(state.read()["phase"], "domain-ready")
 
+    def test_locked_domain_complete_is_success_without_claiming_game_readiness(self):
+        project = "tactics-of-matthias"
+        entry = {"version": 3, "project": project, "phase": "domain-ready", "source_sha": "a"*40,
+                 "infra_sha": "b"*40, "request_id": "c"*32, "holding_sha": "d"*40, "holding_request_id": "e"*32}
+        with operator.journal.session(project) as state:
+            state.write(entry)
+        runner = MagicMock(return_value=SimpleNamespace(stdout="evilsysadmin"))
+        with patch.object(operator.os, "geteuid", return_value=1000), \
+             patch.object(operator.sys.stdin, "isatty", return_value=True), \
+             patch.object(operator.holding, "probe") as probe, \
+             patch.object(operator, "dispatch") as dispatch:
+            report = operator.run({"PROJECT": project, "MODE": "apply"}, runner=runner)
+            self.assertEqual(report["status"], "locked-domain-ready")
+            self.assertEqual(report["scope"], "locked-domain-only")
+            self.assertFalse(report["game_ready"])
+            self.assertFalse(report["publication_authorized"])
+            self.assertEqual(report["provider_ownership"], "not-rechecked")
+            self.assertEqual(report["deployment"], "not-verified")
+            self.assertEqual(report["identity"], "not-reconciled")
+            self.assertEqual(probe.call_count, 8)
+            dispatch.assert_not_called()
+        with patch.object(operator, "run", return_value=report), patch.object(sys, "argv", ["operator"]), redirect_stdout(StringIO()):
+            self.assertEqual(operator.main(), 0)
+        with operator.journal.session(project) as state:
+            self.assertEqual(state.read(), entry)
+        with patch.object(operator.os, "geteuid", return_value=1000), \
+             patch.object(operator.sys.stdin, "isatty", return_value=True), \
+             patch.object(operator.holding, "probe", side_effect=operator.holding.HoldingBlocked("unavailable")):
+            blocked = operator.run({"PROJECT": project, "MODE": "apply"}, runner=runner)
+        self.assertEqual(blocked["status"], "blocked")
+        with patch.object(operator, "run", return_value=blocked), patch.object(sys, "argv", ["operator"]), redirect_stdout(StringIO()):
+            self.assertEqual(operator.main(), 1)
+
+    def test_locked_domain_verify_reports_only_live_https_observation(self):
+        project = "tactics-of-matthias"
+        runner = MagicMock(side_effect=[SimpleNamespace(stdout="evilsysadmin"),
+                                       SimpleNamespace(stdout="a"*40 + "\n")])
+        with patch.object(operator.holding, "probe") as probe, patch.object(operator, "dispatch") as dispatch:
+            report = operator.run({"PROJECT": project, "MODE": "verify"}, runner=runner)
+        self.assertEqual(report["status"], "locked-domain-observed")
+        self.assertEqual(report["provider_ownership"], "not-verified")
+        self.assertEqual(report["source"], "main-observed-not-admitted")
+        self.assertFalse(report["game_ready"])
+        self.assertFalse(report["publication_authorized"])
+        self.assertEqual(probe.call_count, 8)
+        dispatch.assert_not_called()
+        self.assertFalse(operator.journal.state_directory().exists())
+        with patch.object(operator, "run", return_value=report), patch.object(sys, "argv", ["operator"]), redirect_stdout(StringIO()):
+            self.assertEqual(operator.main(), 0)
+
     def test_registered_domain_failed_local_https_retains_completed_request(self):
         root = self.registered_root()
         entry = {"version": 3, "project": "example-game", "phase": "domain-ready", "source_sha": "a"*40,
@@ -1312,7 +1362,7 @@ class OnboardingTests(unittest.TestCase):
         policy = onboarding.release_policy("shadowops-black-protocol")
         self.assertEqual((policy.repository, policy.workflow, policy.event, policy.artifact_prefix),
                          ("evilsysadmin/shadowops-black-protocol", "web-export.yml",
-                          "workflow_dispatch", "blackprotocol-staging-"))
+                          "push", "blackprotocol-staging-"))
         self.assertIn("shadowops-black-protocol", onboarding.release_catalog())
         report = onboarding.plan("shadowops-black-protocol")
         phases = {p["id"]: p["status"] for p in report["phases"]}

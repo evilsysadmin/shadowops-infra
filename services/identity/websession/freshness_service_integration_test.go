@@ -342,3 +342,52 @@ func TestRegisteredStagingConsumerTokenAndFreshness(t *testing.T) {
 		evidenceRequest(t, server, key, token, nil, 401)
 	}
 }
+
+func TestPresenceTransportChecksRealPawnSession(t *testing.T) {
+	f := setup(t)
+	cookie := f.login(t, f.web)
+	key := "soc1_" + base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{27}, 32))
+	service, err := NewStagingServiceHandler(t.Context(), f.issuer, testSeedForService(), ConsumerCredentials{issuance.PawnAction: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewTLSServer(service)
+	defer server.Close()
+	pawn := f.appClaims(t, f.web, "https://staging.pawnaction.shadowops.dpdns.org")
+	football := f.appClaims(t, f.web, "https://staging.football.shadowops.dpdns.org")
+	send := func(c claims, phase string, want int) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"subject": c.Subject, "session_version": c.Version, "token_jti": c.JTI, "phase": phase})
+		req, err := http.NewRequest("POST", server.URL+PresencePath, bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = stagingHost
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("Content-Type", "application/json")
+		response, err := server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != want || response.Header.Get("Cache-Control") != "no-store" || response.Header.Get("Access-Control-Allow-Origin") != "" {
+			t.Fatal("presence response", response.StatusCode)
+		}
+	}
+	send(football, "playing", 401)
+	if service.presence.tracker.Snapshot().ActiveUsers != 0 {
+		t.Fatal("cross-game observation admitted")
+	}
+	send(pawn, "playing", 204)
+	send(pawn, "results", 204)
+	if snap := service.presence.tracker.Snapshot(); snap.ActiveUsers != 1 || snap.Games["pawn-action"].Phases["results"] != 1 {
+		t.Fatal("presence not deduplicated", snap)
+	}
+	if err := f.issuer.Logout(t.Context(), cookie.Value); err != nil {
+		t.Fatal(err)
+	}
+	send(pawn, "lobby", 401)
+	if service.presence.tracker.Snapshot().Games["pawn-action"].Phases["lobby"] != 0 {
+		t.Fatal("revoked session refreshed presence")
+	}
+}

@@ -298,3 +298,46 @@ test('only the exact '+name+' art key is served from the separate binding after 
  assert.equal(hits.length,2);
 });
 }
+
+
+test('presence forwards only exact signed identity claims and a bounded phase',async()=>{
+ const f=await fixture(),token=await f.sign();
+ let observations=0;
+ const opt={...options(f),request:async(url,init)=>{
+  if(url===ISSUER+'/api/identity/presence'){
+   observations++;
+   assert.equal(init.redirect,'manual');
+   assert.equal(init.headers.Authorization,'Bearer '+f.proof);
+   assert.deepEqual(JSON.parse(init.body),{subject:f.claims.sub,session_version:f.claims.sv,token_jti:f.claims.jti,phase:'playing'});
+   return new Response(null,{status:204});
+  }
+  return f.idp(url,init);
+ }};
+ const request=(body,cookie=token,headers={})=>new Request(HOST+'/api/pawn-action/presence',{
+  method:'POST',headers:{Origin:HOST,'Content-Type':'application/json',...(cookie?{Cookie:COOKIE+'='+cookie}:{}),...headers},body
+ });
+ for(const invalid of [
+  request('{"phase":"playing","subject":"admin"}'),request('{"phase":"playing","game":"tactical"}'),
+  request('{"phase":"playing","timestamp":123}'),request('{"phase":"private-route"}'),
+  request('{"phase":"'+ 'a'.repeat(200)+'"}'),request('{"phase":"playing"}',token,{Origin:'https://staging.football.shadowops.dpdns.org'}),
+  request('{"phase":"playing"}',token,{'Sec-Fetch-Site':'same-site'}),request('{"phase":"playing"}',token,{Authorization:'Bearer fake'})
+ ]){
+  assert.ok([400,403].includes((await fetchPrivate(invalid,env(f),opt)).status));
+ }
+ assert.equal(observations,0);assert.equal(f.calls(),0);
+ assert.equal((await fetchPrivate(request('{"phase":"playing"}',null),env(f),opt)).status,401);
+ assert.equal((await fetchPrivate(request('{"phase":"playing"}',await f.sign({aud:'football'})),env(f),opt)).status,401);
+ assert.equal(observations,0);assert.equal(f.calls(),0);
+ const accepted=await fetchPrivate(request('{"phase":"playing"}'),env(f),opt);
+ assert.equal(accepted.status,204);assert.equal(await accepted.text(),'');
+ assert.equal(accepted.headers.get('Set-Cookie'),null);
+ assert.equal(accepted.headers.get('Access-Control-Allow-Origin'),null);
+ assert.equal(observations,1);assert.equal(f.calls(),1,'one JWKS call, live check inside ingress');
+ assert.deepEqual(f.hits,[]);
+ const revoked=await fetchPrivate(request('{"phase":"playing"}'),env(f),{...opt,request:async(url,init)=>url.endsWith('/presence')?new Response(null,{status:401}):f.idp(url,init)});
+ assert.equal(revoked.status,401);assert.equal(revoked.headers.get('Set-Cookie'),null);
+ const redirect=await fetchPrivate(request('{"phase":"playing"}'),env(f),{...opt,request:async(url,init)=>url.endsWith('/presence')?new Response(null,{status:302,headers:{Location:'https://other.invalid'}}):f.idp(url,init)});
+ assert.equal(redirect.status,503);
+ const alias=await fetchPrivate(new Request('https://pawn-action-staging.pages.dev/api/pawn-action/presence',{method:'POST',headers:{Origin:HOST,'Content-Type':'application/json'},body:'{"phase":"playing"}'}),env(f),opt);
+ assert.equal(alias.status,404);
+});

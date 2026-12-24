@@ -1,0 +1,97 @@
+name: Identity registered staging image upgrade
+run-name: Identity staging upgrade ${{ inputs.request_id || github.run_id }}
+on:
+  pull_request:
+    paths:
+      - 'host/identity-staging-registered-upgrade.py'
+      - 'host/identity-staging.sudoers'
+      - 'host/install-identity-staging.sh'
+      - 'scripts/identity_staging_registered_auto_upgrade.py'
+      - 'scripts/staging_dispatch.py'
+      - 'tests/test_identity_staging_registered_upgrade.py'
+      - 'tests/test_identity_staging_registered_auto_upgrade.py'
+      - 'tests/test_staging_dispatch.py'
+      - '.github/workflows/identity-staging-registered-upgrade.yml'
+      - '.github/workflows/staging-dispatcher.yml'
+  workflow_dispatch:
+    inputs:
+      request_id:
+        required: true
+        type: string
+      infra_sha:
+        required: true
+        type: string
+      old_sha:
+        required: true
+        type: string
+      old_digest:
+        required: true
+        type: string
+      new_sha:
+        required: true
+        type: string
+      new_digest:
+        required: true
+        type: string
+      confirm:
+        required: true
+        type: choice
+        options: [UPGRADE_REGISTERED_STAGING_IMAGE]
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_identity_staging_registered_upgrade.py -v
+      - run: python3 -m unittest discover -s tests -p test_identity_staging_registered_auto_upgrade.py -v
+      - run: python3 -m unittest discover -s tests -p test_staging_dispatch.py -v
+      - run: bash -n host/install-identity-staging.sh && sudo visudo -cf host/identity-staging.sudoers
+  upgrade:
+    needs: contracts
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.repository_id == '1421049151' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'github-actions[bot]' &&
+      github.triggering_actor == 'github-actions[bot]' &&
+      github.run_attempt == '1' &&
+      inputs.infra_sha == github.sha &&
+      inputs.confirm == 'UPGRADE_REGISTERED_STAGING_IMAGE'
+    runs-on: ubuntu-24.04
+    environment: staging
+    timeout-minutes: 35
+    concurrency:
+      group: shadowops-oci-host-operations
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-oci-sdk
+      - name: Admit original owner request, run fixed upgrade once and verify public release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          OLD_SHA: ${{ inputs.old_sha }}
+          OLD_DIGEST: ${{ inputs.old_digest }}
+          NEW_SHA: ${{ inputs.new_sha }}
+          NEW_DIGEST: ${{ inputs.new_digest }}
+          CONFIRM: ${{ inputs.confirm }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
+        run: python3 scripts/identity_staging_registered_auto_upgrade.py

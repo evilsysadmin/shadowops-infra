@@ -21,6 +21,7 @@ import identity_staging_atlas_pawn_action_release as predecessor
 
 
 CONFIG_ROOT = Path("/etc/shadowops/identity-staging")
+INVITE_CONFIG = str(CONFIG_ROOT / "atlas-registration-invite-service.json")
 
 
 class ReleasePolicy:
@@ -29,7 +30,7 @@ class ReleasePolicy:
         self.consumer = ConsumerPolicy(project, root=root)
         # Derive a fixed snapshot of admissible paths from reviewed registration,
         # never reconstruct a filesystem path from a Docker or journal string.
-        self._registered_paths = {}
+        self._registered_paths = {INVITE_CONFIG: Path(INVITE_CONFIG)}
         # The staging root portal has its explicit Identity registration, but
         # deliberately no generic game descriptor or publisher. ConsumerPolicy
         # must still admit the exact pending registration before a path exists.

@@ -6,6 +6,7 @@ not route public traffic or replace a service. Explicit journey mode additionall
 registers, promotes and removes one random synthetic account, preserving audit.
 """
 import fcntl
+import getpass
 import importlib.util
 import json
 import os
@@ -169,7 +170,16 @@ def main():
             journey=None
             if sys.argv[1]=='journey':
                 from identity_staging_atlas_journey import perform
-                journey=perform
+                # Only an explicitly requested isolated journey enrolls an
+                # account. The operator enters the invite through the TTY.
+                config = read_private_json(CONFIG, 65532)
+                if config.get('registration_invite_sha256') is not None:
+                    if not sys.stdin.isatty():
+                        raise CanaryError('Interactive staging invitation required')
+                    invitation = getpass.getpass('Staging invitation: ')
+                    journey = lambda *args: perform(*args, invite_code=invitation)
+                else:
+                    journey=perform
             print(execute(sys.argv[2],sys.argv[3],journey=journey))
         return 0
     except Exception as exc:

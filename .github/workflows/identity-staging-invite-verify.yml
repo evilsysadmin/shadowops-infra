@@ -1,0 +1,69 @@
+name: Verify ShadowOps ID staging invitation
+run-name: ${{ inputs.request_id != '' && format('Staging invite verify {0}', inputs.request_id) || 'Verify ShadowOps ID staging invitation' }}
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/identity-staging-invite-verify.yml'
+      - 'scripts/identity_staging_invite_verify.py'
+      - 'tests/test_identity_staging_invite_verify.py'
+  workflow_dispatch:
+    inputs:
+      request_id:
+        required: false
+        type: string
+        description: Dispatcher comment ID (empty for manual runs)
+      infra_sha:
+        required: false
+        type: string
+        description: Exact dispatcher Infra revision (empty for manual runs)
+      identity_sha:
+        required: true
+        type: string
+        description: Exact active signed Identity staging image source SHA
+      confirm:
+        required: true
+        type: choice
+        options: [REVIEW_ONLY, VERIFY_STAGING_INVITATION]
+        default: REVIEW_ONLY
+        description: Verify invite using only existing portal_e2e synthetic account
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_identity_staging_invite_verify.py -v
+  verify:
+    needs: contracts
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      inputs.confirm == 'VERIFY_STAGING_INVITATION' &&
+      ((inputs.request_id == '' && inputs.infra_sha == '') ||
+      (inputs.request_id != '' && inputs.infra_sha == github.sha &&
+      github.actor == 'github-actions[bot]' && github.run_attempt == '1'))
+    runs-on: ubuntu-24.04
+    environment: staging
+    timeout-minutes: 5
+    concurrency:
+      group: shadowops-universe-staging-protected-policy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify missing, wrong and correct invitation plus existing account login
+        env:
+          INVITE_DISPATCH_REQUEST: ${{ inputs.request_id }}
+          INVITE_DISPATCH_INFRA_SHA: ${{ inputs.infra_sha }}
+          INVITE_VERIFY_CONFIRM: ${{ inputs.confirm }}
+          INVITE_IDENTITY_SHA: ${{ inputs.identity_sha }}
+          SHADOWOPS_STAGING_INVITE_CODE: ${{ secrets.SHADOWOPS_STAGING_INVITE_CODE }}
+          PORTAL_TEST_USERNAME: ${{ secrets.PORTAL_E2E_USERNAME }}
+          PORTAL_TEST_PASSWORD: ${{ secrets.PORTAL_E2E_PASSWORD }}
+        run: python3 scripts/identity_staging_invite_verify.py

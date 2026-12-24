@@ -2,3 +2,6 @@
 
 a{color:#a6d8db}a:hover{color:#d1f2f1}a:focus-visible{outline:3px solid #f7d086;outline-offset:3px}
 .game-access{margin-top:8px;color:#b8c9d5;font-size:13px}.game-access summary{cursor:pointer;color:#a6d8db}.game-access ul{padding-left:20px;margin:8px 0}.game-access li{margin:5px 0;overflow-wrap:anywhere}
+
+/* Editorial activity briefing, rather than a grid of dashboard widgets. */
+.observatory{margin:24px 0 32px;padding:24px 0;border-top:1px solid #53675f;border-bottom:1px solid #53675f}.dispatch{padding:10px 0 18px}.dispatch-headline{font-size:clamp(23px,3vw,34px);line-height:1.16;font-weight:720;letter-spacing:-.03em;color:#edf4fa;margin:8px 0}.dispatch p:last-child{margin-bottom:0}.game-presence{list-style:none;padding:0;margin:20px 0 0}.game-presence li{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:13px 0;border-top:1px solid #344e60}.game-presence li span{text-align:right;color:#c0d3de;line-height:1.4}.registrations{border-top:1px solid #344e60;padding-top:24px}.observation-time{font-size:12px;color:#a6bdca;margin-bottom:0}.account .activity-now{color:#a9e7cc;font-weight:650}@media(max-width:600px){.game-presence li{display:block}.game-presence li span{display:block;text-align:left;margin-top:5px}}

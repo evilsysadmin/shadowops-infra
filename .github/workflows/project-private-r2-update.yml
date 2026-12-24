@@ -1,0 +1,114 @@
+name: Project · protected private R2 staging update
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/project-private-r2-update.yml'
+      - 'scripts/project_private_r2*.py'
+      - 'scripts/project_registered_*.py'
+      - 'scripts/project_release_admission.py'
+      - 'scripts/project_pages_*.py'
+      - 'scripts/project_identity_worker.py'
+      - 'edge/protected-web-identity-gate.template.mjs'
+      - 'config/projects/**'
+      - 'tests/test_project_private_r2*.py'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/project-private-r2-update.yml'
+      - 'scripts/project_private_r2*.py'
+      - 'scripts/project_registered_*.py'
+      - 'scripts/project_release_admission.py'
+      - 'scripts/project_pages_*.py'
+      - 'scripts/project_identity_worker.py'
+      - 'edge/protected-web-identity-gate.template.mjs'
+      - 'config/projects/**'
+      - 'tests/test_project_private_r2*.py'
+  workflow_dispatch:
+    inputs:
+      project:
+        description: Registered private R2 project
+        type: choice
+        options: [shadowops-black-protocol]
+        required: true
+      source_sha:
+        description: Exact admitted source SHA of private release
+        type: string
+        required: true
+      previous_sha:
+        description: Exact currently published source SHA (empty reads it from the live deployment)
+        type: string
+        required: false
+      confirm:
+        description: Protected staging update only
+        type: choice
+        options: [REVIEW_ONLY, UPDATE_PRIVATE_R2_STAGING]
+        default: REVIEW_ONLY
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    name: Private R2 update · offline contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p 'test_project_private_r2*.py' -v
+      - run: python3 -m unittest discover -s tests -p test_project_registered_holding.py -v
+      - run: python3 -m unittest discover -s tests -p test_project_registered_first_publish.py -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/project-private-r2-worker.test.mjs tests/project-identity-worker.test.mjs
+
+  publish:
+    name: Private R2 update · create-only runtime and deploy once
+    needs: contracts
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'evilsysadmin' &&
+      github.run_attempt == 1 &&
+      inputs.project == 'shadowops-black-protocol' &&
+      inputs.confirm == 'UPDATE_PRIVATE_R2_STAGING' &&
+      vars.SHADOWOPS_REGISTERED_PAGES_APPLY == 'enabled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: staging
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: shadowops-registered-pages-apply
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python3 -m pip install --disable-pip-version-check 'boto3==1.40.45'
+      - name: Publish exact newer private release without binding changes
+        env:
+          PROJECT: ${{ inputs.project }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          PREVIOUS_SHA: ${{ inputs.previous_sha }}
+          PRIVATE_R2_UPDATE_CONFIRM: ${{ inputs.confirm }}
+          REVIEWED_INFRA_SHA: ${{ github.sha }}
+          REGISTERED_PAGES_APPLY_ENABLED: ${{ vars.SHADOWOPS_REGISTERED_PAGES_APPLY }}
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_READ_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+          PAGES_DEPLOY_TOKEN: ${{ secrets.SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_DEPLOY_TOKEN }}
+          PAGES_PROVISION_TOKEN: ${{ secrets.SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN }}
+        shell: bash
+        run: python3 scripts/project_private_r2_update.py | tee -a "$GITHUB_STEP_SUMMARY"

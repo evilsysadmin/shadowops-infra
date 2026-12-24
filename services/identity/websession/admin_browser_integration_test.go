@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/evilsysadmin/shadowops-infra/services/identity/issuance"
+	"github.com/evilsysadmin/shadowops-infra/services/identity/presence"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
@@ -56,7 +57,15 @@ func TestChromiumAdminInventoryJourney(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inventory, err := NewStagingAdminInventoryHandler(reader)
+	tracker, err := presence.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tracker.Touch(testSubject, "pawn-action", "playing"); err != nil {
+		t.Fatal(err)
+	}
+	service := &Service{presence: &presenceIngress{tracker: tracker}}
+	inventory, err := service.NewStagingAdminObservatoryHandler(reader)
 	if err != nil {
 		t.Fatal(err)
 	}

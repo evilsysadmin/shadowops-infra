@@ -137,7 +137,7 @@ def reconcile(project, *, env, expected_status, expected_digest, root=onboarding
             "publication_authorized": False, "review_digest": expected_digest}
 
 
-def reconcile_empty(project, *, read_env, write_env, root=onboarding.ROOT):
+def reconcile_empty(project, *, read_env, write_env, root=onboarding.ROOT, fresh_only=False):
     """Reconcile only an absent or proven-empty registered Pages project.
 
     Reuse the same digest and ownership fences as the reviewed operator. A
@@ -145,7 +145,12 @@ def reconcile_empty(project, *, read_env, write_env, root=onboarding.ROOT):
     """
     reader = Client(read_env, project, root=root)
     plan = onboarding.pages_provision_plan(project, client=reader, root=root)
-    allowed = {"review-first-activation", "review-empty-policy-repair", "empty-converged"}
+    if fresh_only:
+        descriptor = onboarding.catalog(root).get(project)
+        if not descriptor or descriptor.get("staging_domain") != onboarding.LOCKED_DOMAIN:
+            raise ProvisionError("Fresh reconciliation requires locked-only profile")
+    allowed = ({"review-first-activation"} if fresh_only else
+               {"review-first-activation", "review-empty-policy-repair", "empty-converged"})
     if plan.get("status") not in allowed:
         raise ProvisionError("Automatic reconciliation requires an absent or empty project")
     if read_env.get("CLOUDFLARE_ACCOUNT_ID") != write_env.get("CLOUDFLARE_ACCOUNT_ID"):
@@ -163,7 +168,7 @@ CONFIRM = "RECONCILE_REGISTERED_STAGING_PAGES"
 def main(argv, *, environ=None):
     """Fixed workflow entry point; no implicit approval or credential fallback."""
     env = os.environ if environ is None else environ
-    if not ((len(argv) == 4 and argv[0] == "apply") or (len(argv) == 2 and argv[0] == "reconcile-empty")):
+    if not ((len(argv) == 4 and argv[0] == "apply") or (len(argv) == 2 and argv[0] in ("reconcile-empty", "reconcile-empty-locked"))):
         print("Usage: apply PROJECT REVIEW_STATUS REVIEW_DIGEST | reconcile-empty PROJECT", file=sys.stderr)
         return 2
     expected = {"GITHUB_EVENT_NAME": "workflow_dispatch",
@@ -184,7 +189,14 @@ def main(argv, *, environ=None):
         else:
             read_env = {"CLOUDFLARE_ACCOUNT_ID": write_env["CLOUDFLARE_ACCOUNT_ID"],
                         "CLOUDFLARE_API_TOKEN": env.get("CLOUDFLARE_INVENTORY_READ_TOKEN", "")}
-            receipt = reconcile_empty(argv[1], read_env=read_env, write_env=write_env)
+            if argv[0] == "reconcile-empty-locked":
+                locked = {"GITHUB_ACTOR": "evilsysadmin", "GITHUB_RUN_ATTEMPT": "1",
+                          "REGISTERED_LOCKED_MODE": "enabled"}
+                if any(env.get(k) != v for k, v in locked.items()):
+                    raise ProvisionError("Combined locked onboarding context required")
+                receipt = reconcile_empty(argv[1], read_env=read_env, write_env=write_env, fresh_only=True)
+            else:
+                receipt = reconcile_empty(argv[1], read_env=read_env, write_env=write_env)
     except (ValueError, OSError):
         print("REGISTERED_PAGES_APPLY_BLOCKED reconciliation; inspect before retry", file=sys.stderr)
         return 1

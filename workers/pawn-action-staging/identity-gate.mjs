@@ -171,3 +171,27 @@ export async function authorizeRequest(request, env, options = {}) {
     !!url.port || !!url.search || !['GET', 'HEAD'].includes(request.method));
   return authorize(sessionToken(request), env, options);
 }
+
+
+// Presence observations use the exact signed host cookie. The Identity
+// ingress itself performs the fresh transactional JTI/account/session check;
+// a second separate freshness call would add load without strengthening it.
+export async function forwardPresence(request, env, phase, options = {}) {
+  const proof = env?.SHADOWOPS_PAWN_ACTION_SERVICE_CREDENTIAL;
+  if (typeof proof !== 'string' || !PROOF.test(proof)) throw new IdentityDenied(503, 'edge_configuration');
+  if (!['lobby','playing','results'].includes(phase)) throw new IdentityDenied(400, 'presence_phase');
+  const upstream = options.request ?? publicRequest;
+  const claims = await verifyIdentityToken(sessionToken(request), {...options, request: upstream});
+  try {
+    const response = await upstream(ISSUER + '/api/identity/presence', {
+      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(3000),
+      headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + proof,
+        'User-Agent': 'ShadowOps-PawnAction-Edge/1'},
+      body: JSON.stringify({subject: claims.sub, session_version: claims.sv, token_jti: claims.jti, phase}),
+    });
+    if (response?.status !== 204) throw new IdentityDenied(response?.status === 401 ? 401 : 503, 'identity_presence');
+  } catch (error) {
+    if (error instanceof IdentityDenied && error.stage === 'identity_presence') throw error;
+    throw new IdentityDenied(503, 'identity_presence');
+  }
+}

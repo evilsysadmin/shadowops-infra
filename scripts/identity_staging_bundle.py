@@ -72,11 +72,13 @@ def generate(tunnel_token: str) -> dict:
 
 
 def validate(bundle: dict, *, registered_root=None) -> None:
-    if not isinstance(bundle, dict) or set(bundle) not in (KEYS, KEYS | {'admin_inventory'}) or type(bundle['schema']) is not int or bundle['schema'] != SCHEMA or bundle['environment'] != 'staging':
+    if not isinstance(bundle, dict) or (not KEYS <= set(bundle) or set(bundle) - KEYS - {'admin_inventory', 'registration_invite_sha256'}) or type(bundle['schema']) is not int or bundle['schema'] != SCHEMA or bundle['environment'] != 'staging':
         raise BundleError('Invalid staging operator schema')
     for key in KEYS - {'schema', 'consumers'}:
         if not isinstance(bundle[key], str) or not bundle[key] or '\x00' in bundle[key]:
             raise BundleError('Invalid operator field')
+    if 'registration_invite_sha256' in bundle and (not isinstance(bundle['registration_invite_sha256'], str) or not re.fullmatch('[a-f0-9]{64}', bundle['registration_invite_sha256'])):
+        raise BundleError('Invalid staging invite digest')
     if len(json.dumps(bundle).encode()) > 24000:
         raise BundleError('Operator bundle exceeds Vault limit')
     for key in ('mongo_root_password', 'mongo_application_password'):
@@ -150,6 +152,8 @@ def service_config(bundle: dict, *, registered_root=None) -> dict:
         'tls_certificate_pem': bundle['tls_certificate_pem'],
         'tls_private_key_pem': bundle['tls_private_key_pem'], 'consumers': bundle['consumers'],
     }
+    if 'registration_invite_sha256' in bundle:
+        result['registration_invite_sha256'] = bundle['registration_invite_sha256']
     if 'admin_inventory' in bundle:
         result['admin_inventory_mongo_uri'] = 'mongodb://identity_inventory:' + bundle['admin_inventory']['mongo_password'] + '@identity-mongo:27017/' + DATABASE + '?replicaSet=identity-staging-rs&tls=true&authSource=' + DATABASE
         result['admin_inventory_access_history'] = True

@@ -238,7 +238,7 @@ fi
             gh.write_text('#!/bin/bash\nif [[ "$2" == *"/compare/"* ]]; then printf "%s\\n" "$ANCESTOR"; else printf "%s\\n" "$CURRENT"; fi\n')
             gh.chmod(0o755)
             output = root / "output"
-            for expected, queued, ancestor, rc, target in ((A, '', 'true', 0, A), (B, '', 'true', 1, ''), ('', '', 'true', 0, A), (B, B, 'true', 0, B), (A, B, 'true', 1, ''), ('', B, 'false', 1, '')):
+            for expected, queued, ancestor, rc, target in ((A, '', 'true', 0, A), (B, '', 'true', 1, ''), ('', '', 'true', 0, A), (B, B, 'true', 0, B), (A, B, 'true', 1, ''), ('', B, 'true', 0, B), ('', B, 'false', 1, '')):
                 with self.subTest(expected=expected, queued=queued, ancestor=ancestor):
                     output.write_text('')
                     env = dict(os.environ, PATH=directory + os.pathsep + os.environ['PATH'],

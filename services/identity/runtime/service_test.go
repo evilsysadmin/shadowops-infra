@@ -105,9 +105,10 @@ func TestServiceConfigDeniesCrossEnvironmentAndInsecureMongoTLS(t *testing.T) {
 		"invalid cert bypass": func(c *ServiceConfig) {
 			c.MongoURI = "mongodb://fixture:password@127.0.0.1:27019/?tlsAllowInvalidCertificates=true"
 		},
-		"missing seed":     func(c *ServiceConfig) { c.SigningSeed = "" },
-		"missing TLS key":  func(c *ServiceConfig) { c.TLSPrivateKey = "" },
-		"missing consumer": func(c *ServiceConfig) { c.Consumers = nil },
+		"malformed invite digest": func(c *ServiceConfig) { c.RegistrationInviteSHA256 = "not-a-digest" },
+		"missing seed":            func(c *ServiceConfig) { c.SigningSeed = "" },
+		"missing TLS key":         func(c *ServiceConfig) { c.TLSPrivateKey = "" },
+		"missing consumer":        func(c *ServiceConfig) { c.Consumers = nil },
 		"user proof as consumer": func(c *ServiceConfig) {
 			c.Consumers = websession.ConsumerCredentials{issuance.Chronicles: "user-jwt-or-cookie"}
 		},

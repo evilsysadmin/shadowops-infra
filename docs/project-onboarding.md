@@ -141,10 +141,9 @@ Admission is the same strict exact-main metadata check, with the profile
 fixing the source contract: workflow `web-export.yml`, job `export`, steps
 `Import and export a non-published candidate`, `Boot the export in Chromium`
 and `Upload SHA-bound Web candidate for Infra admission`, and artifact
-`<pages-project>-<sha>`. Only a `workflow_dispatch` run on main counts: the
-game exports and boots on every push, but uploads a candidate only from an
-explicit export. `ReleasePolicy.event` carries this; existing profiles keep
-`push`, and the GitHub reader allowlist follows the policy's event.
+`<pages-project>-<sha>`. Only a `push` run on main counts: the game exports,
+boots and uploads a candidate on every push to main, and the shared staging
+signal asks for its delivery (`docs/private-r2-staging-update.md`).
 
 The profile is eligible for the shared locked-domain phases (empty Pages
 project, deny-all holding Worker, staging domain). Pages publication, the
@@ -260,6 +259,101 @@ create.
 ```sh
 python3 scripts/project_private_r2_worker.py shadowops-black-protocol package --candidate DIR --out EDGE_DIR
 ```
+
+### Registered Identity for private-r2-godot-v1
+
+`ConsumerPolicy` (scripts/project_registered_identity.py) admits
+`private-r2-godot-v1` descriptors as registered staging consumers, like
+`protected-web-v1`. Such a project may register an audience shorter than
+its project name (Black Protocol: project `shadowops-black-protocol`,
+audience `blackprotocol`). The audience must still be the hostname label
+(`staging.<audience>.shadowops.dpdns.org`), unique in the catalog and
+pending in `config/identity/platform-contract.json`. The policy resolves
+either the project or the audience; a key that names one project and
+another project's audience is refused. `protected-web-v1` keeps
+audience equal to the project.
+
+Registration grants no authority: custody, Atlas activation and Pages
+publication are separate, explicitly authorized steps, and the Pages
+web publisher still requires `protected-web-v1`.
+
+### First private-R2 staging publication
+
+After the existing registered custody and activation sequence below has
+completed, a first-publication operator can dispatch
+`project-private-r2-first-publish.yml` on main. This is separate from the
+regular web publisher and currently has exactly one reviewed credential
+mapping (Black Protocol). It needs the exact successful holding request
+and holding SHA, the admitted source SHA whose export was already uploaded,
+and the exact `releases/<id>` path. Confirm
+`PUBLISH_PRIVATE_R2_STAGING_FIRST`. The existing
+`SHADOWOPS_REGISTERED_PAGES_APPLY=enabled` gate remains required.
+
+The operator verifies the private bucket and each object's bytes against
+the admitted artifact, verifies the active Identity callback and existing
+consumer proof, and checks the exact deny-only shell and domain ownership.
+It makes one binding PATCH (only the consumer secret and private R2 binding
+in the staging project's main deployment configuration), verifies both
+bindings without allowing preview bindings, rechecks canonical SHA/UUID,
+then uploads the Worker-only package exactly once. It observes the exact
+composite deployment tag and anonymous denial on the canonical hostname
+and old/new Pages aliases, including every runtime filename. No R2 object
+is uploaded, overwritten, or deleted in this step.
+
+A successful receipt does **not** prove authenticated gameplay. An operator
+must complete a sign-in and launch in a real browser before advertising the
+game as playable. On any failure after binding or upload, inspect the
+provider state before a new operation; do not rerun this first-publication
+workflow against an already bound project. Production is not affected.
+
+### Registered custody and activation (non-portal projects)
+
+The same sequence as the portal, generalised to any project admitted by
+`ConsumerPolicy` except `universe-portal` (which keeps its own commands and
+`portal-registered-custody.yml`). Main must not move between steps 1 and 3:
+the root receipt names the exact reviewed Infra SHA, and the workflow refuses
+any other.
+
+1. Operator SSH on the A1, root, from a clean protected checkout:
+
+   ```sh
+   cd /opt/shadowops-infra
+   sudo git fetch origin main
+   sha="$(sudo git rev-parse origin/main)"
+   sudo git checkout --detach "$sha"
+   sudo bash host/install-identity-staging.sh "$sha"
+   ```
+
+2. Read-only proof that the installed readers accept this project's proof
+   (a synthetic, in-memory proof if custody is still absent):
+
+   ```sh
+   sudo /usr/local/sbin/shadowops-identity-atlas-project verify-registered-readers shadowops-black-protocol "$VAULT_OCID"
+   ```
+
+   It prints `REGISTERED_READERS_LOCAL_VERIFIED project=… reader_sha=…
+   files=… source_sha=… digest=… custody=absent active=false`.
+
+3. `project-registered-custody.yml` with that `project`, `reader_sha`,
+   `reader_files`, `identity_sha` (the receipt's `source_sha`) and
+   `confirm=CREATE_REGISTERED_STAGING_PROOF`. It rechecks current main,
+   the live Identity release and a fresh installed-reader fingerprint, then
+   makes one compare-and-swap that adds only this project's proof. It never
+   rotates another proof and never activates.
+
+4. Root on the A1, config-only activation behind a fresh reader proof:
+
+   ```sh
+   sudo /usr/local/sbin/shadowops-identity-atlas-project reconcile-registered shadowops-black-protocol "$VAULT_OCID"
+   ```
+
+   It reuses the locked registered Atlas transition (same image, new
+   registered config, rollback to the exact previous release) and prints
+   `REGISTERED_RECONCILE_OK project=… status=activated`.
+
+The reader catalog pin (`identity_staging_registered_reader_policy.CATALOG`)
+must list every descriptor in `config/projects/`; a test enforces it, since a
+drift breaks every custody probe.
 
 ### Source-only release registrations
 
@@ -859,7 +953,63 @@ verified deny-all shell, and the shared staging onboarding writer
 before attaching DNS. `MODE=credentials` checks its staging metadata once;
 no per-game onboarding token is required. Verify the canonical HTTPS 404 holding marker and
 provider receipt; no game launch link until independent authenticated
-gameplay is verified. Production remains unchanged.
+gameplay is verified. Production remains unchanged. For the explicit locked-only profile,
+a completed apply returns `locked-domain-ready` (exit 0) only after
+the historical domain receipt and fresh HTTPS denial observation.
+Read-only verify returns `locked-domain-observed` (exit 0) on fresh
+deny-only HTTPS; it does not prove live provider ownership. Both
+report `game_ready: false`, `publication_authorized: false` and
+the remaining Identity, game-publication and authenticated-gameplay steps.
+Missing evidence still returns blocked (exit 1). Existing release profiles
+are unchanged and cannot equate a holding page with gameplay readiness.
+
+### Consolidated locked onboarding: opt-in pilot (disabled by default)
+
+The Tactics pilot completed Pages, holding and DNS in 6m29s using one
+writer, but each phase repeated the offline contract job and required the
+operator to stay connected. The consolidated mode dispatches one protected
+main workflow with one contract job, then exact sequential Pages, holding
+and domain jobs, preserving the existing global write fence. No additional
+GitHub write credential is needed.
+
+This new mode is disabled unless `SHADOWOPS_LOCKED_ONBOARDING_ENABLED=enabled`
+and the existing registered Pages apply opt-in are set. Only an explicitly
+registered locked-only project, owner dispatch from main, first run attempt
+and explicit `RECONCILE_REGISTERED_STAGING_PAGES` confirmation are allowed.
+The workflow derives its source SHA and correlation from the selected main
+revision and immutable GitHub run ID; manual request/holding IDs must be
+empty. Before any mutation the reader must observe an entirely absent
+project and domain, and creation revalidates that absence under the normal
+ownership/digest fences. Existing or partial projects fail closed.
+
+The read-only `verify_same_run` evidence contract requires the exact
+first-attempt in-progress locked workflow run, registered project/run title,
+owner/main/Infra SHA, successful contract (including request admission),
+Pages and holding jobs (including fresh preflight and exact required steps),
+and the still-running domain job. Foreign run names, attempts, incomplete
+job inventories and skipped checks block. The domain phase independently
+revalidates the canonical deny-only shell and domain ownership before any
+write. Existing separate completed-holding-run proof remains unchanged.
+
+Recovery remains a distinct gate. `project_locked_recovery.observe`
+distinguishes absent project, empty fail-closed project, exact previously
+verified holding, partial domain and fully owned deny-only HTTPS. It
+corroborates prior holding proof or successful earlier jobs of a completed
+combined workflow, even when a later phase failed; matching canonical
+deployment SHA/ID and live perimeter are rechecked. Candidate phases are
+advisory: every report has `write_authorized: false`. An interrupted run
+must not be rerun or replaced by another fresh dispatch until its provider
+state and receipts are reviewed; unknown and partial writes stay blocked.
+No automatic resume or repeat uploads are granted by this pilot.
+
+Once reviewed and explicitly enabled for a genuinely new registered locked
+project, dispatch `project-onboarding.yml` from main, select
+`locked-onboard`, enter the project slug and the confirmation; leave the
+other input fields empty. The three jobs use one shared staging writer and
+the existing separate read-only inventory credential. Do not rerun this
+mode against Tactics, whose domain is already ready. No Identity activation,
+game publication or production writes. Legacy flows remain available and
+unchanged; live pilot is still required.
 
 ### Pawn Action: from DNS to protected gameplay
 
@@ -1086,3 +1236,54 @@ for authorized operators. On 2026-12-14 the A1's list call returned HTTP 404;
 the explicit reference was successfully verified without activating a
 consumer. A 404 alone does not establish its cause. No IAM permissions are
 added and no Vault or secret is created by discovery.
+
+
+### Updating the shared staging Identity image after registered onboarding
+
+If the active mount is a registered game (for example Black Protocol), use
+the reviewed root-only operator with the exact current and candidate signed
+image pairs, not the legacy local/portal-only upgrade route:
+
+```bash
+sudo /usr/local/sbin/shadowops-identity-atlas-project upgrade-registered-image \
+  shadowops-black-protocol "$VAULT_OCID" "$OLD_SHA" "$OLD_DIGEST" "$NEW_SHA" "$NEW_DIGEST"
+```
+
+Install the reviewed operator first. This operation pins the exact currently
+mounted project config and checks every callback, backup/restore evidence and
+signed image provenance; it neither changes consumer custody nor rolls forward
+another project. If the mount or source differs, stop and inspect.
+
+### Invitation-only central staging registration
+
+This is a central staging Identity policy, independent of game provisioning.
+Existing accounts and recovery remain available. Production stays operator-only.
+Configure the raw high-entropy invitation once as the protected Infra
+environment secret `SHADOWOPS_STAGING_INVITE_CODE` (16–128 printable ASCII
+characters, no spaces); never put the code into workflow inputs or Git.
+
+1. Publish and activate the signed invitation-capable Identity image on the
+   actual registered staging mount. Enrollment is denied until the invitation
+   digest is configured.
+2. Install the exact reviewed Infra host readers and obtain a fresh
+   `verify-registered-readers` receipt for the active project. Use
+   `identity-staging-invite-custody.yml` on main with the receipt's reader SHA,
+   file count and live Identity SHA, and `CONFIGURE_STAGING_INVITATION`.
+   It writes just the SHA-256 digest to existing scoped Vault custody. Same
+   code is a no-op; a different digest requires a separate rotation.
+3. On the authorized root host, activate the digest using the same signed image
+   (no new consumer, no change to other config fields):
+
+   ```bash
+   sudo /usr/local/sbin/shadowops-identity-atlas-project activate-registration-invite \
+     "$VAULT_OCID" "$IDENTITY_SHA" "$IDENTITY_DIGEST"
+   ```
+
+   The creation-only private config is a fixed registered mount. All prior
+   consumer callbacks, shared A1 guards, backup/restore and rollback checks remain.
+   If a pending transition or different configured digest is found, stop and inspect.
+4. Run `identity-staging-invite-verify.yml` with that exact active SHA and
+   `VERIFY_STAGING_INVITATION`. It only uses the existing dedicated `portal_e2e`
+   account: existing login, missing/wrong invitation denied, correct invitation
+   reaches the duplicate-name guard (no intended account creation), and logout.
+   The final receipt contains statuses and source SHA, not any credentials.

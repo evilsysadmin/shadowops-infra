@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {stagingGamesForHost} from '../src/stagingLibrary.mjs';
 
-test('staging has ten unique games and eight distinct exact launch destinations',()=>{
+test('staging has ten unique games and nine distinct exact launch destinations',()=>{
   const games=stagingGamesForHost('staging.shadowops.dpdns.org');
   assert.equal(games.length,10);
   assert.equal(new Set(games.map(game=>game.id)).size,10);
@@ -16,9 +16,10 @@ test('staging has ten unique games and eight distinct exact launch destinations'
     'https://staging.pawnaction.shadowops.dpdns.org/',
     'https://staging.snooker.shadowops.dpdns.org/',
     'https://staging.bridgesquad.shadowops.dpdns.org/',
+    'https://staging.blackprotocol.shadowops.dpdns.org/',
   ]);
   assert.deepEqual(games.filter(game=>!game.destination).map(game=>[game.id,game.availability]),[
-    ['tactics','Juego independiente en desarrollo'],['black-protocol','En desarrollo'],
+    ['tactics','Juego independiente en desarrollo'],
   ]);
   assert.equal(games.find(game=>game.id==='bridge').genre,'ACCIÓN · ARCADE');
   assert.match(games.find(game=>game.id==='bridge').description,/escuadrón/);
@@ -71,7 +72,7 @@ test('illustrated cards stay in one filtered grid, preserve direct links, and av
   assert.equal(cards.length,10);
   assert.equal(byClass('library-grid').length,1);
   assert.equal(byClass('library-cover').length,10);
-  assert.equal(byClass('library-play').length,8);
+  assert.equal(byClass('library-play').length,9);
   for(const image of byClass('library-cover')){
     assert.equal(image.alt,'');assert.equal(image.width,960);
     assert.ok(image.src.startsWith('file:'));

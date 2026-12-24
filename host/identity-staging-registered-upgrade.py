@@ -1,0 +1,169 @@
+#!/opt/shadowops/oci-venv/bin/python -I
+"""Delegated image-only staging upgrade. Never install code, activate custody,
+accept a caller path/Vault/project, run an arbitrary command or deploy prod."""
+import fcntl
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+from contextlib import contextmanager
+
+sys.dont_write_bytecode = True
+ROOT = Path("/opt/shadowops-infra")
+LIB = Path("/usr/local/lib/shadowops")
+STATE = Path("/var/lib/shadowops/identity-staging")
+OPERATOR = "/usr/local/sbin/shadowops-identity-atlas-project"
+WRAPPER = "/usr/local/sbin/shadowops-identity-registered-upgrade"
+SOURCE = "host/identity-staging-registered-upgrade.py"
+REMOTE = "https://github.com/evilsysadmin/shadowops-infra.git"
+MAIN_REF = "refs/shadowops/identity-upgrade-main"
+PROJECT = "shadowops-black-protocol"
+SHA = re.compile(r"[a-f0-9]{40}\Z")
+DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
+VAULT = re.compile(r"ocid1\.vault\.oc1\.eu-frankfurt-1\.[A-Za-z0-9._-]{10,180}\Z")
+ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "HOME": "/root",
+       "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+       "GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1"}
+
+class Blocked(ValueError):
+    """Fixed diagnostic only."""
+
+def parse(args):
+    if (len(args) != 5 or args[0] != "upgrade" or not SHA.fullmatch(args[1])
+            or not DIGEST.fullmatch(args[2]) or not SHA.fullmatch(args[3])
+            or not DIGEST.fullmatch(args[4]) or args[1] == args[3] or args[2] == args[4]):
+        raise Blocked("invalid-release-pair")
+    return tuple(args[1:])
+
+def trusted(path, directory=False):
+    for parent in path.parents:
+        info = parent.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise Blocked("untrusted-host-policy")
+    info = path.lstat()
+    kind = stat.S_ISDIR if directory else stat.S_ISREG
+    if not kind(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise Blocked("untrusted-host-policy")
+
+def git(*args):
+    result = subprocess.run(
+        ["/usr/bin/git", "--no-optional-locks", "-C", str(ROOT),
+         "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+         "-c", "credential.helper=", "-c", "http.followRedirects=false",
+         "-c", "http.sslVerify=true", "-c", "protocol.allow=never",
+         "-c", "protocol.https.allow=always", *args],
+        env=ENV, capture_output=True, timeout=120)
+    if result.returncode:
+        raise Blocked("source-or-reader-compatibility-blocked")
+    return result.stdout
+
+def admit_pair(pair, reader_sha, sources, *, run_git=git):
+    old_sha, _, new_sha, _ = pair
+    if not SHA.fullmatch(reader_sha):
+        raise Blocked("untrusted-host-policy")
+    # Only download immutable objects from the fixed protected main ref.
+    # No checkout, reset, executable installation, pull, remote selection, or
+    # force update of the local tracking ref. HEAD stays on the reviewed policy.
+    run_git("fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
+            REMOTE, "refs/heads/main:" + MAIN_REF)
+    main = run_git("rev-parse", "--verify", MAIN_REF + "^{commit}").strip().decode("ascii")
+    if not SHA.fullmatch(main):
+        raise Blocked("untrusted-main")
+    run_git("merge-base", "--is-ancestor", old_sha, new_sha)
+    run_git("merge-base", "--is-ancestor", new_sha, main)
+    # A candidate with unchanged compatibility inputs relative to the exact
+    # running predecessor does not require newer root readers. If these
+    # inputs changed, require the already-installed reviewed reader revision
+    # to match the candidate. Never fetch/execute replacement root policy.
+    try:
+        run_git("diff", "--quiet", old_sha, new_sha, "--", *sources)
+    except Blocked:
+        run_git("diff", "--quiet", reader_sha, new_sha, "--", *sources)
+    if run_git("rev-parse", "--verify", "HEAD").strip().decode("ascii") != reader_sha:
+        raise Blocked("reader-checkout-changed")
+
+@contextmanager
+def upgrade_lock():
+    trusted(STATE, directory=True)
+    fd = os.open(STATE / "registered-image-upgrade.lock",
+                 os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600:
+            raise Blocked("untrusted-host-policy")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+def installed_policy():
+    trusted(ROOT, directory=True)
+    trusted(LIB, directory=True)
+    for path in LIB.glob("*.py"):
+        trusted(path)
+    sys.path.insert(0, str(LIB))
+    from identity_staging_host_catalog import trusted_catalog_root
+    from identity_staging_registered_reader_policy import (
+        verify_installation, read_installed, REGISTERED_SOURCES, ROOT_ONLY_SOURCES)
+    if trusted_catalog_root() != ROOT:
+        raise Blocked("untrusted-host-policy")
+    proof = verify_installation(ROOT)
+    if read_installed(WRAPPER, "755") != git("show", proof["source_sha"] + ":" + SOURCE):
+        raise Blocked("untrusted-host-policy")
+    vault = read_installed(str(STATE / "backup-vault"), "600").decode("ascii").strip()
+    if not VAULT.fullmatch(vault):
+        raise Blocked("vault-custody")
+    sources = tuple(sorted({source for source, _, _ in REGISTERED_SOURCES + ROOT_ONLY_SOURCES}
+                           | {"compose.identity.atlas.staging.yaml", "scripts/shared_a1_host_guard.py"}))
+    return proof, vault, sources
+
+def release(pair, vault, *, runner=subprocess.run):
+    old_sha, old_digest, new_sha, new_digest = pair
+    if not VAULT.fullmatch(vault):
+        raise Blocked("vault-custody")
+    # Fixed root operator retains all original gates and rollback; never
+    # print arbitrary remote output or the private local custody locator.
+    result = runner([OPERATOR, "upgrade-registered-image", PROJECT, vault,
+                     old_sha, old_digest, new_sha, new_digest],
+                    env=ENV, capture_output=True, text=True)
+    expected = "REGISTERED_IMAGE_UPGRADE_OK project=" + PROJECT + " source_sha=" + new_sha + " digest=" + new_digest
+    if result.returncode == 0 and result.stdout.splitlines().count(expected) == 1 and not result.stderr.strip():
+        return "REGISTERED_AUTO_UPGRADE_OK old_sha=" + old_sha + " source_sha=" + new_sha + " digest=" + new_digest
+    allowed = {"candidate-failed-rollback-verified", "rollback-unverified-stop",
+               "active-release-changed", "lock-busy", "image-attestation-failed",
+               "reader-compatibility-unverified", "restore-evidence-invalid",
+               "pending-transition", "identity-unhealthy", "vault-custody"}
+    for line in result.stderr.splitlines():
+        prefix = "IDENTITY_ATLAS_RADAR_BLOCKED reason="
+        if line.startswith(prefix) and line[len(prefix):] in allowed:
+            raise Blocked(line[len(prefix):])
+    raise Blocked("upgrade-receipt-unverified")
+
+def execute(args, *, uid=os.geteuid, lock=upgrade_lock, policy=installed_policy,
+            admit=admit_pair, upgrade=release):
+    pair = parse(args)
+    if uid() != 0:
+        raise Blocked("root-operator-required")
+    with lock():
+        proof, vault, sources = policy()
+        admit(pair, proof["source_sha"], sources)
+        if policy() != (proof, vault, sources):
+            raise Blocked("reader-checkout-changed")
+        return upgrade(pair, vault)
+
+def main():
+    try:
+        print(execute(sys.argv[1:]))
+        return 0
+    except BlockingIOError:
+        print("REGISTERED_AUTO_UPGRADE_BLOCKED reason=lock-busy", file=sys.stderr)
+    except Blocked as exc:
+        print("REGISTERED_AUTO_UPGRADE_BLOCKED reason=" + str(exc), file=sys.stderr)
+    except Exception:
+        print("REGISTERED_AUTO_UPGRADE_BLOCKED reason=unverified-host-state", file=sys.stderr)
+    return 1
+
+if __name__ == "__main__":
+    raise SystemExit(main())
