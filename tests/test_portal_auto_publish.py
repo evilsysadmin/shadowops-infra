@@ -84,6 +84,14 @@ class Tests(unittest.TestCase):
             self.assertEqual(invoked[0]["previous_sha"],OLD)
             self.assertEqual(invoked[0]["previous_message"],MSG)
             self.assertEqual(invoked[0]["issuer"],auto.IDENTITY_SHA)
+    def test_current_reviewed_signed_identity_pin_and_redacted_block_reason(self):
+        self.assertEqual(auto.IDENTITY_SHA,"c0dcec4e9412c5ac80174585bbf05dbfb3c83c3a")
+        mismatch=auto.identity.IdentityNotReady("Live Identity source revision differs")
+        self.assertEqual(auto.blocked_reason(mismatch),"identity-source-mismatch")
+        self.assertEqual(auto.blocked_reason(auto.identity.IdentityNotReady("untrusted response data")),"identity-prerequisite-blocked")
+        self.assertEqual(auto.blocked_reason(ValueError("untrusted response data")),"shared-update-blocked")
+        self.assertEqual(auto.blocked_reason(auto.update.UpdateBlocked("protected-rollback-verified")),"protected-rollback-verified")
+
     def test_wrong_digest_on_same_sha_cannot_invoke_shared_update(self):
         with tempfile.TemporaryDirectory() as tmp:
             candidate=Path(tmp);(candidate/"release.json").write_bytes(b"candidate")
