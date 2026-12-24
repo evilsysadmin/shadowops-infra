@@ -157,3 +157,36 @@ cgroup/IO/latency/backup and rollback validation before deploying to the shared
 one-CPU A1. Capture the correlated `SHADOWOPS_A1_LOAD_RECEIPT` and exact
 observation, not just the Actions job conclusion. Never widen permissions
 or activate monitoring plugins to turn unavailable metrics into a passing gate.
+
+### Bounded Identity latency rehearsal before shared-host deployment
+
+The [seven-day shared A1 observation](https://github.com/evilsysadmin/shadowops-infra/actions/runs/51589464012)
+contained all 2,016 five-minute buckets: mean CPU 15.3%, p95 of five-minute
+means 16.4%, largest five-minute mean 37.6%, and no five-minute mean above
+80%. Individual samples reached 100%. This supports testing a shared-host
+candidate, not placing production workloads there by default.
+
+The disposable CI capacity rehearsal uses a native ARM64 GitHub-hosted runner
+(not the live host and not a performance-equivalent A1). It reuses the actual
+production Mongo RBAC and TLS fixture and compiles the real Go production
+handler before timing. On one selected logical CPU, Mongo is constrained to
+0.75 CPU/768 MiB; the test process runs with a proposed 0.60 CPU/512 MiB cap,
+one Go P, no swap, and checks its actual cgroup. The second phase adds a
+separate 0.20 CPU synthetic runner-only contention container, removed on exit.
+No production config, runtime Compose limits or remote credentials are changed.
+
+Each phase provisions two disposable accounts outside the measured requests.
+Eight real loopback TLS login/token-exchange/logout cycles (four waves of two)
+exercise the production cookie and KDF throttle, session store, scoped token
+issuer and revocation without bypassing admission or exceeding the per-peer
+login limit. A revoked cookie must fail. Report errors and per-operation
+nearest-rank p50/p95/maximum for successful cycles along with cgroup counters;
+at eight samples the p95 is effectively the maximum. These are small-sample
+latency observations, not an SLO/capacity guarantee, browser-rendering
+benchmark or live network/tunnel measurement. The existing independent
+x86 race, least-privilege and role-drift proof remains intact.
+
+Any failed cycle or inability to enforce the resource envelope blocks this
+rehearsal. Before any real shared-host pilot require an explicit resource
+review, separate production identities/keys/storage, backup and rollback, and
+a staging continuity measurement; never aim this fixture at the live host.
