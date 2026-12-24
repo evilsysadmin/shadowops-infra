@@ -71,8 +71,16 @@ if(seen.size!==2) denied();
 const database=db.getSiblingDB('shadowops_identity_staging');
 const journal=database.getCollection(journalName);
 const key={environment:1,action:1,nonce:1};
-function indexes(){
-  try{return journal.getIndexes();}catch(e){if(e.code===26)return [];throw e;}
+async function indexes(){
+  try{
+    const reply=await database.runCommand({listIndexes:journalName,cursor:{batchSize:10}});
+    if(reply.ok!==1){
+      if(reply.code===26 || reply.codeName==='NamespaceNotFound') return [];
+      denied();
+    }
+    if(!reply.cursor || !Array.isArray(reply.cursor.firstBatch) || String(reply.cursor.id)!=='0') denied();
+    return reply.cursor.firstBatch;
+  }catch(e){if(e.code===26 || e.codeName==='NamespaceNotFound')return [];throw e;}
 }
 function inspect(rows){
  if(!Array.isArray(rows) || rows.length>2) denied();
@@ -86,11 +94,11 @@ function inspect(rows){
  }
  return exact;
 }
-if(!inspect(indexes())){
- const result=journal.createIndex(key,{name:indexName,unique:true});
+if(!inspect(await indexes())){
+ const result=await journal.createIndex(key,{name:indexName,unique:true});
  if(result!==indexName) denied();
 }
-if(!inspect(indexes())) denied();
+if(!inspect(await indexes())) denied();
 print('IDENTITY_LIFECYCLE_JOURNAL_INDEX_VERIFIED');
 '''
 
