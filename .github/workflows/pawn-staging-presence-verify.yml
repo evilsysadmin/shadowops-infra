@@ -8,7 +8,8 @@ on:
       - 'tests/test_pawn_staging_presence_verify.py'
       - 'portal/scripts/pawn-staging-browser-presence.mjs'
       - 'portal/tests/pawn-staging-browser-presence.test.mjs'
-      - 'portal/package-lock.json'
+      - 'portal/package.json'
+      - 'scripts/install_pawn_presence_browser.sh'
   workflow_dispatch:
     inputs:
       request_id:
@@ -37,6 +38,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Rehearse exact dependency setup without credentials
+        run: bash scripts/install_pawn_presence_browser.sh dependencies
       - run: python3 -m unittest discover -s tests -p test_pawn_staging_presence_verify.py -v
       - run: node --test portal/tests/pawn-staging-browser-presence.test.mjs
   verify:
@@ -65,13 +71,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: portal/package-lock.json
       - name: Install pinned browser dependencies without credentials
-        working-directory: portal
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          npx playwright install --with-deps chromium
+        run: bash scripts/install_pawn_presence_browser.sh browser
       - name: Verify live Pawn transport and real lobby with the existing synthetic account
         env:
           PRESENCE_REQUEST_ID: ${{ inputs.request_id }}
