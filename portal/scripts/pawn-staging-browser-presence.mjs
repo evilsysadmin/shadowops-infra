@@ -32,10 +32,18 @@ const timing=(value,release)=>{
  const metrics=String(value??'').split(',').map(x=>x.trim()).filter(x=>x.split(';')[0].trim()==='pawn-release');
  return metrics.length===1&&metrics[0]==='pawn-release;desc="'+release+'"';
 };
-export function checkDocument(response,release){
- require(status(response,200)&&noStore(response)
-  &&response.headers()['x-pawn-action-release']===release
-  &&timing(response.headers()['server-timing'],release),'document-receipt');
+export async function checkDocument(response,release){
+ require(status(response,200),'document-status');
+ // Chromium's provisional headers can join repeated Server-Timing fields
+ // with newlines. Playwright's final headerValues exposes the individual
+ // fields; preserve exact release matching, including duplicate rejection.
+ const [cache,revisions,timings]=await Promise.all([
+  response.headerValue('cache-control'),response.headerValues('x-pawn-action-release'),
+  response.headerValues('server-timing')
+ ]);
+ require(String(cache??'').toLowerCase().split(',').some(value=>value.trim()==='no-store'),'document-no-store');
+ require(revisions.length===1&&revisions[0]===release,'document-release-header');
+ require(timing(timings.join(','),release),'document-server-timing');
 }
 export function checkHeartbeat(response){
  require(status(response,204)&&noStore(response),'heartbeat-status');
@@ -86,7 +94,7 @@ export async function verify(env,launch){
    page.waitForResponse(r=>r.url()===PAWN+'/api/pawn-action/presence'&&r.request().method()==='POST',{timeout:85000}),
    page.goto(PAWN+'/?shadowops=central',{waitUntil:'commit',timeout:20000})
   ]);
-  phase='document';checkDocument(document,config.release);
+  phase='document';await checkDocument(document,config.release);
   phase='lobby-heartbeat';checkHeartbeat(heartbeat);
   require(page.url()===PAWN+'/','canonical-navigation');
   phase='visual-ready';

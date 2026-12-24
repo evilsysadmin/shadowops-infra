@@ -12,7 +12,13 @@ const env={GITHUB_REPOSITORY:'evilsysadmin/shadowops-infra',GITHUB_REPOSITORY_ID
  PORTAL_TEST_USERNAME:'portal_e2e',PORTAL_TEST_PASSWORD:'fixture-password-not-real'};
 const h={'cache-control':'private, no-store'};
 const reply=(status,headers=h,body={})=>({status:()=>status,headers:()=>headers,json:async()=>body});
-const documentReply=()=>({...reply(200,{...h,'x-pawn-action-release':release,'server-timing':'cfEdge;dur=2, pawn-release;desc="'+release+'"'}),
+const documentReply=({code=200,cache='private, no-store',revisions=[release],
+ timings=['pawn-release;desc="'+release+'"','cfEdge;dur=2','cfCacheStatus;desc="DYNAMIC"']}={})=>({
+ // Actual Chromium exposes repeated fields with newline separators in
+ // provisional headers, but separate values in final response metadata.
+ ...reply(code,{...h,'x-pawn-action-release':revisions.join(','),'server-timing':timings.join('\n')}),
+ headerValue:async name=>name==='cache-control'?cache:null,
+ headerValues:async name=>name==='x-pawn-action-release'?revisions:name==='server-timing'?timings:[],
  url:()=>pawn+'/',request:()=>({method:()=>'GET',resourceType:()=>'document'})});
 const heartbeatReply=(code=204,body={phase:'lobby'})=>({...reply(code),url:()=>pawn+'/api/pawn-action/presence',
  request:()=>({method:()=>'POST',postDataJSON:()=>body})});
@@ -52,9 +58,19 @@ test('exact protected context only, no alternate account',()=>{
   assert.throws(()=>readContext({...env,[key]:value}),/blocked/);
  }
 });
-test('requires exact document and only a real successful lobby phase',()=>{
- assert.doesNotThrow(()=>checkDocument(documentReply(),release));
- assert.throws(()=>checkDocument(documentReply(),'0'.repeat(16)),/blocked/);
+test('requires exact document and only a real successful lobby phase',async()=>{
+ await assert.doesNotReject(checkDocument(documentReply(),release));
+ await assert.doesNotReject(checkDocument(documentReply({timings:['cfEdge;dur=2, pawn-release;desc="'+release+'"']}),release));
+ const failure=phase=>error=>error.phase===phase;
+ for(const [doc,phase] of [
+  [documentReply({code:401}),'document-status'],
+  [documentReply({cache:'private, x-no-store'}),'document-no-store'],
+  [documentReply({revisions:['0'.repeat(16)]}),'document-release-header'],
+  [documentReply({revisions:[release,release]}),'document-release-header'],
+  [documentReply({timings:[]}),'document-server-timing'],
+  [documentReply({timings:['pawn-release;desc="'+release+'"','pawn-release;desc="'+release+'"']}),'document-server-timing'],
+  [documentReply({timings:['pawn-release;desc="'+'0'.repeat(16)+'"']}),'document-server-timing']
+ ])await assert.rejects(checkDocument(doc,release),failure(phase));
  assert.doesNotThrow(()=>checkHeartbeat(heartbeatReply()));
  for(const wrong of [heartbeatReply(401),heartbeatReply(204,{phase:'playing'}),heartbeatReply(204,{phase:'lobby',subject:'not-allowed'})])assert.throws(()=>checkHeartbeat(wrong),/blocked/);
 });
