@@ -103,6 +103,17 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(len(self.cf.writes()),2)
         self.assertNotIn(TOKEN,json.dumps(self.t.inspect(ID)))
 
+    def test_hash_receipt_resolves_owned_tunnel_without_adoption(self):
+        self.assertIsNone(self.t.resolve_owned(None))
+        self.prepare()
+        digest=provider.journal.resource_hash(PROJECT,"tunnel",ID)
+        self.assertEqual(self.t.resolve_owned(digest),ID)
+        for ambiguous in (None,"a"*64,"not-a-digest"):
+            with self.assertRaises((provider.ProviderBlocked,provider.journal.JournalBlocked)):
+                self.t.resolve_owned(ambiguous)
+        self.cf.row["id"]="a2345678-1234-1234-1234-123456789abc"
+        with self.assertRaises(provider.ProviderBlocked):self.t.resolve_owned(digest)
+
     def test_lost_create_receipt_blocks_adoption_and_configure(self):
         self.record.side_effect=RuntimeError("journal failed")
         with self.assertRaises(RuntimeError): self.prepare()
@@ -221,6 +232,19 @@ class VaultTests(unittest.TestCase):
         self.assertEqual(len(self.create.call_args.kwargs["operation_kwargs"]["opc_retry_token"]),64)
         self.vclient.update_secret.assert_not_called()
         self.assertNotIn(self.bundle["mongo_uri"],json.dumps(self.v.inspect(self.secret_id)))
+
+    def test_hash_receipt_resolves_owned_vault_without_reading_secret(self):
+        self.assertIsNone(self.v.resolve_owned(None))
+        self.ensure()
+        before=self.reader.get_secret_bundle_by_name.call_count
+        digest=provider.journal.resource_hash(PROJECT,"vault",self.secret_id)
+        self.assertEqual(self.v.resolve_owned(digest),self.secret_id)
+        for ambiguous in (None,"a"*64,"not-a-digest"):
+            with self.assertRaises((provider.ProviderBlocked,provider.journal.JournalBlocked)):
+                self.v.resolve_owned(ambiguous)
+        self.assertEqual(self.reader.get_secret_bundle_by_name.call_count,before)
+        self.rows[0].freeform_tags={"application":"foreign"}
+        with self.assertRaises(provider.ProviderBlocked):self.v.resolve_owned(digest)
 
     def test_foreign_or_duplicate_and_lost_receipt_never_read_or_update(self):
         self.record.side_effect=RuntimeError("journal failed")
