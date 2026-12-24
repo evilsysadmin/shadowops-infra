@@ -145,3 +145,68 @@ test('a broken release or missing binding fails closed as unavailable',async()=>
  const noProof=await gate.handle(await signed('/index.wasm'),{PRIVATE_R2:bucket()},options);
  assert.equal(noProof.status,503);
 });
+
+test('same compiled gate streams only pinned Vite nested assets with strict CSP; no public fallback',async()=>{
+ const vdir=join(dir,'vite');
+ const vrelease=execFileSync('python3',['-c',`import sys
+sys.path[:0]=["scripts","tests"]
+from pathlib import Path
+import shutil
+import test_project_private_r2_package as fixture
+import project_private_r2_package as package
+import project_private_r2_worker as worker
+suite=fixture.VitePackageTests()
+suite.setUp()
+target=Path(sys.argv[1])
+target.mkdir()
+try:
+ path,digest=suite.archive(suite.files)
+ value=package.prepare("tactics-of-matthias",path,fixture.SHA,suite.vite_receipt(digest),target/"candidate",root=suite.root)
+ worker.package_worker("tactics-of-matthias",target/"candidate",target/"edge",root=suite.root)
+ print(value["release"])
+finally: suite.tearDown()`,vdir],{cwd:root}).toString().trim();
+ const vite=await import('file://'+join(vdir,'edge','_worker.js'));
+ const host='https://staging.tactics.shadowops.dpdns.org',cookie='__Host-tactics_staging';
+ const reads=[];
+ const names=['index.html','assets/index-C392E1Y7.js','assets/index-DNx2NkvY.css'];
+ let fresh=true;
+ const object=(key,body)=>{
+  reads.push(key);
+  const name=names.find(n=>key==='releases/'+vrelease+'/'+n);
+  if(!name)return null;
+  const bytes=readFileSync(join(vdir,'candidate','runtime',name));
+  return {size:bytes.length,body:body?new Blob([bytes]).stream():undefined};
+ };
+ const env={SHADOWOPS_TACTICS_SERVICE_CREDENTIAL:proof,PRIVATE_R2:{async head(key){return object(key,false);},
+  async get(key){return object(key,true);}}};
+ const opts={request:async(url,init)=>{
+  if(url===vite.ISSUER+'/api/identity/jwks')return Response.json({keys:[jwk]});
+  assert.equal(url,vite.ISSUER+'/api/identity/freshness');
+  assert.equal(init.headers.Authorization,'Bearer '+proof);
+  if(!fresh)return new Response('',{status:401});
+  const p=JSON.parse(init.body);
+  return Response.json({issuer:vite.ISSUER,audience:'tactics',subject:p.subject,session_version:p.session_version,
+   token_jti:p.token_jti,account_active:true,session_active:true,token_active:true,checked_at:Math.floor(Date.now()/1000)});
+ }};
+ const asset='/assets/index-C392E1Y7.js';
+ for(const path of ['/','/release.json',asset,'/assets/index-DNx2NkvY.css'])
+  assert.equal((await vite.handle(new Request(host+path),env,opts)).status,401);
+ assert.deepEqual(reads,[]);
+ const signedRequest=async(path,audience='tactics',method='GET')=>new Request(host+path,
+  {method,headers:{Cookie:cookie+'='+await token(audience)}});
+ const ok=await vite.handle(await signedRequest(asset),env,opts);
+ assert.equal(ok.status,200);
+ assert.equal(ok.headers.get('Content-Type'),'text/javascript; charset=utf-8');
+ assert.match(ok.headers.get('Content-Security-Policy'),/script-src 'self'; worker-src 'self';/);
+ assert.doesNotMatch(ok.headers.get('Content-Security-Policy'),/wasm-unsafe-eval|unsafe-inline/);
+ assert.deepEqual(Buffer.from(await ok.arrayBuffer()),readFileSync(join(vdir,'candidate','runtime',asset.slice(1))));
+ assert.equal((await vite.handle(await signedRequest('/assets/index-DNx2NkvY.css','tactics','HEAD'),env,opts)).status,200);
+ const previousReads=reads.length;
+ for(const path of ['/assets/other-abcdefgh.js','/index.wasm','/assets/index-C392E1Y7.js?other=1','/api/tactics/runs'])
+  assert.equal((await vite.handle(await signedRequest(path),env,opts)).status,404);
+ assert.equal((await vite.handle(await signedRequest(asset,'blackprotocol'),env,opts)).status,401);
+ assert.equal((await vite.handle(new Request('https://tactics-staging.pages.dev'+asset),env,opts)).status,404);
+ fresh=false;
+ assert.equal((await vite.handle(await signedRequest(asset),env,opts)).status,401);
+ assert.equal(reads.length,previousReads);
+});

@@ -25,8 +25,13 @@ import project_release_admission as admission
 
 MAX_BUCKET_BYTES = 1024 ** 3
 MAX_PAGES = 100
-KEY = re.compile(r"releases/[a-f0-9]{16}/(" + "|".join(
-    re.escape(name) for name in sorted(package.CONTENT_TYPES)) + r")\Z")
+RELEASE_KEY = re.compile(r"releases/([a-f0-9]{16})/(.+)\Z")
+
+
+def valid_key(profile, key):
+    """Object names are scoped to one registered engine profile, never a union."""
+    match = RELEASE_KEY.fullmatch(key) if isinstance(key, str) else None
+    return bool(match and package.content_type(profile, match.group(2)))
 
 
 class PublishError(ValueError):
@@ -37,7 +42,7 @@ def entries_for(project, candidate, sha, *, root=onboarding.ROOT):
     manifest = package.validate(project, candidate, sha, root=root)
     entries = {}
     for name, data in sorted(manifest["files"].items()):
-        if not KEY.fullmatch(data["key"]) or data["key"] != "releases/" + manifest["release"] + "/" + name:
+        if not valid_key(manifest["profile"], data["key"]) or data["key"] != "releases/" + manifest["release"] + "/" + name:
             raise PublishError("Candidate object key outside the profile")
         entries[data["key"]] = (Path(candidate) / "runtime" / name, data)
     return manifest, entries
@@ -78,7 +83,8 @@ def _provider_error(exc):
     return "provider-or-transport-error"
 
 
-def inventory(s3, bucket):
+def inventory(s3, bucket, profile=private_r2.PROFILE):
+    package.limits(profile)
     keys, cursor, seen = {}, None, set()
     for _ in range(MAX_PAGES):
         args = {"Bucket": bucket, "MaxKeys": 1000, **({"ContinuationToken": cursor} if cursor else {})}
@@ -91,7 +97,7 @@ def inventory(s3, bucket):
         for row in response.get("Contents", []) or []:
             key = row.get("Key") if isinstance(row, dict) else None
             size = row.get("Size") if isinstance(row, dict) else None
-            if not isinstance(key, str) or not KEY.fullmatch(key) or key in keys \
+            if not valid_key(profile, key) or key in keys \
                     or type(size) is not int or size <= 0:
                 raise PublishError("Private bucket holds a foreign or malformed object")
             keys[key] = size
@@ -147,11 +153,13 @@ def publish(s3, bucket_client, manifest, entries):
     bucket = bucket_client.bucket
     if manifest["bucket"] != bucket:
         raise PublishError("Candidate belongs to another bucket")
-    for path, data in entries.values():
+    for key, (path, data) in entries.items():
+        if not valid_key(manifest["profile"], key) or key != data["key"]:
+            raise PublishError("Candidate object key outside the profile")
         if _sha_file(path) != data["sha256"]:
             raise PublishError("Local candidate changed after validation")
     require_private(bucket_client)
-    existing = inventory(s3, bucket)
+    existing = inventory(s3, bucket, manifest["profile"])
     budget = projection(existing, entries)
     for key, (_, data) in entries.items():
         if key in existing:
@@ -226,7 +234,7 @@ def admitted_candidate(project, sha, destination, *, token, root=onboarding.ROOT
     _, private = onboarding.release_registration(project, root)
     reader = reader_factory(policy, token, private=private)
     try:
-        proof = admission.admit(reader, sha, policy, allow_ancestor=True)
+        proof = admission.admit(reader, sha, policy, allow_ancestor=ctx["profile"] == private_r2.PROFILE)
     except admission.AdmissionError as exc:
         raise PublishError("Source admission refused: " + str(exc)) from None
     with tempfile.TemporaryDirectory(prefix=".private-r2-source-") as tmp:
@@ -261,7 +269,7 @@ def main(argv=None, env=None):
         require_private(bucket_client)
         s3 = s3_client(env)
         if args.operation == "plan":
-            existing = inventory(s3, spec["bucket"])
+            existing = inventory(s3, spec["bucket"], manifest["profile"])
             result = {"bucket": spec["bucket"], "release": manifest["release"],
                       "sourceSha": args.source_sha, "files": len(entries),
                       "confirm": "releases/" + manifest["release"], "writes": 0,

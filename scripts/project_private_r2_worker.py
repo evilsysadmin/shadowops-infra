@@ -1,4 +1,4 @@
-"""Offline compiler for a private-r2-godot-v1 staging Worker.
+"""Offline compiler for registered private-R2 staging Workers.
 
 The Worker is the shared, reviewed protected-web Identity gate. Only its
 delivery step changes: instead of Pages static assets it streams one pinned
@@ -97,14 +97,15 @@ def files_for(project, candidate, *, root=onboarding.ROOT):
         raise WorkerError("Validated private R2 candidate required") from None
     release = value["release"]
     files = value["files"]
-    if (not RELEASE.fullmatch(release) or not package.REQUIRED <= set(files)
-            or not set(files) <= set(package.CONTENT_TYPES)):
+    profile = value["profile"]
+    minimum, maximum, max_file, _ = package.limits(profile)
+    if not RELEASE.fullmatch(release) or not minimum <= len(files) <= maximum:
         raise WorkerError("Unexpected private R2 release")
     pinned = {}
     for name, item in sorted(files.items()):
         if (item["key"] != "releases/" + release + "/" + name
-                or item["contentType"] != package.CONTENT_TYPES[name]
-                or type(item["bytes"]) is not int or not 0 < item["bytes"] <= package.MAX_FILE):
+                or item["contentType"] != package.content_type(profile, name)
+                or type(item["bytes"]) is not int or not 0 < item["bytes"] <= max_file):
             raise WorkerError("Unexpected private R2 release entry")
         pinned[name] = [item["contentType"], item["bytes"]]
     return value, release, pinned
@@ -112,11 +113,11 @@ def files_for(project, candidate, *, root=onboarding.ROOT):
 
 def render(project, candidate, *, root=onboarding.ROOT):
     descriptor = onboarding.catalog(root).get(project)
-    if descriptor is None:
-        raise WorkerError("Unknown staging project")
+    if descriptor is None or descriptor.get("release", {}).get("profile") not in private_r2.PROFILES:
+        raise WorkerError("Unknown private R2 staging project")
     identity = onboarding.load_json(root / "config/identity/platform-contract.json")
     try:
-        values = workers.template_values(descriptor, identity, private_r2.PROFILE)
+        values = workers.template_values(descriptor, identity, descriptor.get("release", {}).get("profile"))
         output = workers.render_template(values)
     except onboarding.OnboardingError:
         raise WorkerError("Identity Worker template blocked") from None
@@ -125,7 +126,15 @@ def render(project, candidate, *, root=onboarding.ROOT):
         raise WorkerError("Candidate host differs from the descriptor")
     if output.count(ASSETS_BLOCK) != 1 or output.count(HANDLE) != 1 or b"env.ASSETS" not in output:
         raise WorkerError("Unexpected Identity Worker delivery contract")
-    delivery = (DELIVERY.replace("__RELEASE__", release)
+    # Preserve the Godot Worker byte-for-byte; Vite needs neither WASM eval
+    # nor inline scripts, nor blob workers. Asset list remains compiled exact.
+    template = DELIVERY
+    if value["profile"] == private_r2.VITE_PROFILE:
+        template = (template.replace("GODOT_HEADERS", "VITE_HEADERS")
+                    .replace("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'", "script-src 'self'")
+                    .replace("worker-src 'self' blob:", "worker-src 'self'")
+                    .replace("style-src 'self' 'unsafe-inline'", "style-src 'self'"))
+    delivery = (template.replace("__RELEASE__", release)
                 .replace("__SOURCE_SHA__", value["sourceSha"])
                 .replace("__FILES__", json.dumps(pinned, sort_keys=True, separators=(",", ":")))
                 .replace("__CALLBACK__", CALLBACK)
@@ -138,7 +147,7 @@ def render(project, candidate, *, root=onboarding.ROOT):
 
 
 def package_worker(project, candidate, destination, *, root=onboarding.ROOT):
-    """Write a Worker-only Pages directory: never any Godot runtime byte."""
+    """Write a Worker-only Pages directory: never any game runtime byte."""
     release, output = render(project, candidate, root=root)
     destination = Path(destination)
     if destination.exists() or destination.is_symlink():

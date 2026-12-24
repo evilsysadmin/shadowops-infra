@@ -114,7 +114,7 @@ def verify_objects(s3, bucket, manifest, entries):
     if manifest["bucket"] != bucket.bucket:
         raise PublicationBlocked("Candidate belongs to another bucket")
     objects.require_private(bucket)
-    existing = objects.inventory(s3, bucket.bucket)
+    existing = objects.inventory(s3, bucket.bucket, manifest["profile"])
     projected = objects.projection(existing, entries)
     if projected["newBytes"] != 0:
         raise PublicationBlocked("Private release incomplete")

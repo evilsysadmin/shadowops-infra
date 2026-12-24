@@ -1301,10 +1301,13 @@ with an exact `index.html` plus bounded, hashed `assets/` files. Every HTML
 module/stylesheet reference must resolve to one of those admitted files.
 Godot's flat closed filename profile remains unchanged.
 
-Tactics stays on its existing locked holding descriptor for now. This
-expansion does not register Tactics for publication, create a bucket, bind
-Identity, publish a Worker or run any workflow with credentials. Before
-changing its descriptor, wire the common immutable upload/worker/first/update
-adapters to the Vite path policy, prove exact source candidate CI, and review
-the private API route and backend/persistence readiness. Source CI must
-never deploy directly.
+Tactics stays on its existing locked holding descriptor for now. The common
+object inventory/upload and Worker compiler also understand this Vite profile:
+only keys of the selected profile are admitted, uploads remain create-only
+with byte-for-byte readback, the Worker pins the exact nested asset set, and
+its Vite CSP excludes WASM evaluation and inline scripts. Godot retains its
+original CSP, asset list and explicit-export lineage policy; Vite admission
+requires the exact main candidate. No publication workflow or credentials
+are enabled by this expansion. Before changing the Tactics descriptor, wire
+the common first/update orchestration and verify the private API route and
+backend/persistence readiness. Source CI must never deploy directly.
