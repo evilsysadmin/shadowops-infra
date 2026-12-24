@@ -19,6 +19,7 @@ import project_pages_publish as publisher
 import project_private_r2 as private_r2
 import project_private_r2_package as package
 import project_private_r2_publish as objects
+import project_private_r2_retention as retention
 import project_private_r2_worker as worker
 import project_registered_first_publish as registered_first
 import project_registered_holding as holding
@@ -120,7 +121,7 @@ def update(project, prior_sha, sha, candidate, edge, *, client, bucket, s3, fenc
            root=onboarding.ROOT, ready=registered_first.identity_ready,
            observe=first.guest_verified, prepare=objects.admitted_candidate,
            upload=publisher._run_plan, store_objects=objects.publish, sleep=time.sleep,
-           snapshot=protected_snapshot):
+           snapshot=protected_snapshot, retire=retention.retire):
     require_context(env)
     if (project, prior_sha, sha) != (env["PROJECT"], env["PREVIOUS_SHA"], env["SOURCE_SHA"]):
         raise Blocked("Inputs differ from reviewed dispatch")
@@ -156,6 +157,9 @@ def update(project, prior_sha, sha, candidate, edge, *, client, bucket, s3, fenc
     plan = first.plan_worker(project, candidate, edge, sha, root=root)
     fence()
     pin()
+    retired = retire(s3, bucket, manifest, entries, prior_sha, guard=lambda: (fence(), pin()))
+    if retired:
+        print("PRIVATE_R2_UPDATE_RETIRED releases=" + ",".join(retired), flush=True)
     print("PRIVATE_R2_UPDATE_PHASE create-only-objects", flush=True)
     store_objects(s3, bucket, manifest, entries)
     first.verify_objects(s3, bucket, manifest, entries)
@@ -217,8 +221,14 @@ def main():
                             fence=fence, env=env)
         print("PRIVATE_R2_UPDATED " + json.dumps(result, sort_keys=True))
         return 0
-    except Exception:
-        print("PRIVATE_R2_UPDATE_BLOCKED; inspect canonical before retry or rollback", file=sys.stderr)
+    except (Blocked, objects.PublishError) as exc:
+        # Both carry fixed messages of ours, never provider or credential detail.
+        print("PRIVATE_R2_UPDATE_BLOCKED: " + str(exc) + "; inspect canonical before retry or rollback",
+              file=sys.stderr)
+        return 1
+    except Exception as exc:
+        print("PRIVATE_R2_UPDATE_BLOCKED: " + type(exc).__name__
+              + "; inspect canonical before retry or rollback", file=sys.stderr)
         return 1
 
 
