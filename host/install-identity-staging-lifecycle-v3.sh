@@ -22,7 +22,10 @@ git -C "$repo" merge-base --is-ancestor "$expected" refs/remotes/origin/main || 
 readonly wrapper=host/identity-atlas-staging-backup-v3.py
 readonly module=scripts/identity_staging_atlas_backup_v3.py
 readonly policy=host/identity-staging-lifecycle-v3.sudoers
-for file in "$wrapper" "$module" "$policy" scripts/identity_staging_atlas_backup.py scripts/identity_staging_backup.py scripts/identity_staging_atlas_restore.py scripts/identity_staging_atlas_lock.py; do
+readonly prepare_wrapper=host/identity-atlas-staging-lifecycle-prepare.py
+readonly bundle_module=scripts/identity_staging_lifecycle_candidate_bundle.py
+readonly candidate_module=scripts/identity_staging_lifecycle_host_candidate.py
+for file in "$wrapper" "$module" "$policy" "$prepare_wrapper" "$bundle_module" "$candidate_module" scripts/identity_staging_atlas_backup.py scripts/identity_staging_backup.py scripts/identity_staging_atlas_restore.py scripts/identity_staging_atlas_lock.py; do
   trusted_file "$repo/$file"
   git -C "$repo" ls-files --error-unmatch "$file" >/dev/null
   git -C "$repo" show "$expected:$file" | cmp -s - "$repo/$file" || exit 65
@@ -41,13 +44,20 @@ done
 readonly installed_wrapper=/usr/local/sbin/shadowops-identity-atlas-backup-v3
 readonly installed_module=/usr/local/lib/shadowops/identity_staging_atlas_backup_v3.py
 readonly installed_policy=/etc/sudoers.d/106-shadowops-identity-staging-lifecycle-v3
-for target in "$installed_wrapper" "$installed_module" "$installed_policy"; do
+readonly installed_prepare=/usr/local/sbin/shadowops-identity-atlas-lifecycle-prepare
+readonly installed_bundle=/usr/local/lib/shadowops/identity_staging_lifecycle_candidate_bundle.py
+readonly installed_candidate=/usr/local/lib/shadowops/identity_staging_lifecycle_host_candidate.py
+for target in "$installed_wrapper" "$installed_module" "$installed_policy" "$installed_prepare" "$installed_bundle" "$installed_candidate"; do
   [[ ! -L "$target" ]] || exit 66
   if [[ -e "$target" ]]; then trusted_file "$target"; fi
 done
 visudo -cf "$repo/$policy" >/dev/null
 install -o root -g root -m 0644 "$repo/$module" "$installed_module"
 install -o root -g root -m 0755 "$repo/$wrapper" "$installed_wrapper"
+install -o root -g root -m 0644 "$repo/$bundle_module" "$installed_bundle"
+install -o root -g root -m 0644 "$repo/$candidate_module" "$installed_candidate"
+# Candidate creation remains root-only until independently delegated.
+install -o root -g root -m 0700 "$repo/$prepare_wrapper" "$installed_prepare"
 # Fingerprint before delegating the fixed commands. No candidate config read.
 "$installed_wrapper" readers
 install -o root -g root -m 0440 "$repo/$policy" "$installed_policy"

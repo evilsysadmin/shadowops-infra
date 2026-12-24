@@ -56,9 +56,14 @@ class StackTests(unittest.TestCase):
   writer='shadowops_identity_staging_lifecycle_writer'
   backup_v3='shadowops_identity_staging_backup_v3'
   restore_v3='shadowops_identity_staging_restore_v3'
-  shell(root+'db.getSiblingDB("shadowops_identity_staging").createCollection("admin_native_stepup_journal");')
-  shell(auth(schema,passwords[schema])+'const d=db.getSiblingDB("shadowops_identity_staging");'
-        'd.admin_native_stepup_journal.createIndex({environment:1,action:1,nonce:1},{name:"staging_native_stepup_nonce_unique",unique:true});')
+  # Exercise the actual bounded schema command against a fresh database and
+  # then replay it; no privileged collection creation is used in this fixture.
+  from identity_staging_lifecycle_host_candidate import schema_script, MARKER as SCHEMA_MARKER
+  schema_bundle={'credentials':{'schema':{'username':schema,'password':passwords[schema]}}}
+  self.assertIn(SCHEMA_MARKER,shell(schema_script(schema_bundle)))
+  self.assertIn(SCHEMA_MARKER,shell(schema_script(schema_bundle)))
+  with self.assertRaises(AssertionError):
+   shell(schema_script({'credentials':{'schema':{'username':writer,'password':passwords[writer]}}}))
   actor='7f111111-1111-4111-8111-111111111111'
   subject='7f222222-2222-4222-8222-222222222222'
   shell(root+'const d=db.getSiblingDB("shadowops_identity_staging");'

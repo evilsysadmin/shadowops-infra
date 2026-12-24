@@ -261,3 +261,40 @@ and pass separate preflight and v3 backup/recovery. The schema maintainer
 has no runtime/admin writer grant. This step does not modify the live
 Identity service, journal documents, timers or production.
 Reference: [Atlas Create Database User API](https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/2024-05-30/operation/operation-creategroupdatabaseuser).
+
+### Derive and verify the host candidate from private Vault custody
+
+The candidate bootstrap now also installs the pure candidate-bundle reader,
+the fixed host schema/preflight adapter and a root-only
+`shadowops-identity-atlas-lifecycle-prepare` entrypoint. The installer remains
+installation-only: it does not fetch any credential, create an index,
+generate config, start a service or change timers. The trusted common installed
+readers must first match the exact reviewed checkout; do not install code
+through OCI Run Command.
+
+Under the common exclusive deploy lock, the candidate entrypoint verifies
+the installed root policy, exact reader fingerprint, current healthy
+registered Identity mount and signed immutable image. It reads only the new
+candidate Vault secret using the existing root-private Frankfurt locator and
+instance principal, never the legacy backup secret or local root credential.
+The currently active registered configuration must use the same staged
+cluster and existing database-scoped predecessor. All consumers, signing
+identity, registration invite and other non-database fields are preserved.
+
+It creates only the separate private `atlas-lifecycle-v3-service.json` and
+`atlas-backup-v3.json` candidates without overwriting an existing different
+file or exposing one in an active container. Collection-scoped runtime and
+inventory preflight runs against the currently signed Identity image in the
+existing disposable isolated network contract. The schema maintainer
+authenticates independently; exact effective privileges must be solely
+`createIndex` and `listIndexes` for the one journal collection. It creates or
+verifies the permanent unique `{environment:1,action:1,nonce:1}` index, refuses
+TTL, sparse/partial, hidden or incompatible indexes, and never drops or
+repairs one. Credentials are sent to the pinned mongosh image on stdin;
+temporary egress is cleaned up. The currently running service is unchanged.
+
+This is still a root-only candidate command, not a delegated arbitrary
+operation. After the reviewed installer and protected workflow admission are
+complete it can be invoked via the fixed controller; no live invocation
+occurred in this PR. Existing v3 backup + isolated restore evidence remains a
+separate next step, and writer activation is intentionally excluded.
