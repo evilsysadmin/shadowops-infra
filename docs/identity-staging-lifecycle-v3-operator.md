@@ -230,3 +230,34 @@ is not a proof of effective runtime privileges, journal indexes, backup or
 deployment suitability; those still require the existing guarded checks.
 No secret value or username is printed. The legacy manager and current
 staging runtime remain unchanged.
+
+### Create-only candidate principals and independent encrypted custody
+
+After all seven role definitions have exact live readback and the existing
+three principals remain unchanged, an explicit protected owner request
+`/shadowops staging identity-lifecycle-role-principals <current-infra-sha>`
+can create four separate candidate users: collection-scoped runtime,
+collection-scoped inventory, read-only backup_v3, and journal schema maintainer.
+Each gets only its named role and scope restricted to the exact established
+Atlas cluster. Writer and restore_v3 remain unassigned.
+
+Names contain a new random candidate suffix. Four independent passwords and
+a separate 256-bit backup key are generated in memory and stored **before
+any Atlas user POST** in a fixed new OCI Vault secret
+`identity-staging-lifecycle-v3-candidate` in the adopted Frankfurt staging
+Vault/key, with exact metadata. No active custody or existing secret is
+replaced. The protected job uses the same existing staging OCI credentials
+and Atlas API grant. No generated value or raw identifier appears in the
+receipt. It rechecks exact predecessor users, role definitions, cluster
+binding, protected main and candidate custody before each creation.
+
+Replays use only the persisted candidate credentials and exact tagged,
+cluster-scoped principal inventory. Conflicts stop; no password reset,
+existing user PATCH, deletion, or blind retry is available. If a create
+response is ambiguous, inspect the candidate metadata with a fresh request;
+API readback proves role/scope metadata only, not the password or effective
+Mongo privileges. The actual candidate must authenticate at the trusted A1
+and pass separate preflight and v3 backup/recovery. The schema maintainer
+has no runtime/admin writer grant. This step does not modify the live
+Identity service, journal documents, timers or production.
+Reference: [Atlas Create Database User API](https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/2024-05-30/operation/operation-creategroupdatabaseuser).

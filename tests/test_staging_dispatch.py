@@ -155,6 +155,19 @@ class DispatchTests(unittest.TestCase):
             bad["comment"]["body"]=invalid
             with self.assertRaises(d.Blocked):d.dispatch(bad,self.env,NOW,Mock())
 
+    def test_lifecycle_candidate_principals_requires_exact_distinct_command(self):
+        body=f"/shadowops staging identity-lifecycle-role-principals {INFRA}"
+        self.event["comment"]["body"]=body
+        self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.LIFECYCLE_PLAN_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[confirm]=CREATE_STAGING_LIFECYCLE_CANDIDATE_PRINCIPALS")
+        for invalid in (body+" writer",body.replace(INFRA,"c"*40),body.replace("staging","production")):
+            bad=copy.deepcopy(self.event)
+            bad["comment"]["body"]=invalid
+            with self.assertRaises(d.Blocked):d.dispatch(bad,self.env,NOW,Mock())
+
     def test_pawn_presence_dispatch_has_exact_fixed_workflow(self):
         release = "c"*16
         self.event["comment"]["body"] = f"/shadowops staging pawn-presence-verify {INFRA} {IDENTITY} {release}"

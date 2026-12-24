@@ -15,6 +15,8 @@ CONFIRM = 'OBSERVE_STAGING_LIFECYCLE_ROLES'
 ACTION = 'identity-lifecycle-role-plan'
 PREPARE_ACTION = 'identity-lifecycle-role-prepare'
 PREPARE_CONFIRM = 'CREATE_STAGING_LIFECYCLE_ROLE_DEFINITIONS'
+PRINCIPAL_ACTION = 'identity-lifecycle-role-principals'
+PRINCIPAL_CONFIRM = 'CREATE_STAGING_LIFECYCLE_CANDIDATE_PRINCIPALS'
 URI_KEYS = tuple('IDENTITY_ATLAS_STAGING_'+k+'_URI' for k in ('RUNTIME','INVENTORY','BACKUP'))
 KEYS = ('IDENTITY_ATLAS_PROJECT_ID','ATLAS_API_PUBLIC_KEY','ATLAS_API_PRIVATE_KEY') + URI_KEYS
 
@@ -23,7 +25,7 @@ def admitted(env, *, now=None, call=dispatch.gh):
     dispatch.check_context(env,'workflow_dispatch')
     request, issue, infra = (env.get(key,'') for key in ('REQUEST_ID','DISPATCH_ISSUE','INFRA_SHA'))
     dispatch.require(dispatch.NUMBER.fullmatch(request) and dispatch.NUMBER.fullmatch(issue))
-    action = {CONFIRM: ACTION, PREPARE_CONFIRM: PREPARE_ACTION}.get(env.get('CONFIRM'))
+    action = {CONFIRM: ACTION, PREPARE_CONFIRM: PREPARE_ACTION, PRINCIPAL_CONFIRM: PRINCIPAL_ACTION}.get(env.get('CONFIRM'))
     dispatch.require(infra==env['GITHUB_SHA'] and action is not None)
     dispatch.require(env.get('GITHUB_ACTOR')=='github-actions[bot]' and
                      env.get('GITHUB_TRIGGERING_ACTOR')=='github-actions[bot]')
@@ -167,6 +169,8 @@ def prepare_roles(client, project, uris, *, fence, pause=time.sleep):
 
 def observe(env, *, admit=admitted, factory=manager.Client):
     request,infra=admit(env)
+    if env.get('CONFIRM') == PRINCIPAL_CONFIRM:
+        raise ValueError('candidate principals require their distinct protected job')
     missing=[{'ATLAS_API_PUBLIC_KEY':'IDENTITY_ATLAS_API_PUBLIC_KEY',
               'ATLAS_API_PRIVATE_KEY':'IDENTITY_ATLAS_API_PRIVATE_KEY'}.get(key,key)
              for key in KEYS if not env.get(key)]
