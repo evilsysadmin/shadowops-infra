@@ -142,3 +142,22 @@ class RestoreReconciliationTests(unittest.TestCase):
   with patch('identity_staging_atlas_admission.require_recent_atlas_backup'),patch('identity_staging_atlas_admission.require_atlas_restore_evidence',side_effect=BackupError('invalid')):
    with self.assertRaises(BackupError):self.module.ensure_restore_locked()
    self.rehearse.assert_called_once()
+
+class AtlasLifecycleTransportTests(unittest.TestCase):
+ def test_schema3_requires_explicit_transport_selection(self):
+  from test_identity_staging_backup import snapshot_v2,snapshot_v3
+  cfg={'environment':'staging','host':'cluster.mongodb.net','username':'backup_fixture','password':'synthetic-secret-password-123','backup_key':base64.urlsafe_b64encode(b'k'*32).decode()}
+  def runner(value,expected):
+   def run(args,**kwargs):
+    self.assertFalse(any(cfg['password'] in arg or cfg['username'] in arg for arg in args))
+    self.assertNotIn(cfg['password'],str(kwargs['env']))
+    self.assertIn('snapshotSchema='+str(expected),kwargs['input'])
+    self.assertEqual('admin_native_stepup_journal' in kwargs['input'],expected==3)
+    return type('Result',(),{'returncode':0,'stdout':json.dumps(value)})()
+   return run
+  network='shadowops-identity-atlas-backup-'+'a'*24
+  self.assertEqual(decrypt_snapshot(snapshot(cfg,network,runner=runner(snapshot_v3(),3),include_lifecycle=True),cfg['backup_key'])['schema'],3)
+  with self.assertRaisesRegex(BackupError,'schema mismatch'):
+   snapshot(cfg,network,runner=runner(snapshot_v2(),3),include_lifecycle=True)
+  with self.assertRaisesRegex(BackupError,'schema mismatch'):
+   snapshot(cfg,network,runner=runner(snapshot_v3(),2))
