@@ -1,0 +1,77 @@
+name: Identity staging lifecycle role preflight (read-only)
+run-name: Identity lifecycle role plan ${{ inputs.request_id || github.run_id }}
+on:
+  pull_request:
+    paths:
+      - 'scripts/identity_staging_lifecycle_role_plan.py'
+      - 'scripts/identity_staging_atlas_role_manager.py'
+      - 'scripts/identity_staging_atlas_roles.py'
+      - 'scripts/staging_dispatch.py'
+      - 'tests/test_identity_staging_lifecycle_role_plan.py'
+      - 'tests/test_staging_dispatch.py'
+      - '.github/workflows/identity-staging-lifecycle-role-plan.yml'
+      - '.github/workflows/staging-dispatcher.yml'
+  workflow_dispatch:
+    inputs:
+      request_id:
+        required: true
+        type: string
+      infra_sha:
+        required: true
+        type: string
+      confirm:
+        required: true
+        type: choice
+        options: [OBSERVE_STAGING_LIFECYCLE_ROLES]
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_identity_staging_lifecycle_role_plan.py -v
+      - run: python3 -m unittest discover -s tests -p test_staging_dispatch.py -v
+  observe:
+    needs: contracts
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.repository_id == '1421049151' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'github-actions[bot]' &&
+      github.triggering_actor == 'github-actions[bot]' &&
+      github.run_attempt == '1' &&
+      inputs.infra_sha == github.sha &&
+      inputs.confirm == 'OBSERVE_STAGING_LIFECYCLE_ROLES'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: staging
+    concurrency:
+      group: shadowops-identity-atlas-roles
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Observe existing staging Atlas role definitions and assignments only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          CONFIRM: ${{ inputs.confirm }}
+          IDENTITY_ATLAS_PROJECT_ID: ${{ vars.IDENTITY_ATLAS_PROJECT_ID }}
+          ATLAS_API_PUBLIC_KEY: ${{ secrets.IDENTITY_ATLAS_API_PUBLIC_KEY }}
+          ATLAS_API_PRIVATE_KEY: ${{ secrets.IDENTITY_ATLAS_API_PRIVATE_KEY }}
+          IDENTITY_ATLAS_STAGING_RUNTIME_URI: ${{ secrets.IDENTITY_ATLAS_STAGING_RUNTIME_URI }}
+          IDENTITY_ATLAS_STAGING_INVENTORY_URI: ${{ secrets.IDENTITY_ATLAS_STAGING_INVENTORY_URI }}
+          IDENTITY_ATLAS_STAGING_BACKUP_URI: ${{ secrets.IDENTITY_ATLAS_STAGING_BACKUP_URI }}
+        run: python3 scripts/identity_staging_lifecycle_role_plan.py
