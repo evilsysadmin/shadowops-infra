@@ -121,3 +121,39 @@ Actual physical headroom can change between report and launch.
 Only after host authorization and live production Identity proof should the
 protected portal and Bridge pilot proceed. No new game backend, link or
 publication is implied by candidate availability.
+
+### Shared A1 historical load (read-only fallback)
+
+On 24 December the [actual capacity observation](https://github.com/evilsysadmin/shadowops-infra/actions/runs/51582169437)
+found the root quota fits but no physical A1 capacity for that shape in any of
+Frankfurt's three ADs. This is point-in-time evidence, not a permanent quota
+failure. Continue occasional placement observation rather than repeated launch.
+
+Use the existing pinned host's [OCI compute-agent metrics](https://docs.oracle.com/en-us/iaas/Content/Compute/References/computemetrics.htm)
+and the existing reviewed owner dispatch (no SSH, Run Command, host installs,
+plugin enabling, new credentials or IAM grants):
+
+```
+/shadowops staging a1-production-load <exact current Infra main SHA>
+```
+
+The observation uses five fixed Monitoring summarization requests with 5-minute
+resolution, ending at least ten minutes before the request. Both 24-hour and
+7-day windows come from the same observation. CPU mean and sampled maximum
+give separate series; the report includes coverage, mean, p95, peak and the
+number of observed 5-minute mean CPU intervals at or above 80% and 95%.
+System load maximum is a separate process-count series, not CPU percentage.
+Approximate read/write operations per second are differences of consecutive
+5-minute counter samples divided by 300; a gap or observed negative counter
+transition is excluded, never converted to zero. Counter resets that recover
+within a bucket may be undetectable. Disk activity alone does not establish
+IOPS saturation, latency or storage entitlement.
+
+Missing, invalid or denied series have no numeric summary, and coverage is
+explicit for partial series (missing data is not idle CPU). There is no
+production admission based on this evidence, nor automatic shared deployment.
+A representative complete load history still needs isolated production
+cgroup/IO/latency/backup and rollback validation before deploying to the shared
+one-CPU A1. Capture the correlated `SHADOWOPS_A1_LOAD_RECEIPT` and exact
+observation, not just the Actions job conclusion. Never widen permissions
+or activate monitoring plugins to turn unavailable metrics into a passing gate.

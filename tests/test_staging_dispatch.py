@@ -63,6 +63,21 @@ class DispatchTests(unittest.TestCase):
                 d.dispatch(bad,self.env,NOW,call)
             call.assert_not_called()
 
+    def test_a1_load_dispatch_has_only_fixed_mode_and_exact_sha(self):
+        self.event["comment"]["body"] = f"/shadowops staging a1-production-load {INFRA}"
+        self.current_comment["body"] = self.event["comment"]["body"]
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.CAPACITY_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[probe]=production-load")
+        for suffix in (" extra", ";id"):
+            bad=copy.deepcopy(self.event)
+            bad["comment"]["body"]+=suffix
+            call=Mock()
+            with self.assertRaises(d.Blocked):
+                d.dispatch(bad,self.env,NOW,call)
+            call.assert_not_called()
+
     def test_a1_capacity_dispatch_has_only_fixed_mode_and_exact_sha(self):
         self.event["comment"]["body"] = f"/shadowops staging a1-production-capacity {INFRA}"
         self.current_comment["body"] = self.event["comment"]["body"]
