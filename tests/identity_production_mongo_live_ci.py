@@ -159,23 +159,62 @@ def assert_limits(name: str, cpu: str, nano: int, memory: int):
         raise AssertionError("disposable container resource limits differ")
 
 
-def capacity_rehearsal(p: Path, cpu: str, env: dict):
+def restart_tight_mongo(p: Path, cpu: str, runtime_uri: str):
+    # This is the same disposable fixture, never a remote/production host.
+    # Check recovery to an authenticated primary under the smaller quota,
+    # after the synthetic background load has started.
+    run("docker", "update", "--cpus", "0.25", CONTAINER)
+    assert_limits(CONTAINER, cpu, 250_000_000, 768 * 1024**2)
+    start = time.monotonic()
+    run("docker", "restart", "--time", "10", CONTAINER)
+    runtime = client(runtime_uri, p / "ca.pem")
+    try:
+        until = start + 60
+        while time.monotonic() < until:
+            try:
+                hello = runtime.admin.command({"hello": 1})
+                if hello.get("setName") == REPLICA and hello.get("isWritablePrimary"):
+                    if not operator.expected_grants(runtime.admin.command(
+                            {"connectionStatus": 1, "showPrivileges": True})[
+                                "authInfo"]["authenticatedUserPrivileges"]):
+                        raise AssertionError("tight fixture runtime role differs")
+                    break
+            except PyMongoError:
+                pass
+            time.sleep(1)
+        else:
+            raise AssertionError("tight fixture primary recovery timed out")
+    finally:
+        runtime.close()
+    if run("docker", "exec", CONTAINER, "cat", "/sys/fs/cgroup/cpu.max") != "25000 100000":
+        raise AssertionError("tight fixture live Mongo quota differs")
+    if run("docker", "exec", CONTAINER, "cat", "/sys/fs/cgroup/memory.max") != "805306368":
+        raise AssertionError("tight fixture live Mongo memory cap differs")
+    print(f"CAPACITY_MONGO_RESTART phase=shared_pilot elapsed_ms={int((time.monotonic()-start)*1000)}", flush=True)
+
+
+def capacity_rehearsal(p: Path, cpu: str, env: dict, runtime_uri: str):
     assert_limits(CONTAINER, cpu, 750_000_000, 768 * 1024**2)
-    for phase in ("baseline", "contended"):
+    for phase in ("baseline", "contended", "shared_pilot"):
         loaded = False
         try:
-            if phase == "contended":
+            tight = phase == "shared_pilot"
+            background = "0.40" if tight else "0.20"
+            identity_cpu = "0.20" if tight else "0.60"
+            if phase != "baseline":
                 # Fixed, bounded synthetic contention only on this ephemeral
                 # hosted runner's selected CPU; never on the deployed A1.
                 run("docker", "run", "-d", "--name", LOAD_CONTAINER, "--network", "none",
-                    "--cpuset-cpus", cpu, "--cpus", "0.20", "--memory", "32m",
+                    "--cpuset-cpus", cpu, "--cpus", background, "--memory", "32m",
                     "--memory-swap", "32m", "--read-only", "--entrypoint", "bash",
-                    ARM_IMAGE, "-c", "timeout 120 bash -c 'while :; do :; done'")
+                    ARM_IMAGE, "-c", "timeout 240 bash -c 'while :; do :; done'")
                 loaded = True
-                assert_limits(LOAD_CONTAINER, cpu, 200_000_000, 32 * 1024**2)
+                assert_limits(LOAD_CONTAINER, cpu, 400_000_000 if tight else 200_000_000, 32 * 1024**2)
+            if tight:
+                restart_tight_mongo(p, cpu, runtime_uri)
             result = subprocess.run(
                 ["docker", "run", "--rm", "--network", "host", "--cpuset-cpus", cpu,
-                 "--cpus", "0.60", "--memory", "512m", "--memory-swap", "512m",
+                 "--cpus", identity_cpu, "--memory", "512m", "--memory-swap", "512m",
                  "--read-only", "--user", "65532:65532", "--cap-drop", "ALL",
                  "--security-opt", "no-new-privileges:true",
                  "--mount", f"type=bind,src={p / 'capacity.test'},dst=/fixture/capacity.test,readonly",
@@ -197,6 +236,14 @@ def capacity_rehearsal(p: Path, cpu: str, env: dict):
             if result.returncode or not any(f"CAPACITY_RESULT phase={phase} cycles=8 errors=0" in line for line in lines):
                 print(f"CAPACITY_FIXTURE_FAILED phase={phase} exit={result.returncode}", flush=True)
                 raise AssertionError("disposable capacity rehearsal failed")
+            if loaded and run("docker", "inspect", "-f", "{{.State.Running}}", LOAD_CONTAINER) != "true":
+                raise AssertionError("synthetic background load exited during rehearsal")
+            if tight:
+                for metric in ("memory.peak", "cpu.stat"):
+                    raw = " ".join(run("docker", "exec", CONTAINER, "cat", "/sys/fs/cgroup/" + metric).split())
+                    if not re.fullmatch(r"[a-z0-9_ ]+", raw):
+                        raise AssertionError("invalid Mongo resource counters")
+                    print(f"CAPACITY_MONGO_CGROUP phase={phase} metric={metric} {raw}", flush=True)
             print(f"CAPACITY_FIXTURE_OK phase={phase}", flush=True)
         finally:
             if loaded:
@@ -288,7 +335,7 @@ def main():
                     "IDENTITY_PRODUCTION_MONGO_EXPECT_DRIFT": "0",
                 }
                 if bounded:
-                    capacity_rehearsal(p, cpu, env)
+                    capacity_rehearsal(p, cpu, env, runtime_uri)
                     return
                 run("go", "test", "-race", "-count=1", "-v",
                     "./production", "-run", "^TestDisposableTLSMongoProductionRoleAndFailClosedDrift$",
