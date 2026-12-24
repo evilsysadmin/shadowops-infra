@@ -182,7 +182,7 @@ def atlas_export_script(username, password, *, include_lifecycle=False):
     Never put its credentials in a URI, argv, environment, logs or artifacts.
     """
     _validate_atlas_operator(username,password)
-    return _snapshot_export_script(username,password, include_lifecycle=include_lifecycle)
+    return _snapshot_export_script(username,password, include_lifecycle=include_lifecycle, atlas_role=True)
 
 
 def _validate_atlas_operator(username,password):
@@ -192,14 +192,49 @@ def _validate_atlas_operator(username,password):
         raise BackupError('Invalid Atlas operator credential')
 
 
-def _snapshot_export_script(username,password, *, include_lifecycle=False):
+def _atlas_v3_privilege_guard(user_variable, *, restore=False):
+    """Fixed exact Atlas v3 privilege preflight, executed after authentication.
+
+    No wildcard, broad or inherited extra privileges. Local root rehearsal and
+    schema 2 retain their existing paths. The actual connection, not the role
+    payload or username supplied by the caller, must match.
+    """
+    role='shadowops_identity_staging_restore_v3' if restore else 'shadowops_identity_staging_backup_v3'
+    writes=ADMIN_COLLECTIONS | {LIFECYCLE_JOURNAL,'pending_accounts'} if restore else set()
+    expected=sorted(collection+':'+action for collection in LIFECYCLE_COLLECTIONS
+                    for action in (('find','insert') if collection in writes else ('find',)))
+    return 'const expectedRole='+json.dumps(role)+';\nconst expectedPrivileges='+json.dumps(expected)+';\nconst expectedUser='+user_variable+';\n'+'''
+const status=db.getSiblingDB('admin').runCommand({connectionStatus:1,showPrivileges:true});
+const info=status.authInfo;
+function privilegeDenied(){throw new Error('Atlas v3 privilege preflight denied');}
+if(status.ok!==1 || !info || !Array.isArray(info.authenticatedUsers) || info.authenticatedUsers.length!==1
+  || info.authenticatedUsers[0].user!==expectedUser || info.authenticatedUsers[0].db!=='admin'
+  || !Array.isArray(info.authenticatedUserRoles) || info.authenticatedUserRoles.length!==1
+  || info.authenticatedUserRoles[0].role!==expectedRole || info.authenticatedUserRoles[0].db!=='admin'
+  || !Array.isArray(info.authenticatedUserPrivileges)) privilegeDenied();
+const seen=new Set();
+for(const p of info.authenticatedUserPrivileges){
+ if(!p.resource || Object.keys(p.resource).sort().join(',')!=='collection,db'
+   || p.resource.db!=='shadowops_identity_staging' || !Array.isArray(p.actions)) privilegeDenied();
+ for(const action of p.actions){
+  const key=p.resource.collection+':'+action;
+  if(!expectedPrivileges.includes(key)) privilegeDenied();
+  seen.add(key);
+ }
+}
+if(seen.size!==expectedPrivileges.length || !expectedPrivileges.every(key=>seen.has(key))) privilegeDenied();
+'''
+
+
+def _snapshot_export_script(username,password, *, include_lifecycle=False, atlas_role=False):
     names=sorted(LIFECYCLE_COLLECTIONS if include_lifecycle else COLLECTIONS)
     schema=3 if include_lifecycle else 2
+    role_guard=_atlas_v3_privilege_guard('backupUser') if atlas_role and include_lifecycle else ''
     return 'const backupUser='+json.dumps(username)+';\nconst backupPassword='+json.dumps(password)+';\nconst snapshotNames='+json.dumps(names)+';\nconst snapshotSchema='+str(schema)+';\n'+'''
 const admin=db.getSiblingDB('admin');
 const auth=admin.auth(backupUser,backupPassword);
 if (!(auth === true || auth === 1 || auth.ok === 1)) throw new Error('backup authentication denied');
-const session=db.getMongo().startSession();
+'''+role_guard+'''const session=db.getMongo().startSession();
 session.startTransaction({readConcern:{level:'snapshot'}});
 try {
  const stage=session.getDatabase('shadowops_identity_staging');
@@ -223,18 +258,19 @@ def restore_script(root_password,value, *, require_lifecycle=False):
 def atlas_restore_script(username,password,value, *, require_lifecycle=False):
     """Restore to an empty Atlas staging database using a dedicated operator."""
     _validate_atlas_operator(username,password)
-    return _quarantine_restore_script(username,password,value,require_lifecycle=require_lifecycle)
+    return _quarantine_restore_script(username,password,value,require_lifecycle=require_lifecycle,atlas_role=True)
 
 
-def _quarantine_restore_script(username,password,value, *, require_lifecycle=False):
+def _quarantine_restore_script(username,password,value, *, require_lifecycle=False, atlas_role=False):
     # Only a quarantine plan is sent to Mongo; live credentials never reappear.
     restored=quarantine_restore(value,require_lifecycle=require_lifecycle)
     names=sorted(LIFECYCLE_COLLECTIONS if restored['schema']==3 else COLLECTIONS)
     audit_names=sorted((ADMIN_COLLECTIONS | {LIFECYCLE_JOURNAL}) if restored['schema']==3 else ADMIN_COLLECTIONS)
+    role_guard=_atlas_v3_privilege_guard('restoreUser',restore=True) if atlas_role and restored['schema']==3 else ''
     return 'const restoreUser='+json.dumps(username)+';\nconst restorePassword='+json.dumps(password)+';\nconst snapshot='+json.dumps(restored)+';\nconst snapshotNames='+json.dumps(names)+';\nconst auditNames='+json.dumps(audit_names)+';\n'+'''
 const auth=db.getSiblingDB('admin').auth(restoreUser,restorePassword);
 if (!(auth === true || auth === 1 || auth.ok === 1)) throw new Error('restore authentication denied');
-const session=db.getMongo().startSession();
+'''+role_guard+'''const session=db.getMongo().startSession();
 try {
  session.withTransaction(()=>{
   const stage=session.getDatabase('shadowops_identity_staging');

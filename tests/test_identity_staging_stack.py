@@ -96,6 +96,16 @@ try {
    shell(auth(backup_v3,passwords[backup_v3])+'db.getSiblingDB("shadowops_identity_staging").admin_native_stepup_journal.insertOne({_id:"forbidden"});')
   with self.assertRaises(AssertionError):
    shell(backup.atlas_export_script('fixture_atlas_backup',legacy_backup_password,include_lifecycle=True))
+  broad='fixture_v3_broad';broad_password=secrets.token_hex(24)
+  shell(root+'admin.createUser('+json.dumps({'user':broad,'pwd':broad_password,'roles':[{'role':'readWrite','db':backup.DATABASE}]})+');')
+  with self.assertRaises(AssertionError):
+   shell(backup.atlas_export_script(broad,broad_password,include_lifecycle=True))
+  # Even the expected role name must not hide a wildcard or extra privilege.
+  wildcard=[{'resource':{'db':backup.DATABASE,'collection':''},'actions':['find']}]
+  shell(root+'admin.grantPrivilegesToRole('+json.dumps(backup_v3)+','+json.dumps(wildcard)+');')
+  with self.assertRaises(AssertionError):
+   shell(backup.atlas_export_script(backup_v3,passwords[backup_v3],include_lifecycle=True))
+  shell(root+'admin.revokePrivilegesFromRole('+json.dumps(backup_v3)+','+json.dumps(wildcard)+');')
   legacy=json.loads(shell(backup.atlas_export_script('fixture_atlas_backup',legacy_backup_password)))
   self.assertEqual(legacy['schema'],2)
   fresh=json.loads(shell(backup.atlas_export_script(backup_v3,passwords[backup_v3],include_lifecycle=True)))
@@ -115,6 +125,13 @@ try {
    shell(backup.atlas_restore_script('fixture_atlas_restore',legacy_restore_password,fresh,require_lifecycle=True))
   with self.assertRaises(AssertionError):
    shell(backup.atlas_restore_script(backup_v3,passwords[backup_v3],fresh,require_lifecycle=True))
+  with self.assertRaises(AssertionError):
+   shell(backup.atlas_restore_script(broad,broad_password,fresh,require_lifecycle=True))
+  extra=[{'resource':{'db':backup.DATABASE,'collection':backup.LIFECYCLE_JOURNAL},'actions':['update']}]
+  shell(root+'admin.grantPrivilegesToRole('+json.dumps(restore_v3)+','+json.dumps(extra)+');')
+  with self.assertRaises(AssertionError):
+   shell(backup.atlas_restore_script(restore_v3,passwords[restore_v3],fresh,require_lifecycle=True))
+  shell(root+'admin.revokePrivilegesFromRole('+json.dumps(restore_v3)+','+json.dumps(extra)+');')
   self.assertIn('IDENTITY_STAGING_QUARANTINE_RESTORE_OK',shell(
    backup.atlas_restore_script(restore_v3,passwords[restore_v3],fresh,require_lifecycle=True)))
   after=json.loads(shell(backup.atlas_export_script(backup_v3,passwords[backup_v3],include_lifecycle=True)))

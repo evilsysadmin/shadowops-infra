@@ -84,3 +84,13 @@ fields before an older image; never discard tombstones/journal, do not
 downgrade history to schema 2 or reactivate users. The legacy timer/config can
 remain until a separately reviewed cutover, but schema 2 cannot certify a
 lifecycle-enabled restore.
+
+Atlas schema 3 export and restore scripts now also preflight the authenticated
+effective database privileges immediately after authentication: exactly one
+versioned role in `admin`, expected authenticated user, the six collection
+resources and exact FIND or FIND/INSERT actions, no wildcard or extra privilege.
+A matching role name alone is insufficient. The disposable TLS fixture verifies
+rejection of a built-in broad user, the old v2 roles, an extra wildcard on the
+expected backup role and an extra update on the expected restore role. Restore
+still targets an empty disposable fixture only in these tests. Schema 2 and
+local networkless root rehearsal paths retain their existing auth contracts.
