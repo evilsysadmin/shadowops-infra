@@ -210,3 +210,84 @@ finally: suite.tearDown()`,vdir],{cwd:root}).toString().trim();
  assert.equal((await vite.handle(await signedRequest(asset),env,opts)).status,401);
  assert.equal(reads.length,previousReads);
 });
+
+test('reviewed Tactics API relay demands live cookie, signs exact request, never proxies arbitrary origins',async()=>{
+ const vdir=join(dir,'tactics-relay');
+ execFileSync('python3',['-c',`import sys,json
+sys.path[:0]=["scripts","tests"]
+from pathlib import Path
+import test_project_private_r2_package as fixture
+import project_private_r2_package as package
+import project_private_r2_worker as worker
+suite=fixture.VitePackageTests()
+suite.setUp()
+target=Path(sys.argv[1]);target.mkdir()
+try:
+ descriptor=suite.root/"config/projects/tactics-of-matthias.json"
+ item=json.loads(descriptor.read_text())
+ item["backend"]["relay"]={"profile":"tactics-runs-v1","origin":"https://tactics-api-staging.shadowops.dpdns.org"}
+ descriptor.write_text(json.dumps(item))
+ path,digest=suite.archive(suite.files)
+ package.prepare("tactics-of-matthias",path,fixture.SHA,suite.vite_receipt(digest),target/"candidate",root=suite.root)
+ worker.package_worker("tactics-of-matthias",target/"candidate",target/"edge",root=suite.root)
+finally:suite.tearDown()`,vdir],{cwd:root});
+ const {createHash,createHmac}=await import('node:crypto');
+ const relay=await import('file://'+join(vdir,'edge','_worker.js'));
+ const host='https://staging.tactics.shadowops.dpdns.org',origin='https://tactics-api-staging.shadowops.dpdns.org';
+ const cookieName='__Host-tactics_staging',signed=await token('tactics');
+ const id='run-'+'b'.repeat(64),create='/api/tactics/runs',action=create+'/'+id+'/actions',bootstrap=create+'/'+id+'/bootstrap';
+ const bytes=val=>createHash('sha256').update(val).digest('hex');
+ const forwarded=[];
+ let status=201, originError=false;
+ const env={SHADOWOPS_TACTICS_SERVICE_CREDENTIAL:proof};
+ const opts={request:async(url,init)=>{
+  if(url===relay.ISSUER+'/api/identity/jwks')return Response.json({keys:[jwk]});
+  if(url===relay.ISSUER+'/api/identity/freshness'){
+   const p=JSON.parse(init.body);
+   return Response.json({issuer:relay.ISSUER,audience:'tactics',subject:p.subject,session_version:p.session_version,
+    token_jti:p.token_jti,account_active:true,session_active:true,token_active:true,checked_at:Math.floor(Date.now()/1000)});
+  }
+  assert.ok([origin+create,origin+action,origin+bootstrap].includes(url));
+  assert.equal(init.redirect,'manual');
+  assert.equal(init.headers.Authorization,'Bearer '+signed);
+  assert.equal(init.headers.Cookie,undefined);
+  assert.equal(init.headers['X-Forwarded-Host'],undefined);
+  assert.equal(init.headers.Origin,undefined);
+  const [,ts,mac]=init.headers['X-ShadowOps-Tactics-Origin'].split('.');
+  const expected=createHmac('sha256',proof).update(['shadowops:tactics:private-origin:v1',ts,init.method,
+    new URL(url).pathname,bytes(signed),bytes(init.body||'')].join('\n')).digest('hex');
+  assert.equal(mac,expected);
+  assert.ok(Math.abs(Number(ts)-Math.floor(Date.now()/1000))<10);
+  assert.ok(!JSON.stringify(init.headers).includes(proof));
+  forwarded.push([url,init.method,init.body]);
+  return Response.json({runId:id,worldVersion:1}, {status,headers:{'Set-Cookie':'bad=1','Location':'https://else.invalid/',...(originError?{'X-ShadowOps-Tactics-Origin-Error':'proof'}:{})}});
+ }};
+ const request=(path,method='POST',data='{}',originValue=host,cookie=signed)=>new Request(host+path,{
+  method,headers:{...(cookie?{Cookie:cookieName+'='+cookie}:{}),Origin:originValue,
+   'Content-Type':'application/json',Authorization:'Bearer not-trusted',
+   'X-ShadowOps-Tactics-Origin':'forged','X-Forwarded-Host':'bad.invalid'},
+  ...(method==='POST'?{body:data}:{})});
+ assert.equal((await relay.handle(request(create,'POST','{}',host,null),env,opts)).status,401);
+ assert.equal((await relay.handle(request(create,'POST','{}','https://foreign.invalid'),env,opts)).status,403);
+ assert.equal((await relay.handle(request(create+'?target=evil'),env,opts)).status,400);
+ assert.equal((await relay.handle(request(create,'GET'),env,opts)).status,405);
+ assert.equal((await relay.handle(request(action,'POST','x'.repeat(4100)),env,opts)).status,413);
+ assert.equal((await relay.handle(request(action,'POST','not-json'),env,opts)).status,400);
+ assert.equal(forwarded.length,0);
+ const accepted=await relay.handle(request(create,'POST','{"requestId":"0123456789abcdef0123456789abcdef"}'),env,opts);
+ assert.equal(accepted.status,201);
+ assert.equal(accepted.headers.get('Set-Cookie'),null);
+ assert.equal(accepted.headers.get('Location'),null);
+ assert.deepEqual(await accepted.json(),{runId:id,worldVersion:1});
+ status=200;
+ assert.equal((await relay.handle(request(bootstrap,'GET'),env,opts)).status,200);
+ status=409;
+ assert.equal((await relay.handle(request(action),env,opts)).status,409);
+ status=302;
+ assert.equal((await relay.handle(request(action),env,opts)).status,503);
+ status=403;originError=true;
+ assert.equal((await relay.handle(request(action),env,opts)).status,503);
+ assert.equal(forwarded.length,5);
+ assert.equal((await relay.handle(request('/api/tactics/admin'),env,opts)).status,405);
+ assert.equal(forwarded.length,5);
+});

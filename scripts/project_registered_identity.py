@@ -27,10 +27,11 @@ PORTAL_AUDIENCE = "universe-portal"
 PORTAL_ORIGIN = "https://staging.shadowops.dpdns.org"
 LEGACY_RUNTIME_AUDIENCES = LEGACY_CONSUMERS | {"chess-studio"}
 MAX_RUNTIME_CONSUMERS = 25
-# protected-web-v1 keeps audience == project. A private-r2-godot-v1 project
+# protected-web-v1 keeps audience == project. A private R2 project
 # may register a shorter audience, which is always its hostname label.
-PROFILES = ("protected-web-v1", "private-r2-godot-v1")
-AUDIENCE_ALIAS_PROFILES = ("private-r2-godot-v1",)
+# The Vite profile uses the same reviewed consumer/custody transition.
+PROFILES = ("protected-web-v1", "private-r2-godot-v1", "private-r2-vite-v1")
+AUDIENCE_ALIAS_PROFILES = ("private-r2-godot-v1", "private-r2-vite-v1")
 
 
 def _eligible(name, item):
