@@ -25,6 +25,14 @@ COMMENT={'id':456,'user':OWNER,'author_association':'OWNER',
 
 
 class Plan(unittest.TestCase):
+    def test_workflows_accept_project_id_variable_or_existing_environment_secret(self):
+        root=Path(__file__).resolve().parents[1]
+        for name in ('identity-staging-lifecycle-role-plan.yml','identity-staging-operations.yml'):
+            workflow=(root/'.github/workflows'/name).read_text()
+            self.assertEqual(workflow.count('IDENTITY_ATLAS_PROJECT_ID: ${{ vars.IDENTITY_ATLAS_PROJECT_ID || secrets.IDENTITY_ATLAS_PROJECT_ID }}'),1)
+            self.assertIn('ATLAS_API_PUBLIC_KEY: ${{ secrets.IDENTITY_ATLAS_API_PUBLIC_KEY }}',workflow)
+            self.assertIn('ATLAS_API_PRIVATE_KEY: ${{ secrets.IDENTITY_ATLAS_API_PRIVATE_KEY }}',workflow)
+
     def test_child_admits_only_exact_owner_current_main(self):
         def call(comment=COMMENT,main=SHA):
             return Mock(side_effect=[ISSUE,comment,{'object':{'sha':main}}])

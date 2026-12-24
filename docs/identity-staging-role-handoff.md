@@ -233,8 +233,8 @@ Concurrent administrators can still race API updates; verify the plan and
 avoid concurrent role changes. Neither action has been tested against a live
 Atlas project yet.
 
-The Actions staging environment needs `IDENTITY_ATLAS_PROJECT_ID` as a variable
-and `IDENTITY_ATLAS_API_PUBLIC_KEY` and `IDENTITY_ATLAS_API_PRIVATE_KEY` as
+The Actions staging environment needs `IDENTITY_ATLAS_PROJECT_ID` as a variable (preferred) or existing
+environment secret of the same name, and `IDENTITY_ATLAS_API_PUBLIC_KEY` and `IDENTITY_ATLAS_API_PRIVATE_KEY` as
 secrets, in addition to the three existing database URI secrets. The API key
 must have Atlas project-level Database Access Admin and read-only project
 access; it can manage database users and roles across that project and must be
