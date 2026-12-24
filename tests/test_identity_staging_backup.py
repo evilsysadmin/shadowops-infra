@@ -181,3 +181,22 @@ class BackupTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+class AtlasLifecyclePrivilegePreflightTests(unittest.TestCase):
+ def test_v3_atlas_roles_are_checked_but_legacy_and_local_root_paths_unchanged(self):
+  user='fixture_operator';password='synthetic-password-1234'
+  v3_export=backup.atlas_export_script(user,password,include_lifecycle=True)
+  v3_restore=backup.atlas_restore_script(user,password,snapshot_v3(),require_lifecycle=True)
+  for script,role in ((v3_export,'shadowops_identity_staging_backup_v3'),(v3_restore,'shadowops_identity_staging_restore_v3')):
+   self.assertIn(role,script)
+   self.assertIn('connectionStatus:1,showPrivileges:true',script)
+   self.assertIn('authenticatedUserRoles.length!==1',script)
+   self.assertIn('admin_native_stepup_journal:find',script)
+   self.assertIn('expectedPrivileges.every',script)
+  self.assertNotIn('admin_native_stepup_journal:insert',v3_export)
+  self.assertIn('admin_native_stepup_journal:insert',v3_restore)
+  for script in (backup.atlas_export_script(user,password),
+                 backup.atlas_restore_script(user,password,snapshot_v2()),
+                 backup.export_script(password,include_lifecycle=True),
+                 backup.restore_script(password,snapshot_v3(),require_lifecycle=True)):
+   self.assertNotIn('connectionStatus:1',script)
