@@ -1,0 +1,101 @@
+# Native account lifecycle: staging observatory contract
+
+Status: **offline preview only**. No browser mutation route, DB writer,
+workflow dispatch, signer enrollment, role provisioning or production change.
+
+The Identity platform `admin` role is already checked by the protected
+observatory. Its inventory Mongo principal is read-only by design; listing
+accounts is not authorization to suspend or delete them. The native account
+registration always assigns `user`. Legacy aliases are not native accounts.
+
+## State transitions
+
+| Command | Required state | Result | Credential and recovery material |
+| --- | --- | --- | --- |
+| Suspend | active | admin-suspended | retained, disabled |
+| Reactivate | admin-suspended | active | retained |
+| Revoke sessions | active | active | retained |
+| Retire account | admin-suspended | admin-retired | erased |
+
+All commands advance the session version and revoke every Identity browser
+session, including reactivation. Retirement additionally advances the
+credential version; the UUID, source, alias reservation, original registration
+date and user role remain in the tombstone. No cascade to application saves,
+profiles, access history or assets. Retired is terminal in this contract. The
+existing unique (environment, source, alias_key) index must remain; never reuse
+an old UUID or free a name for another user to claim. Hard purge or alias reuse
+requires a separate retention/ownership decision and verified application-by-
+application data handling; do not describe this retirement as full erasure.
+
+Only exact native staging `user` documents are eligible. Any admin target,
+including the actor and the last admin, is blocked. Unknown/missing roles,
+legacy principals, production and `credential-staged-disabled` incident
+accounts are excluded. This prevents a convenience reactivation from undoing
+the existing offline administrative suspension.
+
+## Confirmation and approval
+
+The user-facing observatory should display the selected account's state and
+specific consequences, require an explicit action and exact alias confirmation
+(no automatic execution), and warn that saved games are not erased. Retirement
+requires a prior confirmed suspension. The UUID, expected alias, current state,
+credential and session versions, requesting admin UUID and both of their
+versions, action, environment, review/evidence, nonce, action-specific policy
+generation and expiry are bound into one domain-separated, dual-signed
+approval. A role alone, a GitHub issue alone, a typed alias alone, or a stale
+browser list never authorizes mutation. Existing suspension signatures do not
+authorize these new actions.
+
+The offline Go preview verifies two independently pinned Ed25519 signatures,
+time, exact authoritative account snapshots and allowed transitions. It
+returns the before/after state and revocation intent but does not touch Mongo.
+The preview is NOT an executable approval, nonce check or proof of a currently
+enrolled signer policy. No caller may treat it as permission to write.
+
+## Remaining implementation before enabling writes
+
+1. Decide and review lifecycle authorization and governance. Preserve dual
+   signing for these new commands unless a separately approved policy
+   explicitly changes it. Provision independent public trust roots and
+   action-specific current policies; the old suspension policy is not valid
+   here. Do not copy private keys into the web service/CI. A protected admin
+   step-up, anti-CSRF and rate limiting remain necessary for any eventual
+   browser request; they are not substitutes for independent approval.
+2. Build an isolated, bounded executor: validate the signed request on every
+   transaction retry; read current actor and target rows in one majority
+   snapshot transaction; check role, environment, source, state, credential
+   and session versions (with strict CAS); write-fence the actor and current
+   signer policy to conflict with concurrent role changes or key rotation;
+   update target; delete target sessions; erase credential_hash and
+   recovery_digest only on retirement; insert a minimal append-only audit
+   event using a unique non-TTL action/nonce constraint. Replay, expiry,
+   stale actor/target, commit failures and unexpected state must roll back all
+   mutations. No session handles, credential material, raw signatures, or
+   private evidence in the audit/dispatch logs.
+3. Separately provision a least-privilege staging operator principal (account
+   find/update, session remove, policy find/update fence, journal insert and
+   listIndexes; no account delete, no app data access, no journal
+   update/remove). Mongo collection RBAC cannot limit fields; treat account
+   update as sensitive and isolate the executor from public runtime,
+   inventory and backup custody. Separate schema and policy maintainers from
+   execution. Verify backups, restore and anti-replay for policy/journal and
+   tombstones before use.
+4. Integration tests on a disposable authenticated TLS replica: all command
+   transitions, anti-replay, key retirement, actor role changes, failed
+   journal writes, simultaneous login/recovery/refresh, cross-environment and
+   legacy isolation, no alias re-registration after retirement and no product
+   profile deletion. The Identity app freshness path fences the account and
+   source-session versions; consumers that validate JWTs offline may retain a
+   previously issued token until expiry. Verify each game's actual revocation
+   behavior before promising immediate app logout.
+5. Exercise the observatory entry point with ordinary and admin synthetic
+   accounts: guest/non-admin denial, explicit confirmation, cancel with no
+   writes, stale version conflict, reviewed approval binding, and successful
+   read-back after commit. Verify credential/backup-code login fails for
+   suspended and retired accounts; only lifecycle-suspended accounts can be
+   reactivated. No real account is modified until these gates pass.
+
+Current contracts:
+- [Native account enrollment and recovery](../services/identity/issuance/NATIVE-ACCOUNTS.md)
+- [Existing role operator and Atlas handoff](identity-staging-role-handoff.md)
+- [Read-only inventory](../services/identity/admininventory/README.md)
