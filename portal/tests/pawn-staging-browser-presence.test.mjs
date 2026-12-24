@@ -77,7 +77,14 @@ test('ambiguous logout never triggers a second revocation POST',async()=>{
 });
 test('workflow installs browser before fixture secrets, PR cannot run live job',()=>{
  const flow=readFileSync(new URL('../../.github/workflows/pawn-staging-presence-verify.yml',import.meta.url),'utf8');
- assert.ok(flow.indexOf('npm ci --ignore-scripts')<flow.indexOf('secrets.PORTAL_E2E_USERNAME'));
+ const install=flow.indexOf('bash scripts/install_pawn_presence_browser.sh browser');
+ const setup=readFileSync(new URL('../../scripts/install_pawn_presence_browser.sh',import.meta.url),'utf8');
+ assert.ok(install>=0&&install<flow.indexOf('secrets.PORTAL_E2E_USERNAME'));
+ assert.ok(flow.includes('bash scripts/install_pawn_presence_browser.sh dependencies'));
+ assert.ok(setup.includes('npm install --ignore-scripts --no-audit --no-fund --package-lock=false'));
+ assert.ok(setup.includes('require("@playwright/test/package.json").version!==p'));
+ assert.ok(setup.includes('./node_modules/.bin/playwright install --with-deps chromium'));
+ assert.doesNotMatch(flow+'\n'+setup,/cache-dependency-path|npm ci|npx playwright/);
  assert.ok(flow.includes("github.event_name == 'workflow_dispatch'"));
  assert.ok(flow.includes("github.ref == 'refs/heads/main'"));
  assert.equal(flow.match(/secrets\./g).length,2);
