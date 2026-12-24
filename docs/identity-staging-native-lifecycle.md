@@ -1,6 +1,6 @@
 # Native account lifecycle: staging observatory contract
 
-Status: **offline executor and preview; no live activation**. No browser mutation route, DB writer,
+Status: **offline executor and preview; no live activation**. No browser mutation route, deployed operator,
 workflow dispatch, signer enrollment, role provisioning or production change.
 
 The Identity platform `admin` role is already checked by the protected
@@ -52,7 +52,7 @@ returns the before/after state and revocation intent but does not touch Mongo.
 The preview is NOT an executable approval, nonce check or proof of a currently
 enrolled signer policy. No caller may treat it as permission to write.
 
-## Remaining implementation before enabling writes
+## Implementation and remaining gates before enabling writes
 
 1. Decide and review lifecycle authorization and governance. Preserve dual
    signing for these new commands unless a separately approved policy
@@ -108,3 +108,11 @@ no policy or index is created by the executor. It does not need `find` on
 accounts and cannot read credential material. An independently provisioned
 schema and signer ceremony, authenticated operator-only DB principal and
 protected request handoff still gate any live use.
+
+The disposable SCRAM/TLS fixture now runs the executor with exactly these
+collection privileges, and checks deny boundaries (account/hash and audit
+reads, account deletion, policy enrollment, audit changes/DDL, other signer
+policies, session/token creation and unrelated game data). It is isolated to
+the test replica and does not provision any live principal. The database
+role can update account and policy documents at collection scope, not just
+specific fields; that limitation remains an independent trust boundary.
