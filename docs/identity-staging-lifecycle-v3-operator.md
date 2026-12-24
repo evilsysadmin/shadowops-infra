@@ -76,12 +76,15 @@ connection strings, record contents or credentials.
 The existing protected staging role-plan workflow still supports read-only
 `identity-lifecycle-role-plan <infra-sha>`. Once the owner has configured
 the existing staging Atlas project ID and scoped administration credential,
-run that observation first. It must confirm all three legacy principals
-are already assigned their exact collection-scoped roles and the four
-versioned definitions are either missing or exact. A conflict or broader
+run that observation first. It must confirm all three legacy principals retain either their exact
+collection-scoped roles or their recognized database-scoped staging roles.
+The latter is an intentionally supported predecessor: use expand and
+contract, create new definitions and separate candidate principals before
+changing active service configuration. The three collection-scoped and
+four versioned definitions must be missing or exact. A conflict or unknown
 assignment blocks preparation rather than silently changing privileges.
 
-A distinct owner request can then prepare only the four role definitions:
+A distinct owner request can then prepare only these seven role definitions:
 
 ```text
 /shadowops staging identity-lifecycle-role-prepare <current-infra-sha>
@@ -89,13 +92,14 @@ A distinct owner request can then prepare only the four role definitions:
 
 The same protected staging workflow and concurrency group independently
 verify the immutable owner comment, exact main, fixed confirmation and
-project/cluster binding. Before each POST it rechecks the full role plan
+project/cluster binding. Before each POST it rechecks the full role plan,
+including the private exact old principal paths, assignments and scopes,
 and owner admission. It creates only missing fixed roles, never PATCHes,
 deletes or assigns one, and reads back the exact definitions. A fresh
 explicit request reconciles a partially completed preparation without
 repeating a successful creation. An ambiguous response stops and reports
 unverified writes, not success. No URI, username, credential or API error
-is logged. This does **not** create database principals or the journal index,
+is logged. The current database-scoped runtime remains untouched. This does **not** create database principals or the journal index,
 enable the lifecycle endpoint, install a host operator or change accounts.
 
 ## One-time owner bootstrap (after review and merge)
