@@ -107,3 +107,7 @@ export ROLE_TEST_SCHEMA_URI="mongodb://role_test_schema:$role_schema_pass@127.0.
 export ROLE_TEST_BOOTSTRAP_URI="mongodb://role_test_bootstrap:$role_bootstrap_pass@127.0.0.1:27019/shadowops_identity_staging$suffix&tlsCAFile=$cert_dir/ca.pem"
 export ROLE_TEST_EXECUTOR_URI="mongodb://role_test_executor:$role_executor_pass@127.0.0.1:27019/shadowops_identity_staging$suffix&tlsCAFile=$cert_dir/ca.pem"
 go test -race -count=1 -v ./cmd/role-operator -run '^TestAuthenticatedTLSRoleCommand$'
+
+go test -race -count=1 -v ./revocation -run '^TestAuthenticatedTLSNativeLifecycle$'
+
+go test -race -count=1 -v ./issuance -run '^TestAuthenticatedTLSNativeStepUp$'

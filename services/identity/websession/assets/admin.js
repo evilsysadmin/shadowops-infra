@@ -59,14 +59,21 @@
       details.append(list); identity.append(details);
     }
     const badge=document.createElement('span'); const enabled=account.state==='active' && !account.credentialsDisabled;
-    badge.className=enabled?'badge':'badge disabled'; badge.textContent=enabled?'Activa':account.credentialsDisabled?'Acceso deshabilitado':'No activa';
+    badge.className=enabled?'badge':'badge disabled'; badge.textContent=enabled?'Activa':account.state==='admin-retired'?'Borrada':account.state==='admin-suspended'?'Suspendida':account.credentialsDisabled?'Acceso deshabilitado':'No activa';
     const sessions=document.createElement('div'); sessions.className='sessions';
     const count=document.createElement('strong'); count.textContent=String(account.currentSessions);
     const label=document.createElement('small'); label.textContent=account.currentSessions===1?'sesión vigente':'sesiones vigentes'; sessions.append(count,label);
-    item.append(identity,badge,sessions); return item;
+    item.append(identity,badge,sessions);
+    if (typeof account.subject==='string' && typeof account.name==='string' && account.state!=='admin-retired') {
+      const manage=document.createElement('button'); manage.type='button'; manage.className='manage-entry'; manage.textContent='Gestionar';
+      manage.setAttribute('aria-label','Gestionar cuenta '+account.name);
+      manage.addEventListener('click',()=>openManagement(account.subject,account.name));
+      item.append(manage);
+    }
+    return item;
   }
   async function load(append=false) {
-    if (busy) return; busy=true; if (!append) paginated=false; else paginated=true; status('Cargando cuentas…'); $('next').disabled=true; $('refresh').disabled=true; $('logout').disabled=true;
+    if (busy || $('manage-account').open) return; busy=true; if (!append) paginated=false; else paginated=true; status('Cargando cuentas…'); $('next').disabled=true; $('refresh').disabled=true; $('logout').disabled=true;
     try {
       const response=await send('/api/identity/admin/accounts',{after:append?cursor:'',limit:20});
       if (response.status===401) { clearObservatory(); $('account-list').replaceChildren(); $('chronicles-list').replaceChildren(); $('chronicles-status').textContent=''; $('chronicles-next').hidden=true; chroniclesCursor=''; cursor=''; $('next').hidden=true; $('signin').hidden=false; $('accounts').hidden=true; $('logout').hidden=true; status('Inicia sesión con una cuenta administradora.'); return; }
@@ -118,6 +125,100 @@
     }
     finally { button.disabled=false; $('chronicles-next').disabled=false; }
   }
+  const actionText={
+    'native-suspend':['Suspender cuenta','Impide iniciar sesión y revoca todas las sesiones vigentes. Se podrá reactivar.'],
+    'native-reactivate':['Reactivar cuenta','Restablece el acceso de la cuenta sin recuperar sesiones anteriores.'],
+    'native-revoke-sessions':['Cerrar todas las sesiones','Obliga a esta cuenta a iniciar sesión de nuevo. No cambia su estado.'],
+    'native-retire':['Borrar cuenta','Retira la cuenta y elimina sus credenciales y sesiones. El alias queda reservado; las partidas guardadas no se borran. No se puede reactivar.']
+  };
+  const dialog=$('manage-account');
+  let management=null, managementBusy=false, challenge=null;
+  const setManageStatus=message=>{$('manage-status').textContent=message;};
+  function clearChallenge(){
+    challenge=null; $('manage-alias').value=''; $('manage-password').value='';
+    $('manage-confirm').hidden=true; $('manage-submit').disabled=true;
+    $('manage-actions').replaceChildren(); $('manage-actions').hidden=true;
+  }
+  function updateManagementControls(){
+    $('manage-cancel').disabled=managementBusy; $('manage-back').disabled=managementBusy;
+    $('manage-alias').disabled=managementBusy; $('manage-password').disabled=managementBusy;
+    $('manage-submit').disabled=managementBusy || !challenge || Date.parse(challenge.expiresAt)<=Date.now() ||
+      $('manage-alias').value!==management?.name || !$('manage-password').value;
+    for(const button of $('manage-actions').querySelectorAll('button'))button.disabled=managementBusy;
+  }
+  function manageFailure(code){
+    return code===404?'La gestión de cuentas aún no está habilitada en staging.'
+      :code===401?'Sesión o contraseña no válida. Vuelve a verificar la cuenta.'
+      :code===409?'La cuenta o autorización ha cambiado. Consulta de nuevo antes de continuar.'
+      :code===403?'Operación no autorizada.'
+      :code===429?'Demasiados intentos. Espera antes de volver a consultar.'
+      :'No se pudo confirmar la operación. Actualiza el listado antes de volver a intentarlo.';
+  }
+  function showManagementActions(result){
+    if (!Array.isArray(result.actions)) throw Error('invalid');
+    const actions=result.actions.filter(action=>Object.hasOwn(actionText,action));
+    if(!actions.length){setManageStatus('Esta cuenta está protegida o no admite cambios.');return;}
+    setManageStatus('Elige qué hacer con esta cuenta.');
+    for(const action of actions){
+      const button=document.createElement('button'); button.type='button';button.textContent=actionText[action][0];
+      if(action==='native-retire')button.className='danger';
+      button.addEventListener('click',()=>prepareManagement(action)); $('manage-actions').append(button);
+    }
+    $('manage-actions').hidden=false;
+  }
+  async function prepareManagement(action){
+    if(managementBusy || !management || !dialog.open)return;
+    const target=management; managementBusy=true; clearChallenge(); updateManagementControls();setManageStatus('Comprobando permisos…');
+    try{
+      const response=await send('/api/identity/admin/accounts/manage/prepare',{subject:target.subject,...(action?{action}:{})});
+      if(!dialog.open || management!==target)return;
+      if(!response.ok){setManageStatus(manageFailure(response.status));return;}
+      const result=await response.json();
+      if(result.subject!==target.subject || result.name!==target.name || !Array.isArray(result.actions))throw Error('invalid');
+      if(!action){showManagementActions(result);return;}
+      if(!result.actions.includes(action) || !Object.hasOwn(actionText,action) || typeof result.challenge!=='string' || !result.challenge ||
+        !Number.isFinite(Date.parse(result.expiresAt)) || Date.parse(result.expiresAt)<=Date.now())throw Error('invalid');
+      challenge={value:result.challenge,expiresAt:result.expiresAt};
+      $('manage-action-title').textContent=actionText[action][0];$('manage-explanation').textContent=actionText[action][1];
+      $('manage-submit').textContent=actionText[action][0];$('manage-submit').classList.toggle('danger',action==='native-retire');
+      $('manage-confirm').hidden=false;setManageStatus('');
+    }catch{setManageStatus('No se pudo verificar esta cuenta. Cierra y actualiza el listado.');}
+    finally{managementBusy=false;updateManagementControls();if(dialog.open && challenge)$('manage-alias').focus();}
+  }
+  function openManagement(subject,name){
+    if (busy || managementBusy || dialog.open || $('accounts').hidden)return;
+    management={subject,name};clearChallenge();$('manage-name').textContent=name;dialog.showModal();prepareManagement();
+  }
+  function closeManagement(){
+    // Clear the credential and one-time challenge before closing; the native
+    // close event is asynchronous and must not race an immediately reopened row.
+    clearChallenge();management=null;setManageStatus('');dialog.close();
+  }
+  $('manage-cancel').addEventListener('click',()=>{if(!managementBusy)closeManagement();});
+  dialog.addEventListener('cancel',event=>{event.preventDefault();if(!managementBusy)closeManagement();});
+  dialog.addEventListener('close',()=>{if(!dialog.open){clearChallenge();management=null;setManageStatus('');}});
+  $('manage-back').addEventListener('click',()=>prepareManagement());
+  $('manage-alias').addEventListener('input',updateManagementControls);
+  $('manage-password').addEventListener('input',updateManagementControls);
+  $('manage-confirm').addEventListener('submit',async event=>{
+    event.preventDefault();updateManagementControls();
+    if($('manage-submit').disabled || !management || !challenge || !dialog.open)return;
+    const target=management;
+    const request={challenge:challenge.value,confirmation:$('manage-alias').value,password:$('manage-password').value};
+    managementBusy=true;clearChallenge();updateManagementControls();setManageStatus('Aplicando el cambio…');
+    try{
+      const pending=send('/api/identity/admin/accounts/manage/execute',request);
+      request.password='';request.challenge='';
+      const response=await pending;
+      if(!dialog.open || management!==target)return;
+      if(response.status!==204){setManageStatus(manageFailure(response.status));return;}
+      closeManagement();await load();status('Cambio aplicado a '+target.name+'.');
+    }catch{setManageStatus('No se pudo confirmar el resultado. Cierra y actualiza el listado. No se reintentará automáticamente.');}
+    finally{request.password='';request.challenge='';managementBusy=false;updateManagementControls();}
+  });
+  setInterval(()=>{if(dialog.open && challenge && Date.parse(challenge.expiresAt)<=Date.now() && !managementBusy){
+    clearChallenge();setManageStatus('La autorización ha caducado. Cierra y consulta la cuenta de nuevo.');updateManagementControls();
+  }},1000);
   $('chronicles-load').addEventListener('click',()=>loadChronicles());
   $('chronicles-next').addEventListener('click',()=>loadChronicles(true));
   $('refresh').addEventListener('click',()=>load()); $('next').addEventListener('click',()=>load(true));
