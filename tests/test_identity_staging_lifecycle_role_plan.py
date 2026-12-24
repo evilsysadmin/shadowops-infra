@@ -43,7 +43,15 @@ class Plan(unittest.TestCase):
     def test_missing_config_no_client_and_denied_no_details(self):
         admit=Mock(return_value=('456',SHA))
         factory=Mock(side_effect=RuntimeError('sensitive raw data'))
-        self.assertEqual(p.observe({},admit=admit,factory=factory)['status'],'missing-existing-atlas-configuration')
+        missing=p.observe({},admit=admit,factory=factory)
+        self.assertEqual(missing['status'],'missing-existing-atlas-configuration')
+        self.assertEqual(missing['missing_configuration_names'],[
+            'IDENTITY_ATLAS_PROJECT_ID','IDENTITY_ATLAS_API_PUBLIC_KEY','IDENTITY_ATLAS_API_PRIVATE_KEY',*p.URI_KEYS])
+        partial={k:'private-test-value' for k in p.KEYS}
+        partial['ATLAS_API_PRIVATE_KEY']=''
+        missing=p.observe(partial,admit=admit,factory=factory)
+        self.assertEqual(missing['missing_configuration_names'],['IDENTITY_ATLAS_API_PRIVATE_KEY'])
+        self.assertNotIn('private-test-value',str(missing))
         factory.assert_not_called()
         env={k:'private-test-value' for k in p.KEYS}
         report=p.observe(env,admit=admit,factory=factory)

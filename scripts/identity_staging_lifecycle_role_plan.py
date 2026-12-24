@@ -81,8 +81,12 @@ def role_plan(client, project, uris):
 
 def observe(env, *, admit=admitted, factory=manager.Client):
     request,infra=admit(env)
-    if any(not env.get(key) for key in KEYS):
-        return {'request_id':request,'infra_sha':infra,'status':'missing-existing-atlas-configuration','writes':0}
+    missing=[{'ATLAS_API_PUBLIC_KEY':'IDENTITY_ATLAS_API_PUBLIC_KEY',
+              'ATLAS_API_PRIVATE_KEY':'IDENTITY_ATLAS_API_PRIVATE_KEY'}.get(key,key)
+             for key in KEYS if not env.get(key)]
+    if missing:
+        return {'request_id':request,'infra_sha':infra,'status':'missing-existing-atlas-configuration',
+                'missing_configuration_names':missing,'writes':0}
     try:
         client=factory(env['ATLAS_API_PUBLIC_KEY'],env['ATLAS_API_PRIVATE_KEY'])
         result=role_plan(client,env['IDENTITY_ATLAS_PROJECT_ID'],[env[k] for k in URI_KEYS])
