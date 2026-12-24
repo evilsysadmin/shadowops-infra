@@ -80,7 +80,8 @@ def command(mode,hashes):
 
 
 def exact_receipt(state,content,reader,mode):
-    require(state=='SUCCEEDED' and getattr(content,'exit_code',None)==0
+    code=getattr(content,'exit_code',None)
+    require(state=='SUCCEEDED' and type(code) is int and code==0
             and mode in OPERATIONS and dispatch.SHA.fullmatch(reader))
     output=str(getattr(content,'text','') or '').strip().splitlines()
     require(len(output)==len(OPERATIONS[mode]))

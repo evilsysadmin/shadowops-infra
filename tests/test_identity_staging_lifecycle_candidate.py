@@ -129,7 +129,7 @@ class CandidateEvidenceTests(unittest.TestCase):
                 with self.assertRaises(ValueError) as err:
                     candidate.exact_receipt('SUCCEEDED',SimpleNamespace(exit_code=0,text=invalid),READER,mode)
                 self.assertNotIn('private-fixture',str(err.exception))
-            for state,code in [('FAILED',0),('SUCCEEDED',1),('SUCCEEDED',None)]:
+            for state,code in [('FAILED',0),('SUCCEEDED',1),('SUCCEEDED',False),('SUCCEEDED',0.0),('SUCCEEDED','0'),('SUCCEEDED',None)]:
                 with self.assertRaises(ValueError):
                     candidate.exact_receipt(state,SimpleNamespace(exit_code=code,text=output),READER,mode)
 
