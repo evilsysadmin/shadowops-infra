@@ -1,0 +1,91 @@
+"""Offline registered backend plan. No provider or registry network."""
+import datetime as dt
+import json
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+from unittest.mock import Mock
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+import project_registered_backend_plan as plan
+import staging_dispatch as dispatch
+
+INFRA="a"*40
+SOURCE="b"*40
+DIGEST="sha256:"+"c"*64
+URI="mongodb+srv://opaque-user:opaque-secret@cluster.example.mongodb.net/shadowops_tactics_staging?tls=true&authSource=admin"
+NOW=dt.datetime.fromisoformat('2026-12-24T17:00:00+00:00')
+USER={"id":dispatch.OWNER_ID,"login":dispatch.OWNER,"type":"User"}
+
+class PlanTests(unittest.TestCase):
+    def env(self):
+        return {key+"_PRESENT":"true" for key in plan.REQUIRED if key!="TACTICS_STAGING_MONGO_URI"}|{"TACTICS_STAGING_MONGO_URI":URI}
+
+    def test_only_named_presence_and_uri_syntax_printed(self):
+        env=self.env()
+        result=plan.observe(env,admit=lambda _:("7",INFRA,SOURCE),
+                            image=lambda _:{"status":"image-attested","digest":DIGEST})
+        self.assertEqual(result["missing_configuration_names"],[])
+        self.assertEqual(result["mongo_uri"],"syntax-valid")
+        self.assertEqual(result["image"]["digest"],DIGEST)
+        for key in ("mongo_privileges_verified","oci_wrapper_verified","tunnel_ownership_verified","identity_custody_verified","provisioning_authorized"):
+            self.assertFalse(result[key])
+        self.assertEqual(result["writes"],0)
+        self.assertNotIn("opaque-secret",json.dumps(result))
+        self.assertNotIn("cluster.example",json.dumps(result))
+        env.pop("TACTICS_STAGING_MONGO_URI")
+        env["OCI_PRIVATE_KEY_PRESENT"]="false"
+        result=plan.observe(env,admit=lambda _:("7",INFRA,SOURCE),
+                            image=lambda _:{"status":"registry-or-attestation-unverified"})
+        self.assertEqual(result["missing_configuration_names"],["TACTICS_STAGING_MONGO_URI","OCI_PRIVATE_KEY"])
+        self.assertEqual(result["mongo_uri"],"missing")
+        self.assertEqual(result["writes"],0)
+
+    def test_uri_strict_dedicated_tls_no_credential_disclosure(self):
+        self.assertTrue(plan.valid_mongo_uri(URI))
+        for bad in (URI.replace("shadowops_tactics_staging","shadowops_identity_staging"),
+                    URI.replace("tls=true","tls=false"),URI+"&tlsInsecure=true",
+                    URI.replace(".mongodb.net",".unrelated.invalid"),
+                    URI.replace("authSource=admin","authSource=other"),URI+"&tls=true"):
+            self.assertFalse(plan.valid_mongo_uri(bad))
+
+    def test_attestation_checks_exact_main_multi_arch_signed_digest_only(self):
+        current=Mock(return_value={"object":{"sha":SOURCE}})
+        manifest=json.dumps({"digest":DIGEST,"manifests":[
+            {"platform":{"os":"linux","architecture":"arm64"}},
+            {"platform":{"os":"linux","architecture":"amd64"}}]}).encode()
+        proc=Mock(side_effect=[subprocess.CompletedProcess([],0,stdout=manifest),
+                               subprocess.CompletedProcess([],0,stdout=manifest),
+                               subprocess.CompletedProcess([],0,stdout=b"verified but private output")])
+        self.assertEqual(plan.image_observation(SOURCE,call=current,runner=proc),
+                         {"status":"image-attested","digest":DIGEST})
+        self.assertEqual(current.call_count,2)
+        args=proc.call_args_list[-1].args[0]
+        self.assertEqual(args[:4],["gh","attestation","verify","oci://"+plan.IMAGE+"@"+DIGEST])
+        self.assertIn(SOURCE,args)
+        self.assertIn("evilsysadmin/tactics-of-matthias/.github/workflows/api.yml",args)
+        self.assertNotIn("private output",json.dumps(plan.image_observation(SOURCE,call=current,runner=Mock(side_effect=RuntimeError("secret-ish")))))
+        stale=plan.image_observation(SOURCE,call=Mock(return_value={"object":{"sha":INFRA}}),runner=Mock())
+        self.assertEqual(stale,{"status":"source-superseded"})
+
+    def test_read_only_plan_rechecks_exact_owner_comment(self):
+        env={"GITHUB_REPOSITORY":dispatch.REPO,"GITHUB_REPOSITORY_ID":str(dispatch.REPO_ID),
+             "GITHUB_REF":"refs/heads/main","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1",
+             "GITHUB_SHA":INFRA,"GITHUB_ACTOR":"github-actions[bot]","GITHUB_TRIGGERING_ACTOR":"github-actions[bot]",
+             "REQUEST_ID":"7","DISPATCH_ISSUE":"8","INFRA_SHA":INFRA,"SOURCE_SHA":SOURCE,
+             "PROJECT":plan.PROJECT,"CONFIRM":plan.CONFIRM}
+        issue={"state":"open","number":8,"user":USER,"author_association":"OWNER"}
+        comment={"id":7,"user":USER,"author_association":"OWNER","issue_url":f"https://api.github.com/repos/{dispatch.REPO}/issues/8",
+                 "created_at":"2026-12-24T16:59:00Z","updated_at":"2026-12-24T16:59:00Z",
+                 "body":f"/shadowops staging backend-plan {plan.PROJECT} {INFRA} {SOURCE}"}
+        look=Mock(side_effect=[issue,comment,{"object":{"sha":INFRA}}])
+        self.assertEqual(plan.admitted(env,now=NOW,call=look),("7",INFRA,SOURCE))
+        bad={**comment,"body":comment["body"]+" extra"}
+        with self.assertRaises(dispatch.Blocked):
+            plan.admitted(env,now=NOW,call=Mock(side_effect=[issue,bad]))
+        with self.assertRaises(dispatch.Blocked):
+            plan.admitted({**env,"PROJECT":"other"},now=NOW,call=Mock())
+
+if __name__=="__main__":
+    unittest.main()
