@@ -21,6 +21,19 @@ def snapshot_v2():
  return value
 
 
+def snapshot_v3():
+ value=snapshot_v2();value['schema']=3
+ actor=value['collections']['pending_accounts'][0]
+ actor.update(role='admin',alias_key='admin_fixture')
+ subject='22222222-2222-4222-8222-222222222222'
+ target={**actor,'_id':subject,'alias_key':'retired_fixture','role':'user','state':'admin-retired','credentials_disabled':True}
+ target.pop('credential_hash');target.pop('recovery_digest')
+ value['collections']['pending_accounts'].append(target)
+ nonce='c'*32
+ value['collections'][backup.LIFECYCLE_JOURNAL]=[{'_id':'staging:native-stepup:'+nonce,'environment':'staging','nonce':nonce,'action':'native-retire','actor':actor['_id'],'subject':subject,'from_state':'admin-suspended','to_state':'admin-retired','actor_credential_version':{'$numberLong':'3'},'actor_session_version':{'$numberLong':'7'},'expected_credential_version':{'$numberLong':'2'},'expected_session_version':{'$numberLong':'6'},'authority':'current-native-admin-password','executed_at':{'$date':{'$numberLong':'1730000000000'}}}]
+ return value
+
+
 class AtlasBackupCredentialTests(unittest.TestCase):
  def test_refuses_unsafe_credentials_without_including_them_in_error(self):
   for username,password in [('identity_root','safe-test-password-1234'),('bad name','safe-test-password-1234'),('valid_user','short'),('valid_user','bad\npassword-with-control')]:
@@ -98,6 +111,68 @@ class BackupTests(unittest.TestCase):
   self.assertNotIn('credential_hash',row);self.assertNotIn('recovery_digest',row)
   self.assertEqual(result['collections']['sessions'],[])
   self.assertEqual(result['collections']['staging_cka_tokens'],[])
+
+ def test_retired_account_stays_terminal_after_authenticated_quarantine_restore(self):
+  for factory in (snapshot,snapshot_v2):
+   with self.subTest(schema=factory()['schema']):
+    value=factory();row=value['collections']['pending_accounts'][0]
+    row.update(state='admin-retired',alias_key='retired_fixture',credentials_disabled=True,role='user')
+    original=copy.deepcopy(value); key=Fernet.generate_key()
+    restored=backup.quarantine_restore(backup.decrypt_snapshot(backup.encrypt_snapshot(value,key),key))
+    tombstone=restored['collections']['pending_accounts'][0]
+    self.assertEqual(value,original)
+    self.assertEqual(tombstone['_id'],row['_id'])
+    self.assertEqual(tombstone['alias_key'],'retired_fixture')
+    self.assertEqual(tombstone['state'],'admin-retired')
+    self.assertTrue(tombstone['credentials_disabled'])
+    self.assertEqual(tombstone['role'],'user')
+    self.assertNotIn('credential_hash',tombstone)
+    self.assertNotIn('recovery_digest',tombstone)
+    self.assertEqual(tombstone['session_version'],{'$numberLong':'8'})
+    self.assertEqual(tombstone['credential_version'],{'$numberLong':'4'})
+    self.assertEqual(restored['collections']['sessions'],[])
+    self.assertEqual(restored['collections']['staging_cka_tokens'],[])
+    self.assertEqual(backup.quarantine_restore(restored)['collections']['pending_accounts'][0]['state'],'admin-retired')
+
+ def test_v3_journal_is_authenticated_and_retained_in_opt_in_restore(self):
+  value=snapshot_v3();key=Fernet.generate_key()
+  encrypted=backup.encrypt_snapshot(value,key)
+  restored=backup.quarantine_restore(backup.decrypt_snapshot(encrypted,key),require_lifecycle=True)
+  self.assertEqual(restored['collections'][backup.LIFECYCLE_JOURNAL],value['collections'][backup.LIFECYCLE_JOURNAL])
+  self.assertEqual(restored['collections']['pending_accounts'][1]['state'],'admin-retired')
+  self.assertEqual(restored['collections']['pending_accounts'][0]['role'],'user')
+  self.assertEqual(restored['collections']['sessions'],[])
+  self.assertEqual(restored['collections']['staging_cka_tokens'],[])
+  with self.assertRaises(backup.BackupError):backup.quarantine_restore(snapshot_v2(),require_lifecycle=True)
+  default_export=backup.atlas_export_script('valid_user','safe-test-password-1234')
+  v3_export=backup.atlas_export_script('valid_user','safe-test-password-1234',include_lifecycle=True)
+  self.assertIn('snapshotSchema=2',default_export)
+  self.assertNotIn(backup.LIFECYCLE_JOURNAL,default_export)
+  self.assertIn('snapshotSchema=3',v3_export)
+  self.assertIn(backup.LIFECYCLE_JOURNAL,v3_export)
+  restore=backup.atlas_restore_script('valid_user','safe-test-password-1234',value,require_lifecycle=True)
+  self.assertIn(backup.LIFECYCLE_JOURNAL,restore)
+  self.assertIn('restore refuses nonempty destination',restore)
+  self.assertNotIn('synthetic-hash',restore)
+
+ def test_v3_direct_retirement_preserves_tombstone(self):
+  value=snapshot_v3();value['collections'][backup.LIFECYCLE_JOURNAL][0]['from_state']='active'
+  self.assertEqual(backup.quarantine_restore(value,require_lifecycle=True)['collections']['pending_accounts'][1]['state'],'admin-retired')
+
+ def test_v3_refuses_invalid_or_inconsistent_journal(self):
+  for change in (
+   lambda v:v['collections'].pop(backup.LIFECYCLE_JOURNAL),
+   lambda v:v['collections'][backup.LIFECYCLE_JOURNAL][0].update(environment='production'),
+   lambda v:v['collections'][backup.LIFECYCLE_JOURNAL][0].update(action=['native-retire']),
+   lambda v:v['collections'][backup.LIFECYCLE_JOURNAL][0].update(password='not-allowed'),
+   lambda v:v['collections'][backup.LIFECYCLE_JOURNAL][0].update(from_state='credential-staged-disabled'),
+   lambda v:v['collections'][backup.LIFECYCLE_JOURNAL][0].update(expected_credential_version={'$numberLong':'3'}),
+   lambda v:v['collections'][backup.LIFECYCLE_JOURNAL].append(copy.deepcopy(v['collections'][backup.LIFECYCLE_JOURNAL][0])),
+   lambda v:v['collections']['pending_accounts'][1].update(state='active'),
+   lambda v:v['collections']['pending_accounts'][1].update(credentials_disabled=False),
+  ):
+   value=snapshot_v3();change(value)
+   with self.assertRaises(backup.BackupError):backup.validate_snapshot(value)
 
  def test_cross_environment_and_corrupt_versions_cannot_be_restored(self):
   for mutate in [lambda v:v.update(environment='production'),lambda v:v.update(database='chronicles_staging'),lambda v:v['collections']['pending_accounts'][0].update(session_version={'$numberLong':'9223372036854775807'}),lambda v:v['collections']['pending_accounts'][0].update(environment='production')]:
