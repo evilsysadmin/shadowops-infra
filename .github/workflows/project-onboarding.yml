@@ -16,6 +16,8 @@ on:
       - 'scripts/project_registered_backend_first.py'
       - 'scripts/project_registered_backend_host_admission.py'
       - 'scripts/project_registered_backend_host_custody.py'
+      - 'scripts/project_registered_backend_provider.py'
+      - 'tests/test_project_registered_backend_provider.py'
       - 'tests/test_project_registered_backend_host_custody.py'
       - 'tests/test_project_registered_backend_host_admission.py'
       - 'tests/test_registered_backend_staging_host.py'
@@ -111,6 +113,8 @@ on:
       - 'scripts/project_registered_backend_first.py'
       - 'scripts/project_registered_backend_host_admission.py'
       - 'scripts/project_registered_backend_host_custody.py'
+      - 'scripts/project_registered_backend_provider.py'
+      - 'tests/test_project_registered_backend_provider.py'
       - 'tests/test_project_registered_backend_host_custody.py'
       - 'tests/test_project_registered_backend_host_admission.py'
       - 'tests/test_registered_backend_staging_host.py'
@@ -259,6 +263,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_project_registered_backend_first.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_backend_host_admission.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_backend_host_custody.py -v
+      - run: python3 -m unittest discover -s tests -p test_project_registered_backend_provider.py -v
       - run: python3 -m unittest discover -s tests -p test_registered_backend_staging_host.py -v
       - run: bash -n host/install-registered-backend-staging.sh && sudo visudo -cf host/registered-backend-staging.sudoers
       - run: python3 -m unittest discover -s tests -p test_staging_dispatch.py -v
