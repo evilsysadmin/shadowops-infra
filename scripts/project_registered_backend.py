@@ -167,7 +167,7 @@ def verify_local_api(project, source_sha, *, root=onboarding.ROOT, opener=None):
     """Confirm the exact booted source only on the assigned loopback address."""
     spec=target(project,root)
     require(SHA.fullmatch(source_sha or ""),"exact source required")
-    opener=opener or urllib.request.build_opener(NoRedirect())
+    opener=opener or urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     for path,expected in (("/api/ready",{"ok":True}),
         ("/api/release",{"service":spec["audience"]+"-api","environment":"staging","source_sha":source_sha})):
         try:
