@@ -89,5 +89,108 @@ class Plan(unittest.TestCase):
                 p.observe(env,admit=admit,factory=Mock())
 
 
+class Prepare(unittest.TestCase):
+    def setUp(self):
+        self.payloads={role['roleName']:role for role in p.lifecycle_payloads()}
+        self.existing={}
+        self.calls=[]
+        self.client=Mock()
+        self.client.request.side_effect=self.request
+        self.fence=Mock()
+        self.project='a'*24
+        self.uris=['synthetic-uri']*3
+        self.assignments=dict.fromkeys(('runtime','inventory','backup'),'collection-scoped')
+        self.observe_patch=patch.object(p,'role_plan',side_effect=self.plan)
+        self.observe_patch.start()
+        self.addCleanup(self.observe_patch.stop)
+
+    def plan(self,client,project,uris):
+        assert client is self.client and project==self.project and uris==self.uris
+        return {'existing_assignments':dict(self.assignments),'versioned_roles':{
+            name: 'exact' if name in self.existing and self.existing[name]==role else
+            'conflict' if name in self.existing else 'missing' for name,role in self.payloads.items()},
+            'writes':0,'effective_privileges_verified':False,'journal_verified':False}
+
+    def request(self,method,path,body=None,allow_missing=False):
+        self.calls.append((method,path))
+        prefix='/api/atlas/v2/groups/'+self.project+'/customDBRoles/roles'
+        if method=='GET':
+            assert path.startswith(prefix+'/') and allow_missing
+            return copy.deepcopy(self.existing.get(path.split('/')[-1]))
+        assert method=='POST' and path==prefix and body==self.payloads[body['roleName']]
+        assert body['roleName'] not in self.existing
+        self.existing[body['roleName']]=copy.deepcopy(body)
+        return copy.deepcopy(body)
+
+    def run_prepare(self):
+        return p.prepare_roles(self.client,self.project,self.uris,fence=self.fence,pause=lambda _:None)
+
+    def writes(self):
+        return [call for call in self.calls if call[0]!='GET']
+
+    def test_create_only_four_roles_idempotent_no_grants(self):
+        result=self.run_prepare()
+        self.assertEqual(result['writes'],4)
+        self.assertEqual(set(result['created_roles']),set(self.payloads))
+        self.assertFalse(result['assignments_changed'])
+        self.assertFalse(result['account_mutation_authorized'])
+        self.assertFalse(result['effective_privileges_verified'])
+        self.assertFalse(result['journal_verified'])
+        self.assertEqual(self.run_prepare()['writes'],0)
+        self.assertEqual(len(self.writes()),4)
+        self.assertTrue(all(path.endswith('/customDBRoles/roles') for _,path in self.writes()))
+
+    def test_conflicts_and_broad_existing_users_block_before_create(self):
+        name=next(iter(self.payloads))
+        self.existing[name]={**self.payloads[name],'actions':[]}
+        with self.assertRaises(ValueError):self.run_prepare()
+        self.existing.clear()
+        self.assignments['backup']='database-scoped'
+        with self.assertRaises(ValueError):self.run_prepare()
+        self.assertEqual(self.writes(),[])
+
+    def test_fence_and_changed_assignment_abort_before_next_post(self):
+        def changed(method,path,body=None,allow_missing=False):
+            result=self.request(method,path,body,allow_missing)
+            if method=='POST':self.assignments['runtime']='other-not-admitted'
+            return result
+        self.client.request.side_effect=changed
+        with self.assertRaises(ValueError):self.run_prepare()
+        self.assertEqual(len(self.writes()),1)
+        self.assignments['runtime']='collection-scoped'
+        self.fence.side_effect=ValueError('stale revision')
+        with self.assertRaises(ValueError):self.run_prepare()
+        self.assertEqual(len(self.writes()),1)
+
+    def test_ambiguous_post_not_retried_and_fresh_observation_recovers(self):
+        def lost(method,path,body=None,allow_missing=False):
+            result=self.request(method,path,body,allow_missing)
+            if method=='POST':raise RuntimeError('private provider response')
+            return result
+        self.client.request.side_effect=lost
+        with self.assertRaises(RuntimeError): self.run_prepare()
+        self.assertEqual(len(self.writes()),1)
+        self.client.request.side_effect=self.request
+        self.assertEqual(self.run_prepare()['writes'],3)
+        self.assertEqual(len(self.writes()),4)
+
+    def test_ambiguity_report_never_claims_zero_or_logs_error(self):
+        env={k:'synthetic-value' for k in p.KEYS}|{'CONFIRM':p.PREPARE_CONFIRM}
+        with patch.object(p,'prepare_roles',side_effect=RuntimeError('sensitive raw data')):
+            report=p.observe(env,admit=Mock(return_value=('456',SHA)),factory=Mock())
+        self.assertEqual(report['status'],'atlas-role-preparation-unverified')
+        self.assertEqual(report['writes'],'unverified')
+        self.assertNotIn('sensitive raw data',str(report))
+
+    def test_prepare_child_requires_distinct_exact_owner_request(self):
+        env=ENV|{'CONFIRM':p.PREPARE_CONFIRM}
+        comment=COMMENT|{'body':f'/shadowops staging {p.PREPARE_ACTION} {SHA}'}
+        self.assertEqual(p.admitted(env,now=NOW,call=Mock(side_effect=[ISSUE,comment,{'object':{'sha':SHA}}])),('456',SHA))
+        for bad_env,bad_comment in ((ENV,comment),(env,COMMENT),
+                                    (env,comment|{'updated_at':'other'})):
+            with self.assertRaises(d.Blocked):
+                p.admitted(bad_env,now=NOW,call=Mock(side_effect=[ISSUE,bad_comment,{'object':{'sha':SHA}}]))
+
+
 if __name__=='__main__':
     unittest.main()

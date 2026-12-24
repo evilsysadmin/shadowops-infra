@@ -30,6 +30,7 @@ jobs:
       startsWith(github.event.comment.body, '/shadowops staging a1-production-candidate ') ||
       startsWith(github.event.comment.body, '/shadowops staging a1-production-load ') ||
       startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-role-plan ') ||
+      startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-role-prepare ') ||
       startsWith(github.event.comment.body, '/shadowops staging backend-plan ') ||
       startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-v3-verify ') ||
       startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-v3-refresh '))

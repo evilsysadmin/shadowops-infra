@@ -1,5 +1,5 @@
-name: Identity staging lifecycle role preflight (read-only)
-run-name: Identity lifecycle role plan ${{ inputs.request_id || github.run_id }}
+name: Identity staging lifecycle roles (observe or create-only)
+run-name: Identity lifecycle role ${{ inputs.confirm == 'CREATE_STAGING_LIFECYCLE_ROLE_DEFINITIONS' && 'prepare' || 'plan' }} ${{ inputs.request_id || github.run_id }}
 on:
   pull_request:
     paths:
@@ -22,7 +22,7 @@ on:
       confirm:
         required: true
         type: choice
-        options: [OBSERVE_STAGING_LIFECYCLE_ROLES]
+        options: [OBSERVE_STAGING_LIFECYCLE_ROLES, CREATE_STAGING_LIFECYCLE_ROLE_DEFINITIONS]
 permissions:
   contents: read
 jobs:
@@ -46,7 +46,8 @@ jobs:
       github.triggering_actor == 'github-actions[bot]' &&
       github.run_attempt == '1' &&
       inputs.infra_sha == github.sha &&
-      inputs.confirm == 'OBSERVE_STAGING_LIFECYCLE_ROLES'
+      (inputs.confirm == 'OBSERVE_STAGING_LIFECYCLE_ROLES' ||
+      inputs.confirm == 'CREATE_STAGING_LIFECYCLE_ROLE_DEFINITIONS')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     environment: staging
@@ -61,7 +62,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Observe existing staging Atlas role definitions and assignments only
+      - name: Observe or explicitly prepare only fixed staging role definitions
         env:
           GH_TOKEN: ${{ github.token }}
           REQUEST_ID: ${{ inputs.request_id }}
