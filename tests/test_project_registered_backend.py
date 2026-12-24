@@ -96,7 +96,7 @@ class BackendTests(unittest.TestCase):
             for change in ({"loopback_port":18081},{"loopback_port":18091},{"loopback_port":80},
                            {"api_cpu_millis":2000},{"api_memory_mib":1024},
                            {"environment":"production"},{"image":"foreign/image"},{"runtime":"/etc"},
-                           {"profile":"shell-command"}):
+                           {"profile":"shell-command"},{"source_repository_id":True},{"source_repository_id":0}):
                 path.write_text(json.dumps({**original,**change}))
                 with self.subTest(change=change), self.assertRaises(backend.BackendBlocked):
                     backend.summary(PROJECT,root=root)

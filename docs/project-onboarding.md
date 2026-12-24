@@ -1406,3 +1406,28 @@ files. No volume or orphan deletion, no recursive removal, and no existing
 service adoption. If cleanup cannot be verified it preserves private files as a
 quarantine and blocks retries. Updates and privileged installation are still
 separate reviewed contracts.
+
+
+### Root-owned registered backend inspector
+
+The first dedicated host entrypoint accepts exactly
+`inspect PROJECT INFRA_SHA SOURCE_SHA sha256:DIGEST` and delegates only this
+operation to the existing OCI agent user. The reviewed operator installs fixed
+modules in an isolated root-owned library, binds every module and the wrapper
+to a local SHA-256 manifest, and refuses mismatched or unexpected installed
+files. The read-only inspector verifies that policy before imports and after
+observation, under the registered backend lock. The installer checks the exact
+reviewed root checkout, protected Infra main, Git tree bytes/modes, and sudoers;
+it never runs through OCI Run Command, touches containers or services, installs
+packages or updates an existing different policy.
+
+The registered backend descriptor carries the immutable GitHub source
+repository ID. Admission verifies the signed OCI bundle against both owner
+and source repository IDs, exact source SHA, signer workflow, subject digest
+and provenance type; it checks both Infra and source main before and after the
+attestation. No GitHub/Docker personal credential, arbitrary URL or command is
+accepted. The resulting host receipt confirms first capacity and image
+attestation only; Vault, Identity, tunnel ownership, and deployment remain
+explicitly unverified. First-release mutation is **not** delegated by this
+installer. Batch this bootstrap with the remaining reviewed deployment and
+Identity operator changes; do not install merely to run offline tests.
