@@ -241,7 +241,13 @@ def capacity_rehearsal(p: Path, cpu: str, env: dict, runtime_uri: str):
             if tight:
                 for metric in ("memory.peak", "cpu.stat"):
                     raw = " ".join(run("docker", "exec", CONTAINER, "cat", "/sys/fs/cgroup/" + metric).split())
-                    if not re.fullmatch(r"[a-z0-9_ ]+", raw):
+                    # Newer kernels expose dotted counter names (for example
+                    # core_sched.force_idle_usec). Permit only numeric values
+                    # and kernel-style keys, not arbitrary command output.
+                    pattern = (r"[0-9]+" if metric == "memory.peak" else
+                               r"[a-z][a-z0-9_.]* [0-9]+(?: [a-z][a-z0-9_.]* [0-9]+)*")
+                    if not re.fullmatch(pattern, raw):
+                        print(f"CAPACITY_MONGO_COUNTER_INVALID metric={metric}", flush=True)
                         raise AssertionError("invalid Mongo resource counters")
                     print(f"CAPACITY_MONGO_CGROUP phase={phase} metric={metric} {raw}", flush=True)
             print(f"CAPACITY_FIXTURE_OK phase={phase}", flush=True)
