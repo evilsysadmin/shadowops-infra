@@ -83,6 +83,68 @@ async function privateAsset(url,request,env){
 """
 
 
+# Only injected for the explicitly reviewed Tactics backend relay. The
+# existing audience service proof signs a domain-separated origin request;
+# the raw service proof never travels to the origin and no extra token is
+# necessary. Backend must verify this receipt AND the original user JWT.
+API_RELAY_MARKER = b"  if(!['GET','HEAD'].includes(request.method))throw new Denied(405);\n"
+API_RELAY_DISPATCH = b"  if(tacticsRoute(url.pathname))return await privateTacticsAPI(url,request,env,options);\n"
+TACTICS_RELAY = r"""const TACTICS_ORIGIN='__TACTICS_ORIGIN__';
+const TACTICS_RUN_ROUTE=/^\/api\/tactics\/runs\/run-[a-f0-9]{64}\/(actions|bootstrap)$/;
+function tacticsRoute(path){return path==='/api/tactics/runs'||TACTICS_RUN_ROUTE.test(path);}
+const hexByte=bytes=>Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+async function tacticsOriginReceipt(secret,token,method,path,body,now){
+ const enc=new TextEncoder(),subtle=crypto.subtle;
+ const hash=async value=>hexByte(await subtle.digest('SHA-256',enc.encode(value)));
+ const message=['shadowops:tactics:private-origin:v1',String(now),method,path,await hash(token),await hash(body)].join('\n');
+ const key=await subtle.importKey('raw',enc.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+ return 'v1.'+now+'.'+hexByte(await subtle.sign('HMAC',key,enc.encode(message)));
+}
+async function privateTacticsAPI(url,request,env,options){
+ const path=url.pathname;
+ const method=request.method;
+ if(url.search)throw new Denied(400,'edge_game_route');
+ const expected=path.endsWith('/bootstrap')?'GET':'POST';
+ if(method!==expected)throw new Denied(405,'edge_game_route');
+ if(method==='POST'&&(request.headers.get('Origin')!=='https://'+HOST
+    ||request.headers.get('Content-Type')!=='application/json'))throw new Denied(403,'edge_game_route');
+ if(method==='GET'&&request.headers.has('Origin')&&request.headers.get('Origin')!=='https://'+HOST)
+  throw new Denied(403,'edge_game_route');
+ const token=cookie(request);
+ await authorize(token,env,options);
+ const body=method==='POST'?await limitedBody(request.body,4096,413):'';
+ if(method==='POST'){
+  let data;try{data=JSON.parse(body);}catch{throw new Denied(400,'edge_game_route');}
+  if(!data||typeof data!=='object'||Array.isArray(data))throw new Denied(400,'edge_game_route');
+ }
+ const now=Math.floor(Date.now()/1000);
+ const proof=await tacticsOriginReceipt(env.__TACTICS_BINDING__,token,method,path,body,now);
+ // Reconstruct from the closed route and approved host; never forward client
+ // Authorization, cookies, origin proof, Host, forwarding or redirect headers.
+ let response;
+ try{response=await (options.request||publicRequest)(TACTICS_ORIGIN+path,{
+  method,redirect:'manual',signal:AbortSignal.timeout(10000),
+  headers:{Authorization:'Bearer '+token,'X-ShadowOps-Tactics-Origin':proof,Accept:'application/json',
+   ...(method==='POST'?{'Content-Type':'application/json'}:{})},
+  ...(method==='POST'?{body}:{}),
+ });}catch{throw new Denied(503,'edge_private_api');}
+ // A missing/stale origin receipt is a service configuration failure,
+ // not evidence that the user's Identity session expired.
+ if(response.headers.get('X-ShadowOps-Tactics-Origin-Error')==='proof')
+  throw new Denied(503,'edge_private_api');
+ if(response.status===401)throw new Denied(401,'edge_private_api');
+ if([400,403,404,405,409,413,422,429].includes(response.status))
+  return json({error:'operation_rejected'},response.status,{'Cache-Control':'private, no-store, no-transform'});
+ if(![200,201].includes(response.status)||!response.headers.get('Content-Type')?.toLowerCase().startsWith('application/json'))
+  throw new Denied(503,'edge_private_api');
+ let data;try{data=JSON.parse(await limitedBody(response.body,1048576,503));}
+ catch{throw new Denied(503,'edge_private_api');}
+ if(!data||typeof data!=='object'||Array.isArray(data))throw new Denied(503,'edge_private_api');
+ return json(data,response.status,{'Cache-Control':'private, no-store, max-age=0, no-transform'});
+}
+"""
+
+
 class WorkerError(ValueError):
     pass
 
@@ -140,6 +202,14 @@ def render(project, candidate, *, root=onboarding.ROOT):
                 .replace("__CALLBACK__", CALLBACK)
                 .replace("__BINDING__", BINDING)).encode("utf-8")
     output = output.replace(ASSETS_BLOCK, DELIVER)
+    relay = (descriptor.get("backend") or {}).get("relay")
+    if relay is not None:
+        if output.count(API_RELAY_MARKER) != 1:
+            raise WorkerError("Unexpected private API relay contract")
+        relay_code = (TACTICS_RELAY.replace("__TACTICS_ORIGIN__", relay["origin"])
+                      .replace("__TACTICS_BINDING__", values["BINDING"])).encode("utf-8")
+        output = output.replace(API_RELAY_MARKER, API_RELAY_DISPATCH + API_RELAY_MARKER)
+        delivery += relay_code
     output = output.replace(HANDLE, delivery + HANDLE)
     if b"env.ASSETS" in output or b"__" + b"CFG_" in output or b"__RELEASE__" in output or b"__SOURCE_SHA__" in output:
         raise WorkerError("Unresolved private R2 Worker contract")

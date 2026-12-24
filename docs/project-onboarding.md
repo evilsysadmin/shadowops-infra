@@ -1311,3 +1311,21 @@ requires the exact main candidate. No publication workflow or credentials
 are enabled by this expansion. Before changing the Tactics descriptor, wire
 the common first/update orchestration and verify the private API route and
 backend/persistence readiness. Source CI must never deploy directly.
+
+Tactics uses the existing registered Identity custody transition, including
+the hostname-label audience `tactics` (same independent proof as the
+existing Godot profile's alias policy, not a second token). The optional
+reviewed backend relay declaration is only eligible for this project's
+Vite profile, with an exact `tactics-runs-v1` route set and specific
+`https://tactics-api-staging.shadowops.dpdns.org` tunnel origin. The shared
+Worker checks live user session, same-origin JSON POST, bounded bodies and
+then forwards the verified bearer JWT on the exact routes. The already
+existing audience service credential signs a short-lived, domain-separated
+request receipt (method, path, user-token hash, body hash), not the raw key.
+The backend must independently verify both the receipt and actual JWT.
+No generic proxy, redirect following, client Authorization or cookies
+are forwarded. Invalid origin proof is a 503 dependency error rather than
+a spurious user relogin. Only game routes may be exposed by the private
+tunnel; health/readiness and source probes stay in the private A1 network.
+Neither the staging descriptor nor a live domain/worker/backend is changed
+by this offline expansion.

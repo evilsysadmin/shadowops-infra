@@ -103,9 +103,19 @@ def validate(item, identity):
         raise OnboardingError("Invalid canonical Identity contract") from None
     backend = item["backend"]
     if backend is not None:
-        fields(backend, ("provider", "rollout"))
+        relay = backend.get("relay") if isinstance(backend, dict) else None
+        fields(backend, ("provider", "rollout") + (("relay",) if relay is not None else ()))
         require(backend["provider"] == "oci-a1" and backend["rollout"] == "deferred",
                 "Backend adapter not available; defer it")
+        if relay is not None:
+            # Declaration only. Actual origin, runtime credentials, readiness
+            # and first publication require separate reviewed live admission.
+            fields(relay, ("profile", "origin"))
+            require(name == "tactics-of-matthias" and audience == "tactics"
+                    and item.get("release", {}).get("profile") == "private-r2-vite-v1"
+                    and relay["profile"] == "tactics-runs-v1"
+                    and relay["origin"] == "https://tactics-api-staging.shadowops.dpdns.org",
+                    "Unreviewed private API relay")
     persistence = item["persistence"]
     if persistence is not None:
         fields(persistence, ("provider", "database", "rollout"))
