@@ -200,6 +200,46 @@ class TestFixedHostProbe(unittest.TestCase):
                            probe=probe, expected_digest=digest)
             self.assertEqual(sdk.invocations, [])
 
+    def test_capacity_shell_outputs_only_validated_metadata(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path=pathlib.Path(temp)
+            fake=path/"uname"
+            fake.write_text("#!/bin/sh\necho aarch64\n")
+            fake.chmod(0o755)
+            result=subprocess.run(["sh","-c",hp.CAPACITY_COMMAND],text=True,capture_output=True,
+                                  env=dict(os.environ,PATH=str(path)+os.pathsep+os.environ["PATH"]))
+            self.assertEqual(result.returncode,0)
+            self.assertIn("production_admission=not-verified",hp.capacity_verdict(result.stdout))
+            self.assertNotIn(str(path),result.stdout)
+
+    def test_capacity_strict_and_fixed_single_observation(self):
+        raw = ("SHADOWOPS_A1_CAPACITY_OBSERVED memory_total_mib=5930 "
+               "memory_available_mib=4000 cpus=4 root_free_mib=23000 docker_free_mib=unknown")
+        sdk = HostSDK(output=raw)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            hp.execute(sdk, cp.config_from_env(sdk, ENV), probe="capacity")
+        self.assertIn("memory=above-review-floor storage=unverified production_admission=not-verified host_mutations=none", out.getvalue())
+        cmd=sdk.invocations[0][1]["create_instance_agent_command_details"].kwargs
+        self.assertEqual(cmd["content"].kwargs["source"].kwargs["text"],hp.CAPACITY_COMMAND)
+        self.assertEqual(cmd["target"].kwargs["instance_id"],"instance-test")
+        self.assertEqual(len(sdk.invocations),2)
+        for forbidden in ("sudo", "docker inspect", "docker ps", "systemctl", "curl ", "ssh ", "secret"):
+            self.assertNotIn(forbidden,hp.CAPACITY_COMMAND)
+        hp.assert_command_safe(hp.CAPACITY_COMMAND)
+        with self.assertRaises(cp.InventoryError):
+            hp.assert_command_safe(hp.CAPACITY_COMMAND+"\n echo arbitrary")
+        for bad in (raw+"\nINJECTED", raw.replace("4000","7000"),
+                    raw.replace("cpus=4","cpus=0"), raw.replace("unknown","oops"),
+                    raw.replace("4000","-1"), ""):
+            with self.subTest(bad=bad[:40]), self.assertRaises(cp.InventoryError):
+                hp.capacity_verdict(bad)
+        self.assertIn("memory=below-review-floor storage=below-review-floor",hp.capacity_verdict(raw.replace("4000","500").replace("unknown","100")))
+        self.assertIn("storage=above-review-floor",hp.capacity_verdict(raw.replace("unknown","20000")))
+        for code in (None,False,"0",0.0,1):
+            with self.subTest(code=code), self.assertRaises(cp.InventoryError):
+                hp.execute(HostSDK(output=raw,code=code), cp.config_from_env(sdk,ENV), probe="capacity")
+
     def test_reject_arbitrary_remote_command(self):
         for value in ("sudo docker ps", hp.HOST_COMMAND + "\\nsudo id",
                       "docker compose up --detach", "", "echo token"):
