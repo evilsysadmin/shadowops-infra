@@ -30,7 +30,7 @@ def domain_label(name):
     return 'AD-' + match.group(1)
 
 
-def capacity_status(data, domain, tenancy):
+def capacity_evidence(data, domain, tenancy):
     if (getattr(data, 'availability_domain', None) != domain or
             getattr(data, 'compartment_id', None) != tenancy):
         raise InventoryError('Capacity response identity mismatch')
@@ -38,7 +38,7 @@ def capacity_status(data, domain, tenancy):
     if not isinstance(rows, list) or not 1 <= len(rows) <= 3:
         raise InventoryError('Capacity response ambiguous')
     seen = set()
-    states = []
+    statuses = set()
     for row in rows:
         fault = getattr(row, 'fault_domain', None)
         if fault is not None and (not isinstance(fault, str) or not re.fullmatch(r'FAULT-DOMAIN-[1-3]', fault)):
@@ -55,18 +55,25 @@ def capacity_status(data, domain, tenancy):
         status = getattr(row, 'availability_status', None)
         count = getattr(row, 'available_count', None)
         if status == 'AVAILABLE' and type(count) is int and count > 0:
-            states.append('available')
+            statuses.add(status)
         elif status in ('OUT_OF_HOST_CAPACITY', 'HARDWARE_NOT_SUPPORTED') and (count is None or type(count) is int and count == 0):
-            states.append('unavailable')
+            statuses.add(status)
         else:
             raise InventoryError('Capacity response unverified')
     # One reported fault domain is enough for a positive observation, not
     # an allocation guarantee. Do not claim unavailable on partial FD data.
-    if 'available' in states:
-        return 'available'
-    if seen == {None} or len(seen) == 3:
-        return 'unavailable'
-    return 'unknown'
+    scope = 'whole-ad' if seen == {None} else ('all-fault-domains' if len(seen) == 3 else 'partial-fault-domains')
+    if 'AVAILABLE' in statuses:
+        state = 'available'
+    elif scope != 'partial-fault-domains':
+        state = 'unavailable'
+    else:
+        state = 'unknown'
+    # Preserve the finite provider reason rather than conflate unsupported
+    # hardware and exhausted host capacity. Do not emit provider identifiers,
+    # raw responses, exception text or available host counts.
+    return {'physical_capacity': state, 'provider_statuses': sorted(statuses),
+            'reported_scope': scope}
 
 
 def inspect(sdk, config):
@@ -95,12 +102,14 @@ def inspect(sdk, config):
     never = sdk.retry.NoneRetryStrategy()
     m = sdk.core.models
     for label, name in sorted(labels):
-        observation = {'ad': label, 'root_quota': 'unknown', 'physical_capacity': 'not-requested'}
+        observation = {'ad': label, 'root_quota': 'unknown', 'physical_capacity': 'not-requested',
+                       'root_available': None, 'provider_statuses': [], 'reported_scope': None}
         try:
             cpu = number(limits.get_resource_availability('compute', 'standard-a1-core-count', tenancy,
                 availability_domain=name, retry_strategy=never).data.available)
             mem = number(limits.get_resource_availability('compute', 'standard-a1-memory-count', tenancy,
                 availability_domain=name, retry_strategy=never).data.available)
+            observation['root_available'] = {'ocpus': cpu, 'memory_in_gbs': mem}
             observation['root_quota'] = 'fits' if cpu >= OCPUS and mem >= MEMORY_GB else 'insufficient'
         except Exception:
             pass  # provider exception details are never returned or printed
@@ -114,7 +123,7 @@ def inspect(sdk, config):
                         instance_shape=SHAPE, instance_shape_config=m.CapacityReportInstanceShapeConfig(
                             ocpus=OCPUS, memory_in_gbs=MEMORY_GB))])
                 result = compute.create_compute_capacity_report(request, retry_strategy=never).data
-                observation['physical_capacity'] = capacity_status(result, name, tenancy)
+                observation.update(capacity_evidence(result, name, tenancy))
             except Exception:
                 pass
         report['domains'].append(observation)

@@ -47,7 +47,9 @@ class Candidate(unittest.TestCase):
 
     def test_exact_three_ad_observation_no_reservation(self):
         obs=self.observe()
-        self.assertEqual(obs['domains'],[{'ad':f'AD-{n}','root_quota':'fits','physical_capacity':'available'} for n in range(1,4)])
+        self.assertEqual(obs['domains'],[{'ad':f'AD-{n}','root_quota':'fits','physical_capacity':'available',
+            'root_available':{'ocpus':1,'memory_in_gbs':6},'provider_statuses':['AVAILABLE'],
+            'reported_scope':'whole-ad'} for n in range(1,4)])
         self.assertFalse(any(obs[k] for k in ('placement_guaranteed','allocation_performed','production_admission','cost_verified')))
         self.assertEqual(self.quota.call_count,6)
         self.assertEqual(self.capacity.call_count,3)
@@ -96,9 +98,36 @@ class Candidate(unittest.TestCase):
              result(rows=[row(),row()]),result(rows=[])]
         for response in bad:
             with self.subTest(response=response),self.assertRaises(p.InventoryError):
-                p.capacity_status(response,DOMAINS[0],CONFIG['tenancy'])
-        self.assertEqual(p.capacity_status(result(rows=[row('OUT_OF_HOST_CAPACITY',0)]),DOMAINS[0],CONFIG['tenancy']),'unavailable')
-        self.assertEqual(p.capacity_status(result(rows=[row('OUT_OF_HOST_CAPACITY',0,fault_domain='FAULT-DOMAIN-1')]),DOMAINS[0],CONFIG['tenancy']),'unknown')
+                p.capacity_evidence(response,DOMAINS[0],CONFIG['tenancy'])
+        self.assertEqual(p.capacity_evidence(result(rows=[row('OUT_OF_HOST_CAPACITY',0)]),DOMAINS[0],CONFIG['tenancy']),
+                         {'physical_capacity':'unavailable','provider_statuses':['OUT_OF_HOST_CAPACITY'],'reported_scope':'whole-ad'})
+        self.assertEqual(p.capacity_evidence(result(rows=[row('OUT_OF_HOST_CAPACITY',0,fault_domain='FAULT-DOMAIN-1')]),DOMAINS[0],CONFIG['tenancy']),
+                         {'physical_capacity':'unknown','provider_statuses':['OUT_OF_HOST_CAPACITY'],'reported_scope':'partial-fault-domains'})
+
+    def test_hardware_unsupported_distinct_from_host_exhaustion(self):
+        self.capacity.side_effect=lambda req,**kw:NS(data=result(req.availability_domain,
+            rows=[row('HARDWARE_NOT_SUPPORTED',0)]))
+        for d in self.observe()['domains']:
+            self.assertEqual(d['physical_capacity'],'unavailable')
+            self.assertEqual(d['provider_statuses'],['HARDWARE_NOT_SUPPORTED'])
+            self.assertEqual(d['root_available'],{'ocpus':1,'memory_in_gbs':6})
+        rows=[row('HARDWARE_NOT_SUPPORTED',0,fault_domain='FAULT-DOMAIN-1'),
+              row('OUT_OF_HOST_CAPACITY',0,fault_domain='FAULT-DOMAIN-2'),
+              row('OUT_OF_HOST_CAPACITY',0,fault_domain='FAULT-DOMAIN-3')]
+        self.assertEqual(p.capacity_evidence(result(rows=rows),DOMAINS[0],CONFIG['tenancy']),
+            {'physical_capacity':'unavailable','provider_statuses':['HARDWARE_NOT_SUPPORTED','OUT_OF_HOST_CAPACITY'],
+             'reported_scope':'all-fault-domains'})
+
+    def test_incomplete_or_denied_diagnostics_cannot_assert_exhaustion(self):
+        self.capacity.side_effect=RuntimeError('provider detail must not leak')
+        for d in self.observe()['domains']:
+            self.assertEqual(d['physical_capacity'],'unknown')
+            self.assertEqual(d['provider_statuses'],[])
+            self.assertIsNone(d['reported_scope'])
+        self.quota.side_effect=lambda *a,**kw:NS(data=NS(available=False))
+        for d in self.observe()['domains']:
+            self.assertIsNone(d['root_available'])
+            self.assertEqual(d['provider_statuses'],[])
 
     def test_wrong_region_and_partial_ad_list_block(self):
         with self.assertRaises(p.InventoryError):
