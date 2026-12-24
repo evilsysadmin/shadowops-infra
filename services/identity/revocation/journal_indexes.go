@@ -99,3 +99,12 @@ func verifyStagingJournalIndex(ctx context.Context, journal *mongo.Collection, r
 	}
 	return nil
 }
+
+// VerifyStagingNativeStepUpJournal is read-only and refuses missing or TTL indexes.
+// A separately authorized schema maintainer must provision the permanent journal.
+func VerifyStagingNativeStepUpJournal(ctx context.Context, journal *mongo.Collection) error {
+	if journal == nil || journal.Database().Name() != StagingDatabase || journal.Name() != "admin_native_stepup_journal" {
+		return ErrAuditIndexNotReady
+	}
+	return verifyStagingJournalIndex(ctx, journal, "staging_native_stepup_nonce_unique")
+}
