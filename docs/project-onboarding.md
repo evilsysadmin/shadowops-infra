@@ -1342,3 +1342,22 @@ and explicit TLS settings without connecting to Atlas. It is not a
 proof of database privileges, wrapper installation, custody, readiness
 or tunnel ownership. No provider write or publication is authorized by
 this plan.
+
+The reviewed backend inventory now lives in `config/registered-backends`.
+The common `go-atlas-tunnel-v1` runtime contract derives image name,
+service/network, Vault bundle name, backend origin, env prefix and private
+runtime directory from each registered staging project and audience. No
+caller-selected image, path, command, secret name or network is accepted.
+Tactics reserves loopback 18083 only (existing shared ports excluded), with
+an initial bounded API 350m CPU / 192 MiB and tunnel 150m CPU / 128 MiB.
+These are review caps, not live capacity evidence. The generated Compose
+policy pins immutable ARM64 images, non-root, read-only, no privileges,
+mounts or public published port. API and tunnel receive separate literal
+env files from the exact per-project Vault bundle: dedicated Mongo URI,
+existing Identity audience service proof and provider-issued tunnel token.
+The future host operator starts the API first and verifies loopback
+readiness plus exact source SHA before starting its tunnel. The same
+functions feed the read-only onboarding plan and the registered host adapter;
+they perform no provider writes. A trusted root operator must install the
+bounded adapter once; the existing image-upgrade-only sudo rule must not
+be expanded into a general remote installer.

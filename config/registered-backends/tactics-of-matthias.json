@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "project": "tactics-of-matthias",
+  "profile": "go-atlas-tunnel-v1",
+  "environment": "staging",
+  "loopback_port": 18083,
+  "api_cpu_millis": 350,
+  "api_memory_mib": 192,
+  "tunnel_cpu_millis": 150,
+  "tunnel_memory_mib": 128
+}
