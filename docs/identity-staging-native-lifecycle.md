@@ -147,3 +147,25 @@ backup/restore anti-replay review, admission, live privilege verification and
 operator config must precede activation. An HMAC key is process-local; restart or
 routing to another instance rejects the old challenge rather than accepting stale
 approval. Retire preserves the alias and UUID and never cascades to game saves.
+
+## Explicit runtime opt-in (stacked implementation; no live activation)
+
+The runtime understands two private staging configuration fields:
+`admin_lifecycle_mongo_uri` (third distinct TLS Mongo identity on the same
+cluster, no broad database role) and `admin_lifecycle_enabled` (default false).
+The URI alone does not connect a writer or mount management endpoints. The
+operator preflight can verify this staged URI before enabling it. Setting the
+flag without all prerequisites is rejected. Any `database-scoped` runtime or
+inventory mode rejects the lifecycle configuration: a broad readWrite role
+could tamper with the journal. Both existing runtime and inventory must pass
+exact collection privilege verification.
+
+The writer must have precisely the four collection privileges above, no find
+or DDL, and a pre-existing, unique, permanent `staging_native_stepup_nonce_unique`
+index checked without writes. Startup and readiness check the verified primary,
+exact privileges, and journal. Both management paths remain 404 unless
+explicitly enabled and the independent writer is initialized. The config must
+not be enabled before the backup/restore expansion includes tombstones and the
+step-up journal, the role/custody and schema maintenance workflows are reviewed,
+and an exact staged image plus operational admission and rollback are proved.
+No host configuration or credentials are provisioned by this change.
