@@ -63,6 +63,25 @@ class DispatchTests(unittest.TestCase):
                 d.dispatch(bad,self.env,NOW,call)
             call.assert_not_called()
 
+    def test_lifecycle_candidate_dispatch_exact_modes_only(self):
+        for mode in ('verify','refresh'):
+            body=f"/shadowops staging identity-lifecycle-v3-{mode} {INFRA} {IDENTITY}"
+            self.event["comment"]["body"]=body
+            self.current_comment["body"]=body
+            call=Mock(side_effect=[self.event["issue"],self.current_comment,{"object":{"sha":INFRA}},None])
+            d.dispatch(self.event,self.env,NOW,call)
+            call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.LIFECYCLE_WORKFLOW}/dispatches",
+                "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+                "-f",f"inputs[reader_sha]={IDENTITY}","-f",f"inputs[mode]={mode}",
+                "-f","inputs[confirm]=COLLECT_STAGING_LIFECYCLE_V3_EVIDENCE")
+        for body in (f"/shadowops staging identity-lifecycle-v3-deploy {INFRA} {IDENTITY}",
+                     f"/shadowops staging identity-lifecycle-v3-refresh {INFRA} {IDENTITY};id"):
+            self.event["comment"]["body"]=body
+            call=Mock()
+            with self.assertRaises(d.Blocked):
+                d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
     def test_pawn_presence_dispatch_has_exact_fixed_workflow(self):
         release = "c"*16
         self.event["comment"]["body"] = f"/shadowops staging pawn-presence-verify {INFRA} {IDENTITY} {release}"

@@ -134,5 +134,30 @@ class LifecycleCandidateTests(unittest.TestCase):
   with patch.object(self.host,'STATE',self.state),patch.object(self.host,'trusted_parents'),patch.object(self.host,'private_directory'),patch.object(self.host,'existing_read_lock',return_value=nullcontext()),patch.object(self.host,'private_config',return_value=self.cfg),patch.object(self.host,'require_v3_restore',return_value={'receipt':{'sha256':'a'*64}}) as admit,patch.object(self.host,'backup_locked',side_effect=AssertionError('no backup')),patch.object(self.host,'rehearse_locked',side_effect=AssertionError('no rehearsal')),patch.object(self.host.os,'geteuid',return_value=0),patch.object(sys,'argv',['candidate','verify']),redirect_stdout(out):
    self.assertEqual(self.host.main(),0)
    admit.assert_called_once_with(self.cfg,self.state)
-  self.assertEqual(out.getvalue().strip(),'IDENTITY_ATLAS_LIFECYCLE_V3_VERIFIED backup_sha256='+'a'*64)
+  self.assertEqual(out.getvalue().strip(),'IDENTITY_ATLAS_LIFECYCLE_V3_VERIFIED reader_sha='+self.cfg['reader_sha']+' backup_sha256='+'a'*64)
   self.assertEqual(list(self.state.iterdir()),[])
+
+ def test_refresh_holds_one_exclusive_lock_across_capture_restore_verify(self):
+  from contextlib import contextmanager
+  calls=[]
+  @contextmanager
+  def lock(state):
+   calls.append('lock')
+   try: yield
+   finally: calls.append('unlock')
+  def capture(*args):calls.append('capture');return 'a'*64
+  def restore(*args):calls.append('restore');return 'a'*64
+  def verify(*args):calls.append('verify');return {'receipt':{'sha256':'a'*64}}
+  out=io.StringIO()
+  with patch.object(self.host,'STATE',self.state),patch.object(self.host,'trusted_parents'),patch.object(self.host,'private_directory'),patch.object(self.host,'exclusive',lock),patch.object(self.host,'private_config',return_value=self.cfg),patch.object(self.host,'backup_locked',side_effect=capture),patch.object(self.host,'rehearse_locked',side_effect=restore),patch.object(self.host,'require_v3_restore',side_effect=verify),patch.object(self.host.os,'geteuid',return_value=0),patch.object(sys,'argv',['candidate','refresh']),redirect_stdout(out):
+   self.assertEqual(self.host.main(),0)
+  self.assertEqual(calls,['lock','capture','restore','verify','unlock'])
+  self.assertEqual(out.getvalue().strip(),'IDENTITY_ATLAS_LIFECYCLE_V3_REFRESHED reader_sha='+self.cfg['reader_sha']+' backup_sha256='+'a'*64)
+  with patch.object(self.host,'STATE',self.state),patch.object(self.host,'trusted_parents'),patch.object(self.host,'private_directory'),patch.object(self.host,'exclusive',lock),patch.object(self.host,'private_config',return_value=self.cfg),patch.object(self.host,'backup_locked',return_value='a'*64),patch.object(self.host,'rehearse_locked',return_value='b'*64),patch.object(self.host,'require_v3_restore',side_effect=verify),patch.object(self.host.os,'geteuid',return_value=0),patch.object(sys,'argv',['candidate','refresh']),redirect_stdout(io.StringIO()):
+   self.assertEqual(self.host.main(),1)
+
+ def test_root_readers_bootstrap_never_reads_candidate_custody(self):
+  out=io.StringIO()
+  with patch.object(self.host,'installed_readers_digest',return_value='f'*64),patch.object(self.host,'private_config',side_effect=AssertionError('no custody')),patch.object(self.host,'exclusive',side_effect=AssertionError('no lock')),patch.object(self.host.os,'geteuid',return_value=0),patch.object(sys,'argv',['candidate','readers']),redirect_stdout(out):
+   self.assertEqual(self.host.main(),0)
+  self.assertEqual(out.getvalue().strip(),'IDENTITY_ATLAS_LIFECYCLE_V3_READERS readers_sha256='+'f'*64)

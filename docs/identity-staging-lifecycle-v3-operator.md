@@ -1,8 +1,9 @@
 # Identity staging lifecycle schema 3 · fixed candidate operator
 
-Status: **offline implementation only**. No installer, sudoers rule, timer,
-OCI command, dispatch action, Atlas user, role, root custody access or live
-activation is included. The existing schema 2 default backup remains unchanged.
+Status: **reviewed candidate evidence path only; not installed or enabled**.
+The opt-in bootstrap and owner dispatcher below do not provision Atlas roles,
+read legacy backup custody, change a timer, deploy Identity or activate account
+management. The existing schema 2 default backup remains unchanged.
 
 ## Candidate paths (fixed, not workflow inputs)
 
@@ -12,7 +13,7 @@ activation is included. The existing schema 2 default backup remains unchanged.
 | Encrypted candidate backups | `/var/lib/shadowops/identity-staging/atlas-backups-v3/` |
 | Exact candidate backup receipt | `/var/lib/shadowops/identity-staging/last-atlas-backup-v3.json` |
 | Exact candidate restore receipt | `/var/lib/shadowops/identity-staging/last-atlas-restore-v3.json` |
-| Future installed fixed operator | `/usr/local/sbin/shadowops-identity-atlas-backup-v3` |
+| Opt-in installed fixed operator | `/usr/local/sbin/shadowops-identity-atlas-backup-v3` |
 
 The distinct candidate config must be mode 0600 or stricter, root-owned,
 regular, singly linked, with trusted non-writable parents. It contains the
@@ -36,8 +37,8 @@ READERS map. The operator reads only the corresponding installed root-owned,
 non-group/world-writable regular files (no symlinks), refusing altered readers.
 The map includes the wrapper, candidate module, existing snapshot transport,
 snapshot validator, networkless rehearsal and common lock. Receipts bind both
-the reviewed source label and observed exact fingerprint; the future protected
-dispatcher must establish the mapping from reviewed source to installed bytes.
+the reviewed source label and observed exact fingerprint; the protected
+dispatcher establishes the mapping from reviewed source to installed bytes.
 
 ## Fixed operations
 
@@ -63,19 +64,102 @@ Backup and rehearsal share the existing exclusive Atlas deployment lock. The
 operator returns fixed markers and backup digests only; never raw errors,
 connection strings, record contents or credentials.
 
+* `refresh`: the candidate-only backup, networkless rehearsal and exact
+  verification in one exclusive lock, with the same digest at every stage.
+  This is the only delegated write operation (encrypted candidate files and
+  candidate receipts only); it cannot write any live account or runtime config.
+* `readers`: root-only bootstrap fingerprint, without loading config, state,
+  credentials or the lock. Not delegated to the OCI operator.
+
+## One-time owner bootstrap (after review and merge)
+
+1. Review the exact staging-only Atlas role plan with
+   `python3 scripts/identity_staging_atlas_roles.py --lifecycle-v3`.
+   Create the separate **backup_v3** Atlas database user with only its named
+   versioned role. Do not reuse the existing backup, application, inventory
+   or root credentials. The journal index must already exist on
+   `shadowops_identity_staging.admin_native_stepup_journal` before capture.
+   A separately authorized schema maintainer, authenticated interactively
+   using only the schema role from the plan, creates
+   `{environment:1,action:1,nonce:1}` with
+   `{name:"staging_native_stepup_nonce_unique",unique:true}`.
+   Inspect indexes and reject any TTL, sparse or partial journal indexes;
+   no repair/drop is delegated. Keep writer and restore_v3 unassigned until
+   separately needed; do not activate the writer just to obtain evidence.
+2. On the existing trusted A1 operator path, update the root-owned checkout to
+   the reviewed, merged SHA on origin/main (never execute a PR branch or
+   the installer through OCI Run Command).
+   The candidate installer checks the exact clean tracked revision and
+   ancestry, trusted parents and all reviewed source bytes:
+
+   ```bash
+   sudo bash /opt/shadowops-infra/host/install-identity-staging-lifecycle-v3.sh <reviewed-main-sha>
+   ```
+
+   If `LIFECYCLE_V3_COMMON_READERS_MISMATCH` appears, refresh the shared
+   readers via the **existing approved common Identity staging installer**
+   at the same reviewed revision first, then retry the candidate-only
+   installation. The v3 installer itself never writes the common readers,
+   current config or timers. It installs just the two new v3 reader files
+   and separate sudoers policy with exact `refresh` and `verify` arguments.
+   Capture only the nonsecret printed `reader_sha` and `readers_sha256`.
+3. Supply the distinct backup_v3 host/username/password and a **new separately
+   protected backup encryption key**, never the legacy root custody, using
+   the already authorized private root configuration/custody channel. Create
+   the candidate JSON (exact fields described above) at the fixed 0600
+   path. Supply the printed reader SHA/fingerprint. Preserve an independently
+   recoverable copy of the new backup key in approved private custody.
+   Never send passwords, URI or key in issues, workflows, logs or chat.
+   The bootstrap does not create, copy or alter any credential.
+4. Only when that setup is reviewed, set the **staging environment** variable
+   `SHADOWOPS_STAGING_LIFECYCLE_V3_CANDIDATE_ENABLED=true`. No new Git or
+   OCI token is required. This opt-in permits candidate evidence only; it is
+   unrelated to the runtime's default-off account-management feature flag.
+
+## Repeatable candidate evidence, without SSH
+
+Post one exact owner request on the configured staging control issue, using
+current Infra main SHA and the recorded reviewed reader SHA:
+
+```text
+/shadowops staging identity-lifecycle-v3-refresh <current-infra-sha> <installed-reader-sha>
+```
+
+The existing owner dispatcher checks the original immutable comment, main
+and issue. A dedicated protected staging child independently rechecks it,
+the precise opt-in, current main and review ancestry. Reader labels and
+bytes must match the reviewed bootstrap revision at current main; the
+fixed OCI host command independently validates installed file ownership,
+modes and SHA-256 before invoking the exact root operator once on the adopted
+host. Ambiguous failures require inspection, never a repeated POST. A
+successful receipt is
+`STAGING_DISPATCH_LIFECYCLE_V3_VERIFIED request_id=… infra_sha=… reader_sha=… mode=refresh backup_sha256=…`.
+After unrelated main advances, the reader SHA remains valid only if all
+reader bytes still match. If readers changed, re-bootstrap and refresh
+candidate custody's nonsecret fingerprint before collecting new evidence.
+
+For read-only evidence (no new capture, no rehearsal or lock creation):
+
+```text
+/shadowops staging identity-lifecycle-v3-verify <current-infra-sha> <installed-reader-sha>
+```
+
+The child binds the receipt to that exact operation and source. Both operations
+are restricted to staging; no arbitrary commands, paths or secret inputs are
+accepted. Disable the candidate environment variable to close the dispatch
+path; revocation of the two exact local sudo commands is an explicit root
+operator task, not a workflow action.
+
 ## Remaining activation gate
 
-After compatible review and merge, install the exact reader set via a narrow
-reviewed host reader-update operation. Do not copy root backup credentials or
-use generic SSH/command dispatch. Extend the existing protected staging
-`identity_staging_release.py` action catalog with only fixed versioned
-backup/rehearse/verify commands and exact source admission in a separate PR;
-no dispatcher wiring is included here. Provision the reviewed v3 role and
-candidate custody separately. Then collect a fresh schema 3 encrypted backup,
-matching networkless restore and read-only verification receipt. Incorporate
-these receipts and continuity of any post-snapshot tombstones/journal into the
-existing lifecycle activation admission before setting the runtime opt-in.
-A point-in-time restore receipt cannot prove later retirement events survive.
+Candidate proof does not authorize account mutation. Verify the actual
+ordinary-account administrator's native role independently before enabling
+the route. The separate scoped writer's custody, current runtime privilege
+mode, exact image, permanent journal index, backup continuity and rollback
+remain activation prerequisites. Incorporate the receipts and continuity
+of any post-snapshot tombstones/journal into the lifecycle activation
+admission before setting runtime opt-in. A point-in-time restore receipt
+cannot prove later retirement events survive.
 
 Only after independent role/preflight, exact image, v3 admission and rollback
 proof are verified may the operator request enabling ordinary-account

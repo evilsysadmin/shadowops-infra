@@ -1,0 +1,91 @@
+name: Identity staging lifecycle v3 candidate evidence
+run-name: Identity lifecycle v3 ${{ inputs.mode || 'contracts' }} ${{ inputs.request_id || github.run_id }}
+on:
+  pull_request:
+    paths:
+      - 'host/install-identity-staging-lifecycle-v3.sh'
+      - 'host/identity-staging-lifecycle-v3.sudoers'
+      - 'host/identity-atlas-staging-backup-v3.py'
+      - 'scripts/identity_staging_lifecycle_candidate.py'
+      - 'scripts/staging_dispatch.py'
+      - 'tests/test_identity_staging_lifecycle_candidate.py'
+      - 'tests/test_identity_staging_atlas_backup_v3.py'
+      - 'tests/test_staging_dispatch.py'
+      - '.github/workflows/identity-staging-lifecycle-v3.yml'
+      - '.github/workflows/staging-dispatcher.yml'
+  workflow_dispatch:
+    inputs:
+      request_id:
+        required: true
+        type: string
+      infra_sha:
+        required: true
+        type: string
+      reader_sha:
+        required: true
+        type: string
+      mode:
+        required: true
+        type: choice
+        options: [verify, refresh]
+      confirm:
+        required: true
+        type: choice
+        options: [COLLECT_STAGING_LIFECYCLE_V3_EVIDENCE]
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_identity_staging_lifecycle_candidate.py -v
+      - run: python3 -m unittest discover -s tests -p test_staging_dispatch.py -v
+      - run: bash -n host/install-identity-staging-lifecycle-v3.sh && sudo visudo -cf host/identity-staging-lifecycle-v3.sudoers
+  evidence:
+    needs: contracts
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.repository_id == '1421049151' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'github-actions[bot]' &&
+      github.triggering_actor == 'github-actions[bot]' &&
+      github.run_attempt == '1' &&
+      inputs.infra_sha == github.sha &&
+      inputs.confirm == 'COLLECT_STAGING_LIFECYCLE_V3_EVIDENCE'
+    runs-on: ubuntu-24.04
+    environment: staging
+    timeout-minutes: 25
+    concurrency:
+      group: shadowops-oci-host-operations
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-oci-sdk
+      - name: Admit original owner request and run fixed candidate evidence command once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          READER_SHA: ${{ inputs.reader_sha }}
+          MODE: ${{ inputs.mode }}
+          CONFIRM: ${{ inputs.confirm }}
+          CANDIDATE_ENABLED: ${{ vars.SHADOWOPS_STAGING_LIFECYCLE_V3_CANDIDATE_ENABLED }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
+        run: python3 scripts/identity_staging_lifecycle_candidate.py
