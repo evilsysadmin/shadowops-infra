@@ -14,6 +14,8 @@ OWNER = "evilsysadmin"
 OWNER_ID = 12677236
 WORKFLOW = "staging-dispatch-probe.yml"
 INVITE_WORKFLOW = "identity-staging-invite-verify.yml"
+PRESENCE_WORKFLOW = "pawn-staging-presence-verify.yml"
+PRESENCE_COMMAND = re.compile(r"/shadowops staging pawn-presence-verify ([0-9a-f]{40}) ([0-9a-f]{40}) ([0-9a-f]{16})")
 UPGRADE_WORKFLOW = "identity-staging-registered-upgrade.yml"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 UPGRADE_COMMAND = re.compile(r"/shadowops staging identity-upgrade ([0-9a-f]{40}) ([0-9a-f]{40}) (sha256:[0-9a-f]{64}) ([0-9a-f]{40}) (sha256:[0-9a-f]{64})")
@@ -64,6 +66,11 @@ def authorize(event, env, now):
         infra, old_sha, old_digest, new_sha, new_digest = upgrade.groups()
         require(infra == env["GITHUB_SHA"] and old_sha != new_sha and old_digest != new_digest)
         return issue_number, str(comment["id"]), "identity-upgrade", infra, (old_sha, old_digest, new_sha, new_digest)
+    presence = PRESENCE_COMMAND.fullmatch(comment["body"])
+    if presence is not None:
+        infra, identity, release = presence.groups()
+        require(infra == env["GITHUB_SHA"])
+        return issue_number, str(comment["id"]), "pawn-presence-verify", infra, (identity, release)
     match = COMMAND.fullmatch(comment["body"])
     require(match is not None)
     operation, infra, identity = match.groups()
@@ -91,13 +98,18 @@ def dispatch(event, env, now, call=gh):
     # never a blind POST retry. The child verifies its own exact main SHA.
     fields = ["-f", "ref=main", "-f", f"inputs[request_id]={request_id}",
               "-f", f"inputs[infra_sha]={infra}"]
-    if operation != "identity-upgrade":
+    if operation not in ("identity-upgrade", "pawn-presence-verify"):
         fields.extend(["-f", f"inputs[identity_sha]={identity}"])
     if operation == "identity-probe":
         target = WORKFLOW
     elif operation == "invite-verify":
         target = INVITE_WORKFLOW
         fields.extend(["-f", "inputs[confirm]=VERIFY_STAGING_INVITATION"])
+    elif operation == "pawn-presence-verify":
+        target = PRESENCE_WORKFLOW
+        fields.extend(["-f", f"inputs[identity_sha]={identity[0]}",
+                       "-f", f"inputs[pawn_release]={identity[1]}",
+                       "-f", "inputs[confirm]=VERIFY_PAWN_STAGING_PRESENCE"])
     elif operation == "identity-upgrade":
         target = UPGRADE_WORKFLOW
         for key, value in zip(("old_sha", "old_digest", "new_sha", "new_digest"), identity):

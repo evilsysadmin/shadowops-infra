@@ -1,0 +1,70 @@
+name: Verify Pawn Action staging presence
+run-name: ${{ inputs.request_id != '' && format('Staging Pawn presence {0}', inputs.request_id) || 'Verify Pawn Action staging presence' }}
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/pawn-staging-presence-verify.yml'
+      - 'scripts/pawn_staging_presence_verify.py'
+      - 'tests/test_pawn_staging_presence_verify.py'
+  workflow_dispatch:
+    inputs:
+      request_id:
+        required: false
+        type: string
+      infra_sha:
+        required: false
+        type: string
+      identity_sha:
+        required: true
+        type: string
+      pawn_release:
+        required: true
+        type: string
+      confirm:
+        required: true
+        type: choice
+        options: [REVIEW_ONLY, VERIFY_PAWN_STAGING_PRESENCE]
+        default: REVIEW_ONLY
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_pawn_staging_presence_verify.py -v
+  verify:
+    needs: contracts
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.repository_id == '1421049151' &&
+      github.run_attempt == '1' &&
+      inputs.confirm == 'VERIFY_PAWN_STAGING_PRESENCE' &&
+      ((inputs.request_id == '' && inputs.infra_sha == '' && github.actor == 'evilsysadmin') ||
+      (inputs.request_id != '' && inputs.infra_sha == github.sha &&
+      github.actor == 'github-actions[bot]'))
+    runs-on: ubuntu-24.04
+    environment: staging
+    timeout-minutes: 5
+    concurrency:
+      group: shadowops-universe-staging-protected-policy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify live Pawn transport with the existing synthetic account
+        env:
+          PRESENCE_REQUEST_ID: ${{ inputs.request_id }}
+          PRESENCE_INFRA_SHA: ${{ inputs.infra_sha }}
+          PRESENCE_IDENTITY_SHA: ${{ inputs.identity_sha }}
+          PRESENCE_PAWN_RELEASE: ${{ inputs.pawn_release }}
+          PRESENCE_CONFIRM: ${{ inputs.confirm }}
+          PORTAL_TEST_USERNAME: ${{ secrets.PORTAL_E2E_USERNAME }}
+          PORTAL_TEST_PASSWORD: ${{ secrets.PORTAL_E2E_PASSWORD }}
+        run: python3 scripts/pawn_staging_presence_verify.py
