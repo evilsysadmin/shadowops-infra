@@ -118,10 +118,34 @@ func (m *StagingNativeLifecycle) decode(raw string, digest [32]byte, now time.Ti
 	if !ok || err1 != nil || err2 != nil || !hmac.Equal(mac, m.mac("challenge", data)) || json.Unmarshal(data, &claim) != nil ||
 		!hmac.Equal([]byte(claim.SessionBinding), []byte(hex.EncodeToString(m.mac("session", digest[:])))) ||
 		claim.ExpiresAt <= now.Unix() || claim.ExpiresAt > now.Add(nativeStepUpTTL).Unix() ||
-		!stepUpNonce.MatchString(claim.Nonce) {
+		!stepUpNonce.MatchString(claim.Nonce) || !uuidV4.MatchString(claim.Actor) || !uuidV4.MatchString(claim.Subject) ||
+		claim.Actor == claim.Subject || !nativeName.MatchString(claim.Name) || !validStepUpVersion(claim.ActorCredential) ||
+		!validStepUpVersion(claim.ActorSession) || !validStepUpVersion(claim.CredentialVersion) || !validStepUpVersion(claim.SessionVersion) {
+		return stepUpClaim{}, false
+	}
+	if _, ok := revocation.NativeLifecycleTransition(claim.Action, claim.State); !ok {
 		return stepUpClaim{}, false
 	}
 	return claim, true
+}
+
+func validStepUpVersion(v int64) bool { return v > 0 && v < math.MaxInt64 }
+
+// Mongo scalar equality otherwise also matches array elements. Advisory reads
+// must reject malformed accounts just as the authoritative writer CAS does.
+func stepUpScalarGuard(fields map[string]string) bson.E {
+	checks := bson.A{}
+	for field, kind := range fields {
+		checks = append(checks, bson.D{{Key: "$eq", Value: bson.A{bson.D{{Key: "$type", Value: "$" + field}}, kind}}})
+	}
+	return bson.E{Key: "$expr", Value: bson.D{{Key: "$and", Value: checks}}}
+}
+
+func stepUpNativeGuard() bson.E {
+	return stepUpScalarGuard(map[string]string{
+		"_id": "string", "environment": "string", "source": "string", "role": "string", "alias_key": "string",
+		"state": "string", "credentials_disabled": "bool", "credential_version": "long", "session_version": "long",
+	})
 }
 
 func (m *StagingNativeLifecycle) liveAdmin(ctx context.Context, handle string, includeHash bool) (session.Record, stepUpAccount, error) {
@@ -153,7 +177,7 @@ func (m *StagingNativeLifecycle) liveAdmin(ctx context.Context, handle string, i
 	err = m.reader.accounts.FindOne(ctx, bson.D{
 		{Key: "_id", Value: rec.Subject}, {Key: "environment", Value: "staging"}, {Key: "source", Value: nativeSource},
 		{Key: "state", Value: "active"}, {Key: "credentials_disabled", Value: false}, {Key: "role", Value: "admin"},
-		{Key: "session_version", Value: rec.SessionVersion},
+		{Key: "session_version", Value: rec.SessionVersion}, stepUpNativeGuard(),
 	}, options.FindOne().SetProjection(projection)).Decode(&a)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return session.Record{}, stepUpAccount{}, ErrDenied
@@ -180,7 +204,7 @@ func (m *StagingNativeLifecycle) Prepare(ctx context.Context, handle, subject st
 	}
 	var target stepUpAccount
 	err = m.reader.accounts.FindOne(ctx, bson.D{
-		{Key: "_id", Value: subject}, {Key: "environment", Value: "staging"}, {Key: "source", Value: nativeSource},
+		{Key: "_id", Value: subject}, {Key: "environment", Value: "staging"}, {Key: "source", Value: nativeSource}, stepUpNativeGuard(),
 	}, options.FindOne().SetProjection(bson.D{
 		{Key: "_id", Value: 1}, {Key: "alias_key", Value: 1}, {Key: "state", Value: 1}, {Key: "role", Value: 1},
 		{Key: "credential_version", Value: 1}, {Key: "session_version", Value: 1}, {Key: "credentials_disabled", Value: 1},
@@ -291,6 +315,8 @@ func (m *StagingNativeLifecycle) Execute(ctx context.Context, handle, challenge,
 			{Key: "environment", Value: "staging"}, {Key: "digest", Value: hex.EncodeToString(digest[:])},
 			{Key: "subject", Value: actor.Subject}, {Key: "session_version", Value: claim.ActorSession},
 			{Key: "issued_at", Value: rec.IssuedAt}, {Key: "expires_at", Value: bson.D{{Key: "$eq", Value: rec.ExpiresAt}, {Key: "$gt", Value: now}}},
+			stepUpScalarGuard(map[string]string{"environment": "string", "digest": "string", "subject": "string",
+				"session_version": "long", "issued_at": "date", "expires_at": "date"}),
 		}, bson.D{{Key: "$inc", Value: bson.D{{Key: "native_stepup_fence", Value: int64(1)}}}})
 		if err != nil {
 			return nil, err

@@ -109,3 +109,5 @@ export ROLE_TEST_EXECUTOR_URI="mongodb://role_test_executor:$role_executor_pass@
 go test -race -count=1 -v ./cmd/role-operator -run '^TestAuthenticatedTLSRoleCommand$'
 
 go test -race -count=1 -v ./revocation -run '^TestAuthenticatedTLSNativeLifecycle$'
+
+go test -race -count=1 -v ./issuance -run '^TestAuthenticatedTLSNativeStepUp$'
