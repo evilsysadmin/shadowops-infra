@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 import portal_auto_admission as signal
+import portal_identity_ready as identity
 import portal_main_admission as admission
 import portal_protected_update as update
 import portal_protected_cutover as cutover
@@ -19,7 +20,10 @@ from portal_test_session import Session
 
 # Pin the reviewed live staging Identity source. An Identity upgrade requires
 # a reviewed pin update; do not silently trust an arbitrary live revision.
-IDENTITY_SHA="2ce91de5dc065ce42bc5381479406bb7a55532e0"
+# Signed upgrade receipt: Infra run 51466287327, image digest
+# sha256:98d555e54a4128dd06206728cd29f44b6c2909e01d0bc8c5df8a165bab20ca9d.
+# Independently rechecked release, exact portal callback and public Ed25519 JWKS.
+IDENTITY_SHA="c0dcec4e9412c5ac80174585bbf05dbfb3c83c3a"
 
 
 class AutoBlocked(ValueError):
@@ -74,6 +78,22 @@ def publish(reader,writer,env,candidate,source,session,*,snapshot=cutover.snapsh
                    session=session)
 
 
+def blocked_reason(exc):
+    known={"argument","execution-context","signal-mismatch","provider-scope",
+           "provider-credentials","unprotected-predecessor","same-source-different-bytes",
+           "backward-or-foreign-source"}
+    label=str(exc) if isinstance(exc,AutoBlocked) and str(exc) in known else "shared-update-blocked"
+    # Preserve fixed shared-engine rollback/contestation markers only.
+    if isinstance(exc,update.UpdateBlocked) and str(exc) in {
+        "protected-rollback-verified","rollback-unverified","source-superseded",
+        "predecessor-drift","foreign-canonical","upload-outcome-unverified",
+        "synthetic-logout-unverified","candidate-changed","predecessor-receipt"}:
+        label=str(exc)
+    if isinstance(exc,identity.IdentityNotReady):
+        return "identity-source-mismatch" if str(exc)=="Live Identity source revision differs" else "identity-prerequisite-blocked"
+    return label
+
+
 def main(args):
     env=dict(os.environ)
     try:
@@ -97,16 +117,7 @@ def main(args):
         print("PORTAL_AUTO_PROTECTED_PUBLISHED "+json.dumps(receipt,sort_keys=True))
         return 0
     except Exception as exc:
-        known={"argument","execution-context","signal-mismatch","provider-scope",
-               "provider-credentials","unprotected-predecessor","same-source-different-bytes",
-               "backward-or-foreign-source"}
-        label=str(exc) if isinstance(exc,AutoBlocked) and str(exc) in known else "shared-update-blocked"
-        # Preserve fixed shared-engine rollback/contestation markers only.
-        if isinstance(exc,update.UpdateBlocked) and str(exc) in {
-            "protected-rollback-verified","rollback-unverified","source-superseded",
-            "predecessor-drift","foreign-canonical","upload-outcome-unverified",
-            "synthetic-logout-unverified","candidate-changed","predecessor-receipt"}:
-            label=str(exc)
+        label=blocked_reason(exc)
         print("PORTAL_AUTO_PROTECTED_BLOCKED reason="+label,file=sys.stderr)
         return 1
 
