@@ -32,9 +32,9 @@ class GithubReader(shared.GithubEvidenceReader):
         super().__init__(POLICY, token, private=True)
 
 
-POLICY = shared.ReleasePolicy(SOURCE, WORKFLOW, ((JOB, frozenset(REQUIRED_STEPS)),),
+POLICY = shared.ReleasePolicy(SOURCE, WORKFLOW, shared.TACTICAL_SHARDED_JOBS,
                               ARTIFACT, MAX_ZIP, require_head_repository=False,
-                              require_artifact_run=False)
+                              require_artifact_run=False, legacy_jobs=shared.TACTICAL_LEGACY_JOBS)
 
 
 def current_sha(reader) -> str:

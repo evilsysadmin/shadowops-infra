@@ -46,3 +46,18 @@ No new account is intentionally created. The run is named
 `Staging invite verify <comment-id>`; require both the original invite receipt
 and `STAGING_DISPATCH_INVITE_VERIFIED` with that ID and both exact SHAs.
 No operator may choose the workflow, environment, confirmation, account or code.
+
+## Protected Pawn presence receipt
+
+    /shadowops staging pawn-presence-verify <infra-sha-40hex> <identity-sha-40hex> <pawn-private-release-16hex>
+
+The fixed child verifies the exact live Identity release and Pawn authenticated
+document receipt, using the existing dedicated `portal_e2e` staging fixture
+only. It checks guest/ordinary admin denial, cross-origin and invalid phase
+denial, one admitted ephemeral heartbeat, the same exact document receipt and
+revoked heartbeat denial after logout. No registration, save, role, deployment
+or provider mutations; no secret values or account identifiers in logs. The
+workflow rejects arbitrary endpoint/identity/phase and reads no account list.
+It does not prove the admin's real role, frontend phase rendering or 90-second
+expiry: these remain distinct authorized live/fixture tests. Match the exact
+`STAGING_DISPATCH_PAWN_PRESENCE_VERIFIED` receipt to the owner comment.

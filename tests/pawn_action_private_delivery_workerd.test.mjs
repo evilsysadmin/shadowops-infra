@@ -27,6 +27,11 @@ test('workerd: private R2-only delivery rejects anonymous, lets signed session s
    async SYNTHETIC_IDENTITY(req){
     idpCalls++;
     if(req.url===ISSUER+'/api/identity/jwks')return Response.json({keys:[jwk]});
+    if(req.url===ISSUER+'/api/identity/presence'){
+     assert.equal(req.headers.get('Authorization'),'Bearer '+proof);
+     assert.deepEqual(await req.json(),{subject:claims.sub,session_version:claims.sv,token_jti:claims.jti,phase:'playing'});
+     return new Response(null,{status:live?204:401});
+    }
     if(req.url===ISSUER+'/api/identity/freshness'){
      assert.equal(req.headers.get('Authorization'),'Bearer '+proof);
      const p=await req.json();
@@ -67,9 +72,15 @@ test('workerd: private R2-only delivery rejects anonymous, lets signed session s
  assert.equal(idpCalls,6);
  const bad=await mf.dispatchFetch('https://assets.chess-studio.shadowops.dpdns.org/pawn-action/releases/'+REVISION+'/index.wasm');
  assert.equal(bad.status,404);assert.equal(idpCalls,6);
+ const heartbeat=()=>mf.dispatchFetch(HOST+'/api/pawn-action/presence',{method:'POST',
+  headers:{Cookie:encodedCookie,Origin:HOST,'Content-Type':'application/json'},body:'{"phase":"playing"}'});
+ const observed=await heartbeat();
+ assert.equal(observed.status,204);assert.equal(observed.headers.get('Set-Cookie'),null);assert.equal(await observed.text(),'');
+ assert.equal(idpCalls,8);
  live=false;
  const revoked=await mf.dispatchFetch(HOST+'/index.wasm',{headers:{Cookie:encodedCookie}});
- assert.equal(revoked.status,401);assert.equal(idpCalls,8);
+ assert.equal(revoked.status,401);assert.equal(idpCalls,10);
+ const expiredPresence=await heartbeat();assert.equal(expiredPresence.status,401);assert.equal(idpCalls,12);
 });
 test('workerd: session exchange enforces CSRF before private access; disabled R2 binding fails closed',async t=>{
  const mf=new Miniflare({cf:false,modules:true,compatibilityDate:'2026-07-30',

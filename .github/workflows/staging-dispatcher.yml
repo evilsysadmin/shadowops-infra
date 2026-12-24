@@ -24,7 +24,8 @@ jobs:
       format('{0}', github.event.issue.number) == vars.SHADOWOPS_STAGING_DISPATCH_ISSUE &&
       (startsWith(github.event.comment.body, '/shadowops staging identity-probe ') ||
       startsWith(github.event.comment.body, '/shadowops staging invite-verify ') ||
-      startsWith(github.event.comment.body, '/shadowops staging identity-upgrade '))
+      startsWith(github.event.comment.body, '/shadowops staging identity-upgrade ') ||
+      startsWith(github.event.comment.body, '/shadowops staging pawn-presence-verify '))
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:

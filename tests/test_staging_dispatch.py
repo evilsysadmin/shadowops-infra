@@ -48,6 +48,24 @@ class DispatchTests(unittest.TestCase):
                                      "-f", f"inputs[infra_sha]={INFRA}", "-f", f"inputs[identity_sha]={IDENTITY}",
                                      "-f", "inputs[confirm]=VERIFY_STAGING_INVITATION")
 
+    def test_pawn_presence_dispatch_has_exact_fixed_workflow(self):
+        release = "c"*16
+        self.event["comment"]["body"] = f"/shadowops staging pawn-presence-verify {INFRA} {IDENTITY} {release}"
+        self.current_comment["body"] = self.event["comment"]["body"]
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.PRESENCE_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f",f"inputs[identity_sha]={IDENTITY}","-f",f"inputs[pawn_release]={release}",
+            "-f","inputs[confirm]=VERIFY_PAWN_STAGING_PRESENCE")
+
+    def test_pawn_presence_rejects_noncanonical_release_or_extra_arguments(self):
+        for suffix in ("x"*16,"a"*16+" extra","a"*40):
+            self.event["comment"]["body"] = f"/shadowops staging pawn-presence-verify {INFRA} {IDENTITY} {suffix}"
+            call=Mock()
+            with self.assertRaises(d.Blocked):
+                d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
     def test_upgrade_dispatch_has_exact_pair_fixed_workflow(self):
         old_digest="sha256:"+"1"*64
         new_digest="sha256:"+"2"*64

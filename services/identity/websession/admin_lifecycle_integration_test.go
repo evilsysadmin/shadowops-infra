@@ -55,7 +55,7 @@ func TestNativeLifecycleHTTPConfirmedStepUp(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = journal.Drop(context.Background()) })
 	_, err = journal.Indexes().CreateOne(ctx, mongo.IndexModel{
-		Keys: bson.D{{Key: "environment", Value: int32(1)}, {Key: "action", Value: int32(1)}, {Key: "nonce", Value: int32(1)}},
+		Keys:    bson.D{{Key: "environment", Value: int32(1)}, {Key: "action", Value: int32(1)}, {Key: "nonce", Value: int32(1)}},
 		Options: options.Index().SetName("staging_native_stepup_nonce_unique").SetUnique(true),
 	})
 	if err != nil {
