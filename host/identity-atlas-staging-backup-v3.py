@@ -1,5 +1,5 @@
 #!/opt/shadowops/oci-venv/bin/python -I
-"""Candidate-only schema 3 Atlas operator. No installer/timer/dispatcher wiring."""
+"""Candidate-only schema 3 Atlas operator; never activates lifecycle."""
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
@@ -43,15 +43,19 @@ def trusted_parents(path):
             raise BackupError('Unsafe lifecycle operator path')
 
 
-def private_config():
-    trusted_parents(CONFIG)
-    value=read_json(CONFIG)
-    validate_v3_config(value)
+def installed_readers_digest():
     observed={}
     for label,path in READERS.items():
         trusted_parents(path)
         observed[label]=read_file(path,maximum=1024*1024,private=False)
-    if readers_digest(observed)!=value['readers_sha256']:
+    return readers_digest(observed)
+
+
+def private_config():
+    trusted_parents(CONFIG)
+    value=read_json(CONFIG)
+    validate_v3_config(value)
+    if installed_readers_digest()!=value['readers_sha256']:
         raise BackupError('Installed lifecycle reader fingerprint mismatch')
     return value
 
@@ -165,26 +169,38 @@ def rehearse_locked(config,state,*,restore=rehearse,expected_uid=0,now=None):
 
 def main():
     try:
-        if os.geteuid()!=0 or sys.argv[1:] not in (['backup'],['rehearse'],['verify']):
+        if os.geteuid()!=0 or sys.argv[1:] not in (['backup'],['rehearse'],['verify'],['refresh'],['readers']):
             raise BackupError('Invalid lifecycle candidate command')
+        operation=sys.argv[1]
+        # Root-only bootstrap digest; no config, state, lock or credentials.
+        if operation=='readers':
+            print('IDENTITY_ATLAS_LIFECYCLE_V3_READERS readers_sha256='+installed_readers_digest())
+            return 0
         trusted_parents(STATE)
         private_directory(STATE)
-        operation=sys.argv[1]
         lock=existing_read_lock if operation=='verify' else exclusive
         with lock(STATE):
             pending=STATE/'atlas-deploy-pending.json'
             if pending.exists() or pending.is_symlink():
                 raise BackupError('Pending transition requires reconciliation')
             config=private_config()
-            if operation=='backup':
+            if operation=='refresh':
+                # One exclusive lock covers the entire candidate journey.
+                captured=backup_locked(config,STATE)
+                restored=rehearse_locked(config,STATE)
+                admitted=require_v3_restore(config,STATE)
+                if captured!=restored or captured!=admitted['receipt']['sha256']:
+                    raise BackupError('Lifecycle candidate journey digest changed')
+                print('IDENTITY_ATLAS_LIFECYCLE_V3_REFRESHED reader_sha='+config['reader_sha']+' backup_sha256='+captured)
+            elif operation=='backup':
                 digest=backup_locked(config,STATE)
-                print('IDENTITY_ATLAS_LIFECYCLE_V3_BACKUP_OK backup_sha256='+digest)
+                print('IDENTITY_ATLAS_LIFECYCLE_V3_BACKUP_OK reader_sha='+config['reader_sha']+' backup_sha256='+digest)
             elif operation=='rehearse':
                 digest=rehearse_locked(config,STATE)
-                print('IDENTITY_ATLAS_LIFECYCLE_V3_RESTORE_OK backup_sha256='+digest)
+                print('IDENTITY_ATLAS_LIFECYCLE_V3_RESTORE_OK reader_sha='+config['reader_sha']+' backup_sha256='+digest)
             else:
                 admitted=require_v3_restore(config,STATE)
-                print('IDENTITY_ATLAS_LIFECYCLE_V3_VERIFIED backup_sha256='+admitted['receipt']['sha256'])
+                print('IDENTITY_ATLAS_LIFECYCLE_V3_VERIFIED reader_sha='+config['reader_sha']+' backup_sha256='+admitted['receipt']['sha256'])
         return 0
     except Exception:
         # Fixed category only; never raw paths, credentials, Docker output or records.

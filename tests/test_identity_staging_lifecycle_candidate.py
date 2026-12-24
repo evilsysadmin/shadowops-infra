@@ -1,0 +1,166 @@
+import datetime as dt
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
+import identity_staging_lifecycle_candidate as candidate
+import staging_dispatch as dispatch
+
+INFRA='a'*40
+READER='b'*40
+DIGEST='c'*64
+NOW=dt.datetime(2026,12,24,tzinfo=dt.timezone.utc)
+STAMP='2026-12-23T23:59:00Z'
+OWNER={'id':dispatch.OWNER_ID,'login':dispatch.OWNER,'type':'User'}
+
+
+class CandidateEvidenceTests(unittest.TestCase):
+    def fixture(self,mode='verify'):
+        env={'GITHUB_REPOSITORY':dispatch.REPO,'GITHUB_REPOSITORY_ID':str(dispatch.REPO_ID),
+             'GITHUB_REF':'refs/heads/main','GITHUB_EVENT_NAME':'workflow_dispatch','GITHUB_RUN_ATTEMPT':'1',
+             'GITHUB_SHA':INFRA,'GITHUB_ACTOR':'github-actions[bot]','GITHUB_TRIGGERING_ACTOR':'github-actions[bot]',
+             'REQUEST_ID':'456','DISPATCH_ISSUE':'123','INFRA_SHA':INFRA,'READER_SHA':READER,'MODE':mode,
+             'CONFIRM':candidate.CONFIRM,'CANDIDATE_ENABLED':'true'}
+        issue={'state':'open','number':123,'user':dict(OWNER),'author_association':'OWNER'}
+        comment={'id':456,'user':dict(OWNER),'author_association':'OWNER',
+                 'issue_url':f'https://api.github.com/repos/{dispatch.REPO}/issues/123',
+                 'created_at':STAMP,'updated_at':STAMP,
+                 'body':f'/shadowops staging identity-lifecycle-v3-{mode} {INFRA} {READER}'}
+        return env,issue,comment
+
+    def test_owner_child_exact_confirmation_and_opt_in(self):
+        for mode in candidate.OPERATIONS:
+            env,issue,comment=self.fixture(mode)
+            call=Mock(side_effect=[issue,comment,{'object':{'sha':INFRA}}])
+            self.assertEqual(candidate.admitted(env,now=NOW,call=call),('456',INFRA,READER,mode))
+            self.assertEqual(call.call_count,3)
+        for key,value in [('CANDIDATE_ENABLED',''),('CONFIRM','wrong'),('GITHUB_ACTOR','evilsysadmin'),
+                          ('GITHUB_RUN_ATTEMPT','2'),('MODE','deploy'),('READER_SHA','main'),
+                          ('INFRA_SHA','f'*40),('DISPATCH_ISSUE','0')]:
+            env,issue,comment=self.fixture()
+            env[key]=value
+            call=Mock()
+            with self.assertRaises((ValueError,TypeError)):
+                candidate.admitted(env,now=NOW,call=call)
+            call.assert_not_called()
+
+    def test_child_rechecks_owner_unedited_exact_comment_and_live_main(self):
+        for change in ({'body':f'/shadowops staging identity-lifecycle-v3-refresh {INFRA} {READER}'},
+                       {'body':f'/shadowops staging identity-lifecycle-v3-verify {INFRA} {READER};env'},
+                       {'user':{**OWNER,'id':99}},{'updated_at':'2026-12-23T23:59:01Z'},
+                       {'issue_url':'https://example.invalid'},{'author_association':'COLLABORATOR'}):
+            env,issue,comment=self.fixture()
+            call=Mock(side_effect=[issue,{**comment,**change}])
+            with self.assertRaises(ValueError): candidate.admitted(env,now=NOW,call=call)
+        env,issue,comment=self.fixture()
+        call=Mock(side_effect=[issue,comment,{'object':{'sha':'d'*40}}])
+        with self.assertRaises(ValueError): candidate.admitted(env,now=NOW,call=call)
+
+    def test_command_is_exact_source_guard_and_only_fixed_operation(self):
+        hashes={name:'1'*64 for name in candidate.SOURCES}
+        for mode in ('verify','refresh'):
+            command=candidate.command(mode,hashes)
+            self.assertTrue(command.endswith('sudo --non-interactive '+candidate.WRAPPER+' '+mode+'\n'))
+            self.assertEqual(command.count('sudo --non-interactive'),1)
+            for path,bits in candidate.SOURCES.values():
+                self.assertIn(path,command)
+                self.assertIn('0:'+bits,command)
+            self.assertIn('sha256sum --check --status',command)
+            self.assertNotIn('atlas-backup-v3.json',command)
+            self.assertNotIn('backup-vault',command)
+        with self.assertRaises(ValueError): candidate.command('refresh;env',hashes)
+        with self.assertRaises(ValueError): candidate.command('verify',{})
+        hashes[next(iter(hashes))]='evil;env'
+        with self.assertRaises(ValueError): candidate.command('verify',hashes)
+
+    def test_actual_git_source_ancestry_and_unchanged_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            def git(*args):
+                return subprocess.run(['git','-C',tmp,*args],check=True,capture_output=True).stdout.decode().strip()
+            git('init','-q')
+            git('config','user.name','fixture')
+            git('config','user.email','fixture@example.invalid')
+            for path in candidate.SOURCES:
+                file=root/path
+                file.parent.mkdir(parents=True,exist_ok=True)
+                file.write_text('reviewed:'+path)
+            git('add','.')
+            git('commit','-qm','reviewed')
+            reader=git('rev-parse','HEAD')
+            (root/'unrelated').write_text('unrelated')
+            git('add','.')
+            git('commit','-qm','unrelated')
+            infra=git('rev-parse','HEAD')
+            self.assertEqual(set(candidate.source_admission(reader,infra,root)),set(candidate.SOURCES))
+            file=root/next(iter(candidate.SOURCES))
+            file.write_text('dirty')
+            with self.assertRaises(subprocess.CalledProcessError): candidate.source_admission(reader,infra,root)
+            git('add','.')
+            git('commit','-qm','changed reader')
+            with self.assertRaises(subprocess.CalledProcessError): candidate.source_admission(reader,git('rev-parse','HEAD'),root)
+            # Even the previously reviewed pair is stale once the checkout changes.
+            with self.assertRaises(ValueError): candidate.source_admission(reader,infra,root)
+
+    def test_oci_host_exact_command_once_and_receipts(self):
+        for mode,marker in candidate.MARKERS.items():
+            output=f'IDENTITY_ATLAS_LIFECYCLE_V3_{marker} reader_sha={READER} backup_sha256={DIGEST}'
+            content=SimpleNamespace(exit_code=0,text=output)
+            models=SimpleNamespace(**{name:SimpleNamespace for name in (
+                'CreateInstanceAgentCommandDetails','InstanceAgentCommandTarget','InstanceAgentCommandContent',
+                'InstanceAgentCommandSourceViaTextDetails','InstanceAgentCommandOutputViaTextDetails')})
+            client=SimpleNamespace(create_instance_agent_command=Mock(return_value=SimpleNamespace(data=SimpleNamespace(id='fixture'))),
+                get_instance_agent_command_execution=Mock(return_value=SimpleNamespace(data=SimpleNamespace(lifecycle_state='SUCCEEDED',content=content))))
+            sdk=SimpleNamespace(compute_instance_agent=SimpleNamespace(models=models,ComputeInstanceAgentClient=lambda cfg:client),
+                                retry=SimpleNamespace(NoneRetryStrategy=lambda:'no-retry'))
+            hashes={name:'1'*64 for name in candidate.SOURCES}
+            with patch.object(candidate,'verified_run_command_host',return_value=('compartment','adopted')):
+                self.assertEqual(candidate.run_once(sdk,{'region':candidate.DEFAULT_REGION},'456',READER,mode,hashes),DIGEST)
+            client.create_instance_agent_command.assert_called_once()
+            kwargs=client.create_instance_agent_command.call_args.kwargs
+            self.assertEqual(kwargs['retry_strategy'],'no-retry')
+            self.assertEqual(kwargs['create_instance_agent_command_details'].target.instance_id,'adopted')
+            for invalid in ('private-fixture',output+'\nprivate-fixture',output.replace(READER,'f'*40),output.replace(marker,'WRONG')):
+                with self.assertRaises(ValueError) as err:
+                    candidate.exact_receipt('SUCCEEDED',SimpleNamespace(exit_code=0,text=invalid),READER,mode)
+                self.assertNotIn('private-fixture',str(err.exception))
+            for state,code in [('FAILED',0),('SUCCEEDED',1),('SUCCEEDED',False),('SUCCEEDED',0.0),('SUCCEEDED','0'),('SUCCEEDED',None)]:
+                with self.assertRaises(ValueError):
+                    candidate.exact_receipt(state,SimpleNamespace(exit_code=code,text=output),READER,mode)
+
+    def test_no_oci_before_admission_and_source_check(self):
+        run=Mock()
+        with self.assertRaises(ValueError):
+            candidate.operate({},admit=Mock(side_effect=ValueError()),run=run)
+        run.assert_not_called()
+        with self.assertRaises(ValueError):
+            candidate.operate({},admit=lambda env:('456',INFRA,READER,'refresh'),
+                sources=Mock(side_effect=ValueError()),run=run)
+        run.assert_not_called()
+
+    def test_bootstrap_and_workflow_have_no_generic_privilege(self):
+        root=Path(__file__).resolve().parents[1]
+        policy=(root/'host/identity-staging-lifecycle-v3.sudoers').read_text()
+        self.assertIn(candidate.WRAPPER+' refresh, '+candidate.WRAPPER+' verify',policy)
+        self.assertNotIn('*',policy)
+        self.assertNotIn(' readers',policy)
+        installer=(root/'host/install-identity-staging-lifecycle-v3.sh').read_text()
+        for forbidden in ('systemctl','backup-vault','atlas-backup-v3.json','docker ','--force'):
+            self.assertNotIn(forbidden,installer)
+        self.assertIn('LIFECYCLE_V3_COMMON_READERS_MISMATCH',installer)
+        self.assertIn('merge-base --is-ancestor',installer)
+        workflow=(root/'.github/workflows/identity-staging-lifecycle-v3.yml').read_text()
+        for required in ("github.actor == 'github-actions[bot]'","github.triggering_actor == 'github-actions[bot]'",
+                         "github.run_attempt == '1'","inputs.infra_sha == github.sha",
+                         'SHADOWOPS_STAGING_LIFECYCLE_V3_CANDIDATE_ENABLED',
+                         'group: shadowops-oci-host-operations','cancel-in-progress: false'):
+            self.assertIn(required,workflow)
+        self.assertNotIn('actions: write',workflow)
+
+
+if __name__=='__main__': unittest.main()
