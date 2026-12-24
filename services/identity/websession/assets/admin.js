@@ -189,9 +189,14 @@
     if (busy || managementBusy || dialog.open || $('accounts').hidden)return;
     management={subject,name};clearChallenge();$('manage-name').textContent=name;dialog.showModal();prepareManagement();
   }
-  $('manage-cancel').addEventListener('click',()=>{if(!managementBusy)dialog.close();});
-  dialog.addEventListener('cancel',event=>{if(managementBusy)event.preventDefault();});
-  dialog.addEventListener('close',()=>{clearChallenge();management=null;setManageStatus('');});
+  function closeManagement(){
+    // Clear the credential and one-time challenge before closing; the native
+    // close event is asynchronous and must not race an immediately reopened row.
+    clearChallenge();management=null;setManageStatus('');dialog.close();
+  }
+  $('manage-cancel').addEventListener('click',()=>{if(!managementBusy)closeManagement();});
+  dialog.addEventListener('cancel',event=>{event.preventDefault();if(!managementBusy)closeManagement();});
+  dialog.addEventListener('close',()=>{if(!dialog.open){clearChallenge();management=null;setManageStatus('');}});
   $('manage-back').addEventListener('click',()=>prepareManagement());
   $('manage-alias').addEventListener('input',updateManagementControls);
   $('manage-password').addEventListener('input',updateManagementControls);
@@ -207,7 +212,7 @@
       const response=await pending;
       if(!dialog.open || management!==target)return;
       if(response.status!==204){setManageStatus(manageFailure(response.status));return;}
-      dialog.close();await load();status('Cambio aplicado a '+target.name+'.');
+      closeManagement();await load();status('Cambio aplicado a '+target.name+'.');
     }catch{setManageStatus('No se pudo confirmar el resultado. Cierra y actualiza el listado. No se reintentará automáticamente.');}
     finally{request.password='';request.challenge='';managementBusy=false;updateManagementControls();}
   });
