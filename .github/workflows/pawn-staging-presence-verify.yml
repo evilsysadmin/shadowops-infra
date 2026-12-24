@@ -6,6 +6,9 @@ on:
       - '.github/workflows/pawn-staging-presence-verify.yml'
       - 'scripts/pawn_staging_presence_verify.py'
       - 'tests/test_pawn_staging_presence_verify.py'
+      - 'portal/scripts/pawn-staging-browser-presence.mjs'
+      - 'portal/tests/pawn-staging-browser-presence.test.mjs'
+      - 'portal/package-lock.json'
   workflow_dispatch:
     inputs:
       request_id:
@@ -35,6 +38,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -p test_pawn_staging_presence_verify.py -v
+      - run: node --test portal/tests/pawn-staging-browser-presence.test.mjs
   verify:
     needs: contracts
     if: >-
@@ -49,7 +53,7 @@ jobs:
       github.actor == 'github-actions[bot]'))
     runs-on: ubuntu-24.04
     environment: staging
-    timeout-minutes: 5
+    timeout-minutes: 8
     concurrency:
       group: shadowops-universe-staging-protected-policy
       cancel-in-progress: false
@@ -58,7 +62,17 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Verify live Pawn transport with the existing synthetic account
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: portal/package-lock.json
+      - name: Install pinned browser dependencies without credentials
+        working-directory: portal
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Verify live Pawn transport and real lobby with the existing synthetic account
         env:
           PRESENCE_REQUEST_ID: ${{ inputs.request_id }}
           PRESENCE_INFRA_SHA: ${{ inputs.infra_sha }}
@@ -67,4 +81,6 @@ jobs:
           PRESENCE_CONFIRM: ${{ inputs.confirm }}
           PORTAL_TEST_USERNAME: ${{ secrets.PORTAL_E2E_USERNAME }}
           PORTAL_TEST_PASSWORD: ${{ secrets.PORTAL_E2E_PASSWORD }}
-        run: python3 scripts/pawn_staging_presence_verify.py
+        run: |
+          python3 scripts/pawn_staging_presence_verify.py
+          node portal/scripts/pawn-staging-browser-presence.mjs
