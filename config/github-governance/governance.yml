@@ -56,6 +56,7 @@ repositories:
   shadowops-infra:
     required_checks: [compose]
   snooker-of-matthias:
+    mode: enforce            # pilot
     required_checks: [verify]
   # The matrix shards are left out: their names change with the shard count.
   star-adventures:
