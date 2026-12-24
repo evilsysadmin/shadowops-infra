@@ -178,3 +178,24 @@ rejection of a built-in broad user, the old v2 roles, an extra wildcard on the
 expected backup role and an extra update on the expected restore role. Restore
 still targets an empty disposable fixture only in these tests. Schema 2 and
 local networkless root rehearsal paths retain their existing auth contracts.
+
+## Read-only Atlas role preflight before owner bootstrap
+
+The owner dispatcher accepts one fixed operation:
+
+```text
+/shadowops staging identity-lifecycle-role-plan <current-infra-sha>
+```
+
+It uses the already configured staging Atlas project and the three existing
+staging runtime/inventory/backup URI secrets and API key, if present. The
+workflow revalidates the original owner comment and exact main before and
+after GET-only inspection. It does not create, change or remove roles,
+database users or accounts; it does not read account documents. The report
+contains only finite assignment classifications and the four versioned
+role definition states (missing, exact, conflict). Missing configuration
+or denied/inconsistent API results block the observation. API role metadata
+is not a proof of effective runtime privileges, journal indexes, backup or
+deployment suitability; those still require the existing guarded checks.
+No secret value or username is printed. The legacy manager and current
+staging runtime remain unchanged.

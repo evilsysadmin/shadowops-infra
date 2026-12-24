@@ -112,6 +112,21 @@ class DispatchTests(unittest.TestCase):
                 d.dispatch(self.event,self.env,NOW,call)
             call.assert_not_called()
 
+    def test_lifecycle_role_plan_dispatch_fixed_no_mutation(self):
+        body=f"/shadowops staging identity-lifecycle-role-plan {INFRA}"
+        self.event["comment"]["body"]=body
+        self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.LIFECYCLE_PLAN_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[confirm]=OBSERVE_STAGING_LIFECYCLE_ROLES")
+        for suffix in (" extra", ";id"):
+            self.event["comment"]["body"]=body+suffix
+            call=Mock()
+            with self.assertRaises(d.Blocked):
+                d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
     def test_pawn_presence_dispatch_has_exact_fixed_workflow(self):
         release = "c"*16
         self.event["comment"]["body"] = f"/shadowops staging pawn-presence-verify {INFRA} {IDENTITY} {release}"
