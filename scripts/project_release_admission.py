@@ -72,6 +72,9 @@ class ReleasePolicy:
     # The run event Infra accepts as evidence. Profiles fix it; a game can
     # never widen it. workflow_dispatch means an explicit export on main.
     event: str = "push"
+    # Explicit, Infra-owned transition contract. Only an exact old job layout
+    # can use it; a partial/mixed new layout cannot fall back to legacy.
+    legacy_jobs: tuple = ()
 
     def __post_init__(self):
         if (not re.fullmatch(r"evilsysadmin/[a-z0-9][a-z0-9-]*", self.repository)
@@ -81,7 +84,11 @@ class ReleasePolicy:
                 or type(self.max_zip) is not int or not 0 < self.max_zip <= 50 * 1024 * 1024
                 or not self.jobs
                 or len({name for name, _ in self.jobs}) != len(self.jobs)
-                or any(not name or not steps for name, steps in self.jobs)):
+                or any(not name or not steps for name, steps in self.jobs)
+                or (self.legacy_jobs and (
+                    len({name for name, _ in self.legacy_jobs}) != len(self.legacy_jobs)
+                    or any(not name or not steps for name, steps in self.legacy_jobs)
+                    or {name for name, _ in self.jobs} == {name for name, _ in self.legacy_jobs}))):
             raise AdmissionError("Invalid trusted release policy")
 
 
@@ -91,6 +98,25 @@ PROTECTED_WEB_STEPS = frozenset({
     "Test simulation", "Build", "Verify protected staging distribution contract",
     "Browser smoke", "Record source revision", "Upload validated staging candidate",
 })
+# Tactical's CI splits one exact immutable build into three browser jobs.
+# The final validate gate must verify all three before publishing a candidate.
+TACTICAL_SHARDED_JOBS = (
+    ("prepare", frozenset({
+        "Check browser smoke syntax", "Install dependencies", "Test simulation", "Build",
+        "Verify protected staging distribution contract",
+        "Fingerprint the immutable browser distribution", "Retain the single build for all browser shards",
+    })),
+    *((f"browser ({shard})", frozenset({
+        "Install dependencies", "Download exact build",
+        "Verify the identical build before browser smoke", "Install Chromium", "Browser smoke",
+    })) for shard in ("field", "stock", "scenarios")),
+    ("validate", frozenset({
+        "Require preparation and every browser shard to pass", "Download exact tested distribution",
+        "Verify all shards tested this immutable distribution", "Record source revision",
+        "Upload validated staging candidate",
+    })),
+)
+TACTICAL_LEGACY_JOBS = (("validate", PROTECTED_WEB_STEPS),)
 SEALED_HTML_JOBS = (
     ("smoke", frozenset({
         "Test private release packaging contract (offline)",
@@ -121,6 +147,13 @@ def profile_policy(profile, repository, artifact_namespace, max_zip):
             r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", artifact_namespace):
         raise AdmissionError("Invalid artifact namespace")
     if profile == "protected-web-v1":
+        # The delivery/profile contract is unchanged. Only Tactical's exact
+        # registered source gained a sharded CI layout; other games still
+        # require the original single-job proof.
+        if repository == "evilsysadmin/tactical-shadowops" and artifact_namespace == "tactical-staging":
+            return ReleasePolicy(repository, "ci.yml", TACTICAL_SHARDED_JOBS,
+                                 artifact_namespace + "-", max_zip,
+                                 legacy_jobs=TACTICAL_LEGACY_JOBS)
         return ReleasePolicy(repository, "ci.yml",
                              (("validate", PROTECTED_WEB_STEPS),),
                              artifact_namespace + "-", max_zip)
@@ -267,7 +300,21 @@ def _admit_evidence(reader, expected_sha, policy):
         jobs = result.get("jobs") if isinstance(result, dict) else None
         if not isinstance(jobs, list):
             raise AdmissionError("Source CI job evidence missing")
-        for job_name, required in policy.jobs:
+        required_jobs = policy.jobs
+        if policy.legacy_jobs:
+            # Require the complete, unique layout as observed from one CI run.
+            # No step-level fallback from a failed, partial or mixed sharded run.
+            names = [job.get("name") for job in jobs if isinstance(job, dict)
+                     and isinstance(job.get("name"), str)]
+            if len(names) != len(jobs) or len(set(names)) != len(names):
+                raise AdmissionError("Unexpected source CI job layout")
+            if set(names) == {name for name, _ in policy.jobs}:
+                pass
+            elif set(names) == {name for name, _ in policy.legacy_jobs}:
+                required_jobs = policy.legacy_jobs
+            else:
+                raise AdmissionError("Unexpected source CI job layout")
+        for job_name, required in required_jobs:
             matches = [job for job in jobs if isinstance(job, dict)
                        and job.get("name") == job_name]
             if len(matches) != 1:
