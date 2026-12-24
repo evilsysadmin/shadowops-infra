@@ -190,3 +190,20 @@ Any failed cycle or inability to enforce the resource envelope blocks this
 rehearsal. Before any real shared-host pilot require an explicit resource
 review, separate production identities/keys/storage, backup and rollback, and
 a staging continuity measurement; never aim this fixture at the live host.
+
+The original two phases are retained as a comparison. The third,
+`shared_pilot`, tests a **tighter candidate envelope**: 0.25 CPU Mongo /
+768 MiB and 0.20 CPU Identity / 512 MiB, plus 0.40 CPU synthetic background
+load representing approximately the largest observed five-minute CPU mean.
+A future tunnel budget of 0.10 CPU is reserved in the proposed arithmetic
+(0.55 CPU nominal sum, leaving 0.45 CPU); a tunnel is not run in this
+fixture. Before the third phase, restart the same disposable Mongo replica
+under the tighter cap while background load runs; require authenticated
+primary recovery within 60 seconds and verify actual Mongo cgroup limits.
+Record restart time, live service startup time and resource counters.
+The existing eight cycles must all succeed with login maximum at most
+2 seconds and exchange/logout at most 1 second for review. These are
+conservative fixture thresholds, not a promised live SLO. No real host
+or Compose configuration is changed. Startup from a fresh production
+volume, sustained demand, burst contention, disk latency, tunnel and
+backup effects still require a separately approved isolated live pilot.

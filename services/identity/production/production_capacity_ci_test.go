@@ -94,12 +94,16 @@ func TestDisposableProductionCapacity(t *testing.T) {
 		t.Skip("explicit disposable resource rehearsal not enabled")
 	}
 	phase := os.Getenv("IDENTITY_PRODUCTION_CAPACITY_PHASE")
-	if phase != "baseline" && phase != "contended" {
+	if phase != "baseline" && phase != "contended" && phase != "shared_pilot" {
 		t.Fatal("invalid capacity fixture phase")
 	}
+	expectedCPU := "60000 100000"
+	if phase == "shared_pilot" {
+		expectedCPU = "20000 100000"
+	}
 	if runtime.GOARCH != "arm64" || runtime.NumCPU() != 1 || runtime.GOMAXPROCS(0) != 1 ||
-		capacityCgroup(t, "memory.max") != "536870912" || capacityCgroup(t, "cpu.max") != "60000 100000" {
-		t.Fatal("capacity fixture must have native ARM64, one CPU, 0.6 CPU quota and 512MiB memory")
+		capacityCgroup(t, "memory.max") != "536870912" || capacityCgroup(t, "cpu.max") != expectedCPU {
+		t.Fatal("capacity fixture must have native ARM64, one CPU, exact phase quota and 512MiB memory")
 	}
 	pw, caFile := os.Getenv("IDENTITY_PRODUCTION_TEST_RUNTIME_PASSWORD"), os.Getenv("IDENTITY_PRODUCTION_TEST_CA_FILE")
 	if len(pw) < 24 || !strings.HasPrefix(caFile, "/tmp/identity-prod-mongo-ci-") {
@@ -119,10 +123,12 @@ func TestDisposableProductionCapacity(t *testing.T) {
 	cfg.MongoCA = string(mongoCA)
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
+	startup := time.Now()
 	service, err := NewProductionService(ctx, cfg)
 	if err != nil || service == nil {
 		t.Fatal("disposable production runtime failed startup")
 	}
+	t.Logf("CAPACITY_SERVICE_STARTUP phase=%s elapsed_ms=%d", phase, time.Since(startup).Milliseconds())
 	defer service.Client.Disconnect(context.Background())
 	users := []string{"ci_capacity_" + phase + "_a", "ci_capacity_" + phase + "_b"}
 	for _, user := range users {
@@ -173,6 +179,16 @@ func TestDisposableProductionCapacity(t *testing.T) {
 		p50, p95 := samples[(len(samples)*50+99)/100-1], samples[(len(samples)*95+99)/100-1]
 		t.Logf("CAPACITY_LATENCY phase=%s operation=%s samples=%d p50_ms=%d p95_ms=%d max_ms=%d",
 			phase, operation, len(samples), p50, p95, samples[len(samples)-1])
+		if phase == "shared_pilot" {
+			// A conservative review threshold, not a production SLO.
+			limit := int64(1000)
+			if operation == "login" {
+				limit = 2000
+			}
+			if samples[len(samples)-1] > limit {
+				t.Errorf("shared pilot latency review threshold exceeded: %s", operation)
+			}
+		}
 	}
 	for _, name := range []string{"memory.peak", "cpu.stat"} {
 		raw, err := os.ReadFile("/sys/fs/cgroup/" + name)
