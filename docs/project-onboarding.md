@@ -1385,3 +1385,24 @@ rollback contract. Recheck under the deployment lock immediately before mutation
 These modules are offline contracts until the reviewed root-owned operator is
 installed. No sudoers, host installation, live provider calls, Docker changes,
 Vault writes or publication are introduced by this change.
+
+
+### First registered backend transaction
+
+The reviewed first-only transaction consumes the installed runtime contract,
+verified source admission and exact immutable ARM64 images. It does not expose
+a CLI or install a privileged entrypoint. Under the future host lock, it checks
+admission and capacity before pulling and again before creating new mode-0700
+state/runtime directories. The two environment files and generated Compose JSON
+are created atomically without replacing existing files, mode 0600. It starts
+only the API and waits for exact loopback readiness (no proxies), rechecks the
+candidate, then starts the tunnel. It checks tunnel state, API readiness and
+candidate again before recording a private first-release receipt. This receipt
+does not attest external DNS, Identity, tunnel routing, or game publication.
+
+A failed first attempt stops/removes only its own generated Compose services
+and verifies the project is absent before discarding only newly created known
+files. No volume or orphan deletion, no recursive removal, and no existing
+service adoption. If cleanup cannot be verified it preserves private files as a
+quarantine and blocks retries. Updates and privileged installation are still
+separate reviewed contracts.
