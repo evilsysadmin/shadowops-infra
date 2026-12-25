@@ -1,5 +1,5 @@
 import base64
-from contextlib import nullcontext,redirect_stdout
+from contextlib import nullcontext,redirect_stdout,redirect_stderr
 from datetime import datetime,timedelta,timezone
 import hashlib
 import importlib.util
@@ -136,6 +136,16 @@ class LifecycleCandidateTests(unittest.TestCase):
    admit.assert_called_once_with(self.cfg,self.state)
   self.assertEqual(out.getvalue().strip(),'IDENTITY_ATLAS_LIFECYCLE_V3_VERIFIED reader_sha='+self.cfg['reader_sha']+' backup_sha256='+'a'*64)
   self.assertEqual(list(self.state.iterdir()),[])
+
+ def test_backup_failure_reports_only_fixed_diagnostics(self):
+  for error,reason in ((BackupError('Invalid application access summary'),'application-history'),
+                       (BackupError('sensitive fixture password'), 'unverified'),
+                       (RuntimeError('sensitive fixture password'),'unverified')):
+   out=io.StringIO()
+   with patch.object(self.host,'STATE',self.state),patch.object(self.host,'trusted_parents'),patch.object(self.host,'private_directory'),patch.object(self.host,'exclusive',return_value=nullcontext()),patch.object(self.host,'private_config',return_value=self.cfg),patch.object(self.host,'backup_locked',side_effect=error),patch.object(self.host.os,'geteuid',return_value=0),patch.object(sys,'argv',['candidate','refresh']),redirect_stderr(out):
+    self.assertEqual(self.host.main(),1)
+   self.assertEqual(out.getvalue().strip(),'IDENTITY_ATLAS_LIFECYCLE_V3_BLOCKED phase=backup reason='+reason)
+   self.assertNotIn('password',out.getvalue())
 
  def test_refresh_holds_one_exclusive_lock_across_capture_restore_verify(self):
   from contextlib import contextmanager

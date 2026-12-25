@@ -20,9 +20,9 @@ LIFECYCLE_TRANSITIONS={
 }
 APPLICATIONS=frozenset({'chess-studio','chronicles','cka-simulator','football','pawn-action',
                         'snooker','staradvs','bridgesquad','cyberradar','tactical'})
-# The explicit root portal is a registered staging-only audience, not a
-# legacy issuer application. Its access history is data, never authority.
-REGISTERED_SNAPSHOT_APPLICATIONS=frozenset({'universe-portal'})
+# Reviewed registered staging-only audiences. Access history is data, never
+# authority; do not extend the legacy issuer or accept arbitrary strings.
+REGISTERED_SNAPSHOT_APPLICATIONS=frozenset({'universe-portal','blackprotocol'})
 SNAPSHOT_APPLICATIONS=APPLICATIONS | REGISTERED_SNAPSHOT_APPLICATIONS
 MAX_BYTES=16*1024*1024
 

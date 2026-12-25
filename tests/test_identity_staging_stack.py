@@ -75,6 +75,11 @@ class StackTests(unittest.TestCase):
         'credential_hash:"synthetic-target-hash",recovery_digest:"b".repeat(64),created_at:new Date()}]);'
         'd.sessions.insertOne({environment:"staging",subject:'+json.dumps(subject)+',digest:"e".repeat(64),session_version:NumberLong(6),issued_at:new Date(),expires_at:new Date(Date.now()+3600000)});'
         'd.staging_cka_tokens.insertOne({_id:"v3-fixture-token",issuer:"https://id-staging.shadowops.dpdns.org",subject:'+json.dumps(subject)+',active:true,expires_at:new Date(Date.now()+3600000)});')
+  # Real registered-game access history must survive the TLS export,
+  # authenticated encryption and scoped quarantine restore unchanged.
+  shell(root+'const d=db.getSiblingDB("shadowops_identity_staging");'
+        'd.staging_application_access_history.insertOne({_id:'+json.dumps(actor+':blackprotocol')+
+        ',environment:"staging",subject:'+json.dumps(actor)+',application:"blackprotocol",first_at:new Date(),last_at:new Date()});')
   # Mirror the independently tested Go step-up transaction here to produce a
   # real journal from the reviewed writer role before exporting it.
   script=auth(writer,passwords[writer])+'''
@@ -122,6 +127,8 @@ try {
   self.assertFalse(any(row.get('subject')==subject for row in fresh['collections']['sessions']))
   self.assertEqual([row['active'] for row in fresh['collections']['staging_cka_tokens'] if row.get('subject')==subject],[False])
   self.assertEqual(len(fresh['collections'][backup.LIFECYCLE_JOURNAL]),1)
+  self.assertTrue(any(row.get('application')=='blackprotocol' and row.get('subject')==actor
+                      for row in fresh['collections']['staging_application_access_history']))
   with self.assertRaises(backup.BackupError):
    backup.atlas_restore_script(restore_v3,passwords[restore_v3],legacy,require_lifecycle=True)
   # This is the newly created TLS fixture database, with the IdP stopped.

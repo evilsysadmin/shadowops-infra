@@ -1,5 +1,8 @@
 """Offline v3 candidate configuration and bounded root preparation contracts."""
 import copy
+import json
+import os
+import tempfile
 import importlib.util
 from pathlib import Path
 import sys
@@ -78,6 +81,65 @@ class CandidateTests(unittest.TestCase):
         with self.assertRaises(ValueError):candidate.verify_schema(self.bundle,"host",runner=runner)
 
 
+class BackupReaderRebind(unittest.TestCase):
+    def setUp(self):
+        credential_bundle=bundle.make_bundle(TARGET,OLD)
+        self.service,self.prior=candidate.derive(ACTIVE,credential_bundle,SHA,FINGERPRINT)
+        self.desired={**self.prior,"reader_sha":"e"*40,"readers_sha256":"f"*64}
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path=Path(self.temp.name)/"candidate.json"
+        self.path.write_text(json.dumps(self.prior))
+        self.path.chmod(0o400)
+        self.prepare=Mock()
+        self.prepare.load_private.side_effect=lambda path,uid:json.loads(path.read_text())
+        self.prepare.candidate_is_mounted.return_value=False
+        self.verify=Mock()
+        self.uid=os.getuid()
+
+    def inspect(self,desired):
+        return host.inspect_backup_rebind(self.path,desired,prepare=self.prepare,
+                verify_prior=self.verify,uid=self.uid)
+
+    def test_exact_key_and_credentials_preserved_across_reviewed_reader_change(self):
+        self.assertEqual(self.inspect(self.desired),(True,self.prior))
+        self.verify.assert_called_once_with(self.prior,self.desired)
+        host.replace_backup_reader(self.path,self.prior,self.desired,prepare=self.prepare,
+                verify_prior=self.verify,uid=self.uid)
+        self.assertEqual(json.loads(self.path.read_text()),self.desired)
+        self.assertEqual(self.path.stat().st_mode&0o777,0o400)
+        self.assertEqual(self.inspect(self.desired),(True,None))
+        self.assertEqual(list(self.path.parent.iterdir()),[self.path])
+
+    def test_refuses_any_secret_drift_or_unverified_reader(self):
+        for changed in ("password","backup_key","username","host"):
+            desired={**self.desired,changed:"different-value-0123456789"}
+            with self.assertRaises(ValueError):self.inspect(desired)
+        self.verify.side_effect=ValueError("not reviewed")
+        with self.assertRaises(ValueError):self.inspect(self.desired)
+        self.assertEqual(json.loads(self.path.read_text()),self.prior)
+        self.verify.reset_mock(side_effect=True)
+        self.prepare.candidate_is_mounted.return_value=True
+        with self.assertRaises(ValueError):self.inspect(self.desired)
+        self.verify.assert_not_called()
+
+    def test_prior_reader_bytes_must_match_exact_ancestor(self):
+        from identity_staging_atlas_backup_v3 import readers_digest
+        old={**self.prior,"readers_sha256":readers_digest(
+            {label:label.encode() for label in host.BACKUP_READER_LABELS})}
+        def git(*args):
+            if args[0]=="rev-parse":return (self.desired["reader_sha"]+"\n").encode()
+            if args[0]=="merge-base":
+                self.assertEqual(args,("merge-base","--is-ancestor",old["reader_sha"],self.desired["reader_sha"]))
+                return b""
+            if args[0]=="show":return args[1].split(":",1)[1].encode()
+            self.fail(args)
+        with patch.object(host,"git",side_effect=git):
+            host.verify_backup_predecessor(old,self.desired)
+            with self.assertRaises(ValueError):host.verify_backup_predecessor(self.prior,self.desired)
+
+
+
 class RootTransaction(unittest.TestCase):
     def setUp(self):
         self.bundle=bundle.make_bundle(TARGET,OLD)
@@ -90,9 +152,11 @@ class RootTransaction(unittest.TestCase):
         self.admit=Mock(return_value=True)
         self.preflight=Mock(return_value="IDENTITY_ATLAS_PREFLIGHT_OK source_sha="+RELEASE["source_sha"]+" digest="+RELEASE["digest"])
         self.network=Mock()
-        self.exists=Mock(side_effect=[False,False,True,True])
+        self.exists=Mock(side_effect=[False,True,True])
         self.patch=patch.object(host,"validate_existing",self.exists)
         self.patch.start();self.addCleanup(self.patch.stop)
+        self.rebind_probe=patch.object(host,"inspect_backup_rebind",return_value=(False,None))
+        self.rebind_probe.start();self.addCleanup(self.rebind_probe.stop)
 
     def execute(self):
         return host.prepare_locked(SHA,FINGERPRINT,observe=self.observe,load_active=self.active,

@@ -136,6 +136,14 @@ class CandidateEvidenceTests(unittest.TestCase):
             candidate.exact_receipt('FAILED',SimpleNamespace(exit_code=1,
                 text='private-fixture\nLIFECYCLE_V3_HOST_SOURCE_GUARD_BLOCKED'),READER,'prepare')
         self.assertEqual(str(exc.exception),'host-source-guard')
+        with self.assertRaises(candidate.StageBlocked) as exc:
+            candidate.exact_receipt('FAILED',SimpleNamespace(exit_code=1,
+                text='IDENTITY_ATLAS_LIFECYCLE_V3_BLOCKED phase=backup reason=application-history'),READER,'refresh')
+        self.assertEqual(str(exc.exception),'host-backup-application-history')
+        with self.assertRaises(ValueError) as exc:
+            candidate.exact_receipt('FAILED',SimpleNamespace(exit_code=1,
+                text='IDENTITY_ATLAS_LIFECYCLE_V3_BLOCKED phase=backup reason=private-fixture'),READER,'refresh')
+        self.assertNotIn('private-fixture',str(exc.exception))
 
     def test_prepare_is_literal_root_command_and_exact_candidate_receipt(self):
         hashes={name:'1'*64 for name in candidate.SOURCES}
