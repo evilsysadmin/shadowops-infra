@@ -12,10 +12,11 @@ import json
 import os
 import re
 import secrets
-import subprocess
+import urllib.error
+import urllib.request
 import sys
 import time
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import staging_dispatch as dispatch
 import identity_staging_lifecycle_candidate as evidence
@@ -41,6 +42,10 @@ def phase(name,call):
     try:return call()
     except WriterBlocked:raise
     except Exception:raise WriterBlocked(name) from None
+
+
+def check_phase(name,condition):
+    if not condition:raise WriterBlocked(name)
 
 
 def timestamp(raw):
@@ -83,13 +88,41 @@ def admitted(env,*,now=None,call=dispatch.gh):
     return request,issue,infra,reader,run,digest
 
 
-def read_log(job):
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):return None
+
+
+def read_log(job,*,token=None,opener=None):
+    """Follow GitHub's documented one-use HTTPS redirect without forwarding token."""
     require(type(job) is int and job>0)
+    token=token if token is not None else os.environ.get("GH_TOKEN","")
+    require(isinstance(token,str) and re.fullmatch(r"[A-Za-z0-9_]{20,255}",token))
+    opener=opener or urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
+    request=urllib.request.Request(f"https://api.github.com/repos/{dispatch.REPO}/actions/jobs/{job}/logs",
+        headers={"Authorization":"Bearer "+token,"Accept":"application/vnd.github+json",
+                 "X-GitHub-Api-Version":"2022-11-28","User-Agent":"shadowops-infra"})
     try:
-        result=subprocess.run(["gh","api",f"repos/{dispatch.REPO}/actions/jobs/{job}/logs"],
-                              capture_output=True,check=True,timeout=30)
-        require(len(result.stdout)<=2_000_000)
-        return result.stdout.decode("utf-8")
+        try:
+            response=opener.open(request,timeout=30)
+        except urllib.error.HTTPError as error:
+            require(error.code==302)
+            location=error.headers.get("Location","")
+            error.close()
+            target=urlsplit(location)
+            host=target.hostname or ""
+            require(target.scheme=="https" and not target.username and not target.password
+                    and target.port in (None,443) and not target.fragment
+                    and any(host.endswith(suffix) for suffix in (
+                        ".blob.core.windows.net",".actions.githubusercontent.com",".githubusercontent.com",
+                        ".github.com",".blob.storage.azure.net")))
+            # Fresh request to the signed download URL; no API authorization,
+            # cookies or caller headers cross the origin boundary.
+            response=opener.open(urllib.request.Request(location,headers={"User-Agent":"shadowops-infra"}),timeout=30)
+        with response:
+            require(response.status==200)
+            raw=response.read(2_000_001)
+            require(len(raw)<=2_000_000)
+            return raw.decode("utf-8")
     except Exception:
         raise ValueError("writer evidence log unavailable") from None
 
@@ -98,40 +131,40 @@ def verify_backup(admission,*,now=None,call=dispatch.gh,log=read_log,sources=evi
     request,issue,infra,reader,run_id,digest=admission
     instant=now or dt.datetime.now(dt.timezone.utc)
     prefix="repos/"+dispatch.REPO
-    run=call(prefix+"/actions/runs/"+run_id)
+    run=phase("backup-run-read",lambda:call(prefix+"/actions/runs/"+run_id))
     title=re.fullmatch(r"Identity lifecycle v3 refresh ([1-9][0-9]{0,18})",run.get("display_title",""))
-    require(title is not None and run.get("id")==int(run_id) and run.get("path")==WORKFLOW_PATH
+    check_phase("backup-run-metadata",title is not None and run.get("id")==int(run_id) and run.get("path")==WORKFLOW_PATH
             and run.get("head_branch")=="main" and run.get("event")=="workflow_dispatch"
             and run.get("status")=="completed" and run.get("conclusion")=="success"
             and run.get("run_attempt")==1 and same_repo(run.get("repository")) and same_repo(run.get("head_repository")))
     for name in ("actor","triggering_actor"):
-        require(run[name].get("login")=="github-actions[bot]" and run[name].get("id")==BOT_ID)
+        check_phase("backup-run-actor",run[name].get("login")=="github-actions[bot]" and run[name].get("id")==BOT_ID)
     refresh_id=title.group(1)
     prior=run.get("head_sha")
-    require(dispatch.SHA.fullmatch(prior))
+    check_phase("backup-run-sha",dispatch.SHA.fullmatch(prior))
     # Prior workflow and installed readers must both remain trusted ancestor
     # bytes; controller-only advances are fine, changed readers require new evidence.
-    sources(reader,infra)
-    sources(prior,infra)
-    stamp=immutable_owner(call(prefix+"/issues/comments/"+refresh_id),issue,refresh_id,
-                          f"/shadowops staging identity-lifecycle-v3-refresh {prior} {reader}")
+    phase("backup-reader-ancestry",lambda:sources(reader,infra))
+    phase("backup-run-ancestry",lambda:sources(prior,infra))
+    stamp=phase("backup-owner-comment",lambda:immutable_owner(call(prefix+"/issues/comments/"+refresh_id),issue,refresh_id,
+                          f"/shadowops staging identity-lifecycle-v3-refresh {prior} {reader}"))
     created=timestamp(run["created_at"])
-    require(stamp<=created<=instant and created-stamp<=dt.timedelta(minutes=15))
-    jobs=call(prefix+"/actions/runs/"+run_id+"/jobs?per_page=100")
-    require(jobs.get("total_count")==2 and isinstance(jobs.get("jobs"),list) and len(jobs["jobs"])==2)
-    require({job.get("name") for job in jobs["jobs"]}=={"contracts","evidence"})
+    check_phase("backup-owner-time",stamp<=created<=instant and created-stamp<=dt.timedelta(minutes=15))
+    jobs=phase("backup-jobs-read",lambda:call(prefix+"/actions/runs/"+run_id+"/jobs?per_page=100"))
+    check_phase("backup-jobs-count",jobs.get("total_count")==2 and isinstance(jobs.get("jobs"),list) and len(jobs["jobs"])==2)
+    check_phase("backup-jobs-names",{job.get("name") for job in jobs["jobs"]}=={"contracts","evidence"})
     for job in jobs["jobs"]:
-        require(job.get("run_id")==int(run_id) and job.get("head_sha")==prior and job.get("run_attempt")==1
+        check_phase("backup-job-metadata",job.get("run_id")==int(run_id) and job.get("head_sha")==prior and job.get("run_attempt")==1
                 and job.get("conclusion")=="success" and job.get("status")=="completed")
     job=next(job for job in jobs["jobs"] if job["name"]=="evidence")
     finished=timestamp(job["completed_at"])
-    require(created<=finished<=instant and instant-finished<=dt.timedelta(hours=24))
-    raw=log(job["id"])
+    check_phase("backup-freshness",created<=finished<=instant and instant-finished<=dt.timedelta(hours=24))
+    raw=phase("backup-log-transport",lambda:log(job["id"]))
     exact=f"STAGING_DISPATCH_LIFECYCLE_V3_VERIFIED request_id={refresh_id} infra_sha={prior} reader_sha={reader} mode=refresh backup_sha256={digest}"
     # Require exactly one actual timestamped runner log line, not a quoted
     # script or substring, not logs from an arbitrary workflow.
     lines=[line for line in raw.splitlines() if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z "+re.escape(exact),line)]
-    require(len(lines)==1)
+    check_phase("backup-log-receipt",len(lines)==1)
     return {"run_id":run_id,"reader_sha":reader,"backup_sha256":digest}
 
 
