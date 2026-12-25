@@ -87,6 +87,26 @@ class SnapshotTests(unittest.TestCase):
         with self.assertRaisesRegex(snapshot.SnapshotBlocked, "invalid-data-size"):
             self.extract()
 
+    def test_installed_policy_matches_exact_main_source_bytes(self):
+        import hashlib
+        (self.repo/"scripts").mkdir()
+        source=self.repo/"scripts/project_registered_backend.py"
+        source.write_text("fixture trusted installed policy")
+        self.commit()
+        expected={"scripts/project_registered_backend.py":hashlib.sha256(source.read_bytes()).hexdigest()}
+        calls=[]
+        def substitute(repo,*args):
+            calls.append(args)
+            if args[0] in ("init","fetch"):return b""
+            return self.git(*args)
+        with snapshot.snapshot(PROJECT,self.sha,git_call=substitute,installed_hashes=expected) as data:
+            self.assertFalse((data/"scripts").exists())
+        source.write_text("changed remote policy")
+        self.commit()
+        with self.assertRaisesRegex(snapshot.SnapshotBlocked,"installed-policy-source-changed"):
+            with snapshot.snapshot(PROJECT,self.sha,git_call=substitute,installed_hashes=expected):
+                self.fail("stale root policy allowed")
+
     def test_fixed_fetch_and_invalid_request(self):
         calls = []
         def substitute(repo, *args):

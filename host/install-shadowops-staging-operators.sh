@@ -17,7 +17,7 @@ remote="$(env -i PATH="$PATH" HOME=/root GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL
   git -C / -c credential.helper= -c http.followRedirects=false -c http.sslVerify=true \
   ls-remote --exit-code https://github.com/evilsysadmin/shadowops-infra.git refs/heads/main)"
 [[ "$remote" == "$expected"$'\trefs/heads/main' ]] || exit 65
-for script in install-shadowops-staging-operators.sh install-identity-staging.sh install-identity-staging-lifecycle-v3.sh; do
+for script in install-shadowops-staging-operators.sh install-identity-staging.sh install-identity-staging-lifecycle-v3.sh install-registered-backend-staging.sh; do
   file="$repo/host/$script"
   [[ -f "$file" && ! -L "$file" && "$(stat -c %u:%h "$file")" == 0:1 ]] || exit 66
   (( (8#$(stat -c %a "$file") & 8#022) == 0 )) || exit 66
@@ -25,4 +25,5 @@ for script in install-shadowops-staging-operators.sh install-identity-staging.sh
 done
 bash "$repo/host/install-identity-staging.sh" "$expected" --readers-only
 bash "$repo/host/install-identity-staging-lifecycle-v3.sh" "$expected"
+bash "$repo/host/install-registered-backend-staging.sh" "$expected"
 printf '%s\n' "SHADOWOPS_STAGING_OPERATORS_INSTALLED reader_sha=$expected"

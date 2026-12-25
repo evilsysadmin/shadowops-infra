@@ -1552,3 +1552,25 @@ effective database privileges, runtime readiness, Identity reconciliation,
 and protected R2 publication are separate admission steps. The existing
 locked holding shell remains unchanged, and no production resources are
 affected. No workflow runs this mutation on PRs.
+
+
+### Combined staging operator bootstrap: first registered Tactics back end
+
+The owner-only `host/install-shadowops-staging-operators.sh` now installs the
+reviewed registered backend operator alongside the Identity and lifecycle-v3
+readers. The install is code/policy only: no Docker/Compose invocation,
+provider write, runtime secret read, service restart or account operation.
+Inspect and first-release may then be invoked only through the fixed root
+capability (first is restricted to `tactics-of-matthias`). No update, arbitrary
+project first release, shell, caller file or Vault locator argument is delegated.
+
+The root backend operator compares every installed code hash against the
+exact reviewed current Infra main without importing fetched code. Runtime
+custody is queried by fixed name and the existing root-private Vault locator.
+Before first release, the installed Identity project reader proves the exact
+registered consumer is active and its private proof matches the backend's
+runtime proof; a second read detects drift. No proof, URI, alias or provider
+identifier is returned. The signed ARM64 image, host capacity, dedicated
+loopback port, generated root-private files, local readiness and tunnel start
+still use the existing transactional rollback; public DNS/frontend remain
+separate. No backend runtime is started by merging or installing this policy.

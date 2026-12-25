@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import os
+import hashlib
 from pathlib import Path
 import re
 import subprocess
@@ -88,8 +89,24 @@ def extract(git, exact_sha, destination):
             "incomplete-data-inventory")
 
 
+def match_installed_policy(git, exact_sha, hashes):
+    """Treat reviewed source blobs as bytes only; refuse changed root policy."""
+    require(isinstance(hashes, dict) and 1 <= len(hashes) <= 32, "invalid-installed-policy")
+    for path, digest in hashes.items():
+        require(isinstance(path, str) and re.fullmatch(r"(?:host/registered-backend-staging|scripts/[a-z_]+)\.py", path)
+                and isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest), "invalid-installed-policy")
+        record = git("ls-tree", exact_sha, "--", path)
+        match = re.fullmatch(rb"100644 blob ([a-f0-9]{40})\t" + re.escape(path.encode()) + rb"\n", record)
+        require(match is not None, "installed-policy-source-changed")
+        oid=match.group(1).decode()
+        size=git("cat-file", "-s", oid).strip()
+        require(size.isdigit() and 0 < int(size) <= 1024*1024, "installed-policy-source-changed")
+        raw = git("cat-file", "blob", oid)
+        require(len(raw)==int(size) and hashlib.sha256(raw).hexdigest() == digest, "installed-policy-source-changed")
+
+
 @contextmanager
-def snapshot(project, exact_sha, *, git_call=invoke):
+def snapshot(project, exact_sha, *, git_call=invoke, installed_hashes=None):
     """Run installed parser against a private, bounded snapshot of fixed main.
 
     Temporary Git objects and JSON files are the only writes. The caller must
@@ -108,6 +125,8 @@ def snapshot(project, exact_sha, *, git_call=invoke):
         git("fetch", "--depth=1", "--no-tags", "--no-recurse-submodules",
             "--no-write-fetch-head", REMOTE, "refs/heads/main:" + MAIN_REF)
         extract(git, exact_sha, data)
+        if installed_hashes is not None:
+            match_installed_policy(git, exact_sha, installed_hashes)
         try:
             backend.target(project, data)
         except Exception:

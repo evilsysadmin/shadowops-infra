@@ -24,7 +24,8 @@ class HostTests(unittest.TestCase):
         self.assertEqual(host.parse(ARGS), tuple(ARGS))
         self.assertEqual(host.parse(["first", *ARGS[1:]])[0], "first")
         for args in (["update", *ARGS[1:]], ["deploy", *ARGS[1:]], ARGS+["--path"], ARGS[:-1],
-                     ["inspect","../foo",*ARGS[2:]], ["inspect",PROJECT,"main",*ARGS[3:]]):
+                     ["inspect","../foo",*ARGS[2:]], ["inspect",PROJECT,"main",*ARGS[3:]],
+                     ["first","pawn-action",*ARGS[2:]]):
             with self.assertRaises(host.Blocked):
                 host.parse(args)
 
@@ -78,11 +79,14 @@ class HostTests(unittest.TestCase):
         self.assertFalse(r["tunnel_ownership_verified"])
         self.assertTrue(r["image_attested"])
 
-    def test_sudoers_only_inspect_and_install_manifest_exact(self):
+    def test_sudoers_only_inspect_and_tactics_first_install_manifest_exact(self):
         sudoers = (ROOT/"host/registered-backend-staging.sudoers").read_text()
         self.assertIn("/usr/local/sbin/shadowops-registered-backend inspect *", sudoers)
         self.assertNotIn("/usr/local/sbin/shadowops-registered-backend *", sudoers)
-        self.assertNotIn("/usr/local/sbin/shadowops-registered-backend first", sudoers)
+        self.assertIn("/usr/local/sbin/shadowops-registered-backend first tactics-of-matthias *", sudoers)
+        self.assertNotIn("/usr/local/sbin/shadowops-registered-backend first *", sudoers)
+        batch=(ROOT/"host/install-shadowops-staging-operators.sh").read_text()
+        self.assertIn('install-registered-backend-staging.sh" "$expected"',batch)
         installer = (ROOT/"host/install-registered-backend-staging.sh").read_text()
         for module in host.MODULES:
             self.assertIn(module.removesuffix(".py"), installer)

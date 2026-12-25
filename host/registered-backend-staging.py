@@ -1,9 +1,9 @@
 #!/usr/bin/python3 -I
 """Fixed root entrypoint for registered staging backends.
 
-Only inspect is delegated. The first-only transaction requires root and a
-separately reviewed custody/controller path; no update, arbitrary commands,
-caller URLs/paths or production operation.
+Inspect and the explicitly reviewed Tactics-only first transaction are
+argument-bound root capabilities. No update, arbitrary commands, caller
+URLs/paths or production operation.
 """
 from __future__ import annotations
 
@@ -45,7 +45,8 @@ def require(condition, reason):
 
 def parse(args):
     require(len(args) == 5 and args[0] in ("inspect", "first") and PROJECT.fullmatch(args[1])
-            and SHA.fullmatch(args[2]) and SHA.fullmatch(args[3]) and DIGEST.fullmatch(args[4]),
+            and SHA.fullmatch(args[2]) and SHA.fullmatch(args[3]) and DIGEST.fullmatch(args[4])
+            and (args[0] != "first" or args[1] == "tactics-of-matthias"),
             "invalid-request")
     return tuple(args)
 
@@ -111,7 +112,7 @@ def observe(request, reader_sha, *, snapshot, target, admit, plan):
 
 
 def perform_first(request, reader_sha, *, snapshot, target, admit, plan, bundle_reader, pull, release, policy):
-    """Root-only candidate operation; NOT delegated by sudoers."""
+    """First-only transaction behind the explicitly reviewed root capability."""
     project, infra_sha, source_sha, digest = request
     with snapshot(project, infra_sha) as data:
         spec = target(project, data)
@@ -134,15 +135,22 @@ def execute(args):
         sys.path.insert(0, str(LIB))
         from project_registered_backend_snapshot import snapshot
         from project_registered_backend import target
+        # A reviewed root capability must match every source byte in the
+        # exact fetched Infra main. New declarations alone cannot change it.
+        hashes = {"scripts/"+name:hashlib.sha256((LIB/name).read_bytes()).hexdigest() for name in MODULES}
+        hashes["host/registered-backend-staging.py"] = hashlib.sha256(WRAPPER.read_bytes()).hexdigest()
+        def admitted_snapshot(project, infra):
+            require(verify_policy() == reader_sha, "installed-reader-changed")
+            return snapshot(project,infra,installed_hashes=hashes)
         from project_registered_backend_host_admission import admit
         from project_registered_backend_host_plan import plan_first
         if action == "inspect":
-            output = observe(tuple(request), reader_sha, snapshot=snapshot, target=target, admit=admit, plan=plan_first)
+            output = observe(tuple(request), reader_sha, snapshot=admitted_snapshot, target=target, admit=admit, plan=plan_first)
         else:
-            from project_registered_backend_host_custody import read_bundle, pull_exact
+            from project_registered_backend_host_custody import read_bound_bundle, pull_exact
             from project_registered_backend_first import first_release
-            output = perform_first(tuple(request), reader_sha, snapshot=snapshot, target=target, admit=admit,
-                                   plan=plan_first, bundle_reader=read_bundle, pull=pull_exact,
+            output = perform_first(tuple(request), reader_sha, snapshot=admitted_snapshot, target=target, admit=admit,
+                                   plan=plan_first, bundle_reader=read_bound_bundle, pull=pull_exact,
                                    release=first_release, policy=verify_policy)
         require(verify_policy() == reader_sha, "installed-reader-changed")
         return output
@@ -162,6 +170,7 @@ def main():
         # Explicit finite reasons only; never output a provider or secret error.
         allowed = {"first-release-rollback-unverified-stop", "first-release-blocked-rollback-verified",
                    "runtime-bundle-unverified", "vault-locator-unverified", "image-pull-unverified",
+                   "runtime-identity-binding-unverified", "installed-policy-source-changed",
                    "infra-revision-changed", "source-revision-changed", "image-attestation-unverified",
                    "existing-backend-requires-update-admission", "host-memory-insufficient", "host-disk-insufficient",
                    "backend-port-reserved", "backend-network-already-exists"}

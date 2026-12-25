@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One-time reviewed root operator install. Never run through OCI Run Command.
-# Only inspect is delegated; no runtime, service, Vault, or Docker mutation on install.
+# Only inspect and the reviewed Tactics first verb are delegated; no runtime, service, Vault, or Docker mutation on install.
 set -euo pipefail
 export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 export LC_ALL=C
