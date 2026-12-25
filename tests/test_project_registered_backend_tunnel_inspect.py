@@ -67,6 +67,24 @@ class DiagnosticTests(unittest.TestCase):
             with self.assertRaises(inspect.Blocked):verify(c)
         with self.assertRaises(inspect.Blocked):verify(main=source)
         with self.assertRaises(inspect.Blocked):verify(game=infra)
+    def test_real_journal_integration_reads_historical_receipt_without_post(self):
+        from test_project_registered_backend_journal import Fake, ENV, NOW, TUNNEL, PROJECT
+        ledger_fake=Fake()
+        original=inspect.journal.Journal(PROJECT,ENV,call=ledger_fake.call,now=lambda:NOW)
+        original.record("tunnel",TUNNEL,fence=lambda:None)
+        ledger_fake.run["status"]="completed"
+        def journal_factory(project,env,*,read_only):
+            return inspect.journal.Journal(project,env,call=ledger_fake.call,now=lambda:NOW,read_only=read_only)
+        fake_tunnel=Mock()
+        fake_tunnel.resolve_owned.return_value=TUNNEL
+        with patch.object(inspect.provider,"Tunnel",return_value=fake_tunnel), patch.object(inspect,"shape") as shape:
+            with contextlib.redirect_stdout(io.StringIO()):
+                inspect.operate({**ENV,"REQUEST_ID":"999","GITHUB_RUN_ID":"888",
+                    "CLOUDFLARE_ACCOUNT_ID":"a"*32,"CLOUDFLARE_API_TOKEN":"a"*30},
+                    admitted=lambda e:("fixed","infra","source"),make_journal=journal_factory,make_client=Mock())
+            shape.assert_called_once_with(fake_tunnel,TUNNEL)
+        self.assertEqual(len(ledger_fake.writes()),1)
+
     def test_no_receipt_means_no_cloudflare_calls(self):
         ledger=Mock();ledger.lookup.return_value={}; factory=Mock()
         with self.assertRaises(inspect.Blocked):inspect.operate({},admitted=lambda e:('r','i','s'),make_journal=lambda *a,**k:ledger,make_client=factory)

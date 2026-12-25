@@ -117,13 +117,24 @@ def shape(tunnel, owned):
 
 def operate(env, *, admitted=admit, make_client=ReadOnlyClient, make_journal=journal.Journal):
     expected=admitted(env)
+    print('TUNNEL_INSPECTION_OWNER_ADMITTED')
     ledger=make_journal(PROJECT,env,read_only=True)
     receipts=ledger.lookup()
     require('tunnel' in receipts)
+    print('TUNNEL_INSPECTION_RECEIPT_VERIFIED')
     client=make_client(env['CLOUDFLARE_ACCOUNT_ID'],env['CLOUDFLARE_API_TOKEN'])
     tunnel=provider.Tunnel(PROJECT,client)
-    owned=tunnel.resolve_owned(receipts['tunnel'])
+    try:
+        owned=tunnel.resolve_owned(receipts['tunnel'])
+    except provider.ProviderBlocked as exc:
+        # Only known, local exception text maps to literal closed markers.
+        if str(exc)=="provider collection incomplete": print('TUNNEL_INSPECTION_COLLECTION_INCOMPLETE')
+        elif str(exc)=="provider collection completeness unverified": print('TUNNEL_INSPECTION_COLLECTION_UNVERIFIED')
+        elif str(exc)=="tunnel receipt does not match provider inventory": print('TUNNEL_INSPECTION_OWNERSHIP_MISMATCH')
+        else: print('TUNNEL_INSPECTION_PROVIDER_UNVERIFIED')
+        raise
     require(owned is not None)
+    print('TUNNEL_INSPECTION_OWNERSHIP_VERIFIED')
     shape(tunnel,owned)
     require(admitted(env)==expected and ledger.lookup()==receipts)
     print('REGISTERED_TUNNEL_INSPECTION_OK read_only=true')
