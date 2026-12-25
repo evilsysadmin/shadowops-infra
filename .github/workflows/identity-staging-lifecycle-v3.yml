@@ -95,4 +95,17 @@ jobs:
           OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
           OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
           OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
-        run: python3 scripts/identity_staging_lifecycle_candidate.py
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$RUNNER_TEMP/identity-lifecycle-v3-evidence"
+          python3 scripts/identity_staging_lifecycle_candidate.py | tee "$RUNNER_TEMP/identity-lifecycle-v3-evidence/receipt.txt"
+      - name: Seal exact successful refresh receipt
+        if: inputs.mode == 'refresh'
+        uses: actions/upload-artifact@v4
+        with:
+          name: identity-lifecycle-v3-receipt
+          path: ${{ runner.temp }}/identity-lifecycle-v3-evidence/receipt.txt
+          if-no-files-found: error
+          retention-days: 1
+

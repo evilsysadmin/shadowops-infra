@@ -12,11 +12,11 @@ import json
 import os
 import re
 import secrets
-import urllib.error
-import urllib.request
+import stat
+from pathlib import Path
 import sys
 import time
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 import staging_dispatch as dispatch
 import identity_staging_lifecycle_candidate as evidence
@@ -33,6 +33,7 @@ ROLE="shadowops_identity_staging_lifecycle_writer"
 HEX=re.compile(r"[a-f0-9]{64}\Z")
 WORKFLOW_PATH=".github/workflows/identity-staging-lifecycle-v3.yml"
 BOT_ID=41898282
+ARTIFACT="identity-lifecycle-v3-receipt"
 
 
 class WriterBlocked(ValueError): pass
@@ -88,46 +89,22 @@ def admitted(env,*,now=None,call=dispatch.gh):
     return request,issue,infra,reader,run,digest
 
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self,*args,**kwargs):return None
-
-
-def read_log(job,*,token=None,opener=None):
-    """Follow GitHub's documented one-use HTTPS redirect without forwarding token."""
-    require(type(job) is int and job>0)
-    token=token if token is not None else os.environ.get("GH_TOKEN","")
-    require(isinstance(token,str) and re.fullmatch(r"[A-Za-z0-9_]{20,255}",token))
-    opener=opener or urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
-    request=urllib.request.Request(f"https://api.github.com/repos/{dispatch.REPO}/actions/jobs/{job}/logs",
-        headers={"Authorization":"Bearer "+token,"Accept":"application/vnd.github+json",
-                 "X-GitHub-Api-Version":"2022-11-28","User-Agent":"shadowops-infra"})
+def read_receipt(*,directory=None):
+    """Read only the fixed, bounded file from the admitted artifact."""
+    directory=Path(directory) if directory is not None else Path(os.environ["RUNNER_TEMP"])/ARTIFACT
+    require(stat.S_ISDIR(directory.lstat().st_mode) and {p.name for p in directory.iterdir()}=={"receipt.txt"})
+    fd=os.open(directory/"receipt.txt",os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
     try:
-        try:
-            response=opener.open(request,timeout=30)
-        except urllib.error.HTTPError as error:
-            require(error.code==302)
-            location=error.headers.get("Location","")
-            error.close()
-            target=urlsplit(location)
-            host=target.hostname or ""
-            require(target.scheme=="https" and not target.username and not target.password
-                    and target.port in (None,443) and not target.fragment
-                    and any(host.endswith(suffix) for suffix in (
-                        ".blob.core.windows.net",".actions.githubusercontent.com",".githubusercontent.com",
-                        ".github.com",".blob.storage.azure.net")))
-            # Fresh request to the signed download URL; no API authorization,
-            # cookies or caller headers cross the origin boundary.
-            response=opener.open(urllib.request.Request(location,headers={"User-Agent":"shadowops-infra"}),timeout=30)
-        with response:
-            require(response.status==200)
-            raw=response.read(2_000_001)
-            require(len(raw)<=2_000_000)
-            return raw.decode("utf-8")
-    except Exception:
-        raise ValueError("writer evidence log unavailable") from None
+        meta=os.fstat(fd)
+        require(stat.S_ISREG(meta.st_mode) and meta.st_nlink==1 and 0<meta.st_size<=1024)
+        with os.fdopen(fd,"rb",closefd=False) as stream:
+            raw=stream.read(1025)
+        require(len(raw)==meta.st_size)
+        return raw.decode("ascii")
+    finally:os.close(fd)
 
 
-def verify_backup(admission,*,now=None,call=dispatch.gh,log=read_log,sources=evidence.source_admission):
+def verify_metadata(admission,*,now=None,call=dispatch.gh,sources=evidence.source_admission):
     request,issue,infra,reader,run_id,digest=admission
     instant=now or dt.datetime.now(dt.timezone.utc)
     prefix="repos/"+dispatch.REPO
@@ -159,13 +136,31 @@ def verify_backup(admission,*,now=None,call=dispatch.gh,log=read_log,sources=evi
     job=next(job for job in jobs["jobs"] if job["name"]=="evidence")
     finished=timestamp(job["completed_at"])
     check_phase("backup-freshness",created<=finished<=instant and instant-finished<=dt.timedelta(hours=24))
-    raw=phase("backup-log-transport",lambda:log(job["id"]))
+    artifacts=phase("backup-artifacts-read",lambda:call(prefix+"/actions/runs/"+run_id+"/artifacts?per_page=100"))
+    check_phase("backup-artifact-count",artifacts.get("total_count")==1
+                and isinstance(artifacts.get("artifacts"),list) and len(artifacts["artifacts"])==1)
+    artifact=artifacts["artifacts"][0]
+    binding=artifact.get("workflow_run") or {}
+    check_phase("backup-artifact-metadata",artifact.get("name")==ARTIFACT and artifact.get("expired") is False
+                and type(artifact.get("id")) is int and artifact["id"]>0
+                and type(artifact.get("size_in_bytes")) is int and 0<artifact["size_in_bytes"]<=4096
+                and dispatch.DIGEST.fullmatch(artifact.get("digest",""))
+                and binding.get("id")==int(run_id) and binding.get("repository_id")==dispatch.REPO_ID
+                and binding.get("head_repository_id")==dispatch.REPO_ID and binding.get("head_branch")=="main"
+                and binding.get("head_sha")==prior)
+    check_phase("backup-artifact-time",created<=timestamp(artifact["created_at"])<=finished<=instant
+                and timestamp(artifact["expires_at"])>instant)
     exact=f"STAGING_DISPATCH_LIFECYCLE_V3_VERIFIED request_id={refresh_id} infra_sha={prior} reader_sha={reader} mode=refresh backup_sha256={digest}"
-    # Require exactly one actual timestamped runner log line, not a quoted
-    # script or substring, not logs from an arbitrary workflow.
-    lines=[line for line in raw.splitlines() if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z "+re.escape(exact),line)]
-    check_phase("backup-log-receipt",len(lines)==1)
-    return {"run_id":run_id,"reader_sha":reader,"backup_sha256":digest}
+    return {"run_id":run_id,"reader_sha":reader,"backup_sha256":digest,
+            "artifact_id":artifact["id"],"artifact_digest":artifact["digest"],"exact_receipt":exact}
+
+
+def verify_backup(admission,*,metadata=verify_metadata,receipt=read_receipt,**kwargs):
+    proof=metadata(admission,**kwargs)
+    expected=proof.pop("exact_receipt")
+    raw=phase("backup-artifact-content",receipt)
+    check_phase("backup-artifact-receipt",raw==expected+"\n")
+    return proof
 
 
 class WriterVault(principals.CandidateVault):
@@ -288,6 +283,13 @@ def run(env,sdk,*,admit=admitted,proof=verify_backup,factory=principals.manager.
 
 def main():
     try:
+        if sys.argv[1:]==["admit-artifact"]:
+            admission=phase("owner-admission",lambda:admitted(os.environ))
+            proof=verify_metadata(admission)
+            print("STAGING_LIFECYCLE_BACKUP_ARTIFACT_ADMITTED run_id="+proof["run_id"]+
+                  " artifact_id="+str(proof["artifact_id"]))
+            return 0
+        require(sys.argv[1:]==[])
         import oci
         result=run(os.environ,oci)
         print("STAGING_LIFECYCLE_WRITER "+json.dumps(result,sort_keys=True))

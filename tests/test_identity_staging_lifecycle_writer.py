@@ -1,7 +1,6 @@
 """Offline writer gate: real receipt metadata, private create-only custody and replay."""
 import copy
-import io
-import urllib.error
+import tempfile
 import datetime as dt
 from pathlib import Path
 import sys
@@ -52,23 +51,27 @@ class EvidenceTests(unittest.TestCase):
         self.jobs={"total_count":2,"jobs":[
             {"id":789,"name":"contracts","status":"completed","conclusion":"success","run_attempt":1,"run_id":456,"head_sha":READER,"completed_at":"2026-12-25T00:52:00Z"},
             {"id":790,"name":"evidence","status":"completed","conclusion":"success","run_attempt":1,"run_id":456,"head_sha":READER,"completed_at":"2026-12-25T00:54:00Z"}]}
-        self.receipt=f"2026-12-25T00:54:00.123Z STAGING_DISPATCH_LIFECYCLE_V3_VERIFIED request_id={REFRESH} infra_sha={READER} reader_sha={READER} mode=refresh backup_sha256={DIGEST}"
-        self.log=Mock(return_value=self.receipt+"\n")
+        self.artifacts={"total_count":1,"artifacts":[{"id":99,"name":w.ARTIFACT,"expired":False,
+            "size_in_bytes":400,"digest":"sha256:"+"d"*64,"created_at":"2026-12-25T00:53:55Z",
+            "expires_at":"2026-12-26T00:53:55Z","workflow_run":{"id":456,"repository_id":d.REPO_ID,
+            "head_repository_id":d.REPO_ID,"head_branch":"main","head_sha":READER}}]}
+        self.receipt=f"STAGING_DISPATCH_LIFECYCLE_V3_VERIFIED request_id={REFRESH} infra_sha={READER} reader_sha={READER} mode=refresh backup_sha256={DIGEST}"
+        self.read=Mock(return_value=self.receipt+"\n")
         self.sources=Mock()
     def proof(self):
-        return w.verify_backup(ADMISSION,now=NOW,call=Mock(side_effect=[self.run,self.refresh,self.jobs]),
-                             log=self.log,sources=self.sources)
+        return w.verify_backup(ADMISSION,now=NOW,call=Mock(side_effect=[self.run,self.refresh,self.jobs,self.artifacts]),
+                             receipt=self.read,sources=self.sources)
     def test_exact_owner_and_verified_actual_receipt(self):
         self.assertEqual(w.admitted(self.env,now=NOW,call=Mock(side_effect=[self.issue,self.owner,{"object":{"sha":INFRA}}])),ADMISSION)
-        self.assertEqual(self.proof(),{"run_id":"456","reader_sha":READER,"backup_sha256":DIGEST})
-        self.log.assert_called_once_with(790)
+        self.assertEqual(self.proof(),{"run_id":"456","reader_sha":READER,"backup_sha256":DIGEST,"artifact_id":99,"artifact_digest":"sha256:"+"d"*64})
+        self.read.assert_called_once_with()
     def test_edited_owner_or_stale_main_denied(self):
         for change in ({"body":self.owner["body"]+" extra"},{"updated_at":"2026-12-25T00:51:00Z"},{"author_association":"COLLABORATOR"}):
             with self.assertRaises(ValueError):
                 w.admitted(self.env,now=NOW,call=Mock(side_effect=[self.issue,{**self.owner,**change}]))
         with self.assertRaises(ValueError):
             w.admitted(self.env,now=NOW,call=Mock(side_effect=[self.issue,self.owner,{"object":{"sha":"d"*40}}]))
-    def test_rejects_nonreal_run_or_untrusted_log(self):
+    def test_rejects_nonreal_run_or_untrusted_receipt(self):
         original=copy.deepcopy(self.run)
         for key,value in (("actor",OWNER),("path","other.yml"),("run_attempt",2),("conclusion","failure"),("head_repository",{"id":99}),("event","pull_request")):
             self.run={**original,key:value}
@@ -78,7 +81,7 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.proof()
         self.jobs["jobs"][1]["completed_at"]="2026-12-25T00:54:00Z"
         for raw in (self.receipt+"\n"+self.receipt,self.receipt.replace(DIGEST,"d"*64),self.receipt.replace("mode=refresh","mode=verify"),"echo "+self.receipt):
-            self.log.return_value=raw
+            self.read.return_value=raw
             with self.assertRaises(ValueError):self.proof()
     def test_no_provider_before_receipt(self):
         factory=Mock()
@@ -87,39 +90,48 @@ class EvidenceTests(unittest.TestCase):
         factory.assert_not_called()
 
 
-class LogTransportTests(unittest.TestCase):
-    def response(self,body):
-        response=io.BytesIO(body)
-        response.status=200
-        return response
+class ArtifactTests(unittest.TestCase):
+    def test_receipt_file_exact_bounded_no_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory=Path(tmp)
+            path=directory/"receipt.txt"
+            path.write_text("receipt\n")
+            self.assertEqual(w.read_receipt(directory=directory),"receipt\n")
+            extra=directory/"extra"
+            extra.write_text("unexpected")
+            with self.assertRaises(ValueError):w.read_receipt(directory=directory)
+            extra.unlink()
+            path.write_text("x"*1025)
+            with self.assertRaises(ValueError):w.read_receipt(directory=directory)
+            path.unlink()
+            path.symlink_to("/dev/null")
+            with self.assertRaises(OSError):w.read_receipt(directory=directory)
 
-    def redirect(self,location):
-        return urllib.error.HTTPError("https://api.github.com/fixture",302,"Found",{"Location":location},io.BytesIO(b""))
+    def test_workflows_only_download_after_metadata_admission(self):
+        root=Path(__file__).resolve().parents[1]
+        refresh=(root/w.WORKFLOW_PATH).read_text()
+        self.assertIn("if: inputs.mode == 'refresh'",refresh)
+        self.assertIn("actions/upload-artifact@v4",refresh)
+        self.assertIn("if-no-files-found: error",refresh)
+        self.assertIn("set -euo pipefail",refresh)
+        role=(root/'.github/workflows/identity-staging-lifecycle-role-plan.yml').read_text()
+        self.assertLess(role.index("admit-artifact"),role.index("actions/download-artifact@v4"))
+        self.assertLess(role.index("actions/download-artifact@v4"),role.index("Verify real backup receipt and create only dedicated scoped writer"))
+        self.assertIn("github-token: ${{ github.token }}",role)
+        self.assertIn("name: identity-lifecycle-v3-receipt",role)
 
-    def test_signed_download_does_not_forward_github_token(self):
-        token="ghs_"+"a"*40
-        address="https://productionresults.blob.core.windows.net/logs/fixture?sig=private"
-        opener=Mock()
-        opener.open.side_effect=[self.redirect(address),self.response(b"receipt")]
-        self.assertEqual(w.read_log(790,token=token,opener=opener),"receipt")
-        first,second=[call.args[0] for call in opener.open.call_args_list]
-        self.assertEqual(first.get_header("Authorization"),"Bearer "+token)
-        self.assertEqual(second.full_url,address)
-        self.assertIsNone(second.get_header("Authorization"))
-        self.assertIsNone(second.get_header("Cookie"))
-
-    def test_untrusted_or_oversized_download_rejected(self):
-        token="ghs_"+"a"*40
-        for address in ("http://productionresults.blob.core.windows.net/log", "https://evil.example/log",
-                        "https://u:p@productionresults.blob.core.windows.net/log",
-                        "https://productionresults.blob.core.windows.net:1234/log"):
-            opener=Mock()
-            opener.open.side_effect=self.redirect(address)
-            with self.assertRaises(ValueError):w.read_log(790,token=token,opener=opener)
-            opener.open.assert_called_once()
-        opener=Mock()
-        opener.open.return_value=self.response(b"x"*2_000_001)
-        with self.assertRaises(ValueError):w.read_log(790,token=token,opener=opener)
+    def test_artifact_metadata_exact_and_no_log_transport(self):
+        fixture=EvidenceTests()
+        fixture.setUp()
+        original=copy.deepcopy(fixture.artifacts)
+        for key,value in (("name","arbitrary-artifact"),("expired",True),("digest","invalid"),
+                        ("size_in_bytes",5000),("workflow_run",{"id":999})):
+            fixture.artifacts=copy.deepcopy(original)
+            fixture.artifacts["artifacts"][0][key]=value
+            with self.assertRaises(ValueError):fixture.proof()
+            fixture.read.assert_not_called()
+        fixture.artifacts=original
+        self.assertEqual(fixture.proof()["artifact_id"],99)
 
 
 
