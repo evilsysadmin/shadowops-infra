@@ -582,16 +582,21 @@ def update_registered(project, previous, candidate, *, root, prepare, release_he
 def reconcile_registered(project, *, root, prepare, release_helper, preflight, backup,
                          vault_service, lock=exclusive, check_shared=verify_shared_a1_containers,
                          restore=require_atlas_restore_evidence, runner=observe_run,
-                         verify_only=False):
+                         verify_only=False, expected_release=None):
     """Discover the exact config-only transition using the shared locked operator.
 
     Trusted root/custody and operator authority remain caller responsibilities.
     No caller-supplied release path or digest, no new Vault write or CLI.
     """
-    from project_registered_identity_transition import ReleasePolicy
+    from project_registered_identity_transition import ReleasePolicy, SHA, DIGEST
     policy = ReleasePolicy(project, root=root)
     if not callable(vault_service) or type(verify_only) is not bool:
         raise ActivationBlocked("Independent custody and explicit mode required")
+    if expected_release is not None:
+        if (not isinstance(expected_release, tuple) or len(expected_release) != 2
+                or any(not isinstance(value, str) for value in expected_release)
+                or not SHA.fullmatch(expected_release[0]) or not DIGEST.fullmatch(expected_release[1])):
+            raise ActivationBlocked("Exact registered release required")
     with lock(STATE):
         prepare.trusted_dir(ROOT)
         prepare.trusted_dir(STATE)
@@ -604,9 +609,18 @@ def reconcile_registered(project, *, root, prepare, release_helper, preflight, b
         observation = HostObservation(runner, registered_policy=policy)
         previous = observation.observe()
         policy.check_release(previous)
+        if expected_release is not None and (previous["source_sha"], previous["digest"]) != expected_release:
+            raise ActivationBlocked("Expected previous release differs")
         custody = PrivateConfig(prepare, candidate_source=policy.candidate_config,
                                 registered_policy=policy)
         active = custody.load(previous["config"])
+        if expected_release is not None:
+            # The delegated path is explicitly post-lifecycle-v3. Even an
+            # idempotent no-op must verify the live safety fence and restore.
+            from identity_staging_atlas_backup_v3 import require_installed_v3_restore
+            if not lifecycle_restore_mode(active, STATE) or not lifecycle_timer_ready():
+                raise ActivationBlocked("Lifecycle backup timer not verified")
+            require_installed_v3_restore(active, STATE)
         supplied = deepcopy(vault_service())
         audience = policy.consumer.audience
         callbacks = policy.consumer.callbacks_for(active)

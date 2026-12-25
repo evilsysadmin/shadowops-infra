@@ -514,6 +514,44 @@ class RegisteredTransitionTests(unittest.TestCase):
                         host_operator.reconcile_registered("example-game", **kwargs)
                     update.assert_not_called()
 
+    def test_exact_consumer_reconcile_checks_live_pair_and_v3_before_activation(self):
+        import identity_staging_atlas_backup_v3 as v3
+        with tempfile.TemporaryDirectory() as directory:
+            f=self.fixture(directory)
+            observer=unittest.mock.Mock()
+            observer.observe.return_value=f.previous
+            private=unittest.mock.Mock()
+            private.load.return_value=deepcopy(f.active)
+            with patch.object(host_operator,"STATE",Path(directory)), \
+                 patch.object(host_operator,"HostObservation",return_value=observer), \
+                 patch.object(host_operator,"PrivateConfig",return_value=private), \
+                 patch.object(host_operator,"lifecycle_restore_mode",return_value=True) as marker, \
+                 patch.object(host_operator,"lifecycle_timer_ready",return_value=True) as timer, \
+                 patch.object(v3,"require_installed_v3_restore") as restore, \
+                 patch.object(host_operator,"update_registered",return_value={"source_sha":f.previous["source_sha"]}) as update, \
+                 patch.object(transition.ReleasePolicy,"checkpoint",lambda policy,path:transition.RegisteredCheckpoint(path,policy=policy,expected_uid=os.getuid())):
+                kwargs=dict(root=self.root,prepare=unittest.mock.Mock(),release_helper=unittest.mock.Mock(),
+                            preflight=unittest.mock.Mock(),backup=unittest.mock.Mock(),
+                            vault_service=lambda:deepcopy(f.vault),lock=lambda _:nullcontext(),check_shared=lambda:None)
+                with self.assertRaisesRegex(ActivationBlocked,"Expected previous release differs"):
+                    host_operator.reconcile_registered("example-game",expected_release=("f"*40,f.previous["digest"]),**kwargs)
+                private.load.assert_not_called();update.assert_not_called()
+                expected=(f.previous["source_sha"],f.previous["digest"])
+                marker.return_value=False
+                with self.assertRaisesRegex(ActivationBlocked,"Lifecycle backup timer not verified"):
+                    host_operator.reconcile_registered("example-game",expected_release=expected,**kwargs)
+                restore.assert_not_called();update.assert_not_called()
+                marker.return_value=True;timer.return_value=False
+                with self.assertRaises(ActivationBlocked):
+                    host_operator.reconcile_registered("example-game",expected_release=expected,**kwargs)
+                restore.assert_not_called();update.assert_not_called()
+                timer.return_value=True
+                result=host_operator.reconcile_registered("example-game",expected_release=expected,**kwargs)
+                self.assertTrue(result["activation_performed"])
+                restore.assert_called_once_with(f.active,Path(directory))
+                self.assertEqual(update.call_args.args,("example-game",f.previous,f.candidate))
+                private.stage.assert_not_called()
+
     def test_registered_host_adapter_runs_locked_transition_and_rollback(self):
         for rollback in (False, True):
             with self.subTest(rollback=rollback), tempfile.TemporaryDirectory() as directory:
