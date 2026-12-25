@@ -6,6 +6,7 @@ selection, or credential output. Invoked only by the installed root operator.
 from __future__ import annotations
 
 import base64
+import hmac
 import json
 from pathlib import Path
 import re
@@ -108,6 +109,44 @@ def read_bundle(project, root, *, locator=vault_locator, sdk=trusted_sdk, runner
     except Exception:
         # Never echo OCI output, URI, username, credential or locator.
         raise SnapshotBlocked("runtime-bundle-unverified") from None
+
+
+def read_bound_bundle(project, root, *, locator=vault_locator, sdk=trusted_sdk, runner=subprocess.run,
+                      runtime=read_bundle, guard=trusted_path):
+    """Require exact active registered Identity proof before first runtime.
+
+    The root-only installed reader independently verifies Vault/live config;
+    compare only the selected proof privately to the fixed runtime bundle.
+    No account data or credential output and no Identity mutation.
+    """
+    require(project == "tactics-of-matthias", "runtime-identity-binding-unverified")
+    operator=Path("/usr/local/sbin/shadowops-identity-atlas-project")
+    try:
+        value=runtime(project,root,locator=locator,sdk=sdk,runner=runner)
+        vault=locator()
+        require(VAULT.fullmatch(vault),"runtime-identity-binding-unverified")
+        guard(operator,mode=0o700)
+        env={"PATH":"/usr/sbin:/usr/bin:/sbin:/bin","HOME":"/root"}
+        def active():
+            result=runner([str(operator),"verify-registered-readers",project,vault],env=env,
+                          capture_output=True,text=True,timeout=180)
+            line=result.stdout.strip()
+            require(result.returncode==0 and not result.stderr.strip() and re.fullmatch(
+                r"REGISTERED_READERS_LOCAL_VERIFIED project=tactics-of-matthias reader_sha=[a-f0-9]{40} files=[1-9][0-9]{0,2} source_sha=[a-f0-9]{40} digest=sha256:[a-f0-9]{64} custody=present active=true", line),
+                "runtime-identity-binding-unverified")
+            return line
+        prior=active()
+        sdk()
+        reply=runner([str(OCI_PYTHON),"-I","-c",OCI_READER], env={**env,
+            "SHADOWOPS_SECRET_NAME":"identity-staging-operator-bundle","SHADOWOPS_VAULT_ID":vault},
+            capture_output=True,text=True,timeout=60)
+        require(reply.returncode==0,"runtime-identity-binding-unverified")
+        proof=parse_bundle(reply.stdout).get("consumers",{}).get("tactics")
+        require(isinstance(proof,str) and hmac.compare_digest(proof,value["identity_service_proof"])
+                and active()==prior,"runtime-identity-binding-unverified")
+        return value
+    except Exception:
+        raise SnapshotBlocked("runtime-identity-binding-unverified") from None
 
 
 def pull_exact(spec, source_sha, digest, api_image, tunnel_image, *, runner=host.docker):
