@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Explicit owner SSH bootstrap. Installs only the candidate v3 additions.
-# Never run via OCI; no config, credentials, timers, schema or runtime changes.
+# Never run via OCI; no config, credentials, timer activation, schema or runtime changes.
 set -euo pipefail
 [[ "${EUID:-$(id -u)}" == 0 && $# == 1 && "$1" =~ ^[a-f0-9]{40}$ ]] || exit 77
 readonly repo=/opt/shadowops-infra
@@ -13,7 +13,7 @@ trusted_file() {
   [[ -f "$1" && ! -L "$1" && "$(stat -c %u:%h "$1")" == 0:1 ]] || exit 66
   (( (8#$(stat -c %a "$1") & 8#022) == 0 )) || exit 66
 }
-for directory in /opt "$repo" "$repo/.git" "$repo/host" "$repo/scripts" /usr/local /usr/local/sbin /usr/local/lib /usr/local/lib/shadowops /etc /etc/sudoers.d; do
+for directory in /opt "$repo" "$repo/.git" "$repo/host" "$repo/scripts" /usr/local /usr/local/sbin /usr/local/lib /usr/local/lib/shadowops /etc /etc/sudoers.d /etc/systemd /etc/systemd/system; do
   trusted_dir "$directory"
 done
 [[ "$(git -C "$repo" rev-parse HEAD)" == "$expected" ]] || exit 65
@@ -25,7 +25,9 @@ readonly policy=host/identity-staging-lifecycle-v3.sudoers
 readonly prepare_wrapper=host/identity-atlas-staging-lifecycle-prepare.py
 readonly bundle_module=scripts/identity_staging_lifecycle_candidate_bundle.py
 readonly candidate_module=scripts/identity_staging_lifecycle_host_candidate.py
-for file in "$wrapper" "$module" "$policy" "$prepare_wrapper" "$bundle_module" "$candidate_module" scripts/identity_staging_atlas_backup.py scripts/identity_staging_backup.py scripts/identity_staging_atlas_restore.py scripts/identity_staging_atlas_lock.py; do
+readonly backup_service=host/identity-atlas-staging-backup-v3.service
+readonly backup_timer=host/identity-atlas-staging-backup-v3.timer
+for file in "$wrapper" "$module" "$policy" "$prepare_wrapper" "$bundle_module" "$candidate_module" "$backup_service" "$backup_timer" scripts/identity_staging_atlas_backup.py scripts/identity_staging_backup.py scripts/identity_staging_atlas_restore.py scripts/identity_staging_atlas_lock.py; do
   trusted_file "$repo/$file"
   git -C "$repo" ls-files --error-unmatch "$file" >/dev/null
   git -C "$repo" show "$expected:$file" | cmp -s - "$repo/$file" || exit 65
@@ -47,7 +49,9 @@ readonly installed_policy=/etc/sudoers.d/106-shadowops-identity-staging-lifecycl
 readonly installed_prepare=/usr/local/sbin/shadowops-identity-atlas-lifecycle-prepare
 readonly installed_bundle=/usr/local/lib/shadowops/identity_staging_lifecycle_candidate_bundle.py
 readonly installed_candidate=/usr/local/lib/shadowops/identity_staging_lifecycle_host_candidate.py
-for target in "$installed_wrapper" "$installed_module" "$installed_policy" "$installed_prepare" "$installed_bundle" "$installed_candidate"; do
+readonly installed_backup_service=/etc/systemd/system/identity-atlas-staging-backup-v3.service
+readonly installed_backup_timer=/etc/systemd/system/identity-atlas-staging-backup-v3.timer
+for target in "$installed_wrapper" "$installed_module" "$installed_policy" "$installed_prepare" "$installed_bundle" "$installed_candidate" "$installed_backup_service" "$installed_backup_timer"; do
   [[ ! -L "$target" ]] || exit 66
   if [[ -e "$target" ]]; then trusted_file "$target"; fi
 done
@@ -56,6 +60,9 @@ install -o root -g root -m 0644 "$repo/$module" "$installed_module"
 install -o root -g root -m 0755 "$repo/$wrapper" "$installed_wrapper"
 install -o root -g root -m 0644 "$repo/$bundle_module" "$installed_bundle"
 install -o root -g root -m 0644 "$repo/$candidate_module" "$installed_candidate"
+# Install units only; the activation operator proves backup before enabling.
+install -o root -g root -m 0644 "$repo/$backup_service" "$installed_backup_service"
+install -o root -g root -m 0644 "$repo/$backup_timer" "$installed_backup_timer"
 # Readable bytes for the controller's hash guard; effective root required.
 install -o root -g root -m 0755 "$repo/$prepare_wrapper" "$installed_prepare"
 # Fingerprint before delegating the fixed commands. No candidate config read.

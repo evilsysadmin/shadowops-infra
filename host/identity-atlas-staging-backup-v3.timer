@@ -1,0 +1,10 @@
+[Unit]
+Description=Identity staging schema 3 backup and rehearsal twice daily
+
+[Timer]
+OnCalendar=*-*-* 03,15:50:00 UTC
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -8,7 +8,8 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
-from identity_staging_atlas_admission import require_recent_atlas_backup, require_atlas_restore_evidence
+from identity_staging_atlas_admission import (require_recent_atlas_backup, require_atlas_restore_evidence,
+ lifecycle_exposed, mark_lifecycle_exposed, LIFECYCLE_EXPOSURE_MARKER)
 from identity_staging_backup import BackupError, encrypt_snapshot
 
 class AtlasBackupAdmissionTests(unittest.TestCase):
@@ -27,6 +28,31 @@ class AtlasBackupAdmissionTests(unittest.TestCase):
   path=self.state/'last-atlas-backup.json';path.write_text(json.dumps(self.receipt));path.chmod(0o600)
  def check(self,config=None):require_recent_atlas_backup(config or self.config,self.state,now=self.now,expected_uid=os.getuid())
  def test_accepts_recent_authenticated_snapshot_for_exact_cluster(self):self.check()
+ def test_one_way_exposure_marker_refuses_valid_legacy_evidence(self):
+  self.check()
+  self.assertFalse(lifecycle_exposed(self.state,expected_uid=os.getuid()))
+  mark_lifecycle_exposed(self.state,expected_uid=os.getuid())
+  marker=self.state/LIFECYCLE_EXPOSURE_MARKER
+  before=marker.stat().st_ino
+  mark_lifecycle_exposed(self.state,expected_uid=os.getuid())
+  self.assertEqual(marker.stat().st_ino,before)
+  self.assertEqual(marker.stat().st_mode&0o777,0o600)
+  with self.assertRaisesRegex(BackupError,'Legacy snapshot forbidden'):
+   self.check()
+  with self.assertRaisesRegex(BackupError,'Legacy snapshot forbidden'):
+   require_atlas_restore_evidence(self.config,self.state,now=self.now,expected_uid=os.getuid())
+  self.assertEqual(self.snapshot.read_bytes(),self.encrypted)
+
+ def test_unsafe_marker_never_allows_legacy_admission(self):
+  marker=self.state/LIFECYCLE_EXPOSURE_MARKER
+  marker.symlink_to(self.snapshot)
+  with self.assertRaises(BackupError):self.check()
+  marker.unlink()
+  marker.write_text('invalid');marker.chmod(0o600)
+  with self.assertRaises(BackupError):self.check()
+  with self.assertRaises(BackupError):mark_lifecycle_exposed(self.state,expected_uid=os.getuid())
+  self.assertEqual(marker.read_text(),'invalid')
+
  def test_rejects_old_future_other_cluster_and_tampering(self):
   valid=dict(self.receipt)
   for field,value in [('created_at',(self.now-timedelta(hours=25)).isoformat()),('created_at',(self.now+timedelta(minutes=6)).isoformat()),('cluster_sha256','0'*64),('backend','local'),('sha256','1'*64),('encrypted_bytes',len(self.encrypted)+1)]:

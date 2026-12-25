@@ -80,6 +80,25 @@ class LifecycleCandidateTests(unittest.TestCase):
   self.assertEqual(old.read_text(),'v2 receipt')
   self.assertFalse(list((self.state/'atlas-backups').iterdir()))
 
+ def test_schema3_remains_eligible_after_permanent_exposure(self):
+  from identity_staging_atlas_admission import mark_lifecycle_exposed
+  digest=self.backup();self.rehearsal()
+  mark_lifecycle_exposed(self.state,expected_uid=self.uid)
+  self.assertEqual(v3.require_v3_restore(self.cfg,self.state,now=self.now,expected_uid=self.uid)['receipt']['sha256'],digest)
+
+ def test_scheduled_v3_rehearsal_installed_but_not_activated(self):
+  root=Path(__file__).resolve().parents[1]
+  service=(root/'host/identity-atlas-staging-backup-v3.service').read_text()
+  timer=(root/'host/identity-atlas-staging-backup-v3.timer').read_text()
+  installer=(root/'host/install-identity-staging-lifecycle-v3.sh').read_text()
+  self.assertIn('ExecStart=/usr/local/sbin/shadowops-identity-atlas-backup-v3 refresh',service)
+  self.assertIn('ProtectSystem=strict',service)
+  self.assertIn('OnCalendar=*-*-* 03,15:50:00 UTC',timer)
+  self.assertIn('Persistent=true',timer)
+  self.assertIn('installed_backup_service',installer)
+  self.assertIn('installed_backup_timer',installer)
+  self.assertNotIn('systemctl',installer)
+
  def test_mismatch_and_stale_receipts_fail_closed(self):
   self.backup();self.rehearsal()
   backup=self.read_json(v3.BACKUP_RECEIPT);restore=self.read_json(v3.RESTORE_RECEIPT)

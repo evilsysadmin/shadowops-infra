@@ -1,0 +1,22 @@
+[Unit]
+Description=Encrypted Identity staging schema 3 snapshot and isolated restore rehearsal
+After=docker.service network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/shadowops/identity-staging/atlas-backup-v3.json
+StartLimitIntervalSec=30min
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/shadowops-identity-atlas-backup-v3 refresh
+User=root
+Group=root
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/shadowops/identity-staging
+TimeoutStartSec=20min
+Restart=on-failure
+RestartSec=10min
