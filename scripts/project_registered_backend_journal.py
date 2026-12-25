@@ -72,11 +72,13 @@ def body(project, kind, digest, request, run, infra, source):
 
 
 class Journal:
-    def __init__(self, project, env, *, root=onboarding.ROOT, call=dispatch.gh, now=None):
+    def __init__(self, project, env, *, root=onboarding.ROOT, call=dispatch.gh, now=None, read_only=False):
         backend.target(project,root)
         dispatch.check_context(env,"workflow_dispatch")
         require(env.get("GITHUB_ACTOR")==BOT and env.get("GITHUB_TRIGGERING_ACTOR")==BOT)
+        require(type(read_only) is bool)
         self.project,self.call=project,call
+        self.read_only=read_only
         self.clock=now or (lambda:dt.datetime.now(dt.timezone.utc))
         self.issue,self.request,self.run,self.infra,self.source=(env.get(key,"") for key in
             ("DISPATCH_ISSUE","REQUEST_ID","GITHUB_RUN_ID","INFRA_SHA","SOURCE_SHA"))
@@ -86,7 +88,8 @@ class Journal:
         self.issue_url=f"https://api.github.com/{self.prefix}/issues/{self.issue}"
         self.comments=f"{self.prefix}/issues/{self.issue}/comments"
         self._issue()
-        self._origin(self.request,self.run,self.infra,self.source,current=True)
+        if not read_only:
+            self._origin(self.request,self.run,self.infra,self.source,current=True)
 
     def _api(self,*args):
         try:
@@ -175,6 +178,7 @@ class Journal:
         return found
 
     def record(self,kind,resource,*,fence):
+        require(not self.read_only)
         digest=resource_hash(self.project,kind,resource)
         self._origin(self.request,self.run,self.infra,self.source,current=True)
         existing=self.lookup()

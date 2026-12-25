@@ -142,6 +142,13 @@ class JournalTests(unittest.TestCase):
             journal.Journal(PROJECT,ENV,call=self.fake.call,now=lambda:NOW)
         self.assertEqual(self.fake.writes(),[])
 
+    def test_first_controller_historical_read_only_ledger_cannot_post(self):
+        self.j.record("tunnel",TUNNEL,fence=self.fence)
+        read=journal.Journal(PROJECT,{**ENV,"REQUEST_ID":"999","GITHUB_RUN_ID":"888"},call=self.fake.call,now=lambda:NOW,read_only=True)
+        self.assertEqual(read.lookup(),{"tunnel":journal.resource_hash(PROJECT,"tunnel",TUNNEL)})
+        with self.assertRaises(journal.JournalBlocked):read.record("vault",SECRET,fence=self.fence)
+        self.assertEqual(len(self.fake.writes()),1)
+
     def test_bounded_pages_and_duplicate_page_rejected(self):
         for i in range(100):
             self.fake.comments.append({"id":2000+i,"user":OWNER,"body":"other"})
