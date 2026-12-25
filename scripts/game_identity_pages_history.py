@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Read-only Cloudflare Pages *historic* alias exposure for ShadowOps games.
 
-Existing game-identity-exposure.py checks canonical FQDNs and main Pages
-aliases. This companion enumerates actual immutable/preview deployments from
-Cloudflare, then tests anonymous HTTPS access with no cookies or redirects.
+Existing game-identity-exposure.py checks canonical FQDNs. This companion
+enumerates actual main and immutable/preview aliases from owned Cloudflare
+project metadata, then tests anonymous HTTPS access with no cookies or redirects.
 It never deletes assets, updates DNS, changes deployments or treats denial
 as proof that an authenticated game works.
 """
@@ -78,7 +78,6 @@ def fetch_pages_guest(url: str, method: str) -> GuestProbe:
     })
     try:
         with opener.open(req, timeout=8) as response:
-            response.read(2048)
             return GuestProbe(response.status)
     except urllib.error.HTTPError as exc:
         try:
@@ -92,7 +91,8 @@ def fetch_pages_guest(url: str, method: str) -> GuestProbe:
 
 
 def projects():
-    return [g for g in exposure.GAMES if g.pages_project is not None]
+    return [g for g in exposure.GAMES + exposure.HOLDING + exposure.ADDITIONAL
+            if g.pages_project is not None]
 
 
 def main_alias(project: str, hostname: object) -> str:
