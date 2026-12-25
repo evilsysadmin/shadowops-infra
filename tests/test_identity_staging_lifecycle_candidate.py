@@ -99,7 +99,7 @@ class CandidateEvidenceTests(unittest.TestCase):
                     file=Path(path.replace('/usr/local',str(fake)))
                     file.write_text(name)
                     file.chmod(int(bits,8))
-                wrapper=candidate.PREPARE_WRAPPER if mode=='prepare' else candidate.WRAPPER
+                wrapper=candidate.ACTIVATE_WRAPPER if mode in candidate.ACTIVATION_MODES else candidate.PREPARE_WRAPPER if mode=='prepare' else candidate.WRAPPER
                 script=script.replace('sudo --non-interactive '+wrapper+' '+mode,
                                       "printf '%s\\n' FIXTURE_COMMAND_REACHED")
                 script=script.replace('/usr/local',str(fake)).replace('0:755',f'{os.getuid()}:755').replace('0:644',f'{os.getuid()}:644')
@@ -163,6 +163,17 @@ class CandidateEvidenceTests(unittest.TestCase):
                 sources=lambda *args:hashes,run=lambda *args:{'source_sha':INFRA,'digest':'sha256:'+DIGEST},sdk=Mock())
         self.assertEqual(receipt,
             f'STAGING_DISPATCH_LIFECYCLE_CANDIDATE_PREPARED request_id=456 infra_sha={INFRA} reader_sha={READER} source_sha={INFRA} digest=sha256:{DIGEST}')
+
+    def test_activation_receipt_cannot_be_substituted_for_another_phase(self):
+        for mode in candidate.ACTIVATION_MODES:
+            output=f'IDENTITY_LIFECYCLE_ACTIVATION_OK mode={mode} reader_sha={READER} source_sha={INFRA} digest=sha256:{DIGEST}'
+            self.assertEqual(candidate.exact_receipt('SUCCEEDED',SimpleNamespace(exit_code=0,text=output),READER,mode),
+                             {'source_sha':INFRA,'digest':'sha256:'+DIGEST})
+            with self.assertRaises(ValueError):
+                candidate.exact_receipt('SUCCEEDED',SimpleNamespace(exit_code=0,text=output),READER,'prepare')
+            for invalid in (output+'\nextra',output.replace(READER,'f'*40),output.replace('mode='+mode,'mode=deploy')):
+                with self.assertRaises(ValueError):
+                    candidate.exact_receipt('SUCCEEDED',SimpleNamespace(exit_code=0,text=invalid),READER,mode)
 
     def test_actual_git_source_ancestry_and_unchanged_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:

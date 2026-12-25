@@ -36,7 +36,10 @@ jobs:
       startsWith(github.event.comment.body, '/shadowops staging backend-plan ') ||
       startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-v3-verify ') ||
       startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-v3-refresh ') ||
-      startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-v3-prepare '))
+      startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-v3-prepare ') ||
+      startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-v3-stage-writer ') ||
+      startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-v3-scope ') ||
+      startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-v3-enable '))
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:
