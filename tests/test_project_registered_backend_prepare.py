@@ -47,6 +47,39 @@ class PrepareTests(unittest.TestCase):
             with self.assertRaises(p.Blocked):read({**candidate,**bad})
         cmd=p.host_command(INFRA,SOURCE,DIGEST,'e'*64)
         self.assertIn('sha256sum --check --status',cmd);self.assertNotIn(' first ',cmd)
+    def test_host_failures_are_distinct_and_redacted(self):
+        for reason in p.HOST_BLOCK_REASONS:
+            with self.assertRaisesRegex(p.Blocked,'^host-'+reason+'$'):
+                p.host_receipt('FAILED',SimpleNamespace(exit_code=1,text=p.HOST_BLOCK_PREFIX+reason),INFRA,SOURCE,DIGEST)
+        for state,code,raw,reason in (
+                ('FAILED',1,'SYNTHETIC_SECRET','host-failed-output-unverified'),
+                ('FAILED',1,p.HOST_BLOCK_PREFIX+'lock-busy\nSYNTHETIC_SECRET','host-failed-output-unverified'),
+                ('TIMED_OUT',None,'SYNTHETIC_SECRET','host-command-timed-out'),
+                ('EXPIRED',None,'SYNTHETIC_SECRET','host-command-not-executed'),
+                ('SUCCEEDED',0,'SYNTHETIC_SECRET','host-success-receipt-unverified')):
+            with self.assertRaisesRegex(p.Blocked,'^'+reason+'$'):
+                p.host_receipt(state,SimpleNamespace(exit_code=code,text=raw),INFRA,SOURCE,DIGEST)
+
+    def test_shell_private_stderr_becomes_only_fixed_stdout(self):
+        import hashlib, os, subprocess, tempfile
+        with tempfile.TemporaryDirectory() as work:
+            tmp=Path(work);wrapper=tmp/'fixture-wrapper';wrapper.write_text('reviewed fixture')
+            wrapper.chmod(0o755)
+            fake_stat=tmp/'stat';fake_stat.write_text('#!/bin/sh\necho 0:755\n');fake_stat.chmod(0o755)
+            fake_sudo=tmp/'sudo';fake_sudo.write_text('#!/bin/sh\necho "$FIXTURE_OUTPUT" >&2\nexit "$FIXTURE_CODE"\n');fake_sudo.chmod(0o755)
+            digest=hashlib.sha256(wrapper.read_bytes()).hexdigest()
+            with patch.object(p,'WRAPPER',str(wrapper)):
+                script=p.host_command(INFRA,SOURCE,DIGEST,digest).replace('PATH=/usr/sbin:/usr/bin:/sbin:/bin','PATH='+str(tmp)+':/usr/bin:/bin')
+                def run(output,code):
+                    return subprocess.run(['sh','-c',script],env={**os.environ,'FIXTURE_OUTPUT':output,'FIXTURE_CODE':str(code)},capture_output=True,text=True)
+                for output,code,wanted in ((p.HOST_BLOCK_PREFIX+'lock-busy',1,'lock-busy'),('SYNTHETIC_SECRET',1,'inspector-exit-unverified'),('SYNTHETIC_SECRET',0,'inspector-success-unverified')):
+                    result=run(output,code)
+                    self.assertEqual((result.returncode,result.stdout.strip(),result.stderr),(1,p.HOST_BLOCK_PREFIX+wanted,''))
+                wrapper.write_text('different fixture');result=run('SYNTHETIC_SECRET',1)
+                self.assertEqual(result.stdout.strip(),p.HOST_BLOCK_PREFIX+'wrapper-hash-mismatch')
+                wrapper.unlink();result=run('SYNTHETIC_SECRET',1)
+                self.assertEqual(result.stdout.strip(),p.HOST_BLOCK_PREFIX+'wrapper-absent-or-unsafe')
+
     def fixture(self):
         seen=[];records={};mongo={'fixture':'safe'};proof='soc1_'+'Q'*43
         store=SimpleNamespace(vault='private-vault',compartment='private-comp',load=lambda:mongo)

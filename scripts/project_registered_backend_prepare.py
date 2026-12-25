@@ -84,13 +84,36 @@ def identity_release(public=dispatch.identity_release,runner=subprocess.run):
     require(public()==value,'identity-source-changed')
     return source,digest
 
+# Only finite diagnostics from the installed root operator may cross OCI's
+# text receipt. Never stream sudo, Git, Docker or registry stderr to logs.
+HOST_BLOCK_REASONS=(
+    'wrapper-absent-or-unsafe','wrapper-hash-mismatch','inspector-exit-unverified','inspector-success-unverified',
+    'invalid-request','root-required','untrusted-installed-policy',
+    'unexpected-installed-policy-files','installed-wrapper-mismatch',
+    'installed-reader-mismatch','untrusted-host-lock','installed-reader-changed',
+    'existing-backend-requires-update-admission','host-memory-insufficient',
+    'host-disk-insufficient','backend-port-reserved','backend-network-already-exists',
+    'installed-policy-source-changed','infra-revision-changed','source-revision-changed',
+    'image-attestation-unverified','lock-busy','unverified-host-state')
+HOST_BLOCK_PREFIX='REGISTERED_BACKEND_HOST_PLAN_BLOCKED reason='
+
 def host_command(infra,source,digest,wrapper_sha):
     require(dispatch.SHA.fullmatch(infra) and dispatch.SHA.fullmatch(source) and dispatch.DIGEST.fullmatch(digest)
             and re.fullmatch('[a-f0-9]{64}',wrapper_sha))
+    # OCI text output can omit stderr. Capture it privately and emit a fixed
+    # marker for known blocked reasons, not an arbitrary command diagnostic.
+    cases=''.join(f"  '{HOST_BLOCK_PREFIX}{reason}') printf '%s\\n' '{HOST_BLOCK_PREFIX}{reason}' ;;\n"
+                  for reason in HOST_BLOCK_REASONS)
     return ('set -eu\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\nexport PATH\n'
-        +f'test -f {WRAPPER} && test ! -L {WRAPPER} && test "$(stat -c %u:%a {WRAPPER})" = 0:755 || exit 1\n'
-        +f"printf '%s  %s\\n' {wrapper_sha} {WRAPPER} | sha256sum --check --status\n"
-        +f'sudo --non-interactive {WRAPPER} inspect {PROJECT} {infra} {source} {digest}\n')
+        +f"if ! (test -f {WRAPPER} && test ! -L {WRAPPER} && test \"$(stat -c %u:%a {WRAPPER})\" = 0:755); then "
+        +f"printf '%s\\n' '{HOST_BLOCK_PREFIX}wrapper-absent-or-unsafe'; exit 1; fi\n"
+        +f"if ! printf '%s  %s\\n' {wrapper_sha} {WRAPPER} | sha256sum --check --status; then "
+        +f"printf '%s\\n' '{HOST_BLOCK_PREFIX}wrapper-hash-mismatch'; exit 1; fi\n"
+        +f'if result=$(sudo --non-interactive {WRAPPER} inspect {PROJECT} {infra} {source} {digest} 2>&1); then\n'
+        +"  case \"$result\" in\n  'REGISTERED_BACKEND_HOST_PLAN '{*) printf '%s\\n' \"$result\" ;;\n"
+        +f"  *) printf '%s\\n' '{HOST_BLOCK_PREFIX}inspector-success-unverified'; exit 1 ;;\n  esac\nelse\n  case \"$result\" in\n"
+        +cases+f"  *) printf '%s\\n' '{HOST_BLOCK_PREFIX}inspector-exit-unverified' ;;\n"
+        +'  esac\n  exit 1\nfi\n')
 
 def host_receipt(state,content,infra,source,digest,root=ROOT):
     raw=str(getattr(content,'text','') or '').strip();prefix='REGISTERED_BACKEND_HOST_PLAN '
@@ -106,11 +129,14 @@ def host_receipt(state,content,infra,source,digest,root=ROOT):
                 and value['available_mib']>=wanted['requested_mib']+1024 and type(value['disk_free_mib']) is int
                 and value['disk_free_mib']>=2048,'host-admission-unverified')
         return {'reader_sha':value['reader_sha'],'available_mib':value['available_mib'],'disk_free_mib':value['disk_free_mib']}
-    known={'existing-backend-requires-update-admission','host-memory-insufficient','host-disk-insufficient',
-           'backend-port-reserved','backend-network-already-exists','installed-policy-source-changed','lock-busy'}
-    for line in raw.splitlines():
-        start='REGISTERED_BACKEND_HOST_PLAN_BLOCKED reason='
-        if line.startswith(start) and line[len(start):] in known:raise Blocked('host-'+line[len(start):])
+    if state=='FAILED' and type(getattr(content,'exit_code',None)) is int and content.exit_code!=0:
+        for reason in HOST_BLOCK_REASONS:
+            if raw==HOST_BLOCK_PREFIX+reason:
+                raise Blocked('host-'+reason)
+        raise Blocked('host-failed-output-unverified')
+    if state=='TIMED_OUT':raise Blocked('host-command-timed-out')
+    if state in {'CANCELED','EXPIRED'}:raise Blocked('host-command-not-executed')
+    if state=='SUCCEEDED':raise Blocked('host-success-receipt-unverified')
     raise Blocked('host-admission-unverified')
 
 def host_inspect(sdk,config,request,host,infra,source,digest,wrapper_sha,*,pause=time.sleep,clock=time.monotonic):
