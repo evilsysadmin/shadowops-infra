@@ -67,6 +67,22 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaises(d.Blocked):
             verify(context={**env,"INFRA_SHA":IDENTITY})
 
+    def test_read_only_backend_tunnel_inspect_dispatch_is_fixed(self):
+        body=f"/shadowops staging backend-tunnel-inspect tactics-of-matthias {INFRA} {IDENTITY}"
+        self.event["comment"]["body"]=body
+        self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.BACKEND_TUNNEL_INSPECT_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[project]=tactics-of-matthias","-f",f"inputs[source_sha]={IDENTITY}",
+            "-f","inputs[confirm]=INSPECT_REGISTERED_STAGING_TUNNEL")
+        for bad in (body+" extra",body.replace("tactics-of-matthias","other"),body.replace("staging","production")):
+            self.event["comment"]["body"]=bad
+            call=Mock()
+            with self.assertRaises(d.Blocked):
+                d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
     def test_exact_owner_dispatch(self):
         self.assertIn("request_id=456", d.dispatch(self.event, self.env, NOW, self.call))
         self.assertEqual(self.call.call_count, 4)

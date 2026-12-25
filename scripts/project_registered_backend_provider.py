@@ -11,6 +11,7 @@ import json
 import re
 from urllib.parse import urlencode, urlsplit
 import urllib.request
+import urllib.error
 
 import project_onboarding as onboarding
 import project_registered_backend as backend
@@ -28,6 +29,11 @@ LIMIT = 2_000_000
 
 class ProviderBlocked(ValueError):
     pass
+
+class ProviderHTTPBlocked(ProviderBlocked):
+    def __init__(self,status):
+        self.status=status if type(status) is int and 400<=status<=599 else 0
+        super().__init__("provider HTTP request blocked; inspect before retry")
 
 
 def require(condition, reason):
@@ -63,6 +69,10 @@ class Client:
             return result
         except ProviderBlocked:
             raise
+        except urllib.error.HTTPError as error:
+            status=error.code
+            error.close()
+            raise ProviderHTTPBlocked(status) from None
         except Exception:
             # Never include URL, provider body, headers, token, or exception text.
             raise ProviderBlocked("provider request failed; inspect before retry") from None
