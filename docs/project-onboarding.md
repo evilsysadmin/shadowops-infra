@@ -1574,3 +1574,25 @@ identifier is returned. The signed ARM64 image, host capacity, dedicated
 loopback port, generated root-private files, local readiness and tunnel start
 still use the existing transactional rollback; public DNS/frontend remain
 separate. No backend runtime is started by merging or installing this policy.
+
+### Owner-dispatched backend preparation
+
+`/shadowops staging backend-prepare tactics-of-matthias INFRA_SHA SOURCE_SHA`
+uses the existing owner control issue and the common staging credentials.
+The workflow checks exact current source and signed multiarch API image;
+requires the installed A1 capacity/port admission and independently verifies
+the registered Identity audience is active at the observed signed image.
+Dedicated Mongo role metadata and private Vault candidate are rechecked.
+Only then may it create an absent tunnel, record its immutable hash-only
+ownership receipt, reconcile the exact restricted ingress configuration and
+create the fixed game-runtime Vault bundle. Recovery adopts nothing by name:
+existing resources must match the verified historical bot receipt and exact
+bytes. An ambiguous create without durable evidence stops rather than retries.
+
+Each mutation fences current Infra/game main, public Identity release and
+unchanged private custody; the provider response and selected proof never
+appear in public logs or artifacts. The public ledger has only salted-by-
+project resource hashes, source SHAs and GitHub request/run IDs. The tunnel
+is configured without DNS, and the runtime is not started. Final metadata
+proves only preparation; the first-release controller and protected publication
+require independent live evidence.

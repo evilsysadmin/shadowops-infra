@@ -1,0 +1,114 @@
+"""Synthetic provider orchestration; no OCI, Cloudflare, Atlas or GitHub writes."""
+import datetime as dt
+import json
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock,patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
+import project_registered_backend_prepare as p
+import project_registered_backend_journal as j
+import staging_dispatch as d
+
+INFRA='a'*40;SOURCE='b'*40;READER='c'*40;IDENTITY='d'*40;DIGEST='sha256:'+'1'*64;ID_DIGEST='sha256:'+'2'*64
+TUNNEL='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';VAULT='ocid1.vaultsecret.fixture-example'
+URI='mongodb+srv://fixture:synthetic@sample.mongodb.net/shadowops_tactics_staging?tls=true&authSource=admin'
+UID={'id':d.OWNER_ID,'login':d.OWNER,'type':'User'}
+
+class PrepareTests(unittest.TestCase):
+    def test_owner_admission_and_source(self):
+        now=dt.datetime.fromisoformat('2026-12-25T10:00:00+00:00')
+        env={'GITHUB_REPOSITORY':d.REPO,'GITHUB_REPOSITORY_ID':str(d.REPO_ID),'GITHUB_REF':'refs/heads/main',
+             'GITHUB_EVENT_NAME':'workflow_dispatch','GITHUB_RUN_ATTEMPT':'1','GITHUB_SHA':INFRA,'GITHUB_ACTOR':'github-actions[bot]',
+             'GITHUB_TRIGGERING_ACTOR':'github-actions[bot]','REQUEST_ID':'7','DISPATCH_ISSUE':'8','INFRA_SHA':INFRA,
+             'SOURCE_SHA':SOURCE,'PROJECT':p.PROJECT,'CONFIRM':p.CONFIRM}
+        issue={'state':'open','number':8,'user':UID,'author_association':'OWNER'}
+        comment={'id':7,'user':UID,'author_association':'OWNER','issue_url':f'https://api.github.com/repos/{d.REPO}/issues/8',
+                 'created_at':'2026-12-25T09:59:00Z','updated_at':'2026-12-25T09:59:00Z',
+                 'body':f'/shadowops staging backend-prepare {p.PROJECT} {INFRA} {SOURCE}'}
+        repo={'id':p.backend.target(p.PROJECT)['source_repository_id'],'full_name':'evilsysadmin/'+p.PROJECT,
+              'private':False,'default_branch':'main'}
+        call=Mock(side_effect=[issue,comment,{'object':{'sha':INFRA}},repo,{'object':{'sha':SOURCE}}])
+        self.assertEqual(p.admitted(env,now=now,call=call),('7',INFRA,SOURCE))
+        for bad in ({'PROJECT':'pawn-action'},{'GITHUB_RUN_ATTEMPT':'2'},{'GITHUB_ACTOR':'evilsysadmin'},{'SOURCE_SHA':'x;id'}):
+            with self.assertRaises((p.Blocked,d.Blocked)):p.admitted({**env,**bad},now=now,call=Mock())
+    def test_host_root_output_is_exact_and_false_flags(self):
+        spec=p.backend.target(p.PROJECT)
+        candidate={'project':p.PROJECT,'environment':'staging','first_backend_feasible':True,
+                   'available_mib':3000,'requested_mib':spec['api_memory_mib']+spec['tunnel_memory_mib'],
+                   'disk_free_mib':10000,'loopback_port':spec['loopback_port'],'deployment_authorized':False,'writes':0,
+                   'infra_sha':INFRA,'source_sha':SOURCE,'digest':DIGEST,'image_attested':True,'vault_verified':False,
+                   'identity_verified':False,'tunnel_ownership_verified':False,'reader_sha':READER}
+        def read(value):return p.host_receipt('SUCCEEDED',SimpleNamespace(exit_code=0,text='REGISTERED_BACKEND_HOST_PLAN '+json.dumps(value)),INFRA,SOURCE,DIGEST)
+        self.assertEqual(read(candidate),{'reader_sha':READER,'available_mib':3000,'disk_free_mib':10000})
+        for bad in ({'first_backend_feasible':False},{'available_mib':1},{'deployment_authorized':True},{'source_sha':READER},{'private':'secret'}):
+            with self.assertRaises(p.Blocked):read({**candidate,**bad})
+        cmd=p.host_command(INFRA,SOURCE,DIGEST,'e'*64)
+        self.assertIn('sha256sum --check --status',cmd);self.assertNotIn(' first ',cmd)
+    def fixture(self):
+        seen=[];records={};mongo={'fixture':'safe'};proof='soc1_'+'Q'*43
+        store=SimpleNamespace(vault='private-vault',compartment='private-comp',load=lambda:mongo)
+        def record(kind,value,*,fence):
+            fence();seen.append('record-'+kind);records[kind]=j.resource_hash(p.PROJECT,kind,value)
+        ledger=SimpleNamespace(lookup=lambda:dict(records),record=record)
+        def tunnel_prepare(owned,*,fence,record):
+            fence();seen.append('tunnel');record(TUNNEL);return TUNNEL,'Z'*40
+        tunnel=SimpleNamespace(resolve_owned=lambda _:None,inspect=lambda owned:{'tunnel':'converged' if owned else 'absent','dns':'absent'},prepare=tunnel_prepare)
+        def vault_ensure(owned,bundle,*,fence,record,request_id):
+            fence();seen.append('vault');self.assertEqual(bundle['mongo_uri'],URI);self.assertEqual(bundle['identity_service_proof'],proof)
+            record(VAULT);return VAULT
+        runtime=SimpleNamespace(vault=store.vault,compartment=store.compartment,resolve_owned=lambda _:None,ensure=vault_ensure)
+        def host(*a):seen.append('host');return {'reader_sha':READER,'available_mib':3000,'disk_free_mib':10000}
+        def identity(*a):seen.append('identity');return {'present':True,'active':True}
+        def mongo_read(*a,**kw):seen.append('mongo');return mongo
+        def read(*a,**kw):return (None,None,None,{'consumers':{'tactics':proof}},3,'etag')
+        kwargs={'sdk':object(),'admit':lambda e:('7',INFRA,SOURCE),'image':lambda s:{'status':'image-attested','digest':DIGEST},
+                'identity':lambda:(IDENTITY,ID_DIGEST),'public':lambda:{'service':'shadowops-identity','environment':'staging','source_sha':IDENTITY},
+                'host_find':lambda *a:('private-comp','host'),'inspect_host':host,'inspect_identity':identity,'identity_read':read,
+                'mongo_read':mongo_read,'atlas_factory':Mock(),'mongo_factory':lambda *a:store,'cf_factory':Mock(),
+                'tunnel_factory':lambda *a,**kw:tunnel,'vault_factory':lambda *a,**kw:runtime,'journal_factory':lambda *a,**kw:ledger}
+        return seen,records,kwargs
+    def run_fixture(self,kw):
+        with patch.object(p,'config_from_env',return_value={'region':p.DEFAULT_REGION}),patch.object(p,'private_uri',return_value=URI):
+            return p.operate({key:'fixture' for key in p.REQUIRED},**kw)
+    def test_capacity_identity_mongo_before_mutation_and_hash_receipts(self):
+        seen,records,kw=self.fixture();result=self.run_fixture(kw)
+        self.assertEqual(seen,['host','identity','mongo','tunnel','record-tunnel','vault','record-vault','mongo'])
+        self.assertEqual(set(records),{'tunnel','vault'});self.assertFalse(result['runtime_started']);self.assertFalse(result['publication_authorized'])
+        self.assertEqual(result['runtime_custody'],'exact');self.assertEqual(result['dns'],'absent')
+        self.assertNotIn('private-',str(result));self.assertNotIn(URI,str(result));self.assertNotIn(TUNNEL,str(result))
+    def test_inactive_identity_or_failed_host_blocks_provider_writes(self):
+        for gate in ('host','identity','mongo'):
+            seen,records,kw=self.fixture()
+            if gate=='host':kw['inspect_host']=Mock(side_effect=RuntimeError('PRIVATE'))
+            if gate=='identity':kw['inspect_identity']=Mock(return_value={'present':True,'active':False})
+            if gate=='mongo':kw['mongo_read']=Mock(return_value=None)
+            with self.assertRaises(p.Blocked):self.run_fixture(kw)
+            self.assertNotIn('tunnel',seen);self.assertNotIn('vault',seen);self.assertEqual(records,{})
+    def test_cli_receipt_is_independent_of_secret_bearing_controller_result(self):
+        from contextlib import redirect_stdout,redirect_stderr
+        from io import StringIO
+        receipt=p.public_receipt('7',INFRA,SOURCE,DIGEST)
+        for extra in ({}, {'private':'SYNTHETIC_SECRET_SHOULD_NOT_APPEAR'}):
+            out,err=StringIO(),StringIO()
+            with patch.object(p,'admitted',return_value=('7',INFRA,SOURCE)) as admit, \
+                 patch.object(p.plan,'image_observation',return_value={'status':'image-attested','digest':DIGEST}), \
+                 patch.object(p,'operate',return_value={**receipt,'reader_sha':READER,**extra}), \
+                 patch.dict(p.os.environ,{'CLOUDFLARE_API_TOKEN':'SYNTHETIC_SECRET_SHOULD_NOT_APPEAR'}), \
+                 redirect_stdout(out),redirect_stderr(err):
+                code=p.main()
+                self.assertNotIn('CLOUDFLARE_API_TOKEN',admit.call_args.args[0])
+            if extra:self.assertEqual(code,1);self.assertEqual(out.getvalue(),'')
+            else:self.assertEqual(code,0);self.assertEqual(json.loads(out.getvalue().split(' ',1)[1]),{k:v for k,v in receipt.items() if k not in ('request_id','infra_sha','source_sha','image_digest')})
+            self.assertNotIn('SYNTHETIC_SECRET_SHOULD_NOT_APPEAR',out.getvalue()+err.getvalue())
+
+    def test_identity_change_before_provider_blocks(self):
+        seen,records,kw=self.fixture()
+        good=(None,None,None,{'consumers':{'tactics':'soc1_'+'Q'*43}},3,'etag')
+        kw['identity_read']=Mock(side_effect=[good,(None,None,None,{'consumers':{'tactics':'soc1_'+'Z'*43}},4,'new')])
+        with self.assertRaisesRegex(p.Blocked,'identity-custody-changed'):self.run_fixture(kw)
+        self.assertNotIn('tunnel',seen);self.assertEqual(records,{})
+
+if __name__=='__main__':unittest.main()
