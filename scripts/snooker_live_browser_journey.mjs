@@ -2,7 +2,6 @@
 // No route mocks, no token injection, no TLS override, no account creation.
 // Runs only via manual staging-approved GitHub workflow with dedicated account.
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { SNOOKER_ORIGIN, IDENTITY_ORIGIN, requireLiveBrowser,
   assertRelease, assertAuthenticatedSession } from './snooker_live_browser_contract.mjs';
@@ -13,7 +12,6 @@ const { chromium } = gameRequire('@playwright/test');
 const { screenshotShowsFelt } = await import('../snooker-source/e2e/pngFeltProbe.mjs');
 const username = process.env.SNOOKER_E2E_USERNAME;
 const password = process.env.SNOOKER_E2E_PASSWORD;
-mkdirSync('artifacts', { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   args: ['--enable-webgl', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
@@ -39,7 +37,7 @@ async function verifyRelease(page) {
   assertRelease(release, sha);
 }
 
-async function verifyWebGL(page, label) {
+async function verifyWebGL(page) {
   const canvas = page.locator('#viewport canvas');
   await canvas.waitFor({ state: 'visible', timeout: 30000 });
   // Require a real rasterized frame, not only WebGL initialization flags.
@@ -47,8 +45,8 @@ async function verifyWebGL(page, label) {
   const rect = await canvas.boundingBox();
   assert.ok(rect && rect.width > 250 && rect.height > 300,
     'Real WebGL playing field must have useful visible dimensions');
+  // In-memory pixel proof only: the Infra repository and its artifacts are public.
   const png = await page.screenshot({
-    path: 'artifacts/snooker-live-' + label + '.png',
     fullPage: true, animations: 'disabled',
   });
   assert.ok(screenshotShowsFelt(png, rect),
@@ -109,7 +107,7 @@ async function playViewport(label, viewport) {
     await verifyRelease(page);
     assert.equal(await page.locator('#shots').innerText(), '00');
     assert.match(await page.locator('#potted').innerText(), /15 en mesa/);
-    await verifyWebGL(page, label + '-signed-in');
+    await verifyWebGL(page);
 
     const strike = page.locator('#strike');
     if (label === 'mobile') await strike.tap();
@@ -117,7 +115,7 @@ async function playViewport(label, viewport) {
     await page.waitForFunction(() => document.querySelector('#shots')?.textContent === '01',
       null, { timeout: 20000 });
     assert.equal(await page.locator('#shots').innerText(), '01');
-    await verifyWebGL(page, label + '-stroke');
+    await verifyWebGL(page);
 
     // The POC intentionally reracks on F5: verify that authentication and the
     // WebGL renderer survive, without inventing unsaved game continuity.
@@ -127,7 +125,7 @@ async function playViewport(label, viewport) {
     await verifyRelease(page);
     assert.equal(await page.locator('#shots').innerText(), '00');
     assert.match(await page.locator('#potted').innerText(), /15 en mesa/);
-    await verifyWebGL(page, label + '-reload');
+    await verifyWebGL(page);
 
     await revokeAndLogout(page);
     assert.deepEqual(errors, [], 'Real authenticated browser JS errors');

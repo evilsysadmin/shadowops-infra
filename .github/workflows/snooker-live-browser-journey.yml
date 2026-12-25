@@ -121,11 +121,3 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: python3 scripts/snooker_staging_publish.py release-audit
-      - name: Preserve only game screenshots taken after authenticating
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: snooker-private-live-journey-${{ github.run_id }}
-          path: artifacts/snooker-live-*.png
-          retention-days: 3
-          if-no-files-found: ignore
