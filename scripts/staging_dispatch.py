@@ -22,6 +22,8 @@ CONSUMER_WORKFLOW = "project-registered-consumer-onboard.yml"
 CONSUMER_COMMAND = re.compile(r"/shadowops staging identity-consumer-(inspect|reconcile) (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40}) ([0-9a-f]{40}) (sha256:[0-9a-f]{64})")
 BACKEND_FIRST_WORKFLOW = "project-registered-backend-first.yml"
 BACKEND_FIRST_COMMAND = re.compile(r"/shadowops staging backend-first (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40}) ([1-9][0-9]{0,18})")
+BACKEND_TUNNEL_INSPECT_WORKFLOW = "project-registered-backend-tunnel-inspect.yml"
+BACKEND_TUNNEL_INSPECT_COMMAND = re.compile(r"/shadowops staging backend-tunnel-inspect (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40})")
 BACKEND_PREPARE_WORKFLOW = "project-registered-backend-prepare.yml"
 BACKEND_PREPARE_COMMAND = re.compile(r"/shadowops staging backend-prepare (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40})")
 BACKEND_MONGO_WORKFLOW = "project-registered-backend-mongo.yml"
@@ -110,6 +112,11 @@ def authorize(event, env, now):
         project, infra, source, prepared = first.groups()
         require(infra == env["GITHUB_SHA"])
         return issue_number, str(comment["id"]), "backend-first", infra, (project, source, prepared)
+    tunnel_inspect = BACKEND_TUNNEL_INSPECT_COMMAND.fullmatch(comment["body"])
+    if tunnel_inspect is not None:
+        project, infra, source = tunnel_inspect.groups()
+        require(infra == env["GITHUB_SHA"])
+        return issue_number, str(comment["id"]), "backend-tunnel-inspect", infra, (project, source)
     prepare = BACKEND_PREPARE_COMMAND.fullmatch(comment["body"])
     if prepare is not None:
         project, infra, source = prepare.groups()
@@ -167,7 +174,7 @@ def dispatch(event, env, now, call=gh):
     # never a blind POST retry. The child verifies its own exact main SHA.
     fields = ["-f", "ref=main", "-f", f"inputs[request_id]={request_id}",
               "-f", f"inputs[infra_sha]={infra}"]
-    if operation not in ("identity-image-build", "identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan", "backend-mongo-prepare", "identity-consumer-inspect", "identity-consumer-reconcile", "backend-prepare", "backend-first"):
+    if operation not in ("identity-image-build", "identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan", "backend-mongo-prepare", "identity-consumer-inspect", "identity-consumer-reconcile", "backend-prepare", "backend-first", "backend-tunnel-inspect"):
         fields.extend(["-f", f"inputs[identity_sha]={identity}"])
     if operation == "identity-probe":
         target = WORKFLOW
@@ -196,6 +203,11 @@ def dispatch(event, env, now, call=gh):
                        "-f", f"inputs[source_sha]={identity[1]}",
                        "-f", f"inputs[prepare_run_id]={identity[2]}",
                        "-f", "inputs[confirm]=START_REGISTERED_STAGING_BACKEND_FIRST"])
+    elif operation == "backend-tunnel-inspect":
+        target = BACKEND_TUNNEL_INSPECT_WORKFLOW
+        fields.extend(["-f", f"inputs[project]={identity[0]}",
+                       "-f", f"inputs[source_sha]={identity[1]}",
+                       "-f", "inputs[confirm]=INSPECT_REGISTERED_STAGING_TUNNEL"])
     elif operation == "backend-prepare":
         target = BACKEND_PREPARE_WORKFLOW
         fields.extend(["-f", f"inputs[project]={identity[0]}",
