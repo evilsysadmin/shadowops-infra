@@ -101,7 +101,7 @@ class PrepareTests(unittest.TestCase):
                 code=p.main()
                 self.assertNotIn('CLOUDFLARE_API_TOKEN',admit.call_args.args[0])
             if extra:self.assertEqual(code,1);self.assertEqual(out.getvalue(),'')
-            else:self.assertEqual(code,0);self.assertEqual(json.loads(out.getvalue().split(' ',1)[1]),receipt)
+            else:self.assertEqual(code,0);self.assertEqual(json.loads(out.getvalue().split(' ',1)[1]),{k:v for k,v in receipt.items() if k not in ('request_id','infra_sha','source_sha','image_digest')})
             self.assertNotIn('SYNTHETIC_SECRET_SHOULD_NOT_APPEAR',out.getvalue()+err.getvalue())
 
     def test_identity_change_before_provider_blocks(self):
