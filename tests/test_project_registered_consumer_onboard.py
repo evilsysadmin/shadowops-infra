@@ -85,7 +85,7 @@ class ControllerTests(unittest.TestCase):
             seen.append('cas');self.assertTrue(kw['readers_compatible']())
             changed=not custody['present'];custody['present']=True;custody['version']+=int(changed)
             return {**read(),'changed':changed}
-        def restore(*a):seen.append('restore');return 'f'*64
+        def restore(*a,**kw):seen.append('restore');return 'f'*64
         kwargs={'sdk':object(),'admit':lambda env:('7',INFRA,READER,SOURCE,DIGEST,mode),
                 'sources':lambda *a,**kw:{},'host_find':lambda *a:('private-compartment','private-host'),
                 'vault_find':lambda *a:('private-vault','private-key','private-compartment'),
@@ -113,6 +113,33 @@ class ControllerTests(unittest.TestCase):
                 m.operate({},**kw)
             self.assertNotIn('PRIVATE',str(error.exception));self.assertNotIn('cas',seen)
             self.assertNotIn('activate-consumer',seen)
+    def test_v3_restore_accepts_only_byte_compatible_historical_binding(self):
+        old="e"*40
+        text=f"IDENTITY_ATLAS_LIFECYCLE_V3_VERIFIED reader_sha={old} backup_sha256="+"f"*64
+        def run(*a,validate_receipt):
+            return validate_receipt('SUCCEEDED',SimpleNamespace(exit_code=0,text=text),READER,'verify')
+        compatible=Mock(return_value=True)
+        self.assertEqual(m.verify_v3(None,{},'7',READER,'verify',{},infra=INFRA,run=run,compatible=compatible),'f'*64)
+        compatible.assert_called_once_with(old,INFRA,root=m.ROOT)
+        compatible.return_value=False
+        with self.assertRaisesRegex(m.Blocked,'v3-reader-binding'):
+            m.verify_v3(None,{},'7',READER,'verify',{},infra=INFRA,run=run,compatible=compatible)
+
+    def test_backup_reader_git_compatibility_rejects_changed_backup_bytes(self):
+        import tempfile,subprocess
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            def git(*args):return subprocess.check_output(['git','-C',temp,*args],stderr=subprocess.DEVNULL).decode().strip()
+            git('init','-q');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid')
+            for name in m.INSTALLED_READERS:
+                path=root/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text('reviewed')
+            git('add','.');git('commit','-qm','initial');old=git('rev-parse','HEAD')
+            (root/'unrelated.txt').write_text('new policy');git('add','.');git('commit','-qm','unrelated');current=git('rev-parse','HEAD')
+            self.assertTrue(m.backup_reader_compatible(old,current,root))
+            (root/next(iter(m.INSTALLED_READERS))).write_text('changed backup code')
+            git('add','.');git('commit','-qm','changed');changed=git('rev-parse','HEAD')
+            with self.assertRaises(subprocess.CalledProcessError):m.backup_reader_compatible(old,changed,root)
+
     def test_unknown_activation_no_blind_retry(self):
         seen,_,_,kw=self.fixture();original=kw['run']
         def run(*a,**k):
