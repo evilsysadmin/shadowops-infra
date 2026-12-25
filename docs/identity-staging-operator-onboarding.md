@@ -44,3 +44,31 @@ grant arbitrary privileged shell execution. Verify the adapter in
 observation mode, then a new staging project pilot, before replacing the
 existing operator route. No production or existing-game migration.
 
+
+### Bounded registered consumer pilot (Tactics, post lifecycle v3)
+
+The existing delegated image wrapper now also admits two exact verbs for
+`tactics-of-matthias` only: `inspect-consumer` and `activate-consumer`, each
+with the reviewed Infra main SHA, observed Identity source SHA and immutable
+image digest. No caller-supplied path, Vault ID, image, generic root command,
+account mutation or additional credential is accepted. The fixed private
+Vault locator is used only by the installed root operator. The root wrapper
+checks the current main and byte compatibility with the installed trusted
+reader revision before and after each operation. Inspect returns only the
+reader identity, live release identity and two custody/activation booleans.
+
+Activation requires existing custody and re-checks the exact observed
+source/digest inside the shared Atlas lock before any transition. The
+post-lifecycle path requires the exposure fence, active scoped writer,
+reviewed v3 backup timer and current isolated restore evidence, including
+on an idempotent retry. It never uses the legacy restore path. The existing
+registered transition retains the active signed image, preserves the other
+consumer proofs and account lifecycle configuration, and keeps its verified
+rollback. An unverified response stops; inspect before retry. The wrapper
+then independently verifies the selected consumer and exact live image.
+
+This change is an installed-policy prerequisite only. No workflow dispatch,
+Vault CAS, root install, DNS/Pages publication or gameplay takes place on
+merge. A later owner-controlled workflow must establish the exact root
+reader proof, reconcile only the selected custody and verify the resulting
+activation before any game/backend release.

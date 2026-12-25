@@ -318,7 +318,7 @@ def registered_custody_reader(*, project, audience, vault, local_reader, root, p
 
 
 def installed_registered_operation(project, *, vault, local_reader, prepare, release_helper,
-                                   preflight, backup, image_pair=None):
+                                   preflight, backup, image_pair=None, expected_release=None):
     prepare_imports()
     from identity_staging_host_catalog import trusted_catalog_root
     from identity_staging_registered_reader_policy import verify_installation
@@ -330,6 +330,8 @@ def installed_registered_operation(project, *, vault, local_reader, prepare, rel
     audience = ConsumerPolicy(project, root=root).audience
     proof = verify_registered_host_readers(project, vault=vault, local_reader=local_reader,
                                            prepare=prepare, root=root)
+    if expected_release is not None and (proof["identity_source_sha"], proof["identity_digest"]) != expected_release:
+        raise ValueError("Expected previous release differs")
     current = registered_custody_reader(
         project=project, audience=audience, vault=vault, local_reader=local_reader, root=root,
         proof=proof, verify_code=verify_installation, catalog_root=trusted_catalog_root)
@@ -339,6 +341,8 @@ def installed_registered_operation(project, *, vault, local_reader, prepare, rel
         if proof.get("active") is not True:
             raise ValueError("Registered active custody required")
         return upgrade_registered_image(project, *image_pair, **helpers)
+    if expected_release is not None:
+        helpers["expected_release"] = expected_release
     return reconcile_registered(project, **helpers)
 
 
@@ -348,9 +352,16 @@ def execute_registered_operation(argv, *, uid=os.geteuid, load=load_helper,
     """Config-only activation of one registered project, behind its custody proof."""
     if uid() != 0:
         raise ValueError("Root operator only")
-    project, vault, _ = registered_project(argv, "reconcile-registered", policy_for)
+    if len(argv) == 5 and argv[0] == "reconcile-registered-exact":
+        project, vault, _ = registered_project(argv[:3], "reconcile-registered-exact", policy_for)
+        if not SHA.fullmatch(argv[3]) or not DIGEST.fullmatch(argv[4]):
+            raise ValueError("Exact registered release required")
+        extra = {"expected_release": tuple(argv[3:])}
+    else:
+        project, vault, _ = registered_project(argv, "reconcile-registered", policy_for)
+        extra = {}
     helpers = {name: load(name, SBIN / filename) for name, filename in HELPERS.items()}
-    return operate(project, vault=vault, **helpers)
+    return operate(project, vault=vault, **helpers, **extra)
 
 
 def execute_registered_image_upgrade(argv, *, uid=os.geteuid, load=load_helper,
@@ -557,7 +568,7 @@ def main():
                   + ("present" if result["custody_present"] else "absent") + " active="
                   + ("true" if result["active"] else "false"))
             return 0
-        if sys.argv[1:2] == ["reconcile-registered"]:
+        if sys.argv[1:2] in (["reconcile-registered"], ["reconcile-registered-exact"]):
             result = execute_registered_operation(sys.argv[1:])
             if result.get("status") not in ("activated", "already-configured-callbacks-verified"):
                 raise ValueError("Unknown reconciliation result")
