@@ -111,19 +111,31 @@ def status(host,path,method):
     req=urllib.request.Request('https://'+host+path,method=method,data=b'{}' if method=='POST' else None,
         headers={'User-Agent':'ShadowOps-Tactics-DNS-Guest/1.0','Accept':'application/json','Cache-Control':'no-cache',
                  **({'Content-Type':'application/json'} if method=='POST' else {})})
+    def observed(code,headers):
+        # The signed-origin middleware emits its exact own marker before
+        # Identity. A generic edge 403 is not evidence that the origin was reached.
+        proof=(code==403 and headers is not None
+               and headers.get("X-ShadowOps-Tactics-Origin-Error")=="proof"
+               and headers.get("Content-Type","").split(";",1)[0].strip()=="application/json"
+               and headers.get("Cache-Control")=="no-store")
+        return code,proof
     try:
-        with opener.open(req,timeout=8) as r:return r.status
+        with opener.open(req,timeout=8) as r:return observed(r.status,r.headers)
     except urllib.error.HTTPError as error:
-        code=error.code; error.close(); return code
-    except (OSError,urllib.error.URLError):return 0
+        result=observed(error.code,error.headers);error.close();return result
+    except (OSError,urllib.error.URLError):return 0,False
 
 def probe(host,fetch=status,*,pause=time.sleep):
-    expected=(401,404,404,404)
-    for attempt in range(12):
+    expected=((403,True),(404,False),(404,False),(404,False))
+    for attempt in range(18):
         observed=tuple(fetch(host,p,m) for p,m in (('/api/tactics/runs','POST'),('/api/ready','GET'),('/api/release','GET'),('/','GET')))
         if observed==expected:return True
-        if any(200<=code<400 for code in observed):return False
-        if attempt<11:pause(5)
+        if any(200<=code<400 for code,_ in observed):break
+        if attempt<17:pause(5)
+    if observed[0]==expected[0]: print("DNS_GUEST_ORIGIN_PROOF_OBSERVED")
+    else: print("DNS_GUEST_ORIGIN_PROOF_UNVERIFIED")
+    if observed[1:]==expected[1:]: print("DNS_PRIVATE_PATHS_DENIED")
+    else: print("DNS_PRIVATE_PATHS_UNVERIFIED")
     return False
 
 def publish(tunnel,owned,*,fence,verify=probe):
