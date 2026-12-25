@@ -1,0 +1,82 @@
+name: Project registered staging tunnel diagnostics
+run-name: Registered tunnel inspect ${{ inputs.project || 'contracts' }} ${{ inputs.request_id || github.run_id }}
+on:
+  pull_request:
+    paths:
+      - 'scripts/project_registered_backend*.py'
+      - 'scripts/staging_dispatch.py'
+      - 'tests/test_project_registered_backend*.py'
+      - 'tests/test_staging_dispatch.py'
+      - '.github/workflows/project-registered-backend-tunnel-inspect.yml'
+  workflow_dispatch:
+    inputs:
+      request_id:
+        required: true
+        type: string
+      infra_sha:
+        required: true
+        type: string
+      project:
+        required: true
+        type: choice
+        options: [tactics-of-matthias]
+      source_sha:
+        required: true
+        type: string
+      confirm:
+        required: true
+        type: choice
+        options: [INSPECT_REGISTERED_STAGING_TUNNEL]
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p 'test_project_registered_backend*.py' -v
+      - run: python3 -m unittest discover -s tests -p test_staging_dispatch.py -v
+  inspect:
+    needs: contracts
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.repository_id == '1421049151' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'github-actions[bot]' &&
+      github.triggering_actor == 'github-actions[bot]' &&
+      github.run_attempt == '1' &&
+      inputs.infra_sha == github.sha &&
+      inputs.project == 'tactics-of-matthias' &&
+      inputs.confirm == 'INSPECT_REGISTERED_STAGING_TUNNEL' &&
+      vars.SHADOWOPS_LOCKED_ONBOARDING_ENABLED == 'enabled'
+    runs-on: ubuntu-24.04
+    environment: staging
+    timeout-minutes: 5
+    concurrency:
+      group: shadowops-oci-host-operations
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Observe only receipted tunnel configuration; no DNS or token writes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          PROJECT: ${{ inputs.project }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          CONFIRM: ${{ inputs.confirm }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: python3 scripts/project_registered_backend_tunnel_inspect.py
