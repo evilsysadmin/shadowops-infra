@@ -28,6 +28,7 @@ import project_release_admission as admission
 import project_registered_pages_provision as provision
 import project_staging_protection as protection
 import tactical_infra_revision as infra
+import project_tactics_private_r2_admission as tactics
 
 
 class PublicationBlocked(ValueError):
@@ -40,7 +41,7 @@ RELEASE_PATH = re.compile(r"releases/[a-f0-9]{16}\Z")
 
 def require_context(env):
     expected = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REPOSITORY": evidence.REPO,
-                "GITHUB_REF": "refs/heads/main", "GITHUB_ACTOR": "evilsysadmin",
+                "GITHUB_REF": "refs/heads/main", "GITHUB_ACTOR": "github-actions[bot]" if env.get("PROJECT")==tactics.PROJECT else "evilsysadmin",
                 "GITHUB_RUN_ATTEMPT": "1", "PRIVATE_R2_FIRST_CONFIRM": CONFIRM,
                 "REGISTERED_PAGES_APPLY_ENABLED": "enabled"}
     if any(env.get(k) != v for k, v in expected.items()):
@@ -57,6 +58,9 @@ def require_context(env):
                                       "PAGES_DEPLOY_TOKEN", "PAGES_PROVISION_TOKEN")]
     if not all(creds) or len(set(creds)) != 3:
         raise PublicationBlocked("Separate existing inventory, provision and deploy credentials required")
+    if env.get("PROJECT")==tactics.PROJECT:
+        tactics.admit(env)
+
 
 
 def plan_worker(project, candidate, edge, sha, *, root=onboarding.ROOT):
@@ -142,7 +146,7 @@ def first_publish(project, sha, holding_sha, request_id, candidate, edge, *, cli
                   audit_holding=holding.postflight, observe=guest_verified, sleep=time.sleep,
                   prepare=objects.admitted_candidate):
     require_context(env)
-    if project != "shadowops-black-protocol":
+    if project not in ("shadowops-black-protocol", tactics.PROJECT):
         raise PublicationBlocked("No reviewed first-publication credential mapping")
     if (project, sha, holding_sha, request_id) != (env.get("PROJECT"), env["SOURCE_SHA"],
                                                    env["HOLDING_SHA"], env["HOLDING_REQUEST_ID"]):
@@ -215,6 +219,8 @@ def first_publish(project, sha, holding_sha, request_id, candidate, edge, *, cli
             if metadata.get("commit_message") != plan["tag"]:
                 raise PublicationBlocked("Published private composite receipt differs")
             if observe(snapshot, target, hostname, manifest["files"], prior_aliases):
+                if project==tactics.PROJECT and not tactics.guest_frontend_api():
+                    raise PublicationBlocked("Protected API relay guest denial unverified")
                 objects.require_private(bucket)
                 ready(policy)
                 return {"project": project, "source_sha": sha, "release": manifest["release"],
@@ -241,6 +247,8 @@ def main():
         source = admission.GithubEvidenceReader(policy, env.get("SOURCE_READ_TOKEN", ""), private=private)
         expected = admission.admit(source, env["SOURCE_SHA"], policy, allow_ancestor=True)
         def fence():
+            if project==tactics.PROJECT:
+                tactics.admit(env)
             if infra.head(infra.read_api) != env["REVIEWED_INFRA_SHA"]:
                 raise PublicationBlocked("Infra main advanced")
             if admission.admit(source, env["SOURCE_SHA"], policy, allow_ancestor=True) != expected:

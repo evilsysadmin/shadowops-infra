@@ -163,6 +163,23 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaises(d.Blocked):verify(main=IDENTITY)
         with self.assertRaises(d.Blocked):verify(source=INFRA)
 
+    def test_registered_r2_first_dispatch_binds_dns_and_holding(self):
+        holding="c"*40; request="d"*32; release="releases/"+"e"*16
+        body=f"/shadowops staging backend-r2-first tactics-of-matthias {INFRA} {IDENTITY} {holding} {request} {release} 12345"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.REGISTERED_R2_FIRST_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[project]=tactics-of-matthias","-f",f"inputs[source_sha]={IDENTITY}",
+            "-f",f"inputs[holding_sha]={holding}","-f",f"inputs[holding_request_id]={request}",
+            "-f",f"inputs[confirm_release]={release}","-f","inputs[dns_run_id]=12345",
+            "-f","inputs[confirm]=PUBLISH_PRIVATE_R2_STAGING_FIRST")
+        for bad in (body+" extra",body.replace("12345","--id"),body.replace("staging","production"),body.replace(release,"bucket")):
+            self.event["comment"]["body"]=bad
+            call=Mock()
+            with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
     def test_exact_owner_dispatch(self):
         self.assertIn("request_id=456", d.dispatch(self.event, self.env, NOW, self.call))
         self.assertEqual(self.call.call_count, 4)
