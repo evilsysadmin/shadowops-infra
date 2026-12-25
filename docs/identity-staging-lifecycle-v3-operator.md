@@ -342,3 +342,28 @@ example, `backup/application-history`, `backup/atlas-transport`,
 `restore/restore-command`, or `verify/restore-evidence`). The dispatcher
 accepts only these enumerated diagnostics, never raw Mongo output or record
 contents. A failed refresh or verify is not activation evidence.
+
+### Dedicated writer custody after real backup evidence
+
+Only after a successful owner-issued `identity-lifecycle-v3-refresh`
+request may the separate writer preparation run:
+
+```text
+/shadowops staging identity-lifecycle-role-writer <current-infra-sha> <installed-reader-sha> <refresh-run-id> <backup-sha256>
+```
+
+The newly protected workflow requires the same candidate opt-in. It
+independently admits the original unedited owner comment, protected-main
+workflow path and bot actors, successful first-attempt contracts and
+evidence jobs, exact reader revision, and single exact timestamped
+backup/restore receipt less than 24 hours old. Current role definitions
+and old/candidate principals are re-observed before each mutation.
+
+The writer gets a new random SCRAM principal scoped only to the same
+verified Atlas cluster and fixed lifecycle writer role. Its independent
+create-only Vault bundle is bound to the exact candidate custody hash;
+no existing user, role, candidate credential, or backup key is replaced.
+A retry only adopts the exact private bundle and matching Atlas metadata.
+The receipt does not authorize activation; actual authentication,
+effective privilege verification, and the reviewed rollback-safe runtime
+transition remain separate.

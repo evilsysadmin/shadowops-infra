@@ -1,10 +1,12 @@
 name: Identity staging lifecycle roles (observe or create-only)
-run-name: Identity lifecycle role ${{ inputs.confirm == 'CREATE_STAGING_LIFECYCLE_CANDIDATE_PRINCIPALS' && 'principals' || inputs.confirm == 'CREATE_STAGING_LIFECYCLE_ROLE_DEFINITIONS' && 'prepare' || 'plan' }} ${{ inputs.request_id || github.run_id }}
+run-name: Identity lifecycle role ${{ inputs.confirm == 'CREATE_STAGING_LIFECYCLE_WRITER' && 'writer' || inputs.confirm == 'CREATE_STAGING_LIFECYCLE_CANDIDATE_PRINCIPALS' && 'principals' || inputs.confirm == 'CREATE_STAGING_LIFECYCLE_ROLE_DEFINITIONS' && 'prepare' || 'plan' }} ${{ inputs.request_id || github.run_id }}
 on:
   pull_request:
     paths:
       - 'scripts/identity_staging_lifecycle_role_plan.py'
       - 'scripts/identity_staging_lifecycle_principals.py'
+      - 'scripts/identity_staging_lifecycle_writer.py'
+      - 'tests/test_identity_staging_lifecycle_writer.py'
       - 'tests/test_identity_staging_lifecycle_principals.py'
       - 'scripts/identity_staging_atlas_role_manager.py'
       - 'scripts/identity_staging_atlas_roles.py'
@@ -21,10 +23,19 @@ on:
       infra_sha:
         required: true
         type: string
+      reader_sha:
+        required: false
+        type: string
+      evidence_run:
+        required: false
+        type: string
+      backup_sha256:
+        required: false
+        type: string
       confirm:
         required: true
         type: choice
-        options: [OBSERVE_STAGING_LIFECYCLE_ROLES, CREATE_STAGING_LIFECYCLE_ROLE_DEFINITIONS, CREATE_STAGING_LIFECYCLE_CANDIDATE_PRINCIPALS]
+        options: [OBSERVE_STAGING_LIFECYCLE_ROLES, CREATE_STAGING_LIFECYCLE_ROLE_DEFINITIONS, CREATE_STAGING_LIFECYCLE_CANDIDATE_PRINCIPALS, CREATE_STAGING_LIFECYCLE_WRITER]
 permissions:
   contents: read
 jobs:
@@ -37,6 +48,7 @@ jobs:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -p test_identity_staging_lifecycle_role_plan.py -v
       - run: python3 -m unittest discover -s tests -p test_identity_staging_lifecycle_principals.py -v
+      - run: python3 -m unittest discover -s tests -p test_identity_staging_lifecycle_writer.py -v
       - run: python3 -m unittest discover -s tests -p test_staging_dispatch.py -v
   observe:
     needs: contracts
@@ -127,3 +139,57 @@ jobs:
           OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
           OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
         run: python3 scripts/identity_staging_lifecycle_principals.py
+
+  writer:
+    needs: contracts
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.repository_id == '1421049151' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'github-actions[bot]' &&
+      github.triggering_actor == 'github-actions[bot]' &&
+      github.run_attempt == '1' &&
+      inputs.infra_sha == github.sha &&
+      inputs.confirm == 'CREATE_STAGING_LIFECYCLE_WRITER'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: staging
+    concurrency:
+      group: shadowops-identity-atlas-roles
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned OCI SDK
+        uses: ./.github/actions/setup-oci-sdk
+      - name: Verify real backup receipt and create only dedicated scoped writer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          CONFIRM: ${{ inputs.confirm }}
+          READER_SHA: ${{ inputs.reader_sha }}
+          EVIDENCE_RUN: ${{ inputs.evidence_run }}
+          BACKUP_SHA256: ${{ inputs.backup_sha256 }}
+          CANDIDATE_ENABLED: ${{ vars.SHADOWOPS_STAGING_LIFECYCLE_V3_CANDIDATE_ENABLED }}
+          IDENTITY_ATLAS_PROJECT_ID: ${{ vars.IDENTITY_ATLAS_PROJECT_ID }}
+          ATLAS_API_PUBLIC_KEY: ${{ secrets.IDENTITY_ATLAS_API_PUBLIC_KEY }}
+          ATLAS_API_PRIVATE_KEY: ${{ secrets.IDENTITY_ATLAS_API_PRIVATE_KEY }}
+          IDENTITY_ATLAS_STAGING_RUNTIME_URI: ${{ secrets.IDENTITY_ATLAS_STAGING_RUNTIME_URI }}
+          IDENTITY_ATLAS_STAGING_INVENTORY_URI: ${{ secrets.IDENTITY_ATLAS_STAGING_INVENTORY_URI }}
+          IDENTITY_ATLAS_STAGING_BACKUP_URI: ${{ secrets.IDENTITY_ATLAS_STAGING_BACKUP_URI }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
+        run: python3 scripts/identity_staging_lifecycle_writer.py
