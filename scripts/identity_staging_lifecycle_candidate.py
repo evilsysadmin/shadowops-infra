@@ -9,7 +9,7 @@ import sys
 import time
 
 import staging_dispatch as dispatch
-from identity_staging_release import canary_source_digests, installed_source_guard
+from identity_staging_release import canary_source_digests
 from oci_control_plane import config_from_env, verified_run_command_host, DEFAULT_REGION
 
 WRAPPER='/usr/local/sbin/shadowops-identity-atlas-backup-v3'
@@ -24,11 +24,26 @@ SOURCES={
 }
 OPERATIONS={'verify':('verify',),'refresh':('refresh',),'prepare':('prepare',)}
 MARKERS={'refresh':'REFRESHED','verify':'VERIFIED'}
-TERMINAL={'SUCCEEDED','FAILED','TIMED_OUT','CANCELED'}
+TERMINAL={'SUCCEEDED','FAILED','TIMED_OUT','CANCELED','EXPIRED'}
+MAX_TEXT_BYTES=4096  # OCI Run Command direct text transport limit.
 CONFIRM='COLLECT_STAGING_LIFECYCLE_V3_EVIDENCE'
 
 
 class Blocked(ValueError): pass
+
+
+class StageBlocked(Blocked):
+    # Only literal categories from this module; never raw provider messages.
+    pass
+
+
+def phase(name, call):
+    try:
+        return call()
+    except StageBlocked:
+        raise
+    except Exception:
+        raise StageBlocked(name) from None
 
 
 def require(condition):
@@ -78,16 +93,42 @@ def source_admission(reader,infra,root=None):
 
 def command(mode,hashes):
     require(mode in OPERATIONS)
+    require(isinstance(hashes,dict) and set(hashes)==set(SOURCES)
+            and all(isinstance(v,str) and re.fullmatch(r'[a-f0-9]{64}',v) for v in hashes.values()))
+    # OCI plain-text scripts are limited to 4 KiB. Factor repeated checks
+    # without removing a single path, uid, mode or hash admission check.
+    script="""set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+check_dir(){ test -d "$1" && test ! -L "$1" && test "$(stat -c %u:%a "$1")" = 0:755; }
+check_file(){ test -f "$1" && test ! -L "$1" && test "$(stat -c %u:%a "$1")" = "$2" && printf '%s  %s\n' "$3" "$1" | sha256sum --check --status; }
+blocked(){ printf '%s\n' LIFECYCLE_V3_HOST_SOURCE_GUARD_BLOCKED >&2; exit 1; }
+"""
+    for directory in ('/usr/local','/usr/local/sbin','/usr/local/lib','/usr/local/lib/shadowops'):
+        script+='check_dir '+directory+' || blocked\n'
+    for source,(target,bits) in SOURCES.items():
+        require(re.fullmatch(r'/usr/local/(?:sbin|lib/shadowops)/[a-zA-Z0-9_.-]+',target)
+                and bits in {'644','755'})
+        script+='check_file '+target+' 0:'+bits+' '+hashes[source]+' || blocked\n'
     wrapper=PREPARE_WRAPPER if mode=='prepare' else WRAPPER
-    return installed_source_guard(SOURCES,hashes)+''.join(
-        'sudo --non-interactive '+wrapper+' '+operation+'\n' for operation in OPERATIONS[mode])
+    script+=''.join('sudo --non-interactive '+wrapper+' '+operation+'\n' for operation in OPERATIONS[mode])
+    require(len(script.encode('ascii'))<=MAX_TEXT_BYTES)
+    return script
 
 
 def exact_receipt(state,content,reader,mode):
     code=getattr(content,'exit_code',None)
+    output=str(getattr(content,'text','') or '').strip().splitlines()
+    # Only exact fixed markers may be surfaced by the remote process.
+    if state=='FAILED' and type(code) is int and code!=0:
+        known={'LIFECYCLE_V3_HOST_SOURCE_GUARD_BLOCKED':'host-source-guard',
+               'IDENTITY_LIFECYCLE_CANDIDATE_PREPARE_BLOCKED':'host-prepare',
+               'IDENTITY_ATLAS_LIFECYCLE_V3_BLOCKED':'host-backup'}
+        for line in output:
+            if line in known:
+                raise StageBlocked(known[line])
     require(state=='SUCCEEDED' and type(code) is int and code==0
             and mode in OPERATIONS and dispatch.SHA.fullmatch(reader))
-    output=str(getattr(content,'text','') or '').strip().splitlines()
     require(len(output)==len(OPERATIONS[mode]))
     if mode=='prepare':
         match=re.fullmatch('IDENTITY_LIFECYCLE_CANDIDATE_PREPARED reader_sha='+reader+
@@ -105,9 +146,9 @@ def exact_receipt(state,content,reader,mode):
 
 
 def run_once(sdk,config,request,reader,mode,hashes,*,pause=time.sleep,clock=time.monotonic):
-    script=command(mode,hashes)
+    script=phase('command-construction',lambda:command(mode,hashes))
     require(dispatch.NUMBER.fullmatch(request) and config['region']==DEFAULT_REGION)
-    compartment,instance=verified_run_command_host(sdk,config)
+    compartment,instance=phase('oci-host-admission',lambda:verified_run_command_host(sdk,config))
     models=sdk.compute_instance_agent.models
     details=models.CreateInstanceAgentCommandDetails(
         compartment_id=compartment,execution_time_out_in_seconds=1000,
@@ -117,25 +158,27 @@ def run_once(sdk,config,request,reader,mode,hashes,*,pause=time.sleep,clock=time
             output=models.InstanceAgentCommandOutputViaTextDetails(output_type='TEXT')),
         display_name='identity-staging-lifecycle-v3-'+mode+'-'+request)
     client=sdk.compute_instance_agent.ComputeInstanceAgentClient(config)
-    created=client.create_instance_agent_command(create_instance_agent_command_details=details,
-                retry_strategy=sdk.retry.NoneRetryStrategy()).data
-    require(bool(getattr(created,'id',None)))
+    created=phase('oci-command-submission-unverified',lambda:client.create_instance_agent_command(
+        create_instance_agent_command_details=details,retry_strategy=sdk.retry.NoneRetryStrategy()).data)
+    if not getattr(created,'id',None): raise StageBlocked('oci-command-submission-unverified')
     deadline=clock()+1140
     while clock()<deadline:
-        execution=client.get_instance_agent_command_execution(instance_agent_command_id=created.id,instance_id=instance).data
+        execution=phase('oci-command-observation-unverified',lambda:client.get_instance_agent_command_execution(
+            instance_agent_command_id=created.id,instance_id=instance).data)
         state=str(getattr(execution,'lifecycle_state','')).upper()
         if state in TERMINAL:
-            return exact_receipt(state,getattr(execution,'content',None),reader,mode)
+            return phase('oci-command-receipt-unverified',lambda:exact_receipt(
+                state,getattr(execution,'content',None),reader,mode))
         pause(5)
-    raise Blocked('candidate-command-timeout-inspect-before-retry')
+    raise StageBlocked('oci-command-timeout-inspect-before-retry')
 
 
 def operate(env, *, admit=admitted, sources=source_admission, run=run_once, sdk=None):
-    request,infra,reader,mode=admit(env)
-    hashes=sources(reader,infra)
+    request,infra,reader,mode=phase('owner-admission',lambda:admit(env))
+    hashes=phase('reader-source-admission',lambda:sources(reader,infra))
     if sdk is None: import oci as sdk
-    config=config_from_env(sdk,env)
-    digest=run(sdk,config,request,reader,mode,hashes)
+    config=phase('oci-configuration',lambda:config_from_env(sdk,env))
+    digest=phase('oci-command-unverified',lambda:run(sdk,config,request,reader,mode,hashes))
     if mode=='prepare':
         require(isinstance(digest,dict) and set(digest)=={'source_sha','digest'}
                 and dispatch.SHA.fullmatch(digest['source_sha']) and dispatch.DIGEST.fullmatch(digest['digest']))
@@ -149,8 +192,11 @@ def operate(env, *, admit=admitted, sources=source_admission, run=run_once, sdk=
 def main():
     try:
         print(operate(os.environ)); return 0
+    except StageBlocked as exc:
+        print('LIFECYCLE_V3_WORKFLOW_BLOCKED stage='+str(exc),file=sys.stderr)
+        return 1
     except Exception:
-        print('LIFECYCLE_V3_WORKFLOW_BLOCKED: admission or evidence unverified; inspect before retry',file=sys.stderr)
+        print('LIFECYCLE_V3_WORKFLOW_BLOCKED stage=receipt-unverified',file=sys.stderr)
         return 1
 
 
