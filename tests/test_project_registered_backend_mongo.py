@@ -85,6 +85,43 @@ class CandidateTests(unittest.TestCase):
         for value in (self.store.bundle["credential"]["username"],self.store.bundle["credential"]["password"],HOST,PROJECT_ID):
             self.assertNotIn(value,str(result))
         self.assertTrue(m.backend.valid_mongo_uri(m.private_uri(self.store.bundle),"shadowops_tactics_staging"))
+    def test_candidate_can_be_observed_without_any_write(self):
+        self.assertIsNone(m.read_verified_candidate(self.atlas,PROJECT_ID,URIS,self.store,fence=self.fence))
+        self.assertEqual(self.store.writes,0)
+        self.ensure()
+        before=(self.store.writes,len(self.atlas.calls))
+        self.assertEqual(m.read_verified_candidate(self.atlas,PROJECT_ID,URIS,self.store,fence=self.fence),self.store.bundle)
+        self.assertEqual(self.store.writes,before[0])
+        self.assertTrue(all(method=="GET" for method,_ in self.atlas.calls[before[1]:]))
+        self.atlas.users[self.store.bundle["credential"]["username"]]["roles"].append({"databaseName":"admin","roleName":"read"})
+        with self.assertRaises(m.MongoBlocked):
+            m.read_verified_candidate(self.atlas,PROJECT_ID,URIS,self.store,fence=self.fence)
+        self.assertEqual(sum(method=="POST" for method,_ in self.atlas.calls),1)
+    def test_backend_plan_observes_live_candidate_and_identity_without_export(self):
+        self.ensure()
+        before=(self.store.writes,len(self.atlas.calls))
+        self.store.vault="fixture-vault-id"
+        self.store.compartment="fixture-compartment-id"
+        env={"IDENTITY_ATLAS_PROJECT_ID":PROJECT_ID,"ATLAS_API_PUBLIC_KEY":"fixture-key",
+             "ATLAS_API_PRIVATE_KEY":"fixture-secret",**dict(zip(m.URI_KEYS,URIS))}
+        identity=Mock(return_value={"project":m.PROJECT,"status":"absent","version":1,"changed":False,"activation":"not-verified"})
+        with patch("oci_control_plane.config_from_env",return_value={"region":"eu-frankfurt-1"}):
+            result=m.plan.custody_observation(env,"456",self.fence,sdk=Mock(),
+                factory=lambda *_:self.atlas,store_factory=lambda *_:self.store,identity_observe=identity)
+        self.assertEqual(result,{"mongo_custody":"metadata-exact","identity_custody":"absent"})
+        self.assertTrue(all(method=="GET" for method,_ in self.atlas.calls[before[1]:]))
+        self.assertEqual(self.store.writes,before[0])
+        self.assertNotIn(self.store.bundle["credential"]["password"],str(result))
+        self.assertNotIn(HOST,str(result))
+    def test_candidate_readback_drift_refused(self):
+        self.ensure()
+        old=copy.deepcopy(self.store.bundle)
+        altered=copy.deepcopy(old)
+        altered["credential"]["password"]="z"*43
+        self.store.load=Mock(side_effect=[old,altered])
+        with self.assertRaises(m.MongoBlocked):
+            m.read_verified_candidate(self.atlas,PROJECT_ID,URIS,self.store,fence=self.fence)
+        self.assertEqual(sum(method=="POST" for method,_ in self.atlas.calls),1)
     def test_ambiguous_vault_and_atlas_recover_without_overwrite(self):
         self.store.ambiguous=True
         with self.assertRaises(m.PhaseBlocked):self.ensure()

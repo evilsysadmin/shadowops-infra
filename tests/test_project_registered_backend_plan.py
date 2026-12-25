@@ -20,27 +20,35 @@ USER={"id":dispatch.OWNER_ID,"login":dispatch.OWNER,"type":"User"}
 
 class PlanTests(unittest.TestCase):
     def env(self):
-        return {key+"_PRESENT":"true" for key in plan.REQUIRED if key!="TACTICS_STAGING_MONGO_URI"}|{"TACTICS_STAGING_MONGO_URI":URI}
+        return {key:"fixture-secret" for key in plan.PRIVATE_REQUIRED}|{key+"_PRESENT":"true" for key in plan.PRESENCE_REQUIRED}
 
-    def test_only_named_presence_and_uri_syntax_printed(self):
+    def test_only_named_presence_and_custody_metadata_printed(self):
         env=self.env()
+        read=Mock(return_value={"mongo_custody":"metadata-exact","identity_custody":"absent"})
         result=plan.observe(env,admit=lambda _:("7",INFRA,SOURCE),
-                            image=lambda _:{"status":"image-attested","digest":DIGEST})
+                            image=lambda _:{"status":"image-attested","digest":DIGEST},custody=read)
         self.assertEqual(result["missing_configuration_names"],[])
-        self.assertEqual(result["mongo_uri"],"syntax-valid")
+        self.assertEqual(result["mongo_custody"],"metadata-exact")
+        self.assertEqual(result["identity_custody"],"absent")
         self.assertEqual(result["image"]["digest"],DIGEST)
         for key in ("mongo_privileges_verified","oci_wrapper_verified","tunnel_ownership_verified","identity_custody_verified","provisioning_authorized"):
             self.assertFalse(result[key])
         self.assertEqual(result["writes"],0)
-        self.assertNotIn("opaque-secret",json.dumps(result))
-        self.assertNotIn("cluster.example",json.dumps(result))
-        env.pop("TACTICS_STAGING_MONGO_URI")
-        env["OCI_PRIVATE_KEY_PRESENT"]="false"
+        self.assertNotIn("fixture-secret",json.dumps(result))
+        self.assertNotIn("TACTICS_STAGING_MONGO_URI",plan.REQUIRED)
+        env.pop("OCI_PRIVATE_KEY")
         result=plan.observe(env,admit=lambda _:("7",INFRA,SOURCE),
-                            image=lambda _:{"status":"registry-or-attestation-unverified"})
-        self.assertEqual(result["missing_configuration_names"],["TACTICS_STAGING_MONGO_URI","OCI_PRIVATE_KEY"])
-        self.assertEqual(result["mongo_uri"],"missing")
+                            image=lambda _:{"status":"registry-or-attestation-unverified"},custody=read)
+        self.assertEqual(result["missing_configuration_names"],["OCI_PRIVATE_KEY"])
+        self.assertEqual(result["mongo_custody"],"not-observed")
         self.assertEqual(result["writes"],0)
+        self.assertEqual(read.call_count,1)
+
+    def test_unexpected_provider_payload_rejected_not_logged(self):
+        with self.assertRaises(ValueError):
+            plan.observe(self.env(),admit=lambda _:("7",INFRA,SOURCE),
+                image=lambda _:{"status":"image-attested","digest":DIGEST},
+                custody=lambda *a,**kw:{"mongo_custody":"fixture-secret","identity_custody":"absent"})
 
     def test_uri_strict_dedicated_tls_no_credential_disclosure(self):
         self.assertTrue(plan.valid_mongo_uri(URI))
@@ -79,8 +87,12 @@ class PlanTests(unittest.TestCase):
         comment={"id":7,"user":USER,"author_association":"OWNER","issue_url":f"https://api.github.com/repos/{dispatch.REPO}/issues/8",
                  "created_at":"2026-12-24T16:59:00Z","updated_at":"2026-12-24T16:59:00Z",
                  "body":f"/shadowops staging backend-plan {plan.PROJECT} {INFRA} {SOURCE}"}
-        look=Mock(side_effect=[issue,comment,{"object":{"sha":INFRA}}])
+        repo={"id":plan.backend.target(plan.PROJECT)["source_repository_id"],"full_name":"evilsysadmin/"+plan.PROJECT,
+              "default_branch":"main","private":False}
+        look=Mock(side_effect=[issue,comment,{"object":{"sha":INFRA}},repo,{"object":{"sha":SOURCE}}])
         self.assertEqual(plan.admitted(env,now=NOW,call=look),("7",INFRA,SOURCE))
+        with self.assertRaises(dispatch.Blocked):
+            plan.admitted(env,now=NOW,call=Mock(side_effect=[issue,comment,{"object":{"sha":INFRA}},repo,{"object":{"sha":INFRA}}]))
         bad={**comment,"body":comment["body"]+" extra"}
         with self.assertRaises(dispatch.Blocked):
             plan.admitted(env,now=NOW,call=Mock(side_effect=[issue,bad]))

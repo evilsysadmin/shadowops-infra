@@ -1335,13 +1335,17 @@ mode for the reviewed Tactics descriptor. The existing owner dispatcher
 accepts only `/shadowops staging backend-plan tactics-of-matthias <infra-sha> <source-sha>`
 on the control issue; both SHAs must still be exact main. The plan checks
 the API image's immutable ARM64/AMD64 manifest and GitHub source
-attestation, and reports only missing configuration **names**. Existing
-OCI/Cloudflare secrets are passed as presence booleans, not values. The
-dedicated `TACTICS_STAGING_MONGO_URI` is checked for its exact database
-and explicit TLS settings without connecting to Atlas. It is not a
-proof of database privileges, wrapper installation, custody, readiness
-or tunnel ownership. No provider write or publication is authorized by
-this plan.
+attestation, and reports only missing configuration **names** and bounded
+custody status. The existing shared Atlas/OCI credentials are used inside
+the protected job for read-only inspection; Cloudflare credentials remain
+presence booleans. The old per-game GitHub URI secret is no longer needed:
+the plan reads the fixed dedicated `shadowops-tactics-staging-mongo-candidate`
+Vault bundle, validates the exact database, TLS URI, unique cluster and
+readWrite-only Atlas principal metadata, and rechecks custody and source.
+It also observes whether the selected Identity proof is present in the
+existing staging Vault (not whether active). It does not authenticate to Mongo,
+start an operator, confirm live privileges or prove tunnel ownership.
+No provider write or publication is authorized by this plan.
 
 The reviewed backend inventory now lives in `config/registered-backends`.
 The common `go-atlas-tunnel-v1` runtime contract derives image name,

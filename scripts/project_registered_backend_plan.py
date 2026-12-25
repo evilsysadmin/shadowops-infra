@@ -1,8 +1,7 @@
 """Owner-dispatched, read-only registered staging backend prerequisites.
 
 No OCI/Vault/Cloudflare/Mongo write or authentication attempt. Inspect source
-image/attestation and report only the names/states of relevant environment
-configuration. Never print URI, user, host, key, credential or provider output.
+image/attestation and report only fixed custody metadata and named missing configuration. Never print URI, user, host, key, credential or provider output.
 """
 import datetime as dt
 import json
@@ -21,9 +20,13 @@ CONFIRM = "OBSERVE_REGISTERED_STAGING_BACKEND"
 IMAGE = "ghcr.io/evilsysadmin/tactics-api"
 DATABASE = "shadowops_tactics_staging"
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
-REQUIRED = ("TACTICS_STAGING_MONGO_URI", "OCI_TENANCY_OCID", "OCI_USER_OCID",
-            "OCI_FINGERPRINT", "OCI_PRIVATE_KEY", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN",
-            "SHADOWOPS_STAGING_ONBOARDING_TOKEN")
+PRIVATE_REQUIRED = ("IDENTITY_ATLAS_PROJECT_ID", "ATLAS_API_PUBLIC_KEY", "ATLAS_API_PRIVATE_KEY",
+                    "IDENTITY_ATLAS_STAGING_RUNTIME_URI", "IDENTITY_ATLAS_STAGING_INVENTORY_URI",
+                    "IDENTITY_ATLAS_STAGING_BACKUP_URI", "OCI_TENANCY_OCID", "OCI_USER_OCID",
+                    "OCI_FINGERPRINT", "OCI_PRIVATE_KEY")
+PRESENCE_REQUIRED = ("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN",
+                     "SHADOWOPS_STAGING_ONBOARDING_TOKEN")
+REQUIRED = PRIVATE_REQUIRED + PRESENCE_REQUIRED
 
 
 def admitted(env, *, now=None, call=dispatch.gh):
@@ -49,6 +52,11 @@ def admitted(env, *, now=None, call=dispatch.gh):
     created = dt.datetime.fromisoformat(comment["created_at"].replace("Z", "+00:00"))
     dispatch.require(dt.timedelta(0) <= (now or dt.datetime.now(dt.timezone.utc)) - created <= dt.timedelta(hours=2))
     dispatch.require(call(f"{prefix}/git/ref/heads/main")["object"]["sha"] == infra)
+    repo=call("repos/evilsysadmin/"+PROJECT)
+    dispatch.require(repo.get("id")==backend.target(PROJECT)["source_repository_id"]
+                     and repo.get("full_name")=="evilsysadmin/"+PROJECT
+                     and repo.get("default_branch")=="main" and repo.get("private") is False
+                     and call("repos/evilsysadmin/"+PROJECT+"/git/ref/heads/main")["object"]["sha"]==source)
     return request, infra, source
 
 
@@ -93,7 +101,39 @@ def image_observation(source, *, call=dispatch.gh, runner=subprocess.run):
         return {"status": "registry-or-attestation-unverified"}
 
 
-def observe(env, *, admit=admitted, image=image_observation, root=onboarding.ROOT):
+def custody_observation(env, request, fence, *, sdk=None, root=onboarding.ROOT,
+                        factory=None, store_factory=None, identity_observe=None):
+    """Observe the actual create-only Mongo candidate and Identity custody.
+    
+    The controller returns no URI, key, credential, provider ID, or raw response.
+    """
+    from project_registered_backend_mongo import GameMongoVault, read_verified_candidate, URI_KEYS
+    from identity_staging_atlas_role_manager import Client
+    from oci_control_plane import config_from_env
+    from project_registered_custody import observe as registered_observe
+    if sdk is None:
+        import oci as sdk
+    factory=factory or Client
+    store_factory=store_factory or GameMongoVault
+    identity_observe=identity_observe or registered_observe
+    fence()
+    config=config_from_env(sdk,env)
+    store=store_factory(sdk,config,request)
+    client=factory(env["ATLAS_API_PUBLIC_KEY"],env["ATLAS_API_PRIVATE_KEY"])
+    bundle=read_verified_candidate(client,env["IDENTITY_ATLAS_PROJECT_ID"],
+        [env[key] for key in URI_KEYS],store,fence=fence,root=root)
+    fence()
+    identity=identity_observe(sdk,config,store.vault,store.compartment,PROJECT,root=root)
+    if (identity.get("project")!=PROJECT or identity.get("status") not in ("absent","present")
+            or type(identity.get("version")) is not int or identity["version"]<1
+            or identity.get("changed") is not False or identity.get("activation")!="not-verified"):
+        raise ValueError("unexpected Identity custody receipt")
+    fence()
+    return {"mongo_custody":"absent" if bundle is None else "metadata-exact",
+            "identity_custody":identity["status"]}
+
+
+def observe(env, *, admit=admitted, image=image_observation, custody=custody_observation, root=onboarding.ROOT):
     request, infra, source = admit(env)
     descriptor = onboarding.catalog(root)[PROJECT]
     if (descriptor["backend"].get("provider") != "oci-a1"
@@ -102,20 +142,32 @@ def observe(env, *, admit=admitted, image=image_observation, root=onboarding.ROO
             or descriptor["environment"] != "staging"
             or descriptor["identity"]["audience"] != "tactics"):
         raise ValueError("unreviewed backend descriptor")
-    missing = [key for key in REQUIRED if (not env.get(key) if key == "TACTICS_STAGING_MONGO_URI"
-                else env.get(key + "_PRESENT") != "true")]
-    uri = env.get("TACTICS_STAGING_MONGO_URI", "")
-    mongo = "missing" if not uri else ("syntax-valid" if valid_mongo_uri(uri) else "invalid")
+    missing=[key for key in PRIVATE_REQUIRED if not env.get(key)]
+    missing.extend(key for key in PRESENCE_REQUIRED if env.get(key+"_PRESENT")!="true")
     candidate = image(source)
     runtime = backend.summary(PROJECT, root=root)
-    if admit(env) != (request, infra, source):
-        raise ValueError("stale observation")
+
+    def fence():
+        if admit(env) != (request, infra, source):
+            raise ValueError("stale observation")
+
+    metadata={"mongo_custody":"not-observed","identity_custody":"not-observed"}
+    if not any(key in missing for key in PRIVATE_REQUIRED) and candidate.get("status")=="image-attested":
+        if not DIGEST.fullmatch(candidate.get("digest","")):
+            raise ValueError("invalid admitted image")
+        metadata=custody(env,request,fence,root=root)
+        if (set(metadata)!={"mongo_custody","identity_custody"}
+                or metadata["mongo_custody"] not in ("absent","metadata-exact")
+                or metadata["identity_custody"] not in ("absent","present")):
+            raise ValueError("unexpected custody observation")
+    fence()
     return {"request_id": request, "infra_sha": infra, "source_sha": source, "project": PROJECT,
             "environment": "staging", "image": candidate, "runtime_plan": runtime,
-            "missing_configuration_names": missing, "mongo_uri": mongo,
+            "missing_configuration_names": missing, **metadata,
             "mongo_privileges_verified": False, "oci_wrapper_verified": False,
             "tunnel_ownership_verified": False, "identity_custody_verified": False,
             "provisioning_authorized": False, "writes": 0}
+
 
 
 def main():

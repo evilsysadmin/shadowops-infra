@@ -312,17 +312,20 @@ jobs:
       inputs.infra_sha == github.sha &&
       inputs.confirm == 'OBSERVE_REGISTERED_STAGING_BACKEND'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     environment: staging
     permissions:
       contents: read
       issues: read
+      attestations: read
+      packages: read
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Observe exact signed API image and required staging configuration names
+      - uses: ./.github/actions/setup-oci-sdk
+      - name: Observe exact signed API image and existing candidate custody (read-only)
         env:
           GH_TOKEN: ${{ github.token }}
           REQUEST_ID: ${{ inputs.request_id }}
@@ -331,11 +334,17 @@ jobs:
           SOURCE_SHA: ${{ inputs.source_sha }}
           PROJECT: ${{ inputs.project }}
           CONFIRM: ${{ inputs.confirm }}
-          TACTICS_STAGING_MONGO_URI: ${{ secrets.TACTICS_STAGING_MONGO_URI }}
-          OCI_TENANCY_OCID_PRESENT: ${{ secrets.OCI_TENANCY_OCID != '' }}
-          OCI_USER_OCID_PRESENT: ${{ secrets.OCI_USER_OCID != '' }}
-          OCI_FINGERPRINT_PRESENT: ${{ secrets.OCI_FINGERPRINT != '' }}
-          OCI_PRIVATE_KEY_PRESENT: ${{ secrets.OCI_PRIVATE_KEY != '' }}
+          IDENTITY_ATLAS_PROJECT_ID: ${{ vars.IDENTITY_ATLAS_PROJECT_ID }}
+          ATLAS_API_PUBLIC_KEY: ${{ secrets.IDENTITY_ATLAS_API_PUBLIC_KEY }}
+          ATLAS_API_PRIVATE_KEY: ${{ secrets.IDENTITY_ATLAS_API_PRIVATE_KEY }}
+          IDENTITY_ATLAS_STAGING_RUNTIME_URI: ${{ secrets.IDENTITY_ATLAS_STAGING_RUNTIME_URI }}
+          IDENTITY_ATLAS_STAGING_INVENTORY_URI: ${{ secrets.IDENTITY_ATLAS_STAGING_INVENTORY_URI }}
+          IDENTITY_ATLAS_STAGING_BACKUP_URI: ${{ secrets.IDENTITY_ATLAS_STAGING_BACKUP_URI }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
           CLOUDFLARE_ACCOUNT_ID_PRESENT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
           CLOUDFLARE_API_TOKEN_PRESENT: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
           SHADOWOPS_STAGING_ONBOARDING_TOKEN_PRESENT: ${{ secrets.SHADOWOPS_STAGING_ONBOARDING_TOKEN != '' }}

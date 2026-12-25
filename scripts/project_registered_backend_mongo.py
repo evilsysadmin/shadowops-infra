@@ -153,6 +153,34 @@ class GameMongoVault(CandidateVault):
     retry_prefix="shadowops-tactics-staging-mongo-candidate:"
 
 
+def read_verified_candidate(client,project_id,anchors,store,*,fence,project=PROJECT,root=onboarding.ROOT):
+    """Read only: return private candidate for a trusted controller, or None.
+
+    Exact Atlas metadata and fixed Vault bytes are independently rechecked;
+    no creation, authentication, password reset, or deployed-state assertion.
+    """
+    from identity_staging_lifecycle_role_plan import ReadOnly
+    client=ReadOnly(client)
+    spec=review(project,root)
+    fence()
+    target,old_names,old=binding(client,project_id,anchors)
+    bundle=store.load()
+    if bundle is not None:
+        bundle=validate(bundle,target,spec,old_names)
+        path="/api/atlas/v2/groups/"+project_id+"/databaseUsers/admin/"+quote(bundle["credential"]["username"],safe="")
+        exact_user(client.request("GET",path),bundle)
+    fence()
+    require(binding(client,project_id,anchors)==(target,old_names,old))
+    observed=store.load()
+    if bundle is None:
+        require(observed is None)
+    else:
+        require(hmac.compare_digest(canonical(bundle),canonical(validate(observed,target,spec,old_names))))
+        exact_user(client.request("GET",path),bundle)
+    fence()
+    return bundle
+
+
 def ensure(client,project_id,anchors,store,*,fence,project=PROJECT,root=onboarding.ROOT,pause=time.sleep):
     spec=review(project,root)
     fence()
