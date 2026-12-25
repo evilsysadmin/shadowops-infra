@@ -61,21 +61,26 @@ class DNSReceipt(unittest.TestCase):
         with self.assertRaisesRegex(d.Blocked,'changed'):
             d.publish(self.t,ID,fence=self.fence,verify=lambda host:True)
         self.assertEqual(self.cf.writes(),[])
-    def test_only_exact_guest_401_and_hidden_paths_404_pass(self):
+    def test_only_exact_signed_origin_403_and_hidden_paths_404_pass(self):
         found=[]
         def sample(host,path,method):
             found.append((path,method))
-            return 401 if path=='/api/tactics/runs' else 404
+            return (403,True) if path=='/api/tactics/runs' else (404,False)
         self.assertTrue(d.probe(self.t.host,sample,pause=lambda _:None))
         self.assertEqual(found,[('/api/tactics/runs','POST'),('/api/ready','GET'),('/api/release','GET'),('/','GET')])
-        self.assertFalse(d.probe(self.t.host,lambda *_:200,pause=lambda _:None))
-        self.assertFalse(d.probe(self.t.host,lambda *_:503,pause=lambda _:None))
+        self.assertFalse(d.probe(self.t.host,lambda *_:(200,False),pause=lambda _:None))
+        self.assertFalse(d.probe(self.t.host,lambda h,p,m:(403,False) if p=='/api/tactics/runs' else (404,False),pause=lambda _:None))
+        self.assertFalse(d.probe(self.t.host,lambda h,p,m:(401,False) if p=='/api/tactics/runs' else (404,False),pause=lambda _:None))
+        self.assertFalse(d.probe(self.t.host,lambda *_:(503,False),pause=lambda _:None))
     def test_http_probe_no_redirects_no_response_body(self):
-        opener=Mock();reply=Mock();reply.status=401
+        opener=Mock();reply=Mock();reply.status=403
+        reply.headers={"X-ShadowOps-Tactics-Origin-Error":"proof","Content-Type":"application/json","Cache-Control":"no-store"}
         reply.__enter__=Mock(return_value=reply);reply.__exit__=Mock(return_value=False)
         opener.open.return_value=reply
         with patch.object(d.urllib.request,'build_opener',return_value=opener):
-            self.assertEqual(d.status(self.t.host,'/api/tactics/runs','POST'),401)
+            self.assertEqual(d.status(self.t.host,'/api/tactics/runs','POST'),(403,True))
+            reply.headers={}
+            self.assertEqual(d.status(self.t.host,'/api/tactics/runs','POST'),(403,False))
         reply.read.assert_not_called()
         req=opener.open.call_args.args[0]
         self.assertEqual(req.data,b'{}');self.assertNotIn('Authorization',req.headers)
