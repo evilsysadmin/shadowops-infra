@@ -136,14 +136,22 @@
   const setManageStatus=message=>{$('manage-status').textContent=message;};
   function clearChallenge(){
     challenge=null; $('manage-alias').value=''; $('manage-password').value='';
+    $('manage-alias-label').textContent='Alias de la cuenta seleccionada'; $('manage-alias-hint').textContent='';
     $('manage-confirm').hidden=true; $('manage-submit').disabled=true;
     $('manage-actions').replaceChildren(); $('manage-actions').hidden=true;
   }
   function updateManagementControls(){
     $('manage-cancel').disabled=managementBusy; $('manage-back').disabled=managementBusy;
     $('manage-alias').disabled=managementBusy; $('manage-password').disabled=managementBusy;
+    const alias=$('manage-alias').value, correct=alias===management?.name;
     $('manage-submit').disabled=managementBusy || !challenge || challenge.deadline<=performance.now() ||
-      $('manage-alias').value!==management?.name || !$('manage-password').value;
+      !correct || !$('manage-password').value;
+    if(challenge && management){
+      const hint=correct?'Alias correcto. Introduce tu contraseña de administrador.'
+        :alias?'No coincide con la cuenta seleccionada. Escribe «'+management.name+'», no tu alias de administrador.'
+        :'Escribe el alias de la cuenta seleccionada, no tu alias de administrador.';
+      if($('manage-alias-hint').textContent!==hint)$('manage-alias-hint').textContent=hint;
+    }
     for(const button of $('manage-actions').querySelectorAll('button'))button.disabled=managementBusy;
   }
   function manageFailure(code){
@@ -197,6 +205,7 @@
       challenge={value:result.challenge,deadline};
       $('manage-action-title').textContent=actionText[action][0];$('manage-explanation').textContent=actionText[action][1];
       $('manage-submit').textContent=actionText[action][0];$('manage-submit').classList.toggle('danger',action==='native-retire');
+      $('manage-alias-label').textContent='Escribe «'+target.name+'» para confirmar';
       $('manage-confirm').hidden=false;setManageStatus('');
     }catch{setManageStatus('No se pudo consultar la gestión (MGMT_REQUEST). Cierra y actualiza el listado.');}
     finally{managementBusy=false;updateManagementControls();if(dialog.open && challenge)$('manage-alias').focus();}

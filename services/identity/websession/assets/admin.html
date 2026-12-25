@@ -14,7 +14,7 @@
 <div id="manage-actions" class="manage-actions" hidden></div>
 <form id="manage-confirm" hidden>
 <h3 id="manage-action-title"></h3><p id="manage-explanation"></p>
-<label for="manage-alias">Escribe el alias exacto para confirmar</label><input id="manage-alias" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="32" required>
+<label id="manage-alias-label" for="manage-alias">Alias de la cuenta seleccionada</label><input id="manage-alias" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="32" aria-describedby="manage-alias-hint" required><p id="manage-alias-hint" class="manage-expiry" aria-live="polite"></p>
 <label for="manage-password">Tu contraseña de administrador</label><input id="manage-password" type="password" autocomplete="current-password" maxlength="4096" required>
 <p class="manage-expiry">La autorización caduca en un minuto. No se realizará ninguna acción hasta confirmar.</p>
 <div class="manage-buttons"><button id="manage-back" type="button">Volver</button><button id="manage-submit" type="submit" disabled>Confirmar</button></div>
