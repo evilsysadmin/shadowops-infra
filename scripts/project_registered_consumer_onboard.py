@@ -11,11 +11,13 @@ import os
 from pathlib import Path
 import re
 import sys
+import subprocess
 import time
 
 import staging_dispatch as dispatch
 from identity_staging_registered_reader_policy import REGISTERED_SOURCES, ROOT_ONLY_SOURCES
-from identity_staging_lifecycle_candidate import source_admission, run_once as verify_v3
+from identity_staging_lifecycle_candidate import source_admission, run_once as v3_run_once, exact_receipt as v3_exact_receipt
+from identity_staging_atlas_backup_v3 import INSTALLED_READERS
 from oci_control_plane import config_from_env, verified_run_command_host, DEFAULT_REGION
 from chronicles_api_provision import resolve_vault
 from project_registered_custody import observe, reconcile
@@ -127,6 +129,38 @@ def custody_state(value):
         and type(value.get('changed')) is bool,'custody-receipt-invalid')
     return value
 
+def backup_reader_compatible(backup_reader,infra,root=ROOT):
+    """The active v3 backup keeps its original reader binding after a
+    compatible root-policy update. Admit only identical backup-reader bytes;
+    never rewrite a private backup config or fall back to schema 2."""
+    require(dispatch.SHA.fullmatch(backup_reader) and dispatch.SHA.fullmatch(infra),'v3-reader-binding')
+    def git(*args):
+        return subprocess.run(['git','-C',str(root),*args],capture_output=True,timeout=30,check=True).stdout
+    require(git('rev-parse','HEAD').decode().strip()==infra,'v3-reader-binding')
+    git('merge-base','--is-ancestor',backup_reader,infra)
+    files=tuple(sorted(INSTALLED_READERS))
+    git('diff','--quiet',backup_reader,infra,'--',*files)
+    git('diff','--quiet',infra,'--',*files)
+    return True
+
+
+def verify_v3(sdk,config,request,reader,mode,hashes,*,infra,root=ROOT,run=v3_run_once,compatible=backup_reader_compatible):
+    require(mode=='verify','v3-mode-invalid')
+    def validate(state,content,expected,selected):
+        # Installed root command validates its private config, the actual
+        # reader fingerprint, current schema3 bytes and matching rehearsal.
+        # Accept a different historical SHA only with independent byte proof.
+        raw=str(getattr(content,'text','') or '').strip()
+        match=re.fullmatch(r'IDENTITY_ATLAS_LIFECYCLE_V3_VERIFIED reader_sha=([a-f0-9]{40}) backup_sha256=([a-f0-9]{64})',raw)
+        if match is None:
+            return v3_exact_receipt(state,content,expected,selected)
+        bound=match.group(1)
+        value=v3_exact_receipt(state,content,bound,selected)
+        require(compatible(bound,infra,root=root) is True,'v3-reader-binding')
+        return value
+    return run(sdk,config,request,reader,mode,hashes,validate_receipt=validate)
+
+
 def operate(env,*,sdk=None,root=ROOT,admit=admitted,sources=source_admission,host_find=verified_run_command_host,
             vault_find=resolve_vault,inspect=observe,write=reconcile,run=run_once,restore=verify_v3):
     request,infra,reader,source,digest,mode=phase('owner-admission',lambda:admit(env))
@@ -156,7 +190,7 @@ def operate(env,*,sdk=None,root=ROOT,admit=admitted,sources=source_admission,hos
     if mode=='reconcile':
         # Prove fresh schema-3 backup/restore before the only possible Vault CAS.
         fence()
-        backup=phase('v3-restore-unverified',lambda:restore(sdk,config,request,reader,'verify',hashes))
+        backup=phase('v3-restore-unverified',lambda:restore(sdk,config,request,reader,'verify',hashes,infra=infra,root=root))
         require(isinstance(backup,str) and re.fullmatch('[a-f0-9]{64}',backup),'v3-restore-unverified')
         fence()
         def compatible():

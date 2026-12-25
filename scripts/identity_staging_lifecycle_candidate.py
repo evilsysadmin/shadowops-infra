@@ -170,7 +170,7 @@ def exact_receipt(state,content,reader,mode):
     return digest
 
 
-def run_once(sdk,config,request,reader,mode,hashes,*,pause=time.sleep,clock=time.monotonic):
+def run_once(sdk,config,request,reader,mode,hashes,*,pause=time.sleep,clock=time.monotonic,validate_receipt=exact_receipt):
     script=phase('command-construction',lambda:command(mode,hashes))
     require(dispatch.NUMBER.fullmatch(request) and config['region']==DEFAULT_REGION)
     compartment,instance=phase('oci-host-admission',lambda:verified_run_command_host(sdk,config))
@@ -192,7 +192,7 @@ def run_once(sdk,config,request,reader,mode,hashes,*,pause=time.sleep,clock=time
             instance_agent_command_id=created.id,instance_id=instance).data)
         state=str(getattr(execution,'lifecycle_state','')).upper()
         if state in TERMINAL:
-            return phase('oci-command-receipt-unverified',lambda:exact_receipt(
+            return phase('oci-command-receipt-unverified',lambda:validate_receipt(
                 state,getattr(execution,'content',None),reader,mode))
         pause(5)
     raise StageBlocked('oci-command-timeout-inspect-before-retry')
