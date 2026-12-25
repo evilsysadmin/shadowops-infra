@@ -66,9 +66,12 @@ let browser;
     await ordinaryRow.getByRole('button',{name:'Gestionar cuenta '+targetName,exact:true}).click();
     check((await realPreview).status()===200,'real preview HTTP contract failed');
     await page.getByText('Elige qué hacer con esta cuenta.').waitFor();
+    // A client clock five minutes ahead must not reject a real server challenge.
+    await page.evaluate(()=>{window.originalManagementDateNow=Date.now;Date.now=()=>window.originalManagementDateNow()+300000;});
     await page.getByRole('button',{name:'Borrar cuenta',exact:true}).click();
     await page.getByText('El alias queda reservado;', {exact:false}).waitFor();
     check(await page.locator('#manage-submit').isDisabled(),'real challenge must require confirmation');
+    await page.evaluate(()=>{Date.now=window.originalManagementDateNow;delete window.originalManagementDateNow;});
     await page.locator('#manage-cancel').click();
     // A malformed success must be explicit, fail closed and never expose
     // raw response text or another account's data.

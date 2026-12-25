@@ -142,7 +142,7 @@
   function updateManagementControls(){
     $('manage-cancel').disabled=managementBusy; $('manage-back').disabled=managementBusy;
     $('manage-alias').disabled=managementBusy; $('manage-password').disabled=managementBusy;
-    $('manage-submit').disabled=managementBusy || !challenge || Date.parse(challenge.expiresAt)<=Date.now() ||
+    $('manage-submit').disabled=managementBusy || !challenge || challenge.deadline<=performance.now() ||
       $('manage-alias').value!==management?.name || !$('manage-password').value;
     for(const button of $('manage-actions').querySelectorAll('button'))button.disabled=managementBusy;
   }
@@ -170,6 +170,7 @@
     if(managementBusy || !management || !dialog.open)return;
     const target=management; managementBusy=true; clearChallenge(); updateManagementControls();setManageStatus('Comprobando permisos…');
     try{
+      const started=performance.now();
       const response=await send('/api/identity/admin/accounts/manage/prepare',{subject:target.subject,...(action?{action}:{})});
       if(!dialog.open || management!==target)return;
       if(!response.ok){setManageStatus(manageFailure(response.status));return;}
@@ -183,11 +184,17 @@
         setManageStatus('Permisos de gestión no válidos (MGMT_ACTIONS). Cierra y actualiza el listado.');return;
       }
       if(!action){showManagementActions(result);return;}
+      // The server alone authorizes expiry. Date.now() may be minutes ahead
+      // on a player's device. Use its response Date plus a conservative
+      // monotonic UI deadline, anchored before the request and capped at TTL.
+      const expires=Date.parse(result.expiresAt), serverDate=Date.parse(response.headers.get('Date'));
+      const remaining=Number.isFinite(serverDate)?Math.min(60000,expires-serverDate):45000;
+      const deadline=started+remaining;
       if(!result.actions.includes(action) || !Object.prototype.hasOwnProperty.call(actionText,action) || typeof result.challenge!=='string' || !result.challenge ||
-        !Number.isFinite(Date.parse(result.expiresAt)) || Date.parse(result.expiresAt)<=Date.now()){
+        !Number.isFinite(expires) || !Number.isFinite(deadline) || deadline<=performance.now()){
         setManageStatus('La confirmación no es válida o ha caducado (MGMT_CHALLENGE). Vuelve a consultar.');return;
       }
-      challenge={value:result.challenge,expiresAt:result.expiresAt};
+      challenge={value:result.challenge,deadline};
       $('manage-action-title').textContent=actionText[action][0];$('manage-explanation').textContent=actionText[action][1];
       $('manage-submit').textContent=actionText[action][0];$('manage-submit').classList.toggle('danger',action==='native-retire');
       $('manage-confirm').hidden=false;setManageStatus('');
@@ -225,7 +232,7 @@
     }catch{setManageStatus('No se pudo confirmar el resultado. Cierra y actualiza el listado. No se reintentará automáticamente.');}
     finally{request.password='';request.challenge='';managementBusy=false;updateManagementControls();}
   });
-  setInterval(()=>{if(dialog.open && challenge && Date.parse(challenge.expiresAt)<=Date.now() && !managementBusy){
+  setInterval(()=>{if(dialog.open && challenge && challenge.deadline<=performance.now() && !managementBusy){
     clearChallenge();setManageStatus('La autorización ha caducado. Cierra y consulta la cuenta de nuevo.');updateManagementControls();
   }},1000);
   $('chronicles-load').addEventListener('click',()=>loadChronicles());
