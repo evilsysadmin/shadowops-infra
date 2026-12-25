@@ -25,9 +25,12 @@ readonly policy=host/identity-staging-lifecycle-v3.sudoers
 readonly prepare_wrapper=host/identity-atlas-staging-lifecycle-prepare.py
 readonly bundle_module=scripts/identity_staging_lifecycle_candidate_bundle.py
 readonly candidate_module=scripts/identity_staging_lifecycle_host_candidate.py
+readonly activate_wrapper=host/identity-atlas-staging-lifecycle-activate.py
+readonly activation_module=scripts/identity_staging_lifecycle_activation.py
+readonly writer_module=scripts/identity_staging_lifecycle_writer_bundle.py
 readonly backup_service=host/identity-atlas-staging-backup-v3.service
 readonly backup_timer=host/identity-atlas-staging-backup-v3.timer
-for file in "$wrapper" "$module" "$policy" "$prepare_wrapper" "$bundle_module" "$candidate_module" "$backup_service" "$backup_timer" scripts/identity_staging_atlas_backup.py scripts/identity_staging_backup.py scripts/identity_staging_atlas_restore.py scripts/identity_staging_atlas_lock.py; do
+for file in "$wrapper" "$module" "$policy" "$prepare_wrapper" "$bundle_module" "$candidate_module" "$activate_wrapper" "$activation_module" "$writer_module" "$backup_service" "$backup_timer" scripts/identity_staging_atlas_backup.py scripts/identity_staging_backup.py scripts/identity_staging_atlas_restore.py scripts/identity_staging_atlas_lock.py; do
   trusted_file "$repo/$file"
   git -C "$repo" ls-files --error-unmatch "$file" >/dev/null
   git -C "$repo" show "$expected:$file" | cmp -s - "$repo/$file" || exit 65
@@ -49,9 +52,12 @@ readonly installed_policy=/etc/sudoers.d/106-shadowops-identity-staging-lifecycl
 readonly installed_prepare=/usr/local/sbin/shadowops-identity-atlas-lifecycle-prepare
 readonly installed_bundle=/usr/local/lib/shadowops/identity_staging_lifecycle_candidate_bundle.py
 readonly installed_candidate=/usr/local/lib/shadowops/identity_staging_lifecycle_host_candidate.py
+readonly installed_activate=/usr/local/sbin/shadowops-identity-lifecycle-activate
+readonly installed_activation=/usr/local/lib/shadowops/identity_staging_lifecycle_activation.py
+readonly installed_writer=/usr/local/lib/shadowops/identity_staging_lifecycle_writer_bundle.py
 readonly installed_backup_service=/etc/systemd/system/identity-atlas-staging-backup-v3.service
 readonly installed_backup_timer=/etc/systemd/system/identity-atlas-staging-backup-v3.timer
-for target in "$installed_wrapper" "$installed_module" "$installed_policy" "$installed_prepare" "$installed_bundle" "$installed_candidate" "$installed_backup_service" "$installed_backup_timer"; do
+for target in "$installed_wrapper" "$installed_module" "$installed_policy" "$installed_prepare" "$installed_bundle" "$installed_candidate" "$installed_activate" "$installed_activation" "$installed_writer" "$installed_backup_service" "$installed_backup_timer"; do
   [[ ! -L "$target" ]] || exit 66
   if [[ -e "$target" ]]; then trusted_file "$target"; fi
 done
@@ -60,6 +66,9 @@ install -o root -g root -m 0644 "$repo/$module" "$installed_module"
 install -o root -g root -m 0755 "$repo/$wrapper" "$installed_wrapper"
 install -o root -g root -m 0644 "$repo/$bundle_module" "$installed_bundle"
 install -o root -g root -m 0644 "$repo/$candidate_module" "$installed_candidate"
+install -o root -g root -m 0755 "$repo/$activate_wrapper" "$installed_activate"
+install -o root -g root -m 0644 "$repo/$activation_module" "$installed_activation"
+install -o root -g root -m 0644 "$repo/$writer_module" "$installed_writer"
 # Install units only; the activation operator proves backup before enabling.
 install -o root -g root -m 0644 "$repo/$backup_service" "$installed_backup_service"
 install -o root -g root -m 0644 "$repo/$backup_timer" "$installed_backup_timer"

@@ -382,22 +382,22 @@ principals and the journal without modifying accounts. It may roll back to
 the prior known registered release before any lifecycle exposure.
 
 The second fixed config changes only the lifecycle flag. It requires a
-fresh matching authenticated v3 backup/restore and a verified active v3
-backup schedule. Immediately before exposing routes, the future root
-adapter must persist a one-way marker. Any subsequent activation rollback
+fresh matching authenticated v3 backup/restore **captured after the scope
+receipt**, and a verified active v3 backup schedule. Immediately before
+exposing routes, the root adapter persists a one-way marker. Any subsequent activation rollback
 returns only to the scoped writer-disabled config; the marker forbids
 returning to the database-wide predecessor. Consumers, signing, origins,
 and the signed image stay byte-identical across both phases.
 
-This contract alone grants no host authority. The installed root adapter,
-durable marker, backup timer migration, general reader compatibility,
-and post-transition checks must be implemented and rehearsed before use.
+The owner installs the reviewed operator once; each transition then needs
+an exact protected owner-dispatch request and its independent host checks.
+No actual account mutation is part of the activation procedure.
 
 
 ### Durable exposure fence and scheduled schema 3 evidence
 
 Provisioning the v3 operator only installs the reviewed service/timer unit
-files, without starting either. The future activation adapter must prove
+files, without starting either. The activation adapter must prove
 a fresh restore first and then validate the exact running timer which
 captures and rehearses every twelve hours (03:50 and 15:50 UTC plus up to
 five minutes jitter). Its backup/read principal, private candidate folder
@@ -425,3 +425,38 @@ scoped enabled config, a recent authenticated schema 3 restore matching
 the host and installed reader fingerprint, and an enabled/active v3
 timer with exact root-reviewed service/timer unit bytes and no drop-ins.
 It never falls back to schema 2 or automatically renews legacy evidence.
+
+### Fixed host cutover sequence
+
+Install the single common staging operator bootstrap from exact reviewed
+main (owner-only), then use the existing protected owner dispatcher with
+`identity-lifecycle-v3-<mode> INFRA_SHA READER_SHA`. The same candidate
+opt-in and original immutable owner comment are required. No command takes
+a Vault ID, database name, arbitrary path, shell or account identifier.
+
+1. `prepare` binds the existing private candidate backup to the exact
+   installed reader; `refresh` captures and restores schema 3 in quarantine.
+2. `stage-writer` independently reads the fixed candidate and writer Vault
+   bundles, checks their exact binding and signed live image, stages two
+   create-only mode-0400 configs, and preflights both. It records a private
+   immutable release/config-hash plan. No runtime change or timer change.
+3. `scope` permits only that exact predecessor-to-scoped transition, checks
+   unchanged callbacks and anonymous management denial, and records the
+   root-private scope timestamp. Replay never restarts an already verified
+   scoped runtime. A failure rolls back only to the exact old release and
+   preserves a pending checkpoint if the rollback cannot be proved.
+4. `refresh` must produce a new restore receipt after the scope timestamp.
+5. `enable` verifies that receipt, enables and verifies the reviewed v3
+   backup timer, then disables only the two reviewed legacy staging backup
+   timers. It sets the durable one-way marker before exposing the writer,
+   and verifies the same signed release, unchanged callbacks and anonymous
+   management requests returning 401. Rollback is only to the scoped
+   writer-disabled configuration. The marker is never removed.
+
+An ambiguous or stale receipt, unexpected runtime, missing proof, changed
+custody, pending transition, or mismatched private config blocks. Inspect
+the fixed redacted phase before retrying. Do not remove a pending
+checkpoint or clear the exposure marker. No account is created, retired,
+or modified by the host probes; the anonymous requests carry no target or
+credentials. The admin can independently verify the UI after the final
+successful receipt. Production is unchanged.
