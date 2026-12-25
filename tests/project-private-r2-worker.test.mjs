@@ -148,7 +148,7 @@ test('a broken release or missing binding fails closed as unavailable',async()=>
 
 test('same compiled gate streams only pinned Vite nested assets with strict CSP; no public fallback',async()=>{
  const vdir=join(dir,'vite');
- const vrelease=execFileSync('python3',['-c',`import sys
+ const vrelease=execFileSync('python3',['-c',`import sys,json
 sys.path[:0]=["scripts","tests"]
 from pathlib import Path
 import shutil
@@ -160,6 +160,12 @@ suite.setUp()
 target=Path(sys.argv[1])
 target.mkdir()
 try:
+ descriptor=suite.root/"config/projects/tactics-of-matthias.json"
+ item=json.loads(descriptor.read_text())
+ # This test exercises the explicit no-relay variant; the next test
+ # separately exercises the reviewed live API relay.
+ item["backend"].pop("relay",None)
+ descriptor.write_text(json.dumps(item))
  path,digest=suite.archive(suite.files)
  value=package.prepare("tactics-of-matthias",path,fixture.SHA,suite.vite_receipt(digest),target/"candidate",root=suite.root)
  worker.package_worker("tactics-of-matthias",target/"candidate",target/"edge",root=suite.root)
