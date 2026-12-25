@@ -102,9 +102,10 @@ def host_command(infra,source,digest,wrapper_sha):
             and re.fullmatch('[a-f0-9]{64}',wrapper_sha))
     # OCI text output can omit stderr. Capture it privately and emit a fixed
     # marker for known blocked reasons, not an arbitrary command diagnostic.
-    cases=''.join(f"  '{HOST_BLOCK_PREFIX}{reason}') printf '%s\\n' '{HOST_BLOCK_PREFIX}{reason}' ;;\n"
-                  for reason in HOST_BLOCK_REASONS)
-    return ('set -eu\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\nexport PATH\n'
+    # OCI Run Command inline TEXT is limited to 4 KiB, and returned TEXT to
+    # 1 KiB. Share one case arm instead of duplicating the full public marker.
+    cases='|'.join(f"'{HOST_BLOCK_PREFIX}{reason}'" for reason in HOST_BLOCK_REASONS)
+    script=('set -eu\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\nexport PATH\n'
         +f"if ! (test -f {WRAPPER} && test ! -L {WRAPPER} && test \"$(stat -c %u:%a {WRAPPER})\" = 0:755); then "
         +f"printf '%s\\n' '{HOST_BLOCK_PREFIX}wrapper-absent-or-unsafe'; exit 1; fi\n"
         +f"if ! printf '%s  %s\\n' {wrapper_sha} {WRAPPER} | sha256sum --check --status; then "
@@ -112,12 +113,14 @@ def host_command(infra,source,digest,wrapper_sha):
         +f'if result=$(sudo --non-interactive {WRAPPER} inspect {PROJECT} {infra} {source} {digest} 2>&1); then\n'
         +"  case \"$result\" in\n  'REGISTERED_BACKEND_HOST_PLAN '{*) printf '%s\\n' \"$result\" ;;\n"
         +f"  *) printf '%s\\n' '{HOST_BLOCK_PREFIX}inspector-success-unverified'; exit 1 ;;\n  esac\nelse\n  case \"$result\" in\n"
-        +cases+f"  *) printf '%s\\n' '{HOST_BLOCK_PREFIX}inspector-exit-unverified' ;;\n"
+        +f"  {cases}) printf '%s\\n' \"$result\" ;;\n"+f"  *) printf '%s\\n' '{HOST_BLOCK_PREFIX}inspector-exit-unverified' ;;\n"
         +'  esac\n  exit 1\nfi\n')
+    require(len(script.encode('ascii'))<=4096,'host-command-text-limit')
+    return script
 
 def host_receipt(state,content,infra,source,digest,root=ROOT):
     raw=str(getattr(content,'text','') or '').strip();prefix='REGISTERED_BACKEND_HOST_PLAN '
-    if state=='SUCCEEDED' and type(getattr(content,'exit_code',None)) is int and content.exit_code==0 and raw.startswith(prefix) and len(raw)<=4096:
+    if state=='SUCCEEDED' and type(getattr(content,'exit_code',None)) is int and content.exit_code==0 and raw.startswith(prefix) and len(raw.encode())<=1024:
         value=json.loads(raw[len(prefix):]);spec=backend.target(PROJECT,root)
         wanted={'project':PROJECT,'environment':'staging','first_backend_feasible':True,
                 'requested_mib':spec['api_memory_mib']+spec['tunnel_memory_mib'],'loopback_port':spec['loopback_port'],

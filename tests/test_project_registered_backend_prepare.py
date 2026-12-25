@@ -43,10 +43,14 @@ class PrepareTests(unittest.TestCase):
                    'identity_verified':False,'tunnel_ownership_verified':False,'reader_sha':READER}
         def read(value):return p.host_receipt('SUCCEEDED',SimpleNamespace(exit_code=0,text='REGISTERED_BACKEND_HOST_PLAN '+json.dumps(value)),INFRA,SOURCE,DIGEST)
         self.assertEqual(read(candidate),{'reader_sha':READER,'available_mib':3000,'disk_free_mib':10000})
+        self.assertLessEqual(len(('REGISTERED_BACKEND_HOST_PLAN '+json.dumps(candidate)).encode()),1024)
+        with self.assertRaisesRegex(p.Blocked,'host-success-receipt-unverified'):
+            p.host_receipt('SUCCEEDED',SimpleNamespace(exit_code=0,text='REGISTERED_BACKEND_HOST_PLAN {'+' '*1024+json.dumps(candidate)[1:]),INFRA,SOURCE,DIGEST)
         for bad in ({'first_backend_feasible':False},{'available_mib':1},{'deployment_authorized':True},{'source_sha':READER},{'private':'secret'}):
             with self.assertRaises(p.Blocked):read({**candidate,**bad})
         cmd=p.host_command(INFRA,SOURCE,DIGEST,'e'*64)
         self.assertIn('sha256sum --check --status',cmd);self.assertNotIn(' first ',cmd)
+        self.assertLessEqual(len(cmd.encode('ascii')),4096)  # Actual OCI TEXT input limit
     def test_host_failures_are_distinct_and_redacted(self):
         for reason in p.HOST_BLOCK_REASONS:
             with self.assertRaisesRegex(p.Blocked,'^host-'+reason+'$'):
