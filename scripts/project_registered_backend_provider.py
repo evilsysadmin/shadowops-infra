@@ -176,7 +176,12 @@ class Tunnel:
         config = value.get("config")
         if config == self.config:
             return "converged"
-        require(value["version"] == 0 and config in ({}, {"ingress": []},
+        # A newly created, remotely managed tunnel can have an explicit null
+        # configuration at version zero. Missing config or a positive version
+        # never qualifies. prepare() still independently proves inactivity,
+        # no connections, no DNS, exact owner receipt and revision fences.
+        require(value["version"] == 0 and "config" in value
+                and config in (None, {}, {"ingress": []},
                     {"ingress": [], "warp-routing": {"enabled": False}}),
                 "existing tunnel configuration differs")
         return "empty"

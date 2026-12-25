@@ -103,6 +103,39 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(len(self.cf.writes()),2)
         self.assertNotIn(TOKEN,json.dumps(self.t.inspect(ID)))
 
+    def test_explicit_null_version_zero_resumes_owned_inactive_tunnel_once(self):
+        self.cf.row={"id":ID,"name":self.t.name,"config_src":"cloudflare","deleted_at":None,
+                     "status":"inactive","connections":[]}
+        self.cf.config["config"]=None
+        digest=provider.journal.resource_hash(PROJECT,"tunnel",ID)
+        self.assertEqual(self.t.resolve_owned(digest),ID)
+        self.assertEqual(self.t.configuration(ID),"empty")
+        self.assertEqual(self.prepare(ID),(ID,TOKEN))
+        self.assertEqual(self.cf.writes(),[("PUT",CONFIG)])
+        self.record.assert_not_called()
+        self.assertEqual(self.prepare(ID),(ID,TOKEN))
+        self.assertEqual(self.cf.writes(),[("PUT",CONFIG)])
+
+    def test_null_is_not_authority_for_existing_or_unverified_configuration(self):
+        self.cf.row={"id":ID,"name":self.t.name,"config_src":"cloudflare","deleted_at":None,
+                     "status":"inactive","connections":[]}
+        self.cf.config["config"]=None
+        self.cf.config["version"]=1
+        with self.assertRaises(provider.ProviderBlocked):self.prepare(ID)
+        self.cf.config["version"]=0
+        del self.cf.config["config"]
+        with self.assertRaises(provider.ProviderBlocked):self.prepare(ID)
+        self.cf.config["config"]=None
+        self.cf.row["status"]="healthy"
+        with self.assertRaises(provider.ProviderBlocked):self.prepare(ID)
+        self.cf.row["status"]="inactive";self.cf.row["connections"]=[{"id":"other"}]
+        with self.assertRaises(provider.ProviderBlocked):self.prepare(ID)
+        self.cf.row["connections"]=[]
+        self.cf.records=[{"name":HOST,"content":ID+".cfargotunnel.com","type":"CNAME",
+                          "proxied":True,"comment":self.t.comment}]
+        with self.assertRaises(provider.ProviderBlocked):self.prepare(ID)
+        self.assertEqual(self.cf.writes(),[])
+
     def test_hash_receipt_resolves_owned_tunnel_without_adoption(self):
         self.assertIsNone(self.t.resolve_owned(None))
         self.prepare()
