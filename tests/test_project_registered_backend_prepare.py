@@ -98,12 +98,14 @@ class PrepareTests(unittest.TestCase):
             record(VAULT);return VAULT
         runtime=SimpleNamespace(vault=store.vault,compartment=store.compartment,resolve_owned=lambda _:None,ensure=vault_ensure)
         def host(*a):seen.append('host');return {'reader_sha':READER,'available_mib':3000,'disk_free_mib':10000}
-        def identity(*a):seen.append('identity');return {'present':True,'active':True}
+        def identity(*a):
+            self.assertIsNone(a[6]);seen.append('identity');return {'present':True,'active':True,'reader_sha':IDENTITY}
+        def identity_admit(reader,infra,**kw):self.assertEqual((reader,infra),(IDENTITY,INFRA));seen.append('identity-reader')
         def mongo_read(*a,**kw):seen.append('mongo');return mongo
         def read(*a,**kw):return (None,None,None,{'consumers':{'tactics':proof}},3,'etag')
         kwargs={'sdk':object(),'admit':lambda e:('7',INFRA,SOURCE),'image':lambda s:{'status':'image-attested','digest':DIGEST},
                 'identity':lambda:(IDENTITY,ID_DIGEST),'public':lambda:{'service':'shadowops-identity','environment':'staging','source_sha':IDENTITY},
-                'host_find':lambda *a:('private-comp','host'),'inspect_host':host,'inspect_identity':identity,'identity_read':read,
+                'host_find':lambda *a:('private-comp','host'),'inspect_host':host,'inspect_identity':identity,'admit_identity_reader':identity_admit,'identity_read':read,
                 'mongo_read':mongo_read,'atlas_factory':Mock(),'mongo_factory':lambda *a:store,'cf_factory':Mock(),
                 'tunnel_factory':lambda *a,**kw:tunnel,'vault_factory':lambda *a,**kw:runtime,'journal_factory':lambda *a,**kw:ledger}
         return seen,records,kwargs
@@ -112,15 +114,16 @@ class PrepareTests(unittest.TestCase):
             return p.operate({key:'fixture' for key in p.REQUIRED},**kw)
     def test_capacity_identity_mongo_before_mutation_and_hash_receipts(self):
         seen,records,kw=self.fixture();result=self.run_fixture(kw)
-        self.assertEqual(seen,['host','identity','mongo','tunnel','record-tunnel','vault','record-vault','mongo'])
+        self.assertEqual(seen,['host','identity','identity-reader','mongo','tunnel','record-tunnel','vault','record-vault','mongo'])
         self.assertEqual(set(records),{'tunnel','vault'});self.assertFalse(result['runtime_started']);self.assertFalse(result['publication_authorized'])
         self.assertEqual(result['runtime_custody'],'exact');self.assertEqual(result['dns'],'absent')
         self.assertNotIn('private-',str(result));self.assertNotIn(URI,str(result));self.assertNotIn(TUNNEL,str(result))
     def test_inactive_identity_or_failed_host_blocks_provider_writes(self):
-        for gate in ('host','identity','mongo'):
+        for gate in ('host','identity','identity-reader','mongo'):
             seen,records,kw=self.fixture()
             if gate=='host':kw['inspect_host']=Mock(side_effect=RuntimeError('PRIVATE'))
             if gate=='identity':kw['inspect_identity']=Mock(return_value={'present':True,'active':False})
+            if gate=='identity-reader':kw['admit_identity_reader']=Mock(side_effect=RuntimeError('PRIVATE'))
             if gate=='mongo':kw['mongo_read']=Mock(return_value=None)
             with self.assertRaises(p.Blocked):self.run_fixture(kw)
             self.assertNotIn('tunnel',seen);self.assertNotIn('vault',seen);self.assertEqual(records,{})
