@@ -20,6 +20,8 @@ CAPACITY_WORKFLOW = "oci-host-probe.yml"
 CAPACITY_COMMAND = re.compile(r"/shadowops staging a1-production-(capacity|candidate|load) ([0-9a-f]{40})")
 CONSUMER_WORKFLOW = "project-registered-consumer-onboard.yml"
 CONSUMER_COMMAND = re.compile(r"/shadowops staging identity-consumer-(inspect|reconcile) (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40}) ([0-9a-f]{40}) (sha256:[0-9a-f]{64})")
+BACKEND_PREPARE_WORKFLOW = "project-registered-backend-prepare.yml"
+BACKEND_PREPARE_COMMAND = re.compile(r"/shadowops staging backend-prepare (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40})")
 BACKEND_MONGO_WORKFLOW = "project-registered-backend-mongo.yml"
 BACKEND_MONGO_COMMAND = re.compile(r"/shadowops staging backend-mongo-prepare (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40})")
 BACKEND_PLAN_WORKFLOW = "project-onboarding.yml"
@@ -101,6 +103,11 @@ def authorize(event, env, now):
         mode, project, infra, reader, source, digest = consumer.groups()
         require(infra == env["GITHUB_SHA"])
         return issue_number, str(comment["id"]), "identity-consumer-"+mode, infra, (project, reader, source, digest)
+    prepare = BACKEND_PREPARE_COMMAND.fullmatch(comment["body"])
+    if prepare is not None:
+        project, infra, source = prepare.groups()
+        require(infra == env["GITHUB_SHA"])
+        return issue_number, str(comment["id"]), "backend-prepare", infra, (project, source)
     mongo = BACKEND_MONGO_COMMAND.fullmatch(comment["body"])
     if mongo is not None:
         project, infra, source = mongo.groups()
@@ -153,7 +160,7 @@ def dispatch(event, env, now, call=gh):
     # never a blind POST retry. The child verifies its own exact main SHA.
     fields = ["-f", "ref=main", "-f", f"inputs[request_id]={request_id}",
               "-f", f"inputs[infra_sha]={infra}"]
-    if operation not in ("identity-image-build", "identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan", "backend-mongo-prepare", "identity-consumer-inspect", "identity-consumer-reconcile"):
+    if operation not in ("identity-image-build", "identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan", "backend-mongo-prepare", "identity-consumer-inspect", "identity-consumer-reconcile", "backend-prepare"):
         fields.extend(["-f", f"inputs[identity_sha]={identity}"])
     if operation == "identity-probe":
         target = WORKFLOW
@@ -176,6 +183,11 @@ def dispatch(event, env, now, call=gh):
         for key, value in zip(("project", "reader_sha", "identity_sha", "identity_digest"), identity):
             fields.extend(["-f", f"inputs[{key}]={value}"])
         fields.extend(["-f", "inputs[confirm]=RECONCILE_REGISTERED_STAGING_CONSUMER"])
+    elif operation == "backend-prepare":
+        target = BACKEND_PREPARE_WORKFLOW
+        fields.extend(["-f", f"inputs[project]={identity[0]}",
+                       "-f", f"inputs[source_sha]={identity[1]}",
+                       "-f", "inputs[confirm]=PREPARE_REGISTERED_STAGING_BACKEND"])
     elif operation == "backend-mongo-prepare":
         target = BACKEND_MONGO_WORKFLOW
         fields.extend(["-f", f"inputs[project]={identity[0]}",
