@@ -204,9 +204,14 @@ class CliAndWorkflowTests(unittest.TestCase):
         self.assertEqual(profile, ["shadowops-black-protocol"])
         import re
         pairs = re.findall(r"inputs\.project == '([a-z0-9-]+)' && secrets\.([A-Z0-9_]+)\)", text)
-        self.assertEqual(pairs, [(name, "SHADOWOPS_" + name.upper().replace("-", "_")
-                                  + "_PAGES_PROVISION_TOKEN") for name in profile])
-        self.assertEqual(text.count("secrets.SHADOWOPS_"), len(profile))
+        expected=[(name, "SHADOWOPS_" + name.upper().replace("-", "_")
+                   + "_PAGES_PROVISION_TOKEN") for name in profile]
+        expected.append(("tactics-of-matthias","SHADOWOPS_STAGING_R2_PROVISION_TOKEN"))
+        self.assertEqual(pairs, expected)
+        self.assertEqual(text.count("secrets.SHADOWOPS_"), len(expected))
+        self.assertEqual(text.count("registered-r2-bucket-admission"),2)
+        self.assertIn("github.actor == 'github-actions[bot]'",text)
+        self.assertIn("inputs.infra_sha == github.sha",text)
         self.assertNotIn("${{ inputs.", text.split("run: |", 1)[1])
 
 
