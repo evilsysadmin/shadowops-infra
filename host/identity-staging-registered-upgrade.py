@@ -1,6 +1,8 @@
 #!/opt/shadowops/oci-venv/bin/python -I
-"""Delegated image-only staging upgrade. Never install code, activate custody,
-accept a caller path/Vault/project, run an arbitrary command or deploy prod."""
+"""Delegated staging image upgrade and explicitly reviewed consumer operation.
+Never install code, create custody, accept a caller path/Vault, execute arbitrary
+commands or deploy production. The Tactics-only consumer pilot is separately
+fenced by exact current Infra and the live lifecycle-v3 Identity release."""
 import fcntl
 import os
 from pathlib import Path
@@ -20,6 +22,7 @@ SOURCE = "host/identity-staging-registered-upgrade.py"
 REMOTE = "https://github.com/evilsysadmin/shadowops-infra.git"
 MAIN_REF = "refs/shadowops/identity-upgrade-main"
 PROJECT = "shadowops-black-protocol"
+CONSUMER_PROJECT = "tactics-of-matthias"
 SHA = re.compile(r"[a-f0-9]{40}\Z")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
 VAULT = re.compile(r"ocid1\.vault\.oc1\.eu-frankfurt-1\.[A-Za-z0-9._-]{10,180}\Z")
@@ -153,16 +156,113 @@ def execute(args, *, uid=os.geteuid, lock=upgrade_lock, policy=installed_policy,
             raise Blocked("reader-checkout-changed")
         return upgrade(pair, vault)
 
+def parse_consumer(args):
+    if (len(args) != 5 or args[0] not in ("inspect-consumer", "activate-consumer")
+            or args[1] != CONSUMER_PROJECT or not SHA.fullmatch(args[2])
+            or not SHA.fullmatch(args[3]) or not DIGEST.fullmatch(args[4])):
+        raise Blocked("invalid-consumer-request")
+    return tuple(args)
+
+
+def admit_consumer(infra, reader_sha, sources, *, run_git=git):
+    """Current protected main, installed ancestor and identical reader inputs."""
+    if not SHA.fullmatch(infra) or not SHA.fullmatch(reader_sha):
+        raise Blocked("untrusted-main")
+    run_git("fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
+            REMOTE, "refs/heads/main:" + MAIN_REF)
+    if (run_git("rev-parse", "--verify", MAIN_REF + "^{commit}").strip().decode("ascii") != infra
+            or run_git("rev-parse", "--verify", "HEAD").strip().decode("ascii") != reader_sha):
+        raise Blocked("reader-or-main-changed")
+    run_git("merge-base", "--is-ancestor", reader_sha, infra)
+    dependencies = tuple(sorted(set(sources) | {SOURCE, "host/identity-staging.sudoers",
+        "host/identity-atlas-staging-backup-v3.service", "host/identity-atlas-staging-backup-v3.timer",
+        "scripts/radar_atlas_connectivity.py", "scripts/identity_staging_atlas_activation.py",
+        "scripts/identity_staging_atlas_release_pair.py", "scripts/identity_staging_atlas_transition.py",
+        "scripts/radar_atlas_release_pair.py", "scripts/radar_atlas_activation.py"}))
+    run_git("diff", "--quiet", reader_sha, infra, "--", *dependencies)
+
+
+def consumer_probe(project, vault, proof, source, digest, *, runner=subprocess.run):
+    if project != CONSUMER_PROJECT or not VAULT.fullmatch(vault):
+        raise Blocked("invalid-consumer-request")
+    result = runner([OPERATOR, "verify-registered-readers", project, vault],
+                    env=ENV, capture_output=True, text=True, timeout=180)
+    prefix = ("REGISTERED_READERS_LOCAL_VERIFIED project=" + project
+              + " reader_sha=" + proof["source_sha"] + " files=" + str(proof["files"])
+              + " source_sha=" + source + " digest=" + digest)
+    for present in (False, True):
+        for active in (False, True):
+            if active and not present:
+                continue
+            expected = prefix + " custody=" + ("present" if present else "absent") + " active=" + str(active).lower()
+            if (result.returncode == 0 and result.stdout.splitlines() == [expected]
+                    and not result.stderr.strip()):
+                return present, active
+    raise Blocked("consumer-reader-receipt-unverified")
+
+
+def consumer_activate(project, vault, source, digest, *, runner=subprocess.run):
+    if project != CONSUMER_PROJECT or not VAULT.fullmatch(vault):
+        raise Blocked("invalid-consumer-request")
+    result = runner([OPERATOR, "reconcile-registered-exact", project, vault, source, digest],
+                    env=ENV, capture_output=True, text=True, timeout=1200)
+    for status in ("activated", "already-configured-callbacks-verified"):
+        expected = ("REGISTERED_RECONCILE_OK project=" + project + " status=" + status
+                    + " source_sha=" + source + " digest=" + digest)
+        if result.returncode == 0 and result.stdout.splitlines() == [expected] and not result.stderr.strip():
+            return status
+    allowed = {"candidate-failed-rollback-verified", "rollback-unverified-stop", "lock-busy",
+               "active-release-changed", "pending-transition", "restore-evidence-invalid", "identity-unhealthy"}
+    prefix = "IDENTITY_ATLAS_RADAR_BLOCKED reason="
+    for line in result.stderr.splitlines():
+        if line.startswith(prefix) and line[len(prefix):] in allowed:
+            raise Blocked(line[len(prefix):])
+    raise Blocked("consumer-activation-unverified-inspect")
+
+
+def execute_consumer(args, *, uid=os.geteuid, lock=upgrade_lock, policy=installed_policy,
+                     admit=admit_consumer, probe=consumer_probe, activate=consumer_activate):
+    mode, project, infra, source, digest = parse_consumer(args)
+    if uid() != 0:
+        raise Blocked("root-operator-required")
+    with lock():
+        proof, vault, sources = policy()
+        def fence():
+            admit(infra, proof["source_sha"], sources)
+            if policy() != (proof, vault, sources):
+                raise Blocked("reader-checkout-changed")
+        fence()
+        present, active = probe(project, vault, proof, source, digest)
+        fence()
+        if mode == "activate-consumer":
+            if not present:
+                raise Blocked("consumer-custody-absent")
+            # One config-only transaction. Exact source/digest is checked
+            # under the common Atlas lock by the root operator itself.
+            activate(project, vault, source, digest)
+            present, active = probe(project, vault, proof, source, digest)
+            if not present or not active:
+                raise Blocked("consumer-activation-unverified-inspect")
+            fence()
+        return ("REGISTERED_CONSUMER_HOST_OK mode=" + mode + " project=" + project
+                + " infra_sha=" + infra + " reader_sha=" + proof["source_sha"]
+                + " files=" + str(proof["files"]) + " source_sha=" + source + " digest=" + digest
+                + " custody=" + ("present" if present else "absent") + " active=" + str(active).lower())
+
+
 def main():
+    args = sys.argv[1:]
+    consumer = args[:1] in (["inspect-consumer"], ["activate-consumer"])
+    marker = "REGISTERED_CONSUMER_HOST_BLOCKED" if consumer else "REGISTERED_AUTO_UPGRADE_BLOCKED"
     try:
-        print(execute(sys.argv[1:]))
+        print(execute_consumer(args) if consumer else execute(args))
         return 0
     except BlockingIOError:
-        print("REGISTERED_AUTO_UPGRADE_BLOCKED reason=lock-busy", file=sys.stderr)
+        print(marker + " reason=lock-busy", file=sys.stderr)
     except Blocked as exc:
-        print("REGISTERED_AUTO_UPGRADE_BLOCKED reason=" + str(exc), file=sys.stderr)
+        print(marker + " reason=" + str(exc), file=sys.stderr)
     except Exception:
-        print("REGISTERED_AUTO_UPGRADE_BLOCKED reason=unverified-host-state", file=sys.stderr)
+        print(marker + " reason=unverified-host-state", file=sys.stderr)
     return 1
 
 if __name__ == "__main__":
