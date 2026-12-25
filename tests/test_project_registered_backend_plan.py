@@ -59,6 +59,26 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(str(caught.exception),"custody-observation")
         self.assertIsNone(caught.exception.__cause__)
 
+    def test_identity_read_classifies_only_fixed_redacted_errors(self):
+        from types import SimpleNamespace
+        from identity_staging_bundle import BundleError
+        from project_registered_identity import RegisteredIdentityBlocked
+        from radar_identity_vault import CustodyBlocked
+        class ProviderError(Exception):
+            status=403
+        sdk=SimpleNamespace(exceptions=SimpleNamespace(ServiceError=ProviderError))
+        cases=[(RegisteredIdentityBlocked("secret"),"identity-registration"),
+               (BundleError("secret"),"identity-bundle-validation"),
+               (CustodyBlocked("Current secret version has not converged"),"identity-vault-read-lag"),
+               (CustodyBlocked("secret"),"identity-vault-unclassified"),
+               (ProviderError("secret"),"identity-vault-http-403"),
+               (ValueError("secret"),"identity-custody-read")]
+        for error, expected in cases:
+            with self.subTest(expected=expected), self.assertRaises(plan.PlanBlocked) as caught:
+                plan.identity_read(Mock(side_effect=error),sdk)
+            self.assertEqual(str(caught.exception),expected)
+            self.assertIsNone(caught.exception.__cause__)
+
     def test_uri_strict_dedicated_tls_no_credential_disclosure(self):
         self.assertTrue(plan.valid_mongo_uri(URI))
         for bad in (URI.replace("shadowops_tactics_staging","shadowops_identity_staging"),

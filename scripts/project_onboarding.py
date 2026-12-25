@@ -66,7 +66,14 @@ def validate(item, identity):
                 "identity", "frontend", "backend", "persistence")
     optional = tuple(key for key in ("release", "staging_domain") if isinstance(item, dict) and key in item)
     fields(item, required + optional)
-    require(len(optional) <= 1, "Release profile already includes the staging domain phases")
+    # A private frontend can retain the existing shared-token, deny-only
+    # domain onboarding contract while its separate release is prepared.
+    # Never let a Pages-published or another legacy profile acquire this path.
+    require(len(optional) <= 1 or (item.get("project") == "tactics-of-matthias"
+            and isinstance(item.get("release"), dict)
+            and item["release"].get("profile") == "private-r2-vite-v1"
+            and item.get("staging_domain") == LOCKED_DOMAIN),
+            "Release profile already includes the staging domain phases")
     require(type(item["schema_version"]) is int and item["schema_version"] == 1,
             "Unsupported descriptor version")
     require(item["environment"] == "staging", "Only staging onboarding is supported")

@@ -114,6 +114,31 @@ def image_observation(source, *, call=dispatch.gh, runner=subprocess.run):
         return {"status": "registry-or-attestation-unverified"}
 
 
+def identity_read(operation, sdk):
+    """Finite classifications only; never surface provider or bundle content."""
+    from identity_staging_bundle import BundleError
+    from project_registered_identity import RegisteredIdentityBlocked
+    from radar_identity_vault import CustodyBlocked
+    from project_registered_custody_operator import VAULT_REASONS
+    try:
+        return operation()
+    except RegisteredIdentityBlocked:
+        raise PlanBlocked("identity-registration") from None
+    except CustodyBlocked as exc:
+        raise PlanBlocked("identity-" + VAULT_REASONS.get(str(exc), "vault-unclassified")) from None
+    except BundleError:
+        raise PlanBlocked("identity-bundle-validation") from None
+    except Exception as exc:
+        service_error = getattr(getattr(sdk, "exceptions", None), "ServiceError", None)
+        status = getattr(exc, "status", None)
+        if isinstance(service_error, type) and isinstance(exc, service_error):
+            if type(status) is int and status in (401, 403, 404, 429):
+                raise PlanBlocked("identity-vault-http-" + str(status)) from None
+            if type(status) is int and 500 <= status <= 599:
+                raise PlanBlocked("identity-vault-http-5xx") from None
+        raise PlanBlocked("identity-custody-read") from None
+
+
 def custody_observation(env, request, fence, *, sdk=None, root=onboarding.ROOT,
                         factory=None, store_factory=None, identity_observe=None):
     """Observe the actual create-only Mongo candidate and Identity custody.
@@ -146,7 +171,7 @@ def custody_observation(env, request, fence, *, sdk=None, root=onboarding.ROOT,
     except Exception:
         raise PlanBlocked("mongo-custody") from None
     fence()
-    identity=phase("identity-custody-read",lambda:identity_observe(sdk,config,store.vault,store.compartment,PROJECT,root=root))
+    identity=identity_read(lambda:identity_observe(sdk,config,store.vault,store.compartment,PROJECT,root=root), sdk)
     if (identity.get("project")!=PROJECT or identity.get("status") not in ("absent","present")
             or type(identity.get("version")) is not int or identity["version"]<1
             or identity.get("changed") is not False or identity.get("activation")!="not-verified"):

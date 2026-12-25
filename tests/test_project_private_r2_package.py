@@ -117,8 +117,8 @@ class PackageTests(unittest.TestCase):
 class VitePackageTests(unittest.TestCase):
     archive = PackageTests.archive
     tearDown = PackageTests.tearDown
-    # The *actual* Tactics descriptor stays in locked holding. This temporary
-    # registry exercises the shared adapter with no provider credentials.
+    # The actual descriptor retains locked domain onboarding alongside the
+    # release profile. This temporary registry has no provider credentials.
     def setUp(self):
         PackageTests.setUp(self)
         import shutil
@@ -185,9 +185,9 @@ class VitePackageTests(unittest.TestCase):
         self.assertIn("script-src 'self'; worker-src 'self';", source)
         self.assertEqual(worker.package_worker("tactics-of-matthias", self.dir / "vite",
             self.dir / "worker", root=self.root)["files"], ["_routes.json", "_worker.js"])
-        # Live descriptor remains locked; offline candidate cannot grant authority.
-        with self.assertRaises(package.PackageError):
-            package.context("tactics-of-matthias")
+        # Registration permits packaging, not runtime or publication.
+        actual = package.context("tactics-of-matthias")
+        self.assertEqual(actual["policy"].artifact_prefix, "tactics-staging-")
 
     def test_vite_rejects_bad_names_missing_content_and_extra_active_html(self):
         changes = [
