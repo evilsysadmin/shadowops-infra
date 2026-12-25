@@ -93,7 +93,7 @@ def match_installed_policy(git, exact_sha, hashes):
     """Treat reviewed source blobs as bytes only; refuse changed root policy."""
     require(isinstance(hashes, dict) and 1 <= len(hashes) <= 32, "invalid-installed-policy")
     for path, digest in hashes.items():
-        require(isinstance(path, str) and re.fullmatch(r"(?:host/registered-backend-staging|scripts/[a-z_]+)\.py", path)
+        require(isinstance(path, str) and re.fullmatch(r"(?:host/registered-backend-staging|scripts/[a-z_]+|scripts/shared_a1_host_guard)\.py", path)
                 and isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest), "invalid-installed-policy")
         record = git("ls-tree", exact_sha, "--", path)
         match = re.fullmatch(rb"100644 blob ([a-f0-9]{40})\t" + re.escape(path.encode()) + rb"\n", record)

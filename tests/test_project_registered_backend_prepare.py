@@ -43,10 +43,47 @@ class PrepareTests(unittest.TestCase):
                    'identity_verified':False,'tunnel_ownership_verified':False,'reader_sha':READER}
         def read(value):return p.host_receipt('SUCCEEDED',SimpleNamespace(exit_code=0,text='REGISTERED_BACKEND_HOST_PLAN '+json.dumps(value)),INFRA,SOURCE,DIGEST)
         self.assertEqual(read(candidate),{'reader_sha':READER,'available_mib':3000,'disk_free_mib':10000})
+        self.assertLessEqual(len(('REGISTERED_BACKEND_HOST_PLAN '+json.dumps(candidate)).encode()),1024)
+        with self.assertRaisesRegex(p.Blocked,'host-success-receipt-unverified'):
+            p.host_receipt('SUCCEEDED',SimpleNamespace(exit_code=0,text='REGISTERED_BACKEND_HOST_PLAN {'+' '*1024+json.dumps(candidate)[1:]),INFRA,SOURCE,DIGEST)
         for bad in ({'first_backend_feasible':False},{'available_mib':1},{'deployment_authorized':True},{'source_sha':READER},{'private':'secret'}):
             with self.assertRaises(p.Blocked):read({**candidate,**bad})
         cmd=p.host_command(INFRA,SOURCE,DIGEST,'e'*64)
         self.assertIn('sha256sum --check --status',cmd);self.assertNotIn(' first ',cmd)
+        self.assertLessEqual(len(cmd.encode('ascii')),4096)  # Actual OCI TEXT input limit
+    def test_host_failures_are_distinct_and_redacted(self):
+        for reason in p.HOST_BLOCK_REASONS:
+            with self.assertRaisesRegex(p.Blocked,'^host-'+reason+'$'):
+                p.host_receipt('FAILED',SimpleNamespace(exit_code=1,text=p.HOST_BLOCK_PREFIX+reason),INFRA,SOURCE,DIGEST)
+        for state,code,raw,reason in (
+                ('FAILED',1,'SYNTHETIC_SECRET','host-failed-output-unverified'),
+                ('FAILED',1,p.HOST_BLOCK_PREFIX+'lock-busy\nSYNTHETIC_SECRET','host-failed-output-unverified'),
+                ('TIMED_OUT',None,'SYNTHETIC_SECRET','host-command-timed-out'),
+                ('EXPIRED',None,'SYNTHETIC_SECRET','host-command-not-executed'),
+                ('SUCCEEDED',0,'SYNTHETIC_SECRET','host-success-receipt-unverified')):
+            with self.assertRaisesRegex(p.Blocked,'^'+reason+'$'):
+                p.host_receipt(state,SimpleNamespace(exit_code=code,text=raw),INFRA,SOURCE,DIGEST)
+
+    def test_shell_private_stderr_becomes_only_fixed_stdout(self):
+        import hashlib, os, subprocess, tempfile
+        with tempfile.TemporaryDirectory() as work:
+            tmp=Path(work);wrapper=tmp/'fixture-wrapper';wrapper.write_text('reviewed fixture')
+            wrapper.chmod(0o755)
+            fake_stat=tmp/'stat';fake_stat.write_text('#!/bin/sh\necho 0:755\n');fake_stat.chmod(0o755)
+            fake_sudo=tmp/'sudo';fake_sudo.write_text('#!/bin/sh\necho "$FIXTURE_OUTPUT" >&2\nexit "$FIXTURE_CODE"\n');fake_sudo.chmod(0o755)
+            digest=hashlib.sha256(wrapper.read_bytes()).hexdigest()
+            with patch.object(p,'WRAPPER',str(wrapper)):
+                script=p.host_command(INFRA,SOURCE,DIGEST,digest).replace('PATH=/usr/sbin:/usr/bin:/sbin:/bin','PATH='+str(tmp)+':/usr/bin:/bin')
+                def run(output,code):
+                    return subprocess.run(['sh','-c',script],env={**os.environ,'FIXTURE_OUTPUT':output,'FIXTURE_CODE':str(code)},capture_output=True,text=True)
+                for output,code,wanted in ((p.HOST_BLOCK_PREFIX+'lock-busy',1,'lock-busy'),('SYNTHETIC_SECRET',1,'inspector-exit-unverified'),('SYNTHETIC_SECRET',0,'inspector-success-unverified')):
+                    result=run(output,code)
+                    self.assertEqual((result.returncode,result.stdout.strip(),result.stderr),(1,p.HOST_BLOCK_PREFIX+wanted,''))
+                wrapper.write_text('different fixture');result=run('SYNTHETIC_SECRET',1)
+                self.assertEqual(result.stdout.strip(),p.HOST_BLOCK_PREFIX+'wrapper-hash-mismatch')
+                wrapper.unlink();result=run('SYNTHETIC_SECRET',1)
+                self.assertEqual(result.stdout.strip(),p.HOST_BLOCK_PREFIX+'wrapper-absent-or-unsafe')
+
     def fixture(self):
         seen=[];records={};mongo={'fixture':'safe'};proof='soc1_'+'Q'*43
         store=SimpleNamespace(vault='private-vault',compartment='private-comp',load=lambda:mongo)
@@ -61,12 +98,14 @@ class PrepareTests(unittest.TestCase):
             record(VAULT);return VAULT
         runtime=SimpleNamespace(vault=store.vault,compartment=store.compartment,resolve_owned=lambda _:None,ensure=vault_ensure)
         def host(*a):seen.append('host');return {'reader_sha':READER,'available_mib':3000,'disk_free_mib':10000}
-        def identity(*a):seen.append('identity');return {'present':True,'active':True}
+        def identity(*a):
+            self.assertIsNone(a[6]);seen.append('identity');return {'present':True,'active':True,'reader_sha':IDENTITY}
+        def identity_admit(reader,infra,**kw):self.assertEqual((reader,infra),(IDENTITY,INFRA));seen.append('identity-reader')
         def mongo_read(*a,**kw):seen.append('mongo');return mongo
         def read(*a,**kw):return (None,None,None,{'consumers':{'tactics':proof}},3,'etag')
         kwargs={'sdk':object(),'admit':lambda e:('7',INFRA,SOURCE),'image':lambda s:{'status':'image-attested','digest':DIGEST},
                 'identity':lambda:(IDENTITY,ID_DIGEST),'public':lambda:{'service':'shadowops-identity','environment':'staging','source_sha':IDENTITY},
-                'host_find':lambda *a:('private-comp','host'),'inspect_host':host,'inspect_identity':identity,'identity_read':read,
+                'host_find':lambda *a:('private-comp','host'),'inspect_host':host,'inspect_identity':identity,'admit_identity_reader':identity_admit,'identity_read':read,
                 'mongo_read':mongo_read,'atlas_factory':Mock(),'mongo_factory':lambda *a:store,'cf_factory':Mock(),
                 'tunnel_factory':lambda *a,**kw:tunnel,'vault_factory':lambda *a,**kw:runtime,'journal_factory':lambda *a,**kw:ledger}
         return seen,records,kwargs
@@ -75,15 +114,16 @@ class PrepareTests(unittest.TestCase):
             return p.operate({key:'fixture' for key in p.REQUIRED},**kw)
     def test_capacity_identity_mongo_before_mutation_and_hash_receipts(self):
         seen,records,kw=self.fixture();result=self.run_fixture(kw)
-        self.assertEqual(seen,['host','identity','mongo','tunnel','record-tunnel','vault','record-vault','mongo'])
+        self.assertEqual(seen,['host','identity','identity-reader','mongo','tunnel','record-tunnel','vault','record-vault','mongo'])
         self.assertEqual(set(records),{'tunnel','vault'});self.assertFalse(result['runtime_started']);self.assertFalse(result['publication_authorized'])
         self.assertEqual(result['runtime_custody'],'exact');self.assertEqual(result['dns'],'absent')
         self.assertNotIn('private-',str(result));self.assertNotIn(URI,str(result));self.assertNotIn(TUNNEL,str(result))
     def test_inactive_identity_or_failed_host_blocks_provider_writes(self):
-        for gate in ('host','identity','mongo'):
+        for gate in ('host','identity','identity-reader','mongo'):
             seen,records,kw=self.fixture()
             if gate=='host':kw['inspect_host']=Mock(side_effect=RuntimeError('PRIVATE'))
             if gate=='identity':kw['inspect_identity']=Mock(return_value={'present':True,'active':False})
+            if gate=='identity-reader':kw['admit_identity_reader']=Mock(side_effect=RuntimeError('PRIVATE'))
             if gate=='mongo':kw['mongo_read']=Mock(return_value=None)
             with self.assertRaises(p.Blocked):self.run_fixture(kw)
             self.assertNotIn('tunnel',seen);self.assertNotIn('vault',seen);self.assertEqual(records,{})

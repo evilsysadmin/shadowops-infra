@@ -75,6 +75,18 @@ def command(mode,infra,source,digest,wrapper_sha):
 def receipt(state,content,mode,infra,reader,source,digest):
     output=str(getattr(content,'text','') or '').strip()
     count=len(REGISTERED_SOURCES)+len(ROOT_ONLY_SOURCES)
+    if reader is None:
+        # Discovery is read-only. The caller must independently verify the
+        # returned reader's Git ancestry and exact source bytes before writes.
+        require(mode=='inspect-consumer','reader-discovery-inspect-only')
+        pattern=(rf'REGISTERED_CONSUMER_HOST_OK mode=inspect-consumer project={PROJECT} infra_sha={infra}'
+                 rf' reader_sha=([a-f0-9]{{40}}) files={count} source_sha={source} digest={digest}'
+                 r' custody=(absent|present) active=(false|true)')
+        match=re.fullmatch(pattern,output)
+        if state=='SUCCEEDED' and type(getattr(content,'exit_code',None)) is int and content.exit_code==0 and match:
+            actual,present,active=match.groups()
+            require(present=='present' or active=='false','host-receipt-unverified-inspect')
+            return {'reader_sha':actual,'present':present=='present','active':active=='true'}
     prefix=(f'REGISTERED_CONSUMER_HOST_OK mode={mode} project={PROJECT} infra_sha={infra}'
             f' reader_sha={reader} files={count} source_sha={source} digest={digest}')
     for present in (False,True):

@@ -107,6 +107,26 @@ class SnapshotTests(unittest.TestCase):
             with snapshot.snapshot(PROJECT,self.sha,git_call=substitute,installed_hashes=expected):
                 self.fail("stale root policy allowed")
 
+    def test_all_installed_wrapper_modules_have_valid_exact_git_paths(self):
+        import ast, hashlib
+        wrapper=ROOT/'host/registered-backend-staging.py'
+        node=next(n for n in ast.parse(wrapper.read_text()).body if isinstance(n,ast.Assign)
+                  and any(isinstance(t,ast.Name) and t.id=='MODULES' for t in n.targets))
+        modules=ast.literal_eval(node.value.args[0])
+        paths=['host/registered-backend-staging.py']+['scripts/'+name for name in sorted(modules)]
+        expected={}
+        for name in paths:
+            path=self.repo/name;path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_bytes((ROOT/name).read_bytes());expected[name]=hashlib.sha256(path.read_bytes()).hexdigest()
+        self.commit()
+        snapshot.match_installed_policy(self.git,self.sha,expected)
+        with self.assertRaisesRegex(snapshot.SnapshotBlocked,'invalid-installed-policy'):
+            snapshot.match_installed_policy(self.git,self.sha,{'scripts/other123.py':'a'*64})
+        path=self.repo/'scripts/shared_a1_host_guard.py';path.write_text('fixture modified')
+        self.commit()
+        with self.assertRaisesRegex(snapshot.SnapshotBlocked,'installed-policy-source-changed'):
+            snapshot.match_installed_policy(self.git,self.sha,expected)
+
     def test_fixed_fetch_and_invalid_request(self):
         calls = []
         def substitute(repo, *args):

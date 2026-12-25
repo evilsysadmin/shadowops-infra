@@ -84,17 +84,48 @@ def identity_release(public=dispatch.identity_release,runner=subprocess.run):
     require(public()==value,'identity-source-changed')
     return source,digest
 
+# Only finite diagnostics from the installed root operator may cross OCI's
+# text receipt. Never stream sudo, Git, Docker or registry stderr to logs.
+HOST_BLOCK_REASONS=(
+    'wrapper-absent-or-unsafe','wrapper-hash-mismatch','inspector-exit-unverified','inspector-success-unverified',
+    'invalid-request','root-required','untrusted-installed-policy',
+    'unexpected-installed-policy-files','installed-wrapper-mismatch',
+    'installed-reader-mismatch','untrusted-host-lock','installed-reader-changed',
+    'existing-backend-requires-update-admission','host-memory-insufficient',
+    'host-disk-insufficient','backend-port-reserved','backend-network-already-exists',
+    'installed-policy-source-changed','infra-revision-changed','source-revision-changed',
+    'image-attestation-unverified','lock-busy','unverified-host-state')
+HOST_BLOCK_PREFIX='REGISTERED_BACKEND_HOST_PLAN_BLOCKED reason='
+
 def host_command(infra,source,digest,wrapper_sha,*,action='inspect'):
     require(action in ('inspect','first') and dispatch.SHA.fullmatch(infra) and dispatch.SHA.fullmatch(source) and dispatch.DIGEST.fullmatch(digest)
             and re.fullmatch('[a-f0-9]{64}',wrapper_sha))
-    return ('set -eu\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\nexport PATH\n'
-        +f'test -f {WRAPPER} && test ! -L {WRAPPER} && test "$(stat -c %u:%a {WRAPPER})" = 0:755 || exit 1\n'
-        +f"printf '%s  %s\\n' {wrapper_sha} {WRAPPER} | sha256sum --check --status\n"
-        +f'sudo --non-interactive {WRAPPER} {action} {PROJECT} {infra} {source} {digest}\n')
+    if action=='first':
+        return ('set -eu\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\nexport PATH\n'
+            +f'test -f {WRAPPER} && test ! -L {WRAPPER} && test "$(stat -c %u:%a {WRAPPER})" = 0:755 || exit 1\n'
+            +f"printf '%s  %s\\n' {wrapper_sha} {WRAPPER} | sha256sum --check --status\n"
+            +f'sudo --non-interactive {WRAPPER} {action} {PROJECT} {infra} {source} {digest}\n')
+    # OCI text output can omit stderr. Capture it privately and emit a fixed
+    # marker for known blocked reasons, not an arbitrary command diagnostic.
+    # OCI Run Command inline TEXT is limited to 4 KiB, and returned TEXT to
+    # 1 KiB. Share one case arm instead of duplicating the full public marker.
+    cases='|'.join(f"'{HOST_BLOCK_PREFIX}{reason}'" for reason in HOST_BLOCK_REASONS)
+    script=('set -eu\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\nexport PATH\n'
+        +f"if ! (test -f {WRAPPER} && test ! -L {WRAPPER} && test \"$(stat -c %u:%a {WRAPPER})\" = 0:755); then "
+        +f"printf '%s\\n' '{HOST_BLOCK_PREFIX}wrapper-absent-or-unsafe'; exit 1; fi\n"
+        +f"if ! printf '%s  %s\\n' {wrapper_sha} {WRAPPER} | sha256sum --check --status; then "
+        +f"printf '%s\\n' '{HOST_BLOCK_PREFIX}wrapper-hash-mismatch'; exit 1; fi\n"
+        +f'if result=$(sudo --non-interactive {WRAPPER} inspect {PROJECT} {infra} {source} {digest} 2>&1); then\n'
+        +"  case \"$result\" in\n  'REGISTERED_BACKEND_HOST_PLAN '{*) printf '%s\\n' \"$result\" ;;\n"
+        +f"  *) printf '%s\\n' '{HOST_BLOCK_PREFIX}inspector-success-unverified'; exit 1 ;;\n  esac\nelse\n  case \"$result\" in\n"
+        +f"  {cases}) printf '%s\\n' \"$result\" ;;\n"+f"  *) printf '%s\\n' '{HOST_BLOCK_PREFIX}inspector-exit-unverified' ;;\n"
+        +'  esac\n  exit 1\nfi\n')
+    require(len(script.encode('ascii'))<=4096,'host-command-text-limit')
+    return script
 
 def host_receipt(state,content,infra,source,digest,root=ROOT):
     raw=str(getattr(content,'text','') or '').strip();prefix='REGISTERED_BACKEND_HOST_PLAN '
-    if state=='SUCCEEDED' and type(getattr(content,'exit_code',None)) is int and content.exit_code==0 and raw.startswith(prefix) and len(raw)<=4096:
+    if state=='SUCCEEDED' and type(getattr(content,'exit_code',None)) is int and content.exit_code==0 and raw.startswith(prefix) and len(raw.encode())<=1024:
         value=json.loads(raw[len(prefix):]);spec=backend.target(PROJECT,root)
         wanted={'project':PROJECT,'environment':'staging','first_backend_feasible':True,
                 'requested_mib':spec['api_memory_mib']+spec['tunnel_memory_mib'],'loopback_port':spec['loopback_port'],
@@ -106,11 +137,14 @@ def host_receipt(state,content,infra,source,digest,root=ROOT):
                 and value['available_mib']>=wanted['requested_mib']+1024 and type(value['disk_free_mib']) is int
                 and value['disk_free_mib']>=2048,'host-admission-unverified')
         return {'reader_sha':value['reader_sha'],'available_mib':value['available_mib'],'disk_free_mib':value['disk_free_mib']}
-    known={'existing-backend-requires-update-admission','host-memory-insufficient','host-disk-insufficient',
-           'backend-port-reserved','backend-network-already-exists','installed-policy-source-changed','lock-busy'}
-    for line in raw.splitlines():
-        start='REGISTERED_BACKEND_HOST_PLAN_BLOCKED reason='
-        if line.startswith(start) and line[len(start):] in known:raise Blocked('host-'+line[len(start):])
+    if state=='FAILED' and type(getattr(content,'exit_code',None)) is int and content.exit_code!=0:
+        for reason in HOST_BLOCK_REASONS:
+            if raw==HOST_BLOCK_PREFIX+reason:
+                raise Blocked('host-'+reason)
+        raise Blocked('host-failed-output-unverified')
+    if state=='TIMED_OUT':raise Blocked('host-command-timed-out')
+    if state in {'CANCELED','EXPIRED'}:raise Blocked('host-command-not-executed')
+    if state=='SUCCEEDED':raise Blocked('host-success-receipt-unverified')
     raise Blocked('host-admission-unverified')
 
 def host_inspect(sdk,config,request,host,infra,source,digest,wrapper_sha,*,pause=time.sleep,clock=time.monotonic):
@@ -134,7 +168,7 @@ def host_inspect(sdk,config,request,host,infra,source,digest,wrapper_sha,*,pause
 
 def operate(env,*,sdk=None,root=ROOT,admit=admitted,image=plan.image_observation,identity=identity_release,
             public=dispatch.identity_release,host_find=verified_run_command_host,inspect_host=host_inspect,
-            inspect_identity=consumer.run_once,identity_read=read_identity,mongo_read=read_verified_candidate,
+            inspect_identity=consumer.run_once,admit_identity_reader=consumer.source_admission,identity_read=read_identity,mongo_read=read_verified_candidate,
             atlas_factory=AtlasClient,mongo_factory=GameMongoVault,cf_factory=provider.Client,
             tunnel_factory=provider.Tunnel,vault_factory=provider.Vault,journal_factory=journal.Journal,
             mode='prepare',first=None):
@@ -156,8 +190,10 @@ def operate(env,*,sdk=None,root=ROOT,admit=admitted,image=plan.image_observation
     capacity=phase('host-admission',lambda:inspect_host(sdk,config,request,host,infra,source,digest,wrapper_hash))
     reader=capacity.get('reader_sha','');require(dispatch.SHA.fullmatch(reader),'host-admission')
     identity_hash=hashlib.sha256((root/consumer.SOURCE).read_bytes()).hexdigest()
-    live=phase('identity-active-admission',lambda:inspect_identity(sdk,config,request,host,'inspect-consumer',infra,reader,identity_source,identity_digest,identity_hash))
-    require(live=={'present':True,'active':True},'identity-not-active')
+    live=phase('identity-active-admission',lambda:inspect_identity(sdk,config,request,host,'inspect-consumer',infra,None,identity_source,identity_digest,identity_hash))
+    identity_reader=live.get('reader_sha','')
+    require(live=={'present':True,'active':True,'reader_sha':identity_reader} and dispatch.SHA.fullmatch(identity_reader),'identity-not-active')
+    phase('identity-reader-source-admission',lambda:admit_identity_reader(identity_reader,infra,root=root))
     source_fence()
     store=phase('mongo-vault-binding',lambda:mongo_factory(sdk,config,request))
     runtime=phase('runtime-vault-binding',lambda:vault_factory(PROJECT,sdk,config,root=root))
