@@ -54,6 +54,29 @@ class CustodyTests(unittest.TestCase):
             custody.read_bundle(PROJECT,ROOT,locator=lambda:"https://evil",sdk=Mock(),runner=runner)
         runner.assert_not_called()
 
+    def test_first_bundle_requires_active_exact_identity_proof_without_disclosure(self):
+        marker=("REGISTERED_READERS_LOCAL_VERIFIED project=tactics-of-matthias reader_sha="+"a"*40+
+                " files=39 source_sha="+SOURCE+" digest="+DIGEST+" custody=present active=true")
+        def run(*a,**kw):
+            if a[0][0]=="/usr/local/sbin/shadowops-identity-atlas-project":
+                self.assertEqual(a[0][1:],["verify-registered-readers",PROJECT,VAULT])
+                return subprocess.CompletedProcess([],0,marker,"" )
+            self.assertEqual(kw["env"]["SHADOWOPS_SECRET_NAME"],"identity-staging-operator-bundle")
+            return subprocess.CompletedProcess([],0,encoded({"consumers":{"tactics":BUNDLE["identity_service_proof"]}}),"")
+        actual=custody.read_bound_bundle(PROJECT, ROOT, locator=lambda:VAULT,sdk=Mock(),runner=run,
+                                        runtime=lambda *a,**kw:BUNDLE,guard=Mock())
+        self.assertEqual(actual,BUNDLE)
+        for bad in (marker.replace("active=true","active=false"),marker+"\nSECRET"):
+            with self.assertRaisesRegex(SnapshotBlocked,"^runtime-identity-binding-unverified$"):
+                custody.read_bound_bundle(PROJECT,ROOT,locator=lambda:VAULT,sdk=Mock(),
+                    runner=Mock(return_value=subprocess.CompletedProcess([],0,bad,"")),runtime=lambda *a,**kw:BUNDLE,guard=Mock())
+        different=Mock(side_effect=[subprocess.CompletedProcess([],0,marker,""),
+            subprocess.CompletedProcess([],0,encoded({"consumers":{"tactics":"PRIVATE"}}),"")])
+        with self.assertRaisesRegex(SnapshotBlocked,"^runtime-identity-binding-unverified$"):
+            custody.read_bound_bundle(PROJECT,ROOT,locator=lambda:VAULT,sdk=Mock(),runner=different,
+                                     runtime=lambda *a,**kw:BUNDLE,guard=Mock())
+        self.assertEqual(different.call_count,2)
+
     def test_pinned_arm64_pull_then_fixed_metadata(self):
         api = SPEC["image"]+"@"+DIGEST
         calls=[]
