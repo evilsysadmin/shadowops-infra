@@ -11,7 +11,6 @@ import hmac
 import json
 import os
 import re
-import secrets
 import stat
 from pathlib import Path
 import sys
@@ -22,10 +21,9 @@ import staging_dispatch as dispatch
 import identity_staging_lifecycle_candidate as evidence
 import identity_staging_lifecycle_principals as principals
 from identity_staging_lifecycle_candidate_bundle import (
-    canonical, validate_bundle, require, NONCE, PASSWORD,
+    canonical, validate_bundle, require,
 )
-from identity_staging_atlas import DATABASE
-from project_registered_backend import valid_mongo_uri
+from identity_staging_lifecycle_writer_bundle import SECRET_NAME, validate_writer, make_writer, private_writer_uri
 
 CONFIRM="CREATE_STAGING_LIFECYCLE_WRITER"
 ACTION="identity-lifecycle-role-writer"
@@ -164,43 +162,13 @@ def verify_backup(admission,*,metadata=verify_metadata,receipt=read_receipt,**kw
 
 
 class WriterVault(principals.CandidateVault):
-    name="identity-staging-lifecycle-v3-writer"
+    name=SECRET_NAME
     tags={"application":"shadowops-identity","environment":"staging",
           "managed-by":"shadowops-infra","purpose":"lifecycle-v3-writer"}
     description="ShadowOps staging Identity lifecycle writer (not active)"
     retry_prefix="identity-staging-lifecycle-v3-writer:"
 
 
-def validate_writer(bundle,target,candidate,old_names):
-    require(isinstance(bundle,dict) and set(bundle)=={"schema","environment","project_id","host","cluster",
-            "candidate_sha256","nonce","credentials"} and type(bundle["schema"]) is int and bundle["schema"]==1
-            and bundle["environment"]=="staging" and all(bundle.get(k)==v for k,v in target.items())
-            and bundle["candidate_sha256"]==hashlib.sha256(canonical(candidate)).hexdigest()
-            and isinstance(bundle["nonce"],str) and NONCE.fullmatch(bundle["nonce"])
-            and isinstance(bundle["credentials"],dict) and set(bundle["credentials"])=={"writer"})
-    row=bundle["credentials"]["writer"]
-    require(isinstance(row,dict) and set(row)=={"username","password"}
-            and row["username"]=="shadowops_id_stg_v3_writer_"+bundle["nonce"]
-            and row["username"] not in old_names
-            and isinstance(row["password"],str) and PASSWORD.fullmatch(row["password"])
-            and row["username"] not in {v["username"] for v in candidate["credentials"].values()}
-            and row["password"] not in {v["password"] for v in candidate["credentials"].values()})
-    return bundle
-
-
-def make_writer(target,candidate,old_names):
-    nonce=secrets.token_hex(12)
-    return validate_writer({"schema":1,"environment":"staging",**target,
-        "candidate_sha256":hashlib.sha256(canonical(candidate)).hexdigest(),"nonce":nonce,
-        "credentials":{"writer":{"username":"shadowops_id_stg_v3_writer_"+nonce,
-                                  "password":secrets.token_urlsafe(32)}}},target,candidate,old_names)
-
-
-def private_writer_uri(bundle):
-    row=bundle["credentials"]["writer"]
-    value="mongodb+srv://"+quote(row["username"],safe="")+":"+quote(row["password"],safe="")+"@"+bundle["host"]+"/"+DATABASE+"?tls=true&authSource=admin"
-    require(valid_mongo_uri(value,DATABASE))
-    return value
 
 
 def ensure(client,project,uris,candidate_store,writer_store,*,fence,pause=time.sleep):

@@ -6,6 +6,7 @@ on:
       - 'scripts/identity_staging_lifecycle_role_plan.py'
       - 'scripts/identity_staging_lifecycle_principals.py'
       - 'scripts/identity_staging_lifecycle_writer.py'
+      - 'scripts/identity_staging_lifecycle_writer_bundle.py'
       - 'tests/test_identity_staging_lifecycle_writer.py'
       - 'tests/test_identity_staging_lifecycle_principals.py'
       - 'scripts/identity_staging_atlas_role_manager.py'
