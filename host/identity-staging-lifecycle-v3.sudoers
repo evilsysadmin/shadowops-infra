@@ -1,4 +1,4 @@
-# Candidate-only, fixed argument list; no reader installation, config, restore,
+# Candidate-only, fixed argument list; no reader installation, active config, live restore,
 # arbitrary paths or root shell. Each command validates its own root-private state.
-Cmnd_Alias SHADOWOPS_IDENTITY_ATLAS_LIFECYCLE_V3 = /usr/local/sbin/shadowops-identity-atlas-backup-v3 refresh, /usr/local/sbin/shadowops-identity-atlas-backup-v3 verify
+Cmnd_Alias SHADOWOPS_IDENTITY_ATLAS_LIFECYCLE_V3 = /usr/local/sbin/shadowops-identity-atlas-backup-v3 refresh, /usr/local/sbin/shadowops-identity-atlas-backup-v3 verify, /usr/local/sbin/shadowops-identity-atlas-lifecycle-prepare prepare
 ocarun ALL=(root) NOPASSWD: SHADOWOPS_IDENTITY_ATLAS_LIFECYCLE_V3

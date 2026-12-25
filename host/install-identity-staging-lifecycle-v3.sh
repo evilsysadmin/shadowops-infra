@@ -56,8 +56,8 @@ install -o root -g root -m 0644 "$repo/$module" "$installed_module"
 install -o root -g root -m 0755 "$repo/$wrapper" "$installed_wrapper"
 install -o root -g root -m 0644 "$repo/$bundle_module" "$installed_bundle"
 install -o root -g root -m 0644 "$repo/$candidate_module" "$installed_candidate"
-# Candidate creation remains root-only until independently delegated.
-install -o root -g root -m 0700 "$repo/$prepare_wrapper" "$installed_prepare"
+# Readable bytes for the controller's hash guard; effective root required.
+install -o root -g root -m 0755 "$repo/$prepare_wrapper" "$installed_prepare"
 # Fingerprint before delegating the fixed commands. No candidate config read.
 "$installed_wrapper" readers
 install -o root -g root -m 0440 "$repo/$policy" "$installed_policy"

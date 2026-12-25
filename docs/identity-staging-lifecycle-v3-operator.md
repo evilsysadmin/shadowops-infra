@@ -293,8 +293,31 @@ TTL, sparse/partial, hidden or incompatible indexes, and never drops or
 repairs one. Credentials are sent to the pinned mongosh image on stdin;
 temporary egress is cleaned up. The currently running service is unchanged.
 
-This is still a root-only candidate command, not a delegated arbitrary
-operation. After the reviewed installer and protected workflow admission are
-complete it can be invoked via the fixed controller; no live invocation
-occurred in this PR. Existing v3 backup + isolated restore evidence remains a
-separate next step, and writer activation is intentionally excluded.
+The installed command is exactly `prepare`, with no caller SHA, path, Vault
+identifier or shell arguments. The reader revision comes from the trusted
+installed checkout. A separate exact owner request through the existing
+protected lifecycle v3 evidence workflow can invoke only that command:
+
+```text
+/shadowops staging identity-lifecycle-v3-prepare <current-infra-sha> <installed-reader-sha>
+```
+
+It requires the same explicit staging candidate opt-in, exact source
+ancestry and installed byte hashes as refresh/verify. Its receipt pins the
+observed signed Identity source and digest, not a backup digest. After
+prepare succeeds, use the existing `identity-lifecycle-v3-refresh` command
+for the real authenticated v3 backup and isolated restore rehearsal. No live
+activation or writer assignment is authorized.
+
+
+### One-time already-adopted A1 bootstrap
+
+On the reviewed root checkout at exact protected main, run the single batch
+installer `sudo bash host/install-shadowops-staging-operators.sh <reviewed-main-sha>`
+from the trusted operator session. It independently checks current protected
+main and the exact installed source bytes, refreshes the common Identity code
+and sudo policy in readers-only mode, then installs the v3 candidate operators.
+The readers-only path reuses the already installed pinned OCI SDK and gh; it
+does not install packages, replace Compose files, enable or reload backup
+timers, read credentials, create a schema, restart Identity or deploy a game.
+A later explicit protected workflow performs the preparation and verification.

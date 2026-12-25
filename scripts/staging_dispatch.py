@@ -23,7 +23,7 @@ BACKEND_PLAN_COMMAND = re.compile(r"/shadowops staging backend-plan (tactics-of-
 LIFECYCLE_PLAN_WORKFLOW = "identity-staging-lifecycle-role-plan.yml"
 LIFECYCLE_PLAN_COMMAND = re.compile(r"/shadowops staging identity-lifecycle-role-(plan|prepare|principals) ([0-9a-f]{40})")
 LIFECYCLE_WORKFLOW = "identity-staging-lifecycle-v3.yml"
-LIFECYCLE_COMMAND = re.compile(r"/shadowops staging identity-lifecycle-v3-(verify|refresh) ([0-9a-f]{40}) ([0-9a-f]{40})")
+LIFECYCLE_COMMAND = re.compile(r"/shadowops staging identity-lifecycle-v3-(verify|refresh|prepare) ([0-9a-f]{40}) ([0-9a-f]{40})")
 UPGRADE_WORKFLOW = "identity-staging-registered-upgrade.yml"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 UPGRADE_COMMAND = re.compile(r"/shadowops staging identity-upgrade ([0-9a-f]{40}) ([0-9a-f]{40}) (sha256:[0-9a-f]{64}) ([0-9a-f]{40}) (sha256:[0-9a-f]{64})")
@@ -126,7 +126,7 @@ def dispatch(event, env, now, call=gh):
     # never a blind POST retry. The child verifies its own exact main SHA.
     fields = ["-f", "ref=main", "-f", f"inputs[request_id]={request_id}",
               "-f", f"inputs[infra_sha]={infra}"]
-    if operation not in ("identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "backend-plan"):
+    if operation not in ("identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "backend-plan"):
         fields.extend(["-f", f"inputs[identity_sha]={identity}"])
     if operation == "identity-probe":
         target = WORKFLOW
@@ -153,7 +153,7 @@ def dispatch(event, env, now, call=gh):
                         "identity-lifecycle-role-prepare":"CREATE_STAGING_LIFECYCLE_ROLE_DEFINITIONS",
                         "identity-lifecycle-role-principals":"CREATE_STAGING_LIFECYCLE_CANDIDATE_PRINCIPALS"}[operation]
         fields.extend(["-f", "inputs[confirm]="+confirmation])
-    elif operation in ("identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh"):
+    elif operation in ("identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare"):
         target = LIFECYCLE_WORKFLOW
         fields.extend(["-f", f"inputs[reader_sha]={identity}", "-f", f"inputs[mode]={operation.removeprefix('identity-lifecycle-v3-')}",
                        "-f", "inputs[confirm]=COLLECT_STAGING_LIFECYCLE_V3_EVIDENCE"])

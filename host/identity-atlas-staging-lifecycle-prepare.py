@@ -63,7 +63,7 @@ def verify_policy(reader):
     proof=verify_installation(root)
     check(root==REPO and proof["source_sha"]==reader)
     sources={
-        "host/identity-atlas-staging-lifecycle-prepare.py":(WRAPPER,"700"),
+        "host/identity-atlas-staging-lifecycle-prepare.py":(WRAPPER,"755"),
         "scripts/identity_staging_lifecycle_candidate_bundle.py":(LIB/"identity_staging_lifecycle_candidate_bundle.py","644"),
         "scripts/identity_staging_lifecycle_host_candidate.py":(LIB/"identity_staging_lifecycle_host_candidate.py","644"),
         "host/identity-atlas-staging-backup-v3.py":(SBIN/"shadowops-identity-atlas-backup-v3","755"),
@@ -161,8 +161,11 @@ def prepare_locked(reader,reader_fingerprint,*,observe,load_active,read_bundle,p
 
 def main():
     try:
-        check(os.geteuid()==0 and len(sys.argv)==3 and sys.argv[1]=="prepare" and SHA.fullmatch(sys.argv[2]))
-        reader=sys.argv[2]
+        check(os.geteuid()==0 and sys.argv[1:]==["prepare"])
+        trusted(REPO,True)
+        trusted(REPO/".git",True)
+        reader=git("rev-parse","--verify","HEAD").decode("ascii").strip()
+        check(SHA.fullmatch(reader))
         trusted(LIB,True)
         for path in LIB.glob("*.py"):trusted(path)
         sys.path.insert(0,str(LIB))

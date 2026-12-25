@@ -13,13 +13,16 @@ from identity_staging_release import canary_source_digests, installed_source_gua
 from oci_control_plane import config_from_env, verified_run_command_host, DEFAULT_REGION
 
 WRAPPER='/usr/local/sbin/shadowops-identity-atlas-backup-v3'
+PREPARE_WRAPPER='/usr/local/sbin/shadowops-identity-atlas-lifecycle-prepare'
 SOURCES={
     'host/identity-atlas-staging-backup-v3.py':(WRAPPER,'755'),
+    'host/identity-atlas-staging-lifecycle-prepare.py':(PREPARE_WRAPPER,'755'),
     **{'scripts/'+name+'.py':('/usr/local/lib/shadowops/'+name+'.py','644') for name in (
         'identity_staging_atlas_backup_v3','identity_staging_atlas_backup',
-        'identity_staging_backup','identity_staging_atlas_restore','identity_staging_atlas_lock')},
+        'identity_staging_backup','identity_staging_atlas_restore','identity_staging_atlas_lock',
+        'identity_staging_lifecycle_candidate_bundle','identity_staging_lifecycle_host_candidate')},
 }
-OPERATIONS={'verify':('verify',),'refresh':('refresh',)}
+OPERATIONS={'verify':('verify',),'refresh':('refresh',),'prepare':('prepare',)}
 MARKERS={'refresh':'REFRESHED','verify':'VERIFIED'}
 TERMINAL={'SUCCEEDED','FAILED','TIMED_OUT','CANCELED'}
 CONFIRM='COLLECT_STAGING_LIFECYCLE_V3_EVIDENCE'
@@ -75,8 +78,9 @@ def source_admission(reader,infra,root=None):
 
 def command(mode,hashes):
     require(mode in OPERATIONS)
+    wrapper=PREPARE_WRAPPER if mode=='prepare' else WRAPPER
     return installed_source_guard(SOURCES,hashes)+''.join(
-        'sudo --non-interactive '+WRAPPER+' '+operation+'\n' for operation in OPERATIONS[mode])
+        'sudo --non-interactive '+wrapper+' '+operation+'\n' for operation in OPERATIONS[mode])
 
 
 def exact_receipt(state,content,reader,mode):
@@ -85,6 +89,11 @@ def exact_receipt(state,content,reader,mode):
             and mode in OPERATIONS and dispatch.SHA.fullmatch(reader))
     output=str(getattr(content,'text','') or '').strip().splitlines()
     require(len(output)==len(OPERATIONS[mode]))
+    if mode=='prepare':
+        match=re.fullmatch('IDENTITY_LIFECYCLE_CANDIDATE_PREPARED reader_sha='+reader+
+                           ' source_sha=([a-f0-9]{40}) digest=(sha256:[a-f0-9]{64})',output[0])
+        require(match is not None)
+        return {'source_sha':match.group(1),'digest':match.group(2)}
     digest=None
     for operation,line in zip(OPERATIONS[mode],output):
         match=re.fullmatch('IDENTITY_ATLAS_LIFECYCLE_V3_'+MARKERS[operation]+
@@ -127,6 +136,11 @@ def operate(env, *, admit=admitted, sources=source_admission, run=run_once, sdk=
     if sdk is None: import oci as sdk
     config=config_from_env(sdk,env)
     digest=run(sdk,config,request,reader,mode,hashes)
+    if mode=='prepare':
+        require(isinstance(digest,dict) and set(digest)=={'source_sha','digest'}
+                and dispatch.SHA.fullmatch(digest['source_sha']) and dispatch.DIGEST.fullmatch(digest['digest']))
+        return ('STAGING_DISPATCH_LIFECYCLE_CANDIDATE_PREPARED request_id='+request+
+                ' infra_sha='+infra+' reader_sha='+reader+' source_sha='+digest['source_sha']+' digest='+digest['digest'])
     require(isinstance(digest,str) and re.fullmatch('[a-f0-9]{64}',digest))
     return ('STAGING_DISPATCH_LIFECYCLE_V3_VERIFIED request_id='+request+
             ' infra_sha='+infra+' reader_sha='+reader+' mode='+mode+' backup_sha256='+digest)
