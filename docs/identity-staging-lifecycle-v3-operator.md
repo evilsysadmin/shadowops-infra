@@ -392,3 +392,21 @@ and the signed image stay byte-identical across both phases.
 This contract alone grants no host authority. The installed root adapter,
 durable marker, backup timer migration, general reader compatibility,
 and post-transition checks must be implemented and rehearsed before use.
+
+
+### Durable exposure fence and scheduled schema 3 evidence
+
+Provisioning the v3 operator only installs the reviewed service/timer unit
+files, without starting either. The future activation adapter must prove
+a fresh restore first and then validate the exact running timer which
+captures and rehearses every twelve hours (03:50 and 15:50 UTC plus up to
+five minutes jitter). Its backup/read principal, private candidate folder
+and common lock are unchanged.
+
+The exposure fence is a root-only, exact mode-0600 create-only marker
+under the existing private state directory. A malformed or symlinked
+marker blocks admission. Once present it permanently refuses legacy
+schema 1/2 backup, rehearsal and restore paths, even when an old receipt
+is otherwise valid. Existing encrypted snapshots and receipts are
+retained untouched. The schema 3 operator remains eligible. There is no
+operator command to clear the fence.
