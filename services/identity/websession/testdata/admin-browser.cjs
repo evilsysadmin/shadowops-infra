@@ -60,6 +60,35 @@ let browser;
     const ordinaryRow=rows.filter({hasNot:page.getByRole('button',{name:'Gestionar cuenta admin_browser',exact:true})}).first();
     const target=await ordinaryRow.getAttribute('data-subject');
     const targetName=await ordinaryRow.locator('strong').first().textContent();
+    // Do not mock the initial preview or the action challenge: this is the
+    // same real browser-to-native handler contract as staging, without writes.
+    const realPreview=page.waitForResponse(r=>r.url().endsWith('/api/identity/admin/accounts/manage/prepare'));
+    await ordinaryRow.getByRole('button',{name:'Gestionar cuenta '+targetName,exact:true}).click();
+    check((await realPreview).status()===200,'real preview HTTP contract failed');
+    await page.getByText('Elige qué hacer con esta cuenta.').waitFor();
+    // A client clock five minutes ahead must not reject a real server challenge.
+    await page.evaluate(()=>{window.originalManagementDateNow=Date.now;Date.now=()=>window.originalManagementDateNow()+300000;});
+    await page.getByRole('button',{name:'Borrar cuenta',exact:true}).click();
+    await page.getByText('El alias queda reservado;', {exact:false}).waitFor();
+    check(await page.locator('#manage-submit').isDisabled(),'real challenge must require confirmation');
+    await page.evaluate(()=>{Date.now=window.originalManagementDateNow;delete window.originalManagementDateNow;});
+    await page.locator('#manage-cancel').click();
+    // A malformed success must be explicit, fail closed and never expose
+    // raw response text or another account's data.
+    const preparePath='**/api/identity/admin/accounts/manage/prepare';
+    await page.route(preparePath,route=>route.fulfill({status:200,contentType:'text/html',body:'<p>synthetic-private-output</p>'}));
+    await ordinaryRow.getByRole('button',{name:'Gestionar cuenta '+targetName,exact:true}).click();
+    await page.getByText('MGMT_JSON',{exact:false}).waitFor();
+    check(await page.locator('#manage-actions').isHidden(),'invalid JSON enabled actions');
+    check(!(await page.locator('#manage-status').textContent()).includes('synthetic-private-output'),'raw response leaked');
+    await page.locator('#manage-cancel').click();
+    await page.unroute(preparePath);
+    await page.route(preparePath,route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({subject:target,name:'other-fixture',actions:['native-retire']})}));
+    await ordinaryRow.getByRole('button',{name:'Gestionar cuenta '+targetName,exact:true}).click();
+    await page.getByText('MGMT_TARGET',{exact:false}).waitFor();
+    check(await page.locator('#manage-actions').isHidden(),'mismatched target enabled actions');
+    await page.locator('#manage-cancel').click();
+    await page.unroute(preparePath);
     let prepareCalls=0, executeCalls=0, executeStatus=401;
     await page.route('**/api/identity/admin/accounts/manage/prepare',async route=>{
       const body=route.request().postDataJSON();prepareCalls++;
