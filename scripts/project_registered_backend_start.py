@@ -106,12 +106,26 @@ def first_once(sdk,config,request,host,infra,source,digest,wrapper_sha,*,pause=t
     raise prepare.Blocked('first-timeout-inspect-before-retry')
 
 
-def operate(env,*,admit=admitted,start=first_once,controller=prepare.operate):
-    return controller(env,admit=admit,mode='first',first=start)
+def operate(env,*,admit=admitted,start=first_once,controller=prepare.operate,image=None):
+    options={'image':image} if image is not None else {}
+    return controller(env,admit=admit,mode='first',first=start,**options)
 
 
 def main():
-    try:print('REGISTERED_BACKEND_FIRST_OK '+json.dumps(operate(os.environ),sort_keys=True));return 0
+    try:
+        public_env={key:os.getenv(key,"") for key in (*prepare.PUBLIC_CONTEXT_KEYS,'PREPARE_RUN_ID')}
+        request,infra,source=prepare.phase('public-admission',lambda:admitted(public_env))
+        candidate=prepare.phase('signed-image-admission',lambda:prepare.plan.image_observation(source))
+        require(candidate.get('status')=='image-attested','signed-image-admission')
+        receipt={**prepare.public_receipt(request,infra,source,candidate.get('digest','')),'runtime_started':True}
+        def admitted_image(current):
+            require(current==source,'game-source-superseded')
+            return candidate
+        result=operate(os.environ,image=admitted_image)
+        require(isinstance(result,dict) and set(result)==set(receipt)|{'reader_sha'}
+                and isinstance(result['reader_sha'],str) and dispatch.SHA.fullmatch(result['reader_sha'])
+                and all(type(result[key]) is type(value) and result[key]==value for key,value in receipt.items()),'receipt-mismatch-inspect')
+        print('REGISTERED_BACKEND_FIRST_OK '+json.dumps(receipt,sort_keys=True));return 0
     except prepare.Blocked as exc:print('REGISTERED_BACKEND_FIRST_BLOCKED phase='+str(exc),file=sys.stderr)
     except Exception:print('REGISTERED_BACKEND_FIRST_BLOCKED phase=unverified',file=sys.stderr)
     return 1

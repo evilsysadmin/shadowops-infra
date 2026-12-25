@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock,patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
 import project_registered_backend_start as s
 import project_registered_backend_prepare as p
@@ -52,6 +52,21 @@ class StartTests(unittest.TestCase):
             s.exact_receipt('FAILED',SimpleNamespace(exit_code=1,text='REGISTERED_BACKEND_FIRST_RECEIPT_BLOCKED reason=first-release-blocked-rollback-verified'),INFRA,SOURCE,DIGEST)
         with self.assertRaisesRegex(p.Blocked,'first-receipt-unverified-inspect'):
             s.exact_receipt('FAILED',SimpleNamespace(exit_code=1,text='PRIVATE'),INFRA,SOURCE,DIGEST)
+    def test_cli_never_serializes_secret_controller_data(self):
+        from contextlib import redirect_stdout,redirect_stderr
+        from io import StringIO
+        receipt={**p.public_receipt('7',INFRA,SOURCE,DIGEST),'runtime_started':True}
+        for extra in ({},{'secret':'PRIVATE_SYNTHETIC_PROOF'}):
+            out,err=StringIO(),StringIO()
+            with patch.object(s,'admitted',return_value=('7',INFRA,SOURCE)) as admit, \
+                 patch.object(p.plan,'image_observation',return_value={'status':'image-attested','digest':DIGEST}), \
+                 patch.object(s,'operate',return_value={**receipt,'reader_sha':'f'*40,**extra}), \
+                 patch.dict(s.os.environ,{'OCI_PRIVATE_KEY':'PRIVATE_SYNTHETIC_PROOF'}),redirect_stdout(out),redirect_stderr(err):
+                code=s.main();self.assertNotIn('OCI_PRIVATE_KEY',admit.call_args.args[0])
+            if extra:self.assertEqual(code,1);self.assertEqual(out.getvalue(),'')
+            else:self.assertEqual(code,0);self.assertEqual(json.loads(out.getvalue().split(' ',1)[1]),receipt)
+            self.assertNotIn('PRIVATE_SYNTHETIC_PROOF',out.getvalue()+err.getvalue())
+
     def test_controller_first_mode_explicit(self):
         control=Mock(return_value={'runtime_started':True,'publication_authorized':False})
         admit=Mock();start=Mock();self.assertTrue(s.operate({},admit=admit,start=start,controller=control)['runtime_started'])

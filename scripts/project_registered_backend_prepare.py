@@ -224,8 +224,36 @@ def operate(env,*,sdk=None,root=ROOT,admit=admitted,image=plan.image_observation
             'mongo':'metadata-exact','identity':'active-proof-exact','dns':'absent','runtime_started':started,
             'publication_authorized':False}
 
+# The public receipt is constructed *before* opening any private provider
+# credential. Never serialize the result of a secret-bearing controller.
+PUBLIC_CONTEXT_KEYS=("GITHUB_REPOSITORY","GITHUB_REPOSITORY_ID","GITHUB_REF","GITHUB_EVENT_NAME",
+    "GITHUB_RUN_ATTEMPT","GITHUB_SHA","GITHUB_ACTOR","GITHUB_TRIGGERING_ACTOR","REQUEST_ID","DISPATCH_ISSUE",
+    "INFRA_SHA","SOURCE_SHA","PROJECT","CONFIRM")
+
+def public_receipt(request,infra,source,digest):
+    require(dispatch.NUMBER.fullmatch(request) and dispatch.SHA.fullmatch(infra)
+        and dispatch.SHA.fullmatch(source) and dispatch.DIGEST.fullmatch(digest),'receipt-admission')
+    return {'request_id':request,'infra_sha':infra,'source_sha':source,'image_digest':digest,
+            'project':PROJECT,'environment':'staging','tunnel':'configured','runtime_custody':'exact',
+            'mongo':'metadata-exact','identity':'active-proof-exact','dns':'absent','runtime_started':False,
+            'publication_authorized':False}
+
 def main():
-    try:print('REGISTERED_BACKEND_PREPARED '+json.dumps(operate(os.environ),sort_keys=True));return 0
+    try:
+        public_env={key:os.getenv(key,"") for key in PUBLIC_CONTEXT_KEYS}
+        request,infra,source=phase('public-admission',lambda:admitted(public_env))
+        candidate=phase('signed-image-admission',lambda:plan.image_observation(source))
+        require(candidate.get('status')=='image-attested','signed-image-admission')
+        receipt=public_receipt(request,infra,source,candidate.get('digest',''))
+        def admitted_image(current):
+            require(current==source,'game-source-superseded')
+            return candidate
+        result=operate(os.environ,image=admitted_image)
+        # Allow only the known metadata result internally, never print it.
+        require(isinstance(result,dict) and set(result)==set(receipt)|{'reader_sha'}
+                and isinstance(result['reader_sha'],str) and dispatch.SHA.fullmatch(result['reader_sha'])
+                and all(type(result[key]) is type(value) and result[key]==value for key,value in receipt.items()),'receipt-mismatch-inspect')
+        print('REGISTERED_BACKEND_PREPARED '+json.dumps(receipt,sort_keys=True));return 0
     except Blocked as exc:print('REGISTERED_BACKEND_PREPARE_BLOCKED phase='+str(exc),file=sys.stderr)
     except Exception:print('REGISTERED_BACKEND_PREPARE_BLOCKED phase=unverified',file=sys.stderr)
     return 1
