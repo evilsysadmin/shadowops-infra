@@ -321,3 +321,24 @@ The readers-only path reuses the already installed pinned OCI SDK and gh; it
 does not install packages, replace Compose files, enable or reload backup
 timers, read credentials, create a schema, restart Identity or deploy a game.
 A later explicit protected workflow performs the preparation and verification.
+
+### Reader maintenance and backup diagnostics
+
+The snapshot data allowlist includes the registered `blackprotocol` and
+`universe-portal` staging audiences, without extending legacy issuance or
+accepting unregistered history. Both schemas 2 and 3 preserve that history.
+
+A reviewed reader update requires the same owner bootstrap and candidate
+`prepare` before `refresh`. The prepare operation derives the exact existing Vault
+bundle again. It may atomically rebind only the candidate backup's
+`reader_sha` and `readers_sha256` after proving the old fingerprint from
+the exact ancestor Git objects. All private material must compare equal;
+mounted or unsafe files, changed credentials, unrelated reader ancestry and
+old evidence are rejected. The old encrypted snapshots are retained. The
+new fingerprint requires a fresh backup and isolated restore receipt.
+
+A blocked root backup reports only fixed phase/reason categories (for
+example, `backup/application-history`, `backup/atlas-transport`,
+`restore/restore-command`, or `verify/restore-evidence`). The dispatcher
+accepts only these enumerated diagnostics, never raw Mongo output or record
+contents. A failed refresh or verify is not activation evidence.

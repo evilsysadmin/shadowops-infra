@@ -11,6 +11,7 @@ import secrets
 import stat
 import subprocess
 import sys
+import tempfile
 
 sys.dont_write_bytecode=True
 LIB=Path("/usr/local/lib/shadowops")
@@ -118,6 +119,70 @@ def validate_existing(path,desired,uid,*,prepare):
     return True
 
 
+# This is the exact backup reader fingerprint domain; keep the prior proof
+# independently verifiable even when a new reviewed reader is installed.
+BACKUP_READER_LABELS=(
+    "host/identity-atlas-staging-backup-v3.py",
+    "scripts/identity_staging_atlas_backup_v3.py",
+    "scripts/identity_staging_atlas_backup.py",
+    "scripts/identity_staging_backup.py",
+    "scripts/identity_staging_atlas_restore.py",
+    "scripts/identity_staging_atlas_lock.py",
+)
+
+
+def verify_backup_predecessor(old,new):
+    from identity_staging_atlas_backup_v3 import readers_digest
+    check(SHA.fullmatch(old["reader_sha"]) and SHA.fullmatch(new["reader_sha"])
+          and old["reader_sha"]!=new["reader_sha"])
+    check(git("rev-parse","--verify","HEAD").decode("ascii").strip()==new["reader_sha"])
+    git("merge-base","--is-ancestor",old["reader_sha"],new["reader_sha"])
+    expected=readers_digest({label:git("show",old["reader_sha"]+":"+label)
+                             for label in BACKUP_READER_LABELS})
+    check(expected==old["readers_sha256"])
+
+
+def inspect_backup_rebind(path,desired,*,prepare,verify_prior=verify_backup_predecessor,uid=0):
+    """Only candidate reader metadata can change; never rotate private material."""
+    from identity_staging_atlas_backup_v3 import validate_v3_config
+    validate_v3_config(desired)
+    try: meta=path.lstat()
+    except FileNotFoundError: return False,None
+    check(stat.S_ISREG(meta.st_mode) and meta.st_uid==uid and meta.st_gid==uid
+          and meta.st_nlink==1 and not meta.st_mode&0o077 and meta.st_size<=131072)
+    previous=prepare.load_private(path,uid)
+    validate_v3_config(previous)
+    check(not prepare.candidate_is_mounted(path))
+    if previous==desired: return True,None
+    excluded={"reader_sha","readers_sha256"}
+    check({k:v for k,v in previous.items() if k not in excluded}
+          =={k:v for k,v in desired.items() if k not in excluded})
+    verify_prior(previous,desired)
+    return True,previous
+
+
+def replace_backup_reader(path,previous,desired,*,prepare,verify_prior=verify_backup_predecessor,uid=0):
+    # Caller holds the common exclusive Identity lock. Only this fixed
+    # candidate file changes, and its actual key/credential bytes are retained.
+    check(inspect_backup_rebind(path,desired,prepare=prepare,verify_prior=verify_prior,uid=uid)==(True,previous))
+    fd,temp=tempfile.mkstemp(dir=path.parent,prefix=".atlas-v3-reader-")
+    try:
+        os.fchmod(fd,0o400)
+        os.fchown(fd,uid,uid)
+        with os.fdopen(fd,"w") as stream:
+            json.dump(desired,stream,separators=(",",":"))
+            stream.flush()
+            os.fsync(stream.fileno())
+        check(inspect_backup_rebind(path,desired,prepare=prepare,verify_prior=verify_prior,uid=uid)==(True,previous))
+        os.replace(temp,path)
+        parent=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        try: os.fsync(parent)
+        finally: os.close(parent)
+    finally:
+        Path(temp).unlink(missing_ok=True)
+    check(validate_existing(path,desired,uid,prepare=prepare))
+
+
 def prepare_locked(reader,reader_fingerprint,*,observe,load_active,read_bundle,prepare,
                    preflight,admit_image,shared,network_command=output,schema=None,
                    service_path=SERVICE,backup_path=BACKUP,nonce=None):
@@ -131,10 +196,11 @@ def prepare_locked(reader,reader_fingerprint,*,observe,load_active,read_bundle,p
     service,backup=derive(active,bundle,reader,reader_fingerprint)
     # Both destinations must be safe and inactive before either is created.
     service_exists=validate_existing(service_path,service,65532,prepare=prepare)
-    backup_exists=validate_existing(backup_path,backup,0,prepare=prepare)
+    backup_exists,prior_backup=inspect_backup_rebind(backup_path,backup,prepare=prepare)
     check(observe()==previous and load_active(previous["config"])==active and read_bundle()==bundle)
     if not service_exists:prepare._write_new(service_path,service,65532)
     if not backup_exists:prepare._write_new(backup_path,backup,0)
+    elif prior_backup is not None:replace_backup_reader(backup_path,prior_backup,backup,prepare=prepare)
     check(validate_existing(service_path,service,65532,prepare=prepare)
           and validate_existing(backup_path,backup,0,prepare=prepare))
     # Actual collection-scoped runtime/inventory authentication, no cutover.

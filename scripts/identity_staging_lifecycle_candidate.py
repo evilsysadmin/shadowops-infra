@@ -127,6 +127,9 @@ def exact_receipt(state,content,reader,mode):
         for line in output:
             if line in known:
                 raise StageBlocked(known[line])
+            match=re.fullmatch(r'IDENTITY_ATLAS_LIFECYCLE_V3_BLOCKED phase=(admission|state-admission|lock|custody|backup|restore|verify) reason=(application-history|application-history-time|inventory-audit|account-reference|lifecycle-journal|lifecycle-tombstone|atlas-transport|atlas-json|snapshot-bound|restore-leftover|restore-command|restore-rehearsal|reader-fingerprint|backup-evidence|restore-evidence|unverified)',line)
+            if match:
+                raise StageBlocked('host-'+match.group(1)+'-'+match.group(2))
     require(state=='SUCCEEDED' and type(code) is int and code==0
             and mode in OPERATIONS and dispatch.SHA.fullmatch(reader))
     require(len(output)==len(OPERATIONS[mode]))

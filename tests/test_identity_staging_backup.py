@@ -67,7 +67,7 @@ class BackupTests(unittest.TestCase):
   template=value['collections']['staging_application_access_history'][0]
   portal='universe-portal'
   self.assertNotIn(portal,backup.APPLICATIONS)
-  self.assertEqual(backup.REGISTERED_SNAPSHOT_APPLICATIONS,{portal})
+  self.assertIn(portal,backup.REGISTERED_SNAPSHOT_APPLICATIONS)
   entry={**template,'application':portal,'_id':template['subject']+':'+portal}
   value['collections']['staging_application_access_history'].append(entry)
   self.assertEqual(backup.decrypt_snapshot(backup.encrypt_snapshot(value,key),key),value)
@@ -79,6 +79,26 @@ class BackupTests(unittest.TestCase):
    invalid=copy.deepcopy(value)
    invalid['collections']['staging_application_access_history'][-1].update(
     application=app,_id=template['subject']+':'+app,environment=environment)
+   with self.assertRaises(backup.BackupError):backup.validate_snapshot(invalid)
+
+ def test_registered_black_protocol_history_in_both_schemas(self):
+  import json
+  root=Path(__file__).resolve().parents[1]
+  game=json.loads((root/'config/projects/shadowops-black-protocol.json').read_text())
+  app=game['identity']['audience']
+  self.assertEqual(app,'blackprotocol')
+  self.assertEqual(backup.REGISTERED_SNAPSHOT_APPLICATIONS,{'universe-portal',app})
+  self.assertNotIn(app,backup.APPLICATIONS)
+  for fixture in (snapshot_v2,snapshot_v3):
+   value=fixture();key=Fernet.generate_key()
+   history=value['collections']['staging_application_access_history']
+   before=history[0]
+   history.append({**before,'application':app,'_id':before['subject']+':'+app})
+   self.assertEqual(backup.decrypt_snapshot(backup.encrypt_snapshot(value,key),key),value)
+   self.assertEqual(backup.quarantine_restore(value)['collections']['staging_application_access_history'],history)
+   invalid=copy.deepcopy(value)
+   invalid['collections']['staging_application_access_history'][-1].update(
+    application='arbitrary-audience',_id=before['subject']+':arbitrary-audience')
    with self.assertRaises(backup.BackupError):backup.validate_snapshot(invalid)
 
  def test_registered_applications_match_identity_issuer(self):

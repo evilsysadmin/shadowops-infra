@@ -167,7 +167,28 @@ def rehearse_locked(config,state,*,restore=rehearse,expected_uid=0,now=None):
     return receipt['backup_sha256']
 
 
+# Finite diagnostic vocabulary. Never print raw exception text, process
+# output, record content, filesystem paths or credentials.
+DIAGNOSTICS={
+    "Invalid application access summary":"application-history",
+    "Invalid application access timestamps":"application-history-time",
+    "Invalid inventory audit record":"inventory-audit",
+    "Invalid staging account reference":"account-reference",
+    "Invalid native lifecycle journal record":"lifecycle-journal",
+    "Retirement journal and account tombstone disagree":"lifecycle-tombstone",
+    "Atlas snapshot transport failed":"atlas-transport",
+    "Atlas snapshot JSON invalid":"atlas-json",
+    "Snapshot exceeds bounded pilot size":"snapshot-bound",
+    "Previous restore container requires operator cleanup":"restore-leftover",
+    "Isolated restore command failed":"restore-command",
+    "Lifecycle restore rehearsal failed":"restore-rehearsal",
+    "Installed lifecycle reader fingerprint mismatch":"reader-fingerprint",
+    "Recent authenticated lifecycle schema 3 backup required":"backup-evidence",
+    "Recent matching lifecycle schema 3 restore evidence required":"restore-evidence",
+}
+
 def main():
+    phase='admission'
     try:
         if os.geteuid()!=0 or sys.argv[1:] not in (['backup'],['rehearse'],['verify'],['refresh'],['readers']):
             raise BackupError('Invalid lifecycle candidate command')
@@ -176,35 +197,44 @@ def main():
         if operation=='readers':
             print('IDENTITY_ATLAS_LIFECYCLE_V3_READERS readers_sha256='+installed_readers_digest())
             return 0
+        phase='state-admission'
         trusted_parents(STATE)
         private_directory(STATE)
         lock=existing_read_lock if operation=='verify' else exclusive
+        phase='lock'
         with lock(STATE):
             pending=STATE/'atlas-deploy-pending.json'
             if pending.exists() or pending.is_symlink():
                 raise BackupError('Pending transition requires reconciliation')
+            phase='custody'
             config=private_config()
             if operation=='refresh':
                 # One exclusive lock covers the entire candidate journey.
+                phase='backup'
                 captured=backup_locked(config,STATE)
+                phase='restore'
                 restored=rehearse_locked(config,STATE)
+                phase='verify'
                 admitted=require_v3_restore(config,STATE)
                 if captured!=restored or captured!=admitted['receipt']['sha256']:
                     raise BackupError('Lifecycle candidate journey digest changed')
                 print('IDENTITY_ATLAS_LIFECYCLE_V3_REFRESHED reader_sha='+config['reader_sha']+' backup_sha256='+captured)
             elif operation=='backup':
+                phase='backup'
                 digest=backup_locked(config,STATE)
                 print('IDENTITY_ATLAS_LIFECYCLE_V3_BACKUP_OK reader_sha='+config['reader_sha']+' backup_sha256='+digest)
             elif operation=='rehearse':
+                phase='restore'
                 digest=rehearse_locked(config,STATE)
                 print('IDENTITY_ATLAS_LIFECYCLE_V3_RESTORE_OK reader_sha='+config['reader_sha']+' backup_sha256='+digest)
             else:
+                phase='verify'
                 admitted=require_v3_restore(config,STATE)
                 print('IDENTITY_ATLAS_LIFECYCLE_V3_VERIFIED reader_sha='+config['reader_sha']+' backup_sha256='+admitted['receipt']['sha256'])
         return 0
-    except Exception:
-        # Fixed category only; never raw paths, credentials, Docker output or records.
-        print('IDENTITY_ATLAS_LIFECYCLE_V3_BLOCKED',file=sys.stderr)
+    except Exception as exc:
+        reason=DIAGNOSTICS.get(str(exc),'unverified') if isinstance(exc,BackupError) else 'unverified'
+        print('IDENTITY_ATLAS_LIFECYCLE_V3_BLOCKED phase='+phase+' reason='+reason,file=sys.stderr)
         return 1
 
 
