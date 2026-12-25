@@ -1,0 +1,104 @@
+name: Project registered staging Identity consumer
+run-name: Identity consumer ${{ inputs.project || 'contracts' }} ${{ inputs.mode || '' }} ${{ inputs.request_id || github.run_id }}
+on:
+  pull_request:
+    paths:
+      - 'scripts/project_registered_consumer_onboard.py'
+      - 'scripts/project_registered_custody.py'
+      - 'host/identity-staging-registered-upgrade.py'
+      - 'scripts/staging_dispatch.py'
+      - 'tests/test_project_registered_consumer_onboard.py'
+      - 'tests/test_staging_dispatch.py'
+      - '.github/workflows/project-registered-consumer-onboard.yml'
+      - '.github/workflows/staging-dispatcher.yml'
+  workflow_dispatch:
+    inputs:
+      request_id:
+        required: true
+        type: string
+      infra_sha:
+        required: true
+        type: string
+      reader_sha:
+        required: true
+        type: string
+      project:
+        required: true
+        type: choice
+        options: [tactics-of-matthias]
+      mode:
+        required: true
+        type: choice
+        options: [inspect, reconcile]
+      identity_sha:
+        required: true
+        type: string
+      identity_digest:
+        required: true
+        type: string
+      confirm:
+        required: true
+        type: choice
+        options: [RECONCILE_REGISTERED_STAGING_CONSUMER]
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_project_registered_consumer_onboard.py -v
+      - run: python3 -m unittest discover -s tests -p test_staging_dispatch.py -v
+      - run: python3 -m unittest discover -s tests -p test_identity_staging_registered_upgrade.py -v
+      - run: sudo visudo -cf host/identity-staging.sudoers
+  onboard:
+    needs: contracts
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.repository_id == '1421049151' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'github-actions[bot]' &&
+      github.triggering_actor == 'github-actions[bot]' &&
+      github.run_attempt == '1' &&
+      inputs.infra_sha == github.sha &&
+      inputs.project == 'tactics-of-matthias' &&
+      inputs.confirm == 'RECONCILE_REGISTERED_STAGING_CONSUMER' &&
+      vars.SHADOWOPS_LOCKED_ONBOARDING_ENABLED == 'enabled'
+    runs-on: ubuntu-24.04
+    environment: staging
+    timeout-minutes: 60
+    concurrency:
+      group: shadowops-oci-host-operations
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-oci-sdk
+      - name: Verify installed reader and v3 restore, reconcile one consumer and verify callbacks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          READER_SHA: ${{ inputs.reader_sha }}
+          PROJECT: ${{ inputs.project }}
+          MODE: ${{ inputs.mode }}
+          IDENTITY_SHA: ${{ inputs.identity_sha }}
+          IDENTITY_DIGEST: ${{ inputs.identity_digest }}
+          CONFIRM: ${{ inputs.confirm }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
+        run: python3 scripts/project_registered_consumer_onboard.py
