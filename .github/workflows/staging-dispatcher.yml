@@ -36,7 +36,11 @@ jobs:
       startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-role-writer ') ||
       startsWith(github.event.comment.body, '/shadowops staging identity-consumer-inspect ') ||
       startsWith(github.event.comment.body, '/shadowops staging identity-consumer-reconcile ') ||
+      startsWith(github.event.comment.body, '/shadowops staging backend-first ') ||
+      startsWith(github.event.comment.body, '/shadowops staging backend-dns ') ||
+      startsWith(github.event.comment.body, '/shadowops staging backend-r2-bucket ') ||
       startsWith(github.event.comment.body, '/shadowops staging backend-prepare ') ||
+      startsWith(github.event.comment.body, '/shadowops staging backend-tunnel-inspect ') ||
       startsWith(github.event.comment.body, '/shadowops staging backend-plan ') ||
       startsWith(github.event.comment.body, '/shadowops staging backend-mongo-prepare ') ||
       startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-v3-verify ') ||

@@ -67,6 +67,69 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaises(d.Blocked):
             verify(context={**env,"INFRA_SHA":IDENTITY})
 
+    def test_read_only_backend_tunnel_inspect_dispatch_is_fixed(self):
+        body=f"/shadowops staging backend-tunnel-inspect tactics-of-matthias {INFRA} {IDENTITY}"
+        self.event["comment"]["body"]=body
+        self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.BACKEND_TUNNEL_INSPECT_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[project]=tactics-of-matthias","-f",f"inputs[source_sha]={IDENTITY}",
+            "-f","inputs[confirm]=INSPECT_REGISTERED_STAGING_TUNNEL")
+        for bad in (body+" extra",body.replace("tactics-of-matthias","other"),body.replace("staging","production")):
+            self.event["comment"]["body"]=bad
+            call=Mock()
+            with self.assertRaises(d.Blocked):
+                d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
+    def test_backend_dns_dispatch_is_owner_exact_first_run_only(self):
+        body=f"/shadowops staging backend-dns tactics-of-matthias {INFRA} {IDENTITY} 12345"
+        self.event["comment"]["body"]=body
+        self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.BACKEND_DNS_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[project]=tactics-of-matthias","-f",f"inputs[source_sha]={IDENTITY}",
+            "-f","inputs[first_run_id]=12345","-f","inputs[confirm]=PUBLISH_REGISTERED_STAGING_BACKEND_DNS")
+        for bad in (body+" extra",body.replace("12345","abc"),body.replace("staging","production")):
+            self.event["comment"]["body"]=bad
+            call=Mock()
+            with self.assertRaises(d.Blocked):
+                d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
+    def test_registered_r2_bucket_dispatch_uses_fixed_exact_project_and_mode(self):
+        for mode,confirm in (("inventory",""),("create","tactics-staging-private")):
+            body=f"/shadowops staging backend-r2-bucket {mode} tactics-of-matthias {INFRA}"
+            self.event["comment"]["body"]=body
+            self.current_comment["body"]=body
+            call=Mock(side_effect=[self.event["issue"],self.current_comment,{"object":{"sha":INFRA}},None])
+            d.dispatch(self.event,self.env,NOW,call)
+            call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.REGISTERED_R2_BUCKET_WORKFLOW}/dispatches",
+                "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+                "-f","inputs[project]=tactics-of-matthias","-f",f"inputs[operation]={mode}",
+                "-f",f"inputs[confirm_bucket]={confirm}")
+        for invalid in (body+" extra",body.replace("create","delete"),body.replace("tactics-of-matthias","other"),body.replace("staging","production")):
+            self.event["comment"]["body"]=invalid
+            call=Mock()
+            with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
+    def test_registered_r2_child_rechecks_owner_sha_exact_bucket_confirmation(self):
+        body=f"/shadowops staging backend-r2-bucket create tactics-of-matthias {INFRA}"
+        self.current_comment["body"]=body
+        env={**self.env,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_ACTOR":"github-actions[bot]",
+             "GITHUB_TRIGGERING_ACTOR":"github-actions[bot]","REQUEST_ID":"456","INFRA_SHA":INFRA,
+             "PROJECT":"tactics-of-matthias","OPERATION":"create","CONFIRM_BUCKET":"tactics-staging-private"}
+        def verify(e=env,comment=self.current_comment,main=INFRA):
+            return d.admit_registered_r2_bucket(e,NOW,Mock(side_effect=[self.event["issue"],comment,{"object":{"sha":main}}]))
+        self.assertTrue(verify())
+        for patch in ({"CONFIRM_BUCKET":"foreign"},{"OPERATION":"inventory"},{"PROJECT":"other"},{"GITHUB_TRIGGERING_ACTOR":"someone"}):
+            with self.assertRaises(d.Blocked):verify({**env,**patch})
+        with self.assertRaises(d.Blocked):verify(main=IDENTITY)
+        with self.assertRaises(d.Blocked):verify(comment={**self.current_comment,"updated_at":"2026-12-23T21:24:01Z"})
+
     def test_exact_owner_dispatch(self):
         self.assertIn("request_id=456", d.dispatch(self.event, self.env, NOW, self.call))
         self.assertEqual(self.call.call_count, 4)
@@ -152,6 +215,19 @@ class DispatchTests(unittest.TestCase):
             "-f","inputs[project]=tactics-of-matthias","-f",f"inputs[source_sha]={IDENTITY}",
             "-f","inputs[confirm]=PREPARE_REGISTERED_STAGING_BACKEND")
         for invalid in (body+" extra",body.replace("tactics-of-matthias","pawn-action"),body.replace("prepare","delete")):
+            self.event["comment"]["body"]=invalid;call=Mock()
+            with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
+    def test_registered_backend_first_requires_exact_successful_prepare_run_id(self):
+        body=f"/shadowops staging backend-first tactics-of-matthias {INFRA} {IDENTITY} 12345"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.BACKEND_FIRST_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[project]=tactics-of-matthias","-f",f"inputs[source_sha]={IDENTITY}","-f","inputs[prepare_run_id]=12345",
+            "-f","inputs[confirm]=START_REGISTERED_STAGING_BACKEND_FIRST")
+        for invalid in (body+" extra",body.replace("12345","0"),body.replace("tactics-of-matthias","pawn-action")):
             self.event["comment"]["body"]=invalid;call=Mock()
             with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
             call.assert_not_called()
