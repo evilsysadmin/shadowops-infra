@@ -1596,3 +1596,16 @@ project resource hashes, source SHAs and GitHub request/run IDs. The tunnel
 is configured without DNS, and the runtime is not started. Final metadata
 proves only preparation; the first-release controller and protected publication
 require independent live evidence.
+
+Once an exact preparation run is successful, the separate owner request
+`/shadowops staging backend-first tactics-of-matthias INFRA_SHA SOURCE_SHA PREPARE_RUN_ID`
+revalidates the original prepare workflow, its unchanged owner request, and
+current source/Infra ancestry. It reuses the same host, Identity and dedicated
+Mongo checks but opens the resource ledger read-only: both durable resource
+hashes must exist, the exact configured tunnel and token must match the runtime
+Vault bytes, and DNS must still be absent. No provider creation or update is
+available on this path. One root first-release command starts the API only
+following fresh admission and verifies its exact source/readiness before starting
+the tunnel. A failure rolls back only this newly-created private runtime;
+uncertain outcomes stop for inspection. DNS and authenticated private-R2
+publication remain separate steps, never inferred from a green CI result.

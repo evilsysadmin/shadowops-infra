@@ -97,9 +97,14 @@ HOST_BLOCK_REASONS=(
     'image-attestation-unverified','lock-busy','unverified-host-state')
 HOST_BLOCK_PREFIX='REGISTERED_BACKEND_HOST_PLAN_BLOCKED reason='
 
-def host_command(infra,source,digest,wrapper_sha):
-    require(dispatch.SHA.fullmatch(infra) and dispatch.SHA.fullmatch(source) and dispatch.DIGEST.fullmatch(digest)
+def host_command(infra,source,digest,wrapper_sha,*,action='inspect'):
+    require(action in ('inspect','first') and dispatch.SHA.fullmatch(infra) and dispatch.SHA.fullmatch(source) and dispatch.DIGEST.fullmatch(digest)
             and re.fullmatch('[a-f0-9]{64}',wrapper_sha))
+    if action=='first':
+        return ('set -eu\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\nexport PATH\n'
+            +f'test -f {WRAPPER} && test ! -L {WRAPPER} && test "$(stat -c %u:%a {WRAPPER})" = 0:755 || exit 1\n'
+            +f"printf '%s  %s\\n' {wrapper_sha} {WRAPPER} | sha256sum --check --status\n"
+            +f'sudo --non-interactive {WRAPPER} {action} {PROJECT} {infra} {source} {digest}\n')
     # OCI text output can omit stderr. Capture it privately and emit a fixed
     # marker for known blocked reasons, not an arbitrary command diagnostic.
     # OCI Run Command inline TEXT is limited to 4 KiB, and returned TEXT to
@@ -165,7 +170,9 @@ def operate(env,*,sdk=None,root=ROOT,admit=admitted,image=plan.image_observation
             public=dispatch.identity_release,host_find=verified_run_command_host,inspect_host=host_inspect,
             inspect_identity=consumer.run_once,admit_identity_reader=consumer.source_admission,identity_read=read_identity,mongo_read=read_verified_candidate,
             atlas_factory=AtlasClient,mongo_factory=GameMongoVault,cf_factory=provider.Client,
-            tunnel_factory=provider.Tunnel,vault_factory=provider.Vault,journal_factory=journal.Journal):
+            tunnel_factory=provider.Tunnel,vault_factory=provider.Vault,journal_factory=journal.Journal,
+            mode='prepare',first=None):
+    require(mode in ('prepare','first') and (callable(first) if mode=='first' else first is None),'operation-mode-invalid')
     request,infra,source=phase('owner-source-admission',lambda:admit(env))
     require(all(env.get(name) for name in REQUIRED),'missing-staging-configuration')
     candidate=phase('signed-image-admission',lambda:image(source))
@@ -211,27 +218,46 @@ def operate(env,*,sdk=None,root=ROOT,admit=admitted,image=plan.image_observation
         require(isinstance(observed,dict) and hmac.compare_digest(json.dumps(observed,sort_keys=True),json.dumps(mongo,sort_keys=True)), 'mongo-custody-changed')
     cf=phase('provider-client',lambda:cf_factory(env['CLOUDFLARE_ACCOUNT_ID'],env['CLOUDFLARE_API_TOKEN']))
     tunnel=phase('provider-contract',lambda:tunnel_factory(PROJECT,cf,root=root))
-    ledger=phase('provider-ledger',lambda:journal_factory(PROJECT,env,root=root))
+    ledger=phase('provider-ledger',lambda:journal_factory(PROJECT,env,root=root,**({'read_only':True} if mode=='first' else {})))
     receipts=phase('provider-ledger-read',ledger.lookup)
     owned_tunnel=phase('tunnel-inventory',lambda:tunnel.resolve_owned(receipts.get('tunnel')))
     owned_vault=phase('runtime-vault-inventory',lambda:runtime.resolve_owned(receipts.get('vault')))
     require(tunnel.inspect(owned_tunnel)['dns']=='absent','backend-dns-already-present')
     fence()
-    tunnel_id,token=phase('tunnel-prepare-unverified-inspect',lambda:tunnel.prepare(owned_tunnel,fence=fence,
-        record=lambda value:ledger.record('tunnel',value,fence=fence)))
+    if mode=='first':
+        require(set(receipts)=={'tunnel','vault'} and owned_tunnel and owned_vault,'provider-preparation-absent')
+        tunnel_id=owned_tunnel
+        token=phase('existing-tunnel-token',lambda:tunnel.read_token(tunnel_id))
+    else:
+        tunnel_id,token=phase('tunnel-prepare-unverified-inspect',lambda:tunnel.prepare(owned_tunnel,fence=fence,
+            record=lambda value:ledger.record('tunnel',value,fence=fence)))
     bundle={'schema_version':1,'project':PROJECT,'environment':'staging','mongo_uri':uri,
         'identity_service_proof':identity_bound[0],'tunnel_token':token}
     backend.runtime_env(PROJECT,bundle,root=root)
-    vault_id=phase('runtime-custody-unverified-inspect',lambda:runtime.ensure(owned_vault,bundle,fence=fence,
-        record=lambda value:ledger.record('vault',value,fence=fence),request_id=request))
+    if mode=='first':
+        vault_id=owned_vault
+        require(phase('runtime-custody-readback',lambda:runtime.read_exact(vault_id,bundle,fence=fence)) is True,'runtime-custody-readback')
+    else:
+        vault_id=phase('runtime-custody-unverified-inspect',lambda:runtime.ensure(owned_vault,bundle,fence=fence,
+            record=lambda value:ledger.record('vault',value,fence=fence),request_id=request))
     final=phase('provider-readback',ledger.lookup)
     require(final=={'tunnel':journal.resource_hash(PROJECT,'tunnel',tunnel_id),'vault':journal.resource_hash(PROJECT,'vault',vault_id)},'provider-ledger-mismatch')
     observed=phase('tunnel-readback',lambda:tunnel.inspect(tunnel_id));require(observed['tunnel']=='converged' and observed['dns']=='absent','tunnel-readback')
     again=phase('mongo-metadata-recheck',lambda:mongo_read(atlas,env['IDENTITY_ATLAS_PROJECT_ID'],anchors,store,fence=source_fence,root=root))
     require(again==mongo,'mongo-custody-changed');fence()
+    started=False
+    if mode=='first':
+        # No provider writes are possible on the first-release path. Recheck
+        # exact owned tunnel and fixed runtime bytes, then run one root command.
+        require(tunnel.inspect(tunnel_id)==observed,'tunnel-changed')
+        require(runtime.read_exact(vault_id,bundle,fence=fence) is True,'runtime-custody-readback')
+        result=phase('first-release-unverified-inspect',lambda:first(sdk,config,request,host,infra,source,digest,wrapper_hash))
+        require(result=={'schema_version':1,'project':PROJECT,'environment':'staging','infra_sha':infra,
+            'source_sha':source,'digest':digest,'api_ready':True,'tunnel_running':True,'publication_verified':False},'first-release-unverified-inspect')
+        started=True;fence()
     return {'request_id':request,'infra_sha':infra,'source_sha':source,'image_digest':digest,'reader_sha':reader,
             'project':PROJECT,'environment':'staging','tunnel':'configured','runtime_custody':'exact',
-            'mongo':'metadata-exact','identity':'active-proof-exact','dns':'absent','runtime_started':False,
+            'mongo':'metadata-exact','identity':'active-proof-exact','dns':'absent','runtime_started':started,
             'publication_authorized':False}
 
 # The public receipt is constructed *before* opening any private provider
