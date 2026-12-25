@@ -19,15 +19,17 @@ allowlisted project metadata or deployment inventory.
   public HTTPS GETs to each discovered main, current or historic hostname
   at `/` and `/release.json`. There are no browser cookies, redirects,
   Identity tokens, TLS exceptions, provider writes, or deploys.
-- Uses the bare Cloudflare `GET /deployments` endpoint for each
-  allowlisted project, matching the existing rollback inventory. The previous
-  explicit `page=1&per_page=100` returned HTTP 400 across six live Pages
-  projects. This initial compatibility pass inspects only the returned
-  deployment page and probes at most 28 hostnames per project.
-  **Historic coverage always stays NOT_FULLY_VERIFIED** until a separately
-  verified pagination scheme with Cloudflare's real result_info is added.
-  Missing/foreign records, limits and network errors likewise never count
-  as protected.
+- Uses Cloudflare's documented [deployment pagination](https://developers.cloudflare.com/pages/configuration/api/):
+  page begins at 1, `per_page=25` is the documented maximum (100 returned
+  HTTP 400). The read-only client verifies result_info counts, page numbers,
+  stable totals and unique deployment IDs, then rechecks the first page
+  after the walk. It includes provider-returned project aliases, never
+  guessed aliases. A missing/malformed result_info, duplicate ID, changing
+  inventory, request failure or the 10-page bound keeps inventory incomplete;
+  at most 100 hostnames per project are probed, with skipped hosts counted.
+  Full inventory and all tested guest denials are not proof of a signed-in
+  game or of all future deployments. The page walk is not a transactional
+  provider snapshot.
 - Any tested historical hostname returning HTTP 200 or 206 is flagged as
   REVIEW_ANONYMOUS_200, including a possible login shell. The response
   body and project secrets are never included in the log. A 401/403/404
