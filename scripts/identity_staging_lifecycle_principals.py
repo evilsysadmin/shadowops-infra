@@ -55,9 +55,9 @@ def tags(bundle,kind):
             {"key":"candidate","value":bundle["nonce"]},{"key":"purpose","value":kind}]
 
 
-def verify_user(value,bundle,kind):
+def verify_user(value,bundle,kind,*,role=None):
     row=bundle["credentials"][kind]
-    expected_roles=[{"databaseName":"admin","roleName":ROLES[kind]}]
+    expected_roles=[{"databaseName":"admin","roleName":role if role is not None else ROLES[kind]}]
     require(isinstance(value,dict))
     roles=value.get("roles")
     require(isinstance(roles,list) and len(roles)==1 and isinstance(roles[0],dict)
@@ -138,6 +138,10 @@ def ensure(client, project, uris, store, *, fence, pause=time.sleep):
 
 class CandidateVault:
     """Fixed new candidate custody only; preserve existing active Vault secrets."""
+    name=SECRET_NAME
+    tags=TAGS
+    description="ShadowOps staging Identity lifecycle candidate (not active)"
+    retry_prefix="identity-staging-lifecycle-v3:"
     def __init__(self,sdk,config,request_id):
         from chronicles_api_provision import resolve_vault
         from oci_control_plane import resolve_existing_host, DEFAULT_REGION
@@ -156,23 +160,23 @@ class CandidateVault:
     def _row(self):
         try:
             rows=self.sdk.pagination.list_call_get_all_results(
-                self.client.list_secrets,self.compartment,vault_id=self.vault,name=SECRET_NAME).data
+                self.client.list_secrets,self.compartment,vault_id=self.vault,name=self.name).data
         except Exception:
             raise PrincipalBlocked("Identity candidate Vault inventory unavailable") from None
         require(isinstance(rows,list) and len(rows)<=1)
         if not rows:return None
         row=rows[0]
         require(isinstance(row.id,str) and row.id.startswith("ocid1.vaultsecret.")
-                and row.secret_name==SECRET_NAME and row.vault_id==self.vault
+                and row.secret_name==self.name and row.vault_id==self.vault
                 and row.key_id==self.key and row.compartment_id==self.compartment
-                and row.lifecycle_state=="ACTIVE" and row.freeform_tags==TAGS)
+                and row.lifecycle_state=="ACTIVE" and row.freeform_tags==self.tags)
         return row
 
     def load(self):
         row=self._row()
         if row is None:return None
         try:
-            value=self.reader.get_secret_bundle_by_name(secret_name=SECRET_NAME,
+            value=self.reader.get_secret_bundle_by_name(secret_name=self.name,
                 vault_id=self.vault,stage="CURRENT").data
             require(value.secret_id==row.id)
             content=value.secret_bundle_content.content
@@ -193,9 +197,9 @@ class CandidateVault:
                 content_type="BASE64",stage="CURRENT",content=base64.b64encode(raw).decode())
             details=self.sdk.vault.models.CreateSecretDetails(
                 compartment_id=self.compartment,vault_id=self.vault,key_id=self.key,
-                secret_name=SECRET_NAME,freeform_tags=TAGS,
-                description="ShadowOps staging Identity lifecycle candidate (not active)",secret_content=content)
-            token=hashlib.sha256(("identity-staging-lifecycle-v3:"+self.request_id).encode()).hexdigest()
+                secret_name=self.name,freeform_tags=self.tags,
+                description=self.description,secret_content=content)
+            token=hashlib.sha256((self.retry_prefix+self.request_id).encode()).hexdigest()
             result=self.sdk.vault.VaultsClientCompositeOperations(self.client).create_secret_and_wait_for_state(
                 details,wait_for_states=["ACTIVE"],waiter_kwargs={"max_interval_seconds":5,"max_wait_seconds":300},
                 operation_kwargs={"opc_retry_token":token,"retry_strategy":self.sdk.retry.NoneRetryStrategy()}).data

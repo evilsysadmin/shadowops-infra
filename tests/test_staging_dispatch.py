@@ -127,6 +127,22 @@ class DispatchTests(unittest.TestCase):
                 d.dispatch(self.event,self.env,NOW,call)
             call.assert_not_called()
 
+    def test_lifecycle_writer_dispatch_exact_backup_receipt(self):
+        digest="c"*64
+        body=f"/shadowops staging identity-lifecycle-role-writer {INFRA} {IDENTITY} 12345 {digest}"
+        self.event["comment"]["body"]=body
+        self.current_comment["body"]=body
+        call=Mock(side_effect=[self.event["issue"],self.current_comment,{"object":{"sha":INFRA}},None])
+        d.dispatch(self.event,self.env,NOW,call)
+        call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.LIFECYCLE_PLAN_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f",f"inputs[reader_sha]={IDENTITY}","-f","inputs[evidence_run]=12345",
+            "-f",f"inputs[backup_sha256]={digest}","-f","inputs[confirm]=CREATE_STAGING_LIFECYCLE_WRITER")
+        for invalid in (body+" extra",body.replace("12345","0"),body.replace(digest,"invalid"),body.replace("role-writer","role-activate")):
+            self.event["comment"]["body"]=invalid
+            with self.assertRaises(d.Blocked):
+                d.authorize(self.event,self.env,NOW)
+
     def test_lifecycle_role_plan_dispatch_fixed_no_mutation(self):
         body=f"/shadowops staging identity-lifecycle-role-plan {INFRA}"
         self.event["comment"]["body"]=body
