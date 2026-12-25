@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""One first registered staging backend start, after exact prepared custody.
+
+No provider mutation or DNS, one signed root transaction only, retained rollback.
+The original prepare run and hash ledger must be independently admitted.
+"""
+import datetime as dt
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+import staging_dispatch as dispatch
+import project_registered_backend_prepare as prepare
+import project_registered_backend_journal as journal
+from oci_control_plane import verified_run_command_host, DEFAULT_REGION
+
+PROJECT=prepare.PROJECT
+CONFIRM='START_REGISTERED_STAGING_BACKEND_FIRST'
+
+
+def require(ok,reason='first-admission-blocked'):
+    if not ok:raise prepare.Blocked(reason)
+
+
+def admitted(env,*,now=None,call=dispatch.gh,ancestry=None):
+    dispatch.check_context(env,'workflow_dispatch')
+    request,issue,infra,source,prepared=(env.get(key,'') for key in ('REQUEST_ID','DISPATCH_ISSUE','INFRA_SHA','SOURCE_SHA','PREPARE_RUN_ID'))
+    require(dispatch.NUMBER.fullmatch(request) and dispatch.NUMBER.fullmatch(issue) and dispatch.NUMBER.fullmatch(prepared)
+        and infra==env['GITHUB_SHA'] and dispatch.SHA.fullmatch(source) and env.get('PROJECT')==PROJECT and env.get('CONFIRM')==CONFIRM
+        and env.get('GITHUB_ACTOR')=='github-actions[bot]' and env.get('GITHUB_TRIGGERING_ACTOR')=='github-actions[bot]')
+    prefix='repos/'+dispatch.REPO
+    current=call(prefix+'/issues/'+issue);comment=call(prefix+'/issues/comments/'+request)
+    require(current['state']=='open' and 'pull_request' not in current and str(current['number'])==issue
+        and dispatch.owner(current['user']) and current['author_association']=='OWNER')
+    require(comment['id']==int(request) and dispatch.owner(comment['user']) and comment['author_association']=='OWNER'
+        and comment['issue_url']=='https://api.github.com/'+prefix+'/issues/'+issue
+        and comment['created_at']==comment['updated_at']
+        and comment['body']==f'/shadowops staging backend-first {PROJECT} {infra} {source} {prepared}')
+    instant=now or dt.datetime.now(dt.timezone.utc)
+    created=journal.moment(comment['created_at']);require(dt.timedelta(0)<=instant-created<=dt.timedelta(hours=2))
+    require(call(prefix+'/git/ref/heads/main')['object']['sha']==infra,'infra-superseded')
+    repo=call('repos/evilsysadmin/'+PROJECT)
+    require(repo.get('id')==prepare.backend.target(PROJECT)['source_repository_id'] and repo.get('full_name')=='evilsysadmin/'+PROJECT
+        and repo.get('private') is False and repo.get('default_branch')=='main'
+        and call('repos/evilsysadmin/'+PROJECT+'/git/ref/heads/main')['object']['sha']==source,'game-source-superseded')
+    run=call(prefix+'/actions/runs/'+prepared)
+    match=re.fullmatch(r'Registered backend prepare tactics-of-matthias ([1-9][0-9]{0,18})',run.get('display_title',''))
+    require(match is not None and run.get('id')==int(prepared) and run.get('event')=='workflow_dispatch'
+        and run.get('path')==journal.WORKFLOW and type(run.get('run_attempt')) is int and run['run_attempt']==1
+        and run.get('head_branch')=='main' and dispatch.SHA.fullmatch(run.get('head_sha',''))
+        and run.get('repository',{}).get('id')==dispatch.REPO_ID and run.get('head_repository',{}).get('id')==dispatch.REPO_ID
+        and journal.bot(run.get('actor')) and journal.bot(run.get('triggering_actor')) and run.get('status')=='completed'
+        and run.get('conclusion')=='success','prepare-run-not-admitted')
+    prior_request=match.group(1);prior=call(prefix+'/issues/comments/'+prior_request);prior_infra=run['head_sha']
+    require(prior.get('id')==int(prior_request) and prior.get('issue_url')==comment['issue_url'] and dispatch.owner(prior.get('user',{}))
+        and prior.get('author_association')=='OWNER' and prior.get('created_at')==prior.get('updated_at')
+        and prior.get('body')==f'/shadowops staging backend-prepare {PROJECT} {prior_infra} {source}'
+        and journal.moment(prior['created_at'])<=journal.moment(run['created_at'])<=journal.moment(run['updated_at'])<=instant,
+        'prepare-request-not-admitted')
+    if ancestry is None:
+        def ancestry(old,new):
+            return subprocess.run(['git','merge-base','--is-ancestor',old,new],cwd=prepare.ROOT,capture_output=True,timeout=30).returncode==0
+    require(ancestry(prior_infra,infra) is True,'prepare-infra-not-ancestor')
+    return request,infra,source
+
+
+def exact_receipt(state,content,infra,source,digest):
+    raw=str(getattr(content,'text','') or '').strip();prefix='REGISTERED_BACKEND_FIRST_RECEIPT '
+    expected={'schema_version':1,'project':PROJECT,'environment':'staging','infra_sha':infra,'source_sha':source,
+                'digest':digest,'api_ready':True,'tunnel_running':True,'publication_verified':False}
+    if (state=='SUCCEEDED' and type(getattr(content,'exit_code',None)) is int and content.exit_code==0
+            and raw.startswith(prefix) and len(raw)<=4096):
+        actual=json.loads(raw[len(prefix):])
+        require(isinstance(actual,dict) and set(actual)==set(expected) and all(type(actual[k]) is type(v) and actual[k]==v for k,v in expected.items()),'first-receipt-unverified-inspect')
+        return actual
+    marker='REGISTERED_BACKEND_FIRST_RECEIPT_BLOCKED reason='
+    known={'first-release-blocked-rollback-verified','first-release-rollback-unverified-stop','runtime-identity-binding-unverified',
+           'runtime-bundle-unverified','host-memory-insufficient','host-disk-insufficient','backend-port-reserved',
+           'installed-policy-source-changed','infra-revision-changed','source-revision-changed','lock-busy',
+           'existing-backend-requires-update-admission'}
+    for line in raw.splitlines():
+        if line.startswith(marker) and line[len(marker):] in known:raise prepare.Blocked(line[len(marker):])
+    raise prepare.Blocked('first-receipt-unverified-inspect')
+
+
+def first_once(sdk,config,request,host,infra,source,digest,wrapper_sha,*,pause=time.sleep,clock=time.monotonic):
+    require(config.get('region')==DEFAULT_REGION and dispatch.NUMBER.fullmatch(request) and verified_run_command_host(sdk,config)==host,'host-binding-changed')
+    compartment,instance=host;models=sdk.compute_instance_agent.models
+    details=models.CreateInstanceAgentCommandDetails(compartment_id=compartment,execution_time_out_in_seconds=1500,
+        target=models.InstanceAgentCommandTarget(instance_id=instance),
+        content=models.InstanceAgentCommandContent(source=models.InstanceAgentCommandSourceViaTextDetails(text=prepare.host_command(infra,source,digest,wrapper_sha,action='first')),
+            output=models.InstanceAgentCommandOutputViaTextDetails(output_type='TEXT')),display_name='registered-backend-first-'+request)
+    client=sdk.compute_instance_agent.ComputeInstanceAgentClient(config)
+    created=prepare.phase('first-submit-unverified-inspect',lambda:client.create_instance_agent_command(
+        create_instance_agent_command_details=details,retry_strategy=sdk.retry.NoneRetryStrategy()).data)
+    require(bool(getattr(created,'id',None)),'first-submit-unverified-inspect')
+    deadline=clock()+1620
+    while clock()<deadline:
+        execution=prepare.phase('first-observation-unverified-inspect',lambda:client.get_instance_agent_command_execution(instance_agent_command_id=created.id,instance_id=instance).data)
+        state=str(getattr(execution,'lifecycle_state','')).upper()
+        if state in prepare.TERMINAL:return exact_receipt(state,getattr(execution,'content',None),infra,source,digest)
+        pause(5)
+    raise prepare.Blocked('first-timeout-inspect-before-retry')
+
+
+def operate(env,*,admit=admitted,start=first_once,controller=prepare.operate):
+    return controller(env,admit=admit,mode='first',first=start)
+
+
+def main():
+    try:print('REGISTERED_BACKEND_FIRST_OK '+json.dumps(operate(os.environ),sort_keys=True));return 0
+    except prepare.Blocked as exc:print('REGISTERED_BACKEND_FIRST_BLOCKED phase='+str(exc),file=sys.stderr)
+    except Exception:print('REGISTERED_BACKEND_FIRST_BLOCKED phase=unverified',file=sys.stderr)
+    return 1
+
+if __name__=='__main__':raise SystemExit(main())

@@ -180,6 +180,15 @@ class Tunnel:
         return {"project": self.project, "environment": "staging", "tunnel": config,
                 "dns": dns, "writes": 0, "publication_authorized": False}
 
+    def read_token(self, owned):
+        """Read exact existing configured tunnel only; no create or configure."""
+        require(isinstance(owned,str) and UUID.fullmatch(owned),"existing tunnel ownership required")
+        state=self.inspect(owned)
+        require(state["tunnel"]=="converged" and state["dns"]=="absent","existing tunnel not prepared")
+        token=self.client.call("GET",self.tunnels+"/"+owned+"/token")["result"]
+        require(isinstance(token,str) and re.fullmatch(r"[A-Za-z0-9._+/=-]{20,4096}",token),"tunnel token unavailable")
+        return token
+
     def prepare(self, owned, *, fence, record):
         """Create only an absent tunnel, record its ID before continuing.
 
@@ -282,6 +291,25 @@ class Vault:
         return {"project": self.project, "environment": "staging",
                 "runtime_custody": "owned-metadata" if self._row(owned) else "absent",
                 "writes": 0, "publication_authorized": False}
+
+    def read_exact(self, owned, bundle, *, fence):
+        """Strictly read-only comparison; cannot create or change custody."""
+        import base64
+        import hmac
+        require(isinstance(owned,str),"runtime custody ownership missing")
+        backend.runtime_env(self.project,bundle,root=self.root)
+        payload=json.dumps(bundle,sort_keys=True,separators=(",",":")).encode()
+        fence();self._row(owned)
+        try:
+            observed=self.reader.get_secret_bundle_by_name(secret_name=self.spec["vault_secret"],vault_id=self.vault,stage="CURRENT").data
+            require(observed.secret_id==owned,"runtime custody identity mismatch")
+            encoded=observed.secret_bundle_content.content
+            require(isinstance(encoded,str) and len(encoded)<=22000,"runtime custody readback invalid")
+            require(hmac.compare_digest(base64.b64decode(encoded,validate=True),payload),"runtime custody bytes differ")
+        except ProviderBlocked:raise
+        except Exception:raise ProviderBlocked("runtime custody readback unverified") from None
+        self._row(owned);fence()
+        return True
 
     def ensure(self, owned, bundle, *, fence, record, request_id):
         import base64

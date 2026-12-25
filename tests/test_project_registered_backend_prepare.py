@@ -87,6 +87,29 @@ class PrepareTests(unittest.TestCase):
             if gate=='mongo':kw['mongo_read']=Mock(return_value=None)
             with self.assertRaises(p.Blocked):self.run_fixture(kw)
             self.assertNotIn('tunnel',seen);self.assertNotIn('vault',seen);self.assertEqual(records,{})
+    def test_first_path_requires_receipts_and_never_mutates_provider(self):
+        seen,records,kw=self.fixture()
+        original=kw['journal_factory'](None,None)
+        tunnel=kw['tunnel_factory'](None,None)
+        vault=kw['vault_factory'](None,None,None)
+        records.update({'tunnel':j.resource_hash(p.PROJECT,'tunnel',TUNNEL),'vault':j.resource_hash(p.PROJECT,'vault',VAULT)})
+        tunnel.resolve_owned=lambda digest:TUNNEL
+        vault.resolve_owned=lambda digest:VAULT
+        tunnel.read_token=Mock(return_value='Z'*40)
+        vault.read_exact=Mock(return_value=True)
+        def first(*a):
+            seen.append('first')
+            return {'schema_version':1,'project':p.PROJECT,'environment':'staging','infra_sha':INFRA,
+                'source_sha':SOURCE,'digest':DIGEST,'api_ready':True,'tunnel_running':True,'publication_verified':False}
+        kw.update(mode='first',first=first)
+        result=self.run_fixture(kw)
+        self.assertTrue(result['runtime_started']);self.assertFalse(result['publication_authorized'])
+        self.assertNotIn('tunnel',seen);self.assertNotIn('vault',seen);self.assertEqual(seen.count('first'),1)
+        self.assertEqual(vault.read_exact.call_count,2)
+        records.clear();seen.clear()
+        with self.assertRaisesRegex(p.Blocked,'provider-preparation-absent'):self.run_fixture(kw)
+        self.assertNotIn('first',seen)
+
     def test_identity_change_before_provider_blocks(self):
         seen,records,kw=self.fixture()
         good=(None,None,None,{'consumers':{'tactics':'soc1_'+'Q'*43}},3,'etag')
