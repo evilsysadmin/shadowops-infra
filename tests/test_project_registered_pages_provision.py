@@ -345,12 +345,14 @@ class RegisteredProvisionTests(unittest.TestCase):
         contracts, rest = text.split("  registered-backend-plan:", 1)
         backend, rest = rest.split("  registered-staging-inspect:", 1)
         # Separate independent jobs: the contract job is credential-free;
-        # the read-only backend job sees presence flags (except its own URI),
-        # not actual Cloudflare/OCI secrets or any publish/apply operation.
+        # the read-only backend job uses existing scoped Vault/Atlas custody,
+        # with Cloudflare presence only and no publish/apply operation.
         self.assertIn("inputs.mode == 'backend-plan'", backend)
         self.assertIn("github.actor == 'github-actions[bot]'", backend)
-        self.assertIn("secrets.TACTICS_STAGING_MONGO_URI", backend)
-        self.assertNotIn("OCI_PRIVATE_KEY: ", backend)
+        self.assertNotIn("TACTICS_STAGING_MONGO_URI", backend)
+        self.assertIn("OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}", backend)
+        self.assertIn("ATLAS_API_PRIVATE_KEY: ${{ secrets.IDENTITY_ATLAS_API_PRIVATE_KEY }}", backend)
+        self.assertIn("setup-oci-sdk", backend)
         self.assertNotIn("CLOUDFLARE_API_TOKEN: ", backend)
         self.assertNotIn("wrangler", backend)
         self.assertNotIn("project_registered_pages_provision.py apply", backend)
