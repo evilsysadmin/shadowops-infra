@@ -72,3 +72,23 @@ Vault CAS, root install, DNS/Pages publication or gameplay takes place on
 merge. A later owner-controlled workflow must establish the exact root
 reader proof, reconcile only the selected custody and verify the resulting
 activation before any game/backend release.
+
+The owner dispatcher admits the exact control-issue commands:
+
+```
+/shadowops staging identity-consumer-inspect tactics-of-matthias INFRA_SHA READER_SHA IDENTITY_SHA IDENTITY_DIGEST
+/shadowops staging identity-consumer-reconcile tactics-of-matthias INFRA_SHA READER_SHA IDENTITY_SHA IDENTITY_DIGEST
+```
+
+`inspect` compares root-attested and Vault-observed custody without a CAS or
+activation. `reconcile` proves the installed root readers, requires a fresh
+schema-3 restore receipt before the CAS, reconciles the selected missing
+proof once (etag protected), observes the exact readback and invokes the
+bounded config-only activation. Main, owner-comment and active public release
+are fenced before and after each call. Every OCI command submits once,
+returns a closed metadata receipt, never uploads artifacts or retries an
+ambiguous write. The workflow serializes with staging host operations and is
+limited to the existing adopted Frankfurt instance and shared Vault. The
+locked onboarding opt-in must be enabled. An active audience is not evidence
+of authenticated gameplay; backend readiness and private publication are
+independent gates.

@@ -128,6 +128,21 @@ class DispatchTests(unittest.TestCase):
                 d.dispatch(bad,self.env,NOW,call)
             call.assert_not_called()
 
+    def test_registered_consumer_only_exact_project_and_pinned_release(self):
+        reader="c"*40;digest="sha256:"+"d"*64
+        body=f"/shadowops staging identity-consumer-reconcile tactics-of-matthias {INFRA} {reader} {IDENTITY} {digest}"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.CONSUMER_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[mode]=reconcile","-f","inputs[project]=tactics-of-matthias",
+            "-f",f"inputs[reader_sha]={reader}","-f",f"inputs[identity_sha]={IDENTITY}",
+            "-f",f"inputs[identity_digest]={digest}","-f","inputs[confirm]=RECONCILE_REGISTERED_STAGING_CONSUMER")
+        for invalid in (body+" extra",body.replace("tactics-of-matthias","pawn-action"),body.replace("reconcile","delete"),body.replace(INFRA,reader)):
+            self.event["comment"]["body"]=invalid;call=Mock()
+            with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
     def test_registered_backend_mongo_dispatch_is_fixed_dedicated_candidate(self):
         body=f"/shadowops staging backend-mongo-prepare tactics-of-matthias {INFRA} {IDENTITY}"
         self.event["comment"]["body"]=body
