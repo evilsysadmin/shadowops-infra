@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""Create-only dedicated staging game DB principal and private Vault custody.
+
+The only admitted project is a reviewed registered backend. This is not a
+deployment, DNS operation, database migration or effective-privilege proof.
+No existing Mongo principal is rotated, adopted, deleted or reassigned.
+"""
+import datetime as dt
+import hmac
+import json
+import os
+import re
+import secrets
+import sys
+import time
+from urllib.parse import quote, urlsplit
+
+import project_onboarding as onboarding
+import project_registered_backend as backend
+import project_registered_backend_plan as plan
+import staging_dispatch as dispatch
+from identity_staging_atlas import _connection
+from identity_staging_atlas_provision import validate_inputs
+from identity_staging_atlas_role_manager import Client
+from identity_staging_lifecycle_candidate_bundle import canonical, NONCE, PASSWORD, CLUSTER
+from identity_staging_lifecycle_principals import CandidateVault
+from identity_staging_lifecycle_role_plan import URI_KEYS
+
+PROJECT="tactics-of-matthias"
+ACTION="backend-mongo-prepare"
+CONFIRM="CREATE_REGISTERED_STAGING_MONGO_CANDIDATE"
+
+
+class MongoBlocked(ValueError): pass
+
+
+class PhaseBlocked(MongoBlocked): pass
+
+
+def phase(name,call):
+    try:return call()
+    except PhaseBlocked:raise
+    except Exception:raise PhaseBlocked(name) from None
+
+
+def require(ok):
+    if not ok: raise MongoBlocked("Registered staging Mongo candidate blocked")
+
+
+def review(project,root=onboarding.ROOT):
+    require(project==PROJECT)
+    spec=backend.target(project,root)
+    require(spec["environment"]=="staging"
+            and spec["database"]=="shadowops_tactics_staging"
+            and spec["source_repository"]=="evilsysadmin/tactics-of-matthias"
+            and spec["audience"]=="tactics")
+    return spec
+
+
+def binding(client,project_id,anchors):
+    """Match the existing staging SRV host to a unique Atlas project cluster."""
+    require(isinstance(project_id,str) and re.fullmatch(r"[a-f0-9]{24}",project_id))
+    normalized=validate_inputs(*anchors)
+    pairs=[_connection(uri) for uri in normalized]
+    host=pairs[0][0]
+    old_names={user for _,user in pairs}
+    require(len(old_names)==3 and {h for h,_ in pairs}=={host})
+    prefix="/api/atlas/v2/groups/"+project_id
+    rows=client.request("GET",prefix+"/clusters")
+    require(isinstance(rows,dict) and isinstance(rows.get("results"),list)
+            and type(rows.get("totalCount")) is int
+            and rows["totalCount"]==len(rows["results"]))
+    matches=[]
+    for row in rows["results"]:
+        require(isinstance(row,dict))
+        srv=urlsplit((row.get("connectionStrings") or {}).get("standardSrv",""))
+        if srv.scheme=="mongodb+srv" and srv.hostname==host: matches.append(row)
+    require(len(matches)==1 and matches[0].get("groupId",project_id)==project_id
+            and isinstance(matches[0].get("name"),str) and CLUSTER.fullmatch(matches[0]["name"]))
+    # Anchor identities really exist in this project; re-observe their role
+    # and scope metadata after the create, without receiving their passwords.
+    old=[]
+    for name in sorted(old_names):
+        current=client.request("GET",prefix+"/databaseUsers/admin/"+quote(name,safe=""))
+        require(isinstance(current,dict) and current.get("username")==name
+                and current.get("databaseName")=="admin"
+                and current.get("groupId",project_id)==project_id
+                and isinstance(current.get("roles"),list) and current["roles"])
+        old.append(canonical({key:current.get(key) for key in ("username","databaseName","roles","scopes",
+                                "awsIAMType","ldapAuthType","oidcAuthType","x509Type","deleteAfterDate")}))
+    return {"project_id":project_id,"host":host,"cluster":matches[0]["name"]},old_names,old
+
+
+def validate(bundle,target,spec,old_names):
+    require(isinstance(target,dict) and set(target)=={"project_id","host","cluster"}
+            and isinstance(target["project_id"],str) and re.fullmatch(r"[a-f0-9]{24}",target["project_id"])
+            and isinstance(target["host"],str) and re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,253}\.mongodb\.net",target["host"])
+            and ".." not in target["host"] and isinstance(target["cluster"],str) and CLUSTER.fullmatch(target["cluster"]))
+    require(isinstance(bundle,dict) and set(bundle)=={"schema","environment","project","database","project_id",
+            "host","cluster","nonce","credential"} and type(bundle["schema"]) is int and bundle["schema"]==1
+            and bundle["environment"]=="staging" and bundle["project"]==spec["project"]
+            and bundle["database"]==spec["database"] and all(bundle.get(k)==v for k,v in target.items())
+            and isinstance(bundle["nonce"],str) and NONCE.fullmatch(bundle["nonce"]))
+    row=bundle["credential"]
+    require(isinstance(row,dict) and set(row)=={"username","password"}
+            and row["username"]=="shadowops_tactics_stg_"+bundle["nonce"]
+            and row["username"] not in old_names
+            and isinstance(row["password"],str) and PASSWORD.fullmatch(row["password"]))
+    require(backend.valid_mongo_uri(private_uri(bundle),spec["database"]))
+    return bundle
+
+
+def make_bundle(target,spec,old_names):
+    nonce=secrets.token_hex(12)
+    return validate({"schema":1,"environment":"staging","project":spec["project"],"database":spec["database"],
+        **target,"nonce":nonce,"credential":{"username":"shadowops_tactics_stg_"+nonce,
+        "password":secrets.token_urlsafe(32)}},target,spec,old_names)
+
+
+def private_uri(bundle):
+    row=bundle["credential"]
+    return ("mongodb+srv://"+quote(row["username"],safe="")+":"+quote(row["password"],safe="")+"@"+
+            bundle["host"]+"/"+bundle["database"]+"?tls=true&authSource=admin&retryWrites=true&w=majority")
+
+
+def labels(bundle):
+    return [{"key":"managed-by","value":"shadowops-infra"},{"key":"environment","value":"staging"},
+            {"key":"project","value":bundle["project"]},{"key":"candidate","value":bundle["nonce"]}]
+
+
+def exact_user(row,bundle):
+    require(isinstance(row,dict) and row.get("username")==bundle["credential"]["username"]
+            and row.get("databaseName")=="admin" and row.get("groupId",bundle["project_id"])==bundle["project_id"]
+            and row.get("scopes")==[{"name":bundle["cluster"],"type":"CLUSTER"}]
+            and all(row.get(key,"NONE")=="NONE" for key in ("awsIAMType","ldapAuthType","oidcAuthType","x509Type"))
+            and not row.get("deleteAfterDate"))
+    roles=row.get("roles")
+    require(isinstance(roles,list) and len(roles)==1 and isinstance(roles[0],dict)
+            and not set(roles[0])-{"databaseName","roleName","collectionName"}
+            and not roles[0].get("collectionName")
+            and roles[0].get("databaseName")==bundle["database"] and roles[0].get("roleName")=="readWrite")
+    observed=row.get("labels")
+    require(isinstance(observed,list) and len(observed)==len(labels(bundle))
+            and all(isinstance(item,dict) and set(item)=={"key","value"} for item in observed)
+            and {tuple(sorted(item.items())) for item in observed}=={tuple(sorted(item.items())) for item in labels(bundle)})
+
+
+class GameMongoVault(CandidateVault):
+    """Fixed create-only game custody using the existing adopted A1 Vault."""
+    name="shadowops-tactics-staging-mongo-candidate"
+    tags={"application":"shadowops-tactics","environment":"staging","managed-by":"shadowops-infra","purpose":"mongo-candidate"}
+    description="ShadowOps Tactics staging dedicated Mongo principal candidate"
+    retry_prefix="shadowops-tactics-staging-mongo-candidate:"
+
+
+def ensure(client,project_id,anchors,store,*,fence,project=PROJECT,root=onboarding.ROOT,pause=time.sleep):
+    spec=review(project,root)
+    fence()
+    target,old_names,old=binding(client,project_id,anchors)
+    prefix="/api/atlas/v2/groups/"+project_id+"/databaseUsers"
+    def path(bundle):return prefix+"/admin/"+quote(bundle["credential"]["username"],safe="")
+    def recheck():
+        fence()
+        require(binding(client,project_id,anchors)==(target,old_names,old))
+    bundle=phase("custody-read",store.load)
+    custody_created=bundle is None
+    if bundle is None:
+        bundle=make_bundle(target,spec,old_names)
+        require(client.request("GET",path(bundle),allow_missing=True) is None)
+        recheck()
+        phase("custody-create-unverified",lambda:store.create(bundle))
+    bundle=phase("custody-admission",lambda:validate(bundle,target,spec,old_names))
+    def custody():
+        observed=validate(store.load(),target,spec,old_names)
+        require(hmac.compare_digest(canonical(bundle),canonical(observed)))
+    custody()
+    current=client.request("GET",path(bundle),allow_missing=True)
+    created=False
+    if current is None:
+        recheck()
+        custody()
+        require(client.request("GET",path(bundle),allow_missing=True) is None)
+        fence()
+        row=bundle["credential"]
+        # The only Atlas write. Built-in readWrite on the one reviewed
+        # staging DB, scoped to the one existing named cluster.
+        phase("atlas-create-unverified",lambda:client.request("POST",prefix,{"databaseName":"admin","groupId":project_id,"username":row["username"],
+            "password":row["password"],"roles":[{"databaseName":spec["database"],"roleName":"readWrite"}],
+            "scopes":[{"name":target["cluster"],"type":"CLUSTER"}],"labels":labels(bundle)}))
+        created=True
+    else:exact_user(current,bundle)
+    for attempt in range(30):
+        current=client.request("GET",path(bundle),allow_missing=True)
+        if current is not None:
+            exact_user(current,bundle)
+            break
+        if attempt==29:raise MongoBlocked("Registered game principal readback unavailable")
+        pause(2)
+    recheck()
+    custody()
+    exact_user(client.request("GET",path(bundle)),bundle)
+    return {"project":project,"environment":"staging","database":spec["database"],
+            "vault_custody":"created" if custody_created else "preserved","principal":"metadata-exact",
+            "writes":int(created)+int(custody_created),"existing_assignments_changed":False,
+            "effective_privileges_verified":False,"deployment_authorized":False}
+
+
+def admitted(env,*,now=None,call=dispatch.gh):
+    dispatch.check_context(env,"workflow_dispatch")
+    request,issue,infra,source=(env.get(key,"") for key in ("REQUEST_ID","DISPATCH_ISSUE","INFRA_SHA","SOURCE_SHA"))
+    require(dispatch.NUMBER.fullmatch(request) and dispatch.NUMBER.fullmatch(issue)
+            and infra==env["GITHUB_SHA"] and dispatch.SHA.fullmatch(source)
+            and env.get("PROJECT")==PROJECT and env.get("CONFIRM")==CONFIRM
+            and env.get("GITHUB_ACTOR")=="github-actions[bot]" and env.get("GITHUB_TRIGGERING_ACTOR")=="github-actions[bot]")
+    prefix="repos/"+dispatch.REPO
+    current=call(prefix+"/issues/"+issue)
+    comment=call(prefix+"/issues/comments/"+request)
+    require(current["state"]=="open" and "pull_request" not in current and str(current["number"])==issue
+            and dispatch.owner(current["user"]) and current["author_association"]=="OWNER"
+            and comment["id"]==int(request) and dispatch.owner(comment["user"]) and comment["author_association"]=="OWNER"
+            and comment["issue_url"]=="https://api.github.com/"+prefix+"/issues/"+issue
+            and comment["created_at"]==comment["updated_at"]
+            and comment["body"]==f"/shadowops staging {ACTION} {PROJECT} {infra} {source}")
+    created=dt.datetime.fromisoformat(comment["created_at"].replace("Z","+00:00"))
+    require(dt.timedelta(0)<=(now or dt.datetime.now(dt.timezone.utc))-created<=dt.timedelta(hours=2))
+    require(call(prefix+"/git/ref/heads/main")["object"]["sha"]==infra)
+    repo=call("repos/evilsysadmin/"+PROJECT)
+    require(repo.get("id")==review(PROJECT)["source_repository_id"] and repo.get("full_name")=="evilsysadmin/"+PROJECT
+            and repo.get("default_branch")=="main" and repo.get("private") is False
+            and call("repos/evilsysadmin/"+PROJECT+"/git/ref/heads/main")["object"]["sha"]==source)
+    return request,infra,source
+
+
+def operate(env,sdk,*,admit=admitted,image=plan.image_observation,factory=Client,vault=GameMongoVault):
+    from oci_control_plane import config_from_env, NEEDED
+    request,infra,source=phase("owner-source-admission",lambda:admit(env))
+    missing=[key for key in ("IDENTITY_ATLAS_PROJECT_ID","ATLAS_API_PUBLIC_KEY","ATLAS_API_PRIVATE_KEY",*URI_KEYS,*NEEDED)
+             if not env.get(key)]
+    if missing:raise PhaseBlocked("missing-staging-configuration")
+    def fence():require(admit(env)==(request,infra,source))
+    candidate=phase("signed-image-admission",lambda:image(source))
+    if not (candidate.get("status")=="image-attested" and backend.DIGEST.fullmatch(candidate.get("digest",""))):
+        raise PhaseBlocked("signed-image-admission")
+    anchors=[env[key] for key in URI_KEYS]
+    project_id=env["IDENTITY_ATLAS_PROJECT_ID"]
+    client=factory(env["ATLAS_API_PUBLIC_KEY"],env["ATLAS_API_PRIVATE_KEY"])
+    phase("atlas-binding",lambda:binding(client,project_id,anchors))
+    store=phase("vault-binding",lambda:vault(sdk,config_from_env(sdk,env),request))
+    result=phase("candidate-reconciliation",lambda:ensure(client,project_id,anchors,store,fence=fence))
+    fence()
+    return {"request_id":request,"infra_sha":infra,"source_sha":source,"image_digest":candidate["digest"],**result}
+
+
+def main():
+    try:
+        import oci
+        print("REGISTERED_BACKEND_MONGO_PREPARED "+json.dumps(operate(os.environ,oci),sort_keys=True))
+        return 0
+    except PhaseBlocked as exc:
+        print("REGISTERED_BACKEND_MONGO_BLOCKED phase="+str(exc),file=sys.stderr)
+        return 1
+    except Exception:
+        print("REGISTERED_BACKEND_MONGO_BLOCKED phase=unverified",file=sys.stderr)
+        return 1
+
+
+if __name__=="__main__":raise SystemExit(main())

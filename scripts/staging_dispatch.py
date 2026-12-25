@@ -18,6 +18,8 @@ PRESENCE_WORKFLOW = "pawn-staging-presence-verify.yml"
 PRESENCE_COMMAND = re.compile(r"/shadowops staging pawn-presence-verify ([0-9a-f]{40}) ([0-9a-f]{40}) ([0-9a-f]{16})")
 CAPACITY_WORKFLOW = "oci-host-probe.yml"
 CAPACITY_COMMAND = re.compile(r"/shadowops staging a1-production-(capacity|candidate|load) ([0-9a-f]{40})")
+BACKEND_MONGO_WORKFLOW = "project-registered-backend-mongo.yml"
+BACKEND_MONGO_COMMAND = re.compile(r"/shadowops staging backend-mongo-prepare (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40})")
 BACKEND_PLAN_WORKFLOW = "project-onboarding.yml"
 BACKEND_PLAN_COMMAND = re.compile(r"/shadowops staging backend-plan (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40})")
 LIFECYCLE_WRITER_COMMAND = re.compile(r"/shadowops staging identity-lifecycle-role-writer ([0-9a-f]{40}) ([0-9a-f]{40}) ([1-9][0-9]{0,18}) ([0-9a-f]{64})")
@@ -92,6 +94,11 @@ def authorize(event, env, now):
         mode, infra = capacity.groups()
         require(infra == env["GITHUB_SHA"])
         return issue_number, str(comment["id"]), "a1-production-"+mode, infra, None
+    mongo = BACKEND_MONGO_COMMAND.fullmatch(comment["body"])
+    if mongo is not None:
+        project, infra, source = mongo.groups()
+        require(infra == env["GITHUB_SHA"])
+        return issue_number, str(comment["id"]), "backend-mongo-prepare", infra, (project, source)
     backend = BACKEND_PLAN_COMMAND.fullmatch(comment["body"])
     if backend is not None:
         project, infra, source = backend.groups()
@@ -139,7 +146,7 @@ def dispatch(event, env, now, call=gh):
     # never a blind POST retry. The child verifies its own exact main SHA.
     fields = ["-f", "ref=main", "-f", f"inputs[request_id]={request_id}",
               "-f", f"inputs[infra_sha]={infra}"]
-    if operation not in ("identity-image-build", "identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan"):
+    if operation not in ("identity-image-build", "identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan", "backend-mongo-prepare"):
         fields.extend(["-f", f"inputs[identity_sha]={identity}"])
     if operation == "identity-probe":
         target = WORKFLOW
@@ -156,6 +163,11 @@ def dispatch(event, env, now, call=gh):
     elif operation in ("a1-production-capacity", "a1-production-candidate", "a1-production-load"):
         target = CAPACITY_WORKFLOW
         fields.extend(["-f", f"inputs[probe]={operation.removeprefix('a1-')}"])
+    elif operation == "backend-mongo-prepare":
+        target = BACKEND_MONGO_WORKFLOW
+        fields.extend(["-f", f"inputs[project]={identity[0]}",
+                       "-f", f"inputs[source_sha]={identity[1]}",
+                       "-f", "inputs[confirm]=CREATE_REGISTERED_STAGING_MONGO_CANDIDATE"])
     elif operation == "backend-plan":
         target = BACKEND_PLAN_WORKFLOW
         fields.extend(["-f", f"inputs[project]={identity[0]}",
