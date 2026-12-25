@@ -64,7 +64,7 @@ class StartTests(unittest.TestCase):
                  patch.dict(s.os.environ,{'OCI_PRIVATE_KEY':'PRIVATE_SYNTHETIC_PROOF'}),redirect_stdout(out),redirect_stderr(err):
                 code=s.main();self.assertNotIn('OCI_PRIVATE_KEY',admit.call_args.args[0])
             if extra:self.assertEqual(code,1);self.assertEqual(out.getvalue(),'')
-            else:self.assertEqual(code,0);self.assertEqual(json.loads(out.getvalue().split(' ',1)[1]),receipt)
+            else:self.assertEqual(code,0);self.assertEqual(json.loads(out.getvalue().split(' ',1)[1]),{k:v for k,v in receipt.items() if k not in ('request_id','infra_sha','source_sha','image_digest')})
             self.assertNotIn('PRIVATE_SYNTHETIC_PROOF',out.getvalue()+err.getvalue())
 
     def test_controller_first_mode_explicit(self):

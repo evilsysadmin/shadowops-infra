@@ -253,7 +253,12 @@ def main():
         require(isinstance(result,dict) and set(result)==set(receipt)|{'reader_sha'}
                 and isinstance(result['reader_sha'],str) and dispatch.SHA.fullmatch(result['reader_sha'])
                 and all(type(result[key]) is type(value) and result[key]==value for key,value in receipt.items()),'receipt-mismatch-inspect')
-        print('REGISTERED_BACKEND_PREPARED '+json.dumps(receipt,sort_keys=True));return 0
+        # Exact SHAs and request IDs already appear in the independently
+        # admitted GitHub run/owner comment and hash-only ledger. The public
+        # log is a literal closed receipt, with no environment-derived data.
+        print('REGISTERED_BACKEND_PREPARED {"project":"tactics-of-matthias","environment":"staging",'
+              '"tunnel":"configured","runtime_custody":"exact","mongo":"metadata-exact",'
+              '"identity":"active-proof-exact","dns":"absent","runtime_started":false,"publication_authorized":false}');return 0
     except Blocked as exc:print('REGISTERED_BACKEND_PREPARE_BLOCKED phase='+str(exc),file=sys.stderr)
     except Exception:print('REGISTERED_BACKEND_PREPARE_BLOCKED phase=unverified',file=sys.stderr)
     return 1

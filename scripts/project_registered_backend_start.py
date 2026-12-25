@@ -125,7 +125,11 @@ def main():
         require(isinstance(result,dict) and set(result)==set(receipt)|{'reader_sha'}
                 and isinstance(result['reader_sha'],str) and dispatch.SHA.fullmatch(result['reader_sha'])
                 and all(type(result[key]) is type(value) and result[key]==value for key,value in receipt.items()),'receipt-mismatch-inspect')
-        print('REGISTERED_BACKEND_FIRST_OK '+json.dumps(receipt,sort_keys=True));return 0
+        # Exact source, image and Infra belong to the independently bound
+        # run/request evidence. Never serialize secret-bearing controller data.
+        print('REGISTERED_BACKEND_FIRST_OK {"project":"tactics-of-matthias","environment":"staging",'
+              '"tunnel":"configured","runtime_custody":"exact","mongo":"metadata-exact",'
+              '"identity":"active-proof-exact","dns":"absent","runtime_started":true,"publication_authorized":false}');return 0
     except prepare.Blocked as exc:print('REGISTERED_BACKEND_FIRST_BLOCKED phase='+str(exc),file=sys.stderr)
     except Exception:print('REGISTERED_BACKEND_FIRST_BLOCKED phase=unverified',file=sys.stderr)
     return 1
