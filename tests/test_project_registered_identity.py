@@ -245,9 +245,11 @@ class PrivateR2AudienceTests(unittest.TestCase):
     def test_vite_uses_same_registered_custody_and_preserves_live_godot(self):
         descriptor = onboarding.load_json(
             onboarding.ROOT / "config/projects/tactics-of-matthias.json")
-        # Actual registry remains locked, no live authorization.
-        with self.assertRaises(registered.RegisteredIdentityBlocked):
-            registered.ConsumerPolicy("tactics-of-matthias")
+        # The real descriptor is now registered, but no live authorization.
+        actual = registered.ConsumerPolicy("tactics-of-matthias")
+        self.assertEqual(actual.audience, "tactics")
+        self.assertFalse(actual.plan()["publication_authorized"])
+        self.assertEqual(descriptor["staging_domain"], onboarding.LOCKED_DOMAIN)
         descriptor.pop("staging_domain")
         descriptor["release"] = {"profile": "private-r2-vite-v1", "max_zip": 16 * 1024 * 1024}
         self.extra = {"tactics-of-matthias": descriptor}

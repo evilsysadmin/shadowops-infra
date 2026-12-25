@@ -938,9 +938,11 @@ Register `tactics-of-matthias` with the locked holding profile, dedicated
 Pages project `tactics-staging`, hostname
 `staging.tactics.shadowops.dpdns.org` and inert staging-only audience
 `tactics`. This is independent of Tactical ShadowOps and Chronicles.
-The Go API and its dedicated Mongo database are deferred; no release
-profile, application credentials, login activation or gameplay publication
-is authorized by DNS registration.
+The Go API and its dedicated Mongo database are deferred. The independently
+reviewed private-R2 Vite release profile is now declared alongside the
+locked-domain contract, so Identity custody can be planned without changing
+DNS. Neither registration authorizes runtime, login activation or gameplay
+publication.
 
 ```sh
 make onboard-game PROJECT=tactics-of-matthias MODE=plan
@@ -1301,16 +1303,18 @@ with an exact `index.html` plus bounded, hashed `assets/` files. Every HTML
 module/stylesheet reference must resolve to one of those admitted files.
 Godot's flat closed filename profile remains unchanged.
 
-Tactics stays on its existing locked holding descriptor for now. The common
-object inventory/upload and Worker compiler also understand this Vite profile:
+Tactics retains its existing locked holding and common onboarding token while
+explicitly declaring the Vite release profile. The common object
+inventory/upload and Worker compiler understand this profile:
 only keys of the selected profile are admitted, uploads remain create-only
 with byte-for-byte readback, the Worker pins the exact nested asset set, and
 its Vite CSP excludes WASM evaluation and inline scripts. Godot retains its
 original CSP, asset list and explicit-export lineage policy; Vite admission
 requires the exact main candidate. No publication workflow or credentials
-are enabled by this expansion. Before changing the Tactics descriptor, wire
-the common first/update orchestration and verify the private API route and
-backend/persistence readiness. Source CI must never deploy directly.
+are enabled by this registration: live first/update publication remains
+restricted to its already reviewed project. Before admitting Tactics to
+those operations, wire the common orchestration and verify the private API
+route and backend/persistence readiness. Source CI must never deploy directly.
 
 Tactics uses the existing registered Identity custody transition, including
 the hostname-label audience `tactics` (same independent proof as the
@@ -1327,8 +1331,8 @@ No generic proxy, redirect following, client Authorization or cookies
 are forwarded. Invalid origin proof is a 503 dependency error rather than
 a spurious user relogin. Only game routes may be exposed by the private
 tunnel; health/readiness and source probes stay in the private A1 network.
-Neither the staging descriptor nor a live domain/worker/backend is changed
-by this offline expansion.
+The declaration permits read-only custody planning and offline packaging;
+no live domain, Worker, backend, relay or Identity consumer changes.
 
 The common onboarding workflow also provides a read-only `backend-plan`
 mode for the reviewed Tactics descriptor. The existing owner dispatcher

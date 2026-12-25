@@ -1395,8 +1395,9 @@ class OnboardingTests(unittest.TestCase):
                                           "access": "public", "read_secret": None})
         self.assertEqual(item["identity"], {"audience": "tactics"})
         self.assertEqual(item["staging_domain"], onboarding.LOCKED_DOMAIN)
-        self.assertNotIn("release", item)
-        self.assertNotIn(project, onboarding.release_catalog())
+        self.assertEqual(item["release"], {"profile": "private-r2-vite-v1", "max_zip": 16777216})
+        self.assertIn(project, onboarding.release_catalog())
+        self.assertNotIn(project, onboarding.fleet_release_catalog())
         self.assertEqual(provision._locked_target(project, onboarding.ROOT),
                          ("tactics-staging", "staging.tactics.shadowops.dpdns.org"))
         with self.assertRaises(provision.ProvisionError):
