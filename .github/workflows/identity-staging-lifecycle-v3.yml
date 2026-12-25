@@ -10,6 +10,9 @@ on:
       - 'host/identity-atlas-staging-backup-v3.py'
       - 'host/identity-atlas-staging-lifecycle-prepare.py'
       - 'scripts/identity_staging_lifecycle_candidate_bundle.py'
+      - 'scripts/identity_staging_lifecycle_writer_bundle.py'
+      - 'scripts/identity_staging_lifecycle_activation.py'
+      - 'tests/test_identity_staging_lifecycle_activation.py'
       - 'scripts/identity_staging_lifecycle_host_candidate.py'
       - 'tests/test_identity_staging_lifecycle_host_candidate.py'
       - 'scripts/identity_staging_lifecycle_candidate.py'
@@ -50,6 +53,7 @@ jobs:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -p test_identity_staging_lifecycle_candidate.py -v
       - run: python3 -m unittest discover -s tests -p test_identity_staging_lifecycle_host_candidate.py -v
+      - run: python3 -m unittest discover -s tests -p test_identity_staging_lifecycle_activation.py -v
       - run: python3 -m unittest discover -s tests -p test_staging_dispatch.py -v
       - run: bash -n host/install-identity-staging-lifecycle-v3.sh && bash -n host/install-shadowops-staging-operators.sh && bash -n host/install-identity-staging.sh && sudo visudo -cf host/identity-staging-lifecycle-v3.sudoers
   evidence:

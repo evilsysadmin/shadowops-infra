@@ -370,3 +370,25 @@ A retry only adopts the exact private bundle and matching Atlas metadata.
 The receipt does not authorize activation; actual authentication,
 effective privilege verification, and the reviewed rollback-safe runtime
 transition remain separate.
+
+
+### Two-phase activation contract (no host authority)
+
+The pure activation policy separates the collection-scoped runtime cutover
+from exposing management routes. The first fixed config mounts the exact
+new runtime, inventory, and writer credentials while the lifecycle flag
+remains false; the signed image's preflight verifies all three effective
+principals and the journal without modifying accounts. It may roll back to
+the prior known registered release before any lifecycle exposure.
+
+The second fixed config changes only the lifecycle flag. It requires a
+fresh matching authenticated v3 backup/restore and a verified active v3
+backup schedule. Immediately before exposing routes, the future root
+adapter must persist a one-way marker. Any subsequent activation rollback
+returns only to the scoped writer-disabled config; the marker forbids
+returning to the database-wide predecessor. Consumers, signing, origins,
+and the signed image stay byte-identical across both phases.
+
+This contract alone grants no host authority. The installed root adapter,
+durable marker, backup timer migration, general reader compatibility,
+and post-transition checks must be implemented and rehearsed before use.
