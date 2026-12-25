@@ -87,6 +87,23 @@ class PrepareTests(unittest.TestCase):
             if gate=='mongo':kw['mongo_read']=Mock(return_value=None)
             with self.assertRaises(p.Blocked):self.run_fixture(kw)
             self.assertNotIn('tunnel',seen);self.assertNotIn('vault',seen);self.assertEqual(records,{})
+    def test_cli_receipt_is_independent_of_secret_bearing_controller_result(self):
+        from contextlib import redirect_stdout,redirect_stderr
+        from io import StringIO
+        receipt=p.public_receipt('7',INFRA,SOURCE,DIGEST)
+        for extra in ({}, {'private':'SYNTHETIC_SECRET_SHOULD_NOT_APPEAR'}):
+            out,err=StringIO(),StringIO()
+            with patch.object(p,'admitted',return_value=('7',INFRA,SOURCE)) as admit, \
+                 patch.object(p.plan,'image_observation',return_value={'status':'image-attested','digest':DIGEST}), \
+                 patch.object(p,'operate',return_value={**receipt,'reader_sha':READER,**extra}), \
+                 patch.dict(p.os.environ,{'CLOUDFLARE_API_TOKEN':'SYNTHETIC_SECRET_SHOULD_NOT_APPEAR'}), \
+                 redirect_stdout(out),redirect_stderr(err):
+                code=p.main()
+                self.assertNotIn('CLOUDFLARE_API_TOKEN',admit.call_args.args[0])
+            if extra:self.assertEqual(code,1);self.assertEqual(out.getvalue(),'')
+            else:self.assertEqual(code,0);self.assertEqual(json.loads(out.getvalue().split(' ',1)[1]),receipt)
+            self.assertNotIn('SYNTHETIC_SECRET_SHOULD_NOT_APPEAR',out.getvalue()+err.getvalue())
+
     def test_identity_change_before_provider_blocks(self):
         seen,records,kw=self.fixture()
         good=(None,None,None,{'consumers':{'tactics':'soc1_'+'Q'*43}},3,'etag')
