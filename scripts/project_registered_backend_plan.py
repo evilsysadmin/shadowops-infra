@@ -29,6 +29,19 @@ PRESENCE_REQUIRED = ("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN",
 REQUIRED = PRIVATE_REQUIRED + PRESENCE_REQUIRED
 
 
+class PlanBlocked(ValueError):
+    """Fixed, non-sensitive diagnostic classifications only."""
+
+
+def phase(name, operation):
+    try:
+        return operation()
+    except PlanBlocked:
+        raise
+    except Exception:
+        raise PlanBlocked(name) from None
+
+
 def admitted(env, *, now=None, call=dispatch.gh):
     dispatch.check_context(env, "workflow_dispatch")
     request, issue, infra, source = (env.get(key, "") for key in
@@ -104,7 +117,7 @@ def image_observation(source, *, call=dispatch.gh, runner=subprocess.run):
 def custody_observation(env, request, fence, *, sdk=None, root=onboarding.ROOT,
                         factory=None, store_factory=None, identity_observe=None):
     """Observe the actual create-only Mongo candidate and Identity custody.
-    
+
     The controller returns no URI, key, credential, provider ID, or raw response.
     """
     from project_registered_backend_mongo import GameMongoVault, read_verified_candidate, URI_KEYS
@@ -117,49 +130,59 @@ def custody_observation(env, request, fence, *, sdk=None, root=onboarding.ROOT,
     store_factory=store_factory or GameMongoVault
     identity_observe=identity_observe or registered_observe
     fence()
-    config=config_from_env(sdk,env)
-    store=store_factory(sdk,config,request)
-    client=factory(env["ATLAS_API_PUBLIC_KEY"],env["ATLAS_API_PRIVATE_KEY"])
-    bundle=read_verified_candidate(client,env["IDENTITY_ATLAS_PROJECT_ID"],
-        [env[key] for key in URI_KEYS],store,fence=fence,root=root)
+    config=phase("oci-config",lambda:config_from_env(sdk,env))
+    store=phase("vault-binding",lambda:store_factory(sdk,config,request))
+    client=phase("atlas-client",lambda:factory(env["ATLAS_API_PUBLIC_KEY"],env["ATLAS_API_PRIVATE_KEY"]))
+    from project_registered_backend_mongo import PhaseBlocked
+    try:
+        bundle=read_verified_candidate(client,env["IDENTITY_ATLAS_PROJECT_ID"],
+            [env[key] for key in URI_KEYS],store,fence=fence,root=root)
+    except PhaseBlocked as exc:
+        # Only the finite classifications from our offline candidate reader.
+        allowed={"mongo-atlas-binding","mongo-vault-read","mongo-bundle-admission",
+                 "mongo-user-metadata","mongo-atlas-recheck","mongo-vault-recheck"}
+        name=str(exc)
+        raise PlanBlocked(name if name in allowed else "mongo-custody") from None
+    except Exception:
+        raise PlanBlocked("mongo-custody") from None
     fence()
-    identity=identity_observe(sdk,config,store.vault,store.compartment,PROJECT,root=root)
+    identity=phase("identity-custody-read",lambda:identity_observe(sdk,config,store.vault,store.compartment,PROJECT,root=root))
     if (identity.get("project")!=PROJECT or identity.get("status") not in ("absent","present")
             or type(identity.get("version")) is not int or identity["version"]<1
             or identity.get("changed") is not False or identity.get("activation")!="not-verified"):
-        raise ValueError("unexpected Identity custody receipt")
+        raise PlanBlocked("identity-custody-receipt")
     fence()
     return {"mongo_custody":"absent" if bundle is None else "metadata-exact",
             "identity_custody":identity["status"]}
 
 
 def observe(env, *, admit=admitted, image=image_observation, custody=custody_observation, root=onboarding.ROOT):
-    request, infra, source = admit(env)
-    descriptor = onboarding.catalog(root)[PROJECT]
+    request, infra, source = phase("owner-source-admission",lambda:admit(env))
+    descriptor = phase("descriptor",lambda:onboarding.catalog(root)[PROJECT])
     if (descriptor["backend"].get("provider") != "oci-a1"
             or descriptor["backend"].get("rollout") != "deferred"
             or descriptor["persistence"].get("database") != DATABASE
             or descriptor["environment"] != "staging"
             or descriptor["identity"]["audience"] != "tactics"):
-        raise ValueError("unreviewed backend descriptor")
+        raise PlanBlocked("descriptor")
     missing=[key for key in PRIVATE_REQUIRED if not env.get(key)]
     missing.extend(key for key in PRESENCE_REQUIRED if env.get(key+"_PRESENT")!="true")
-    candidate = image(source)
-    runtime = backend.summary(PROJECT, root=root)
+    candidate = phase("signed-image",lambda:image(source))
+    runtime = phase("runtime-plan",lambda:backend.summary(PROJECT, root=root))
 
     def fence():
-        if admit(env) != (request, infra, source):
-            raise ValueError("stale observation")
+        if phase("source-fence",lambda:admit(env)) != (request, infra, source):
+            raise PlanBlocked("source-fence")
 
     metadata={"mongo_custody":"not-observed","identity_custody":"not-observed"}
     if not any(key in missing for key in PRIVATE_REQUIRED) and candidate.get("status")=="image-attested":
         if not DIGEST.fullmatch(candidate.get("digest","")):
-            raise ValueError("invalid admitted image")
-        metadata=custody(env,request,fence,root=root)
+            raise PlanBlocked("signed-image")
+        metadata=phase("custody-observation",lambda:custody(env,request,fence,root=root))
         if (set(metadata)!={"mongo_custody","identity_custody"}
                 or metadata["mongo_custody"] not in ("absent","metadata-exact")
                 or metadata["identity_custody"] not in ("absent","present")):
-            raise ValueError("unexpected custody observation")
+            raise PlanBlocked("custody-receipt")
     fence()
     return {"request_id": request, "infra_sha": infra, "source_sha": source, "project": PROJECT,
             "environment": "staging", "image": candidate, "runtime_plan": runtime,
@@ -176,8 +199,11 @@ def main():
         print("REGISTERED_BACKEND_PLAN " + json.dumps(result, sort_keys=True))
         # A plan may succeed with blockers: its explicit flags never authorize writes.
         return 0
+    except PlanBlocked as exc:
+        print("REGISTERED_BACKEND_PLAN_BLOCKED phase="+str(exc), file=sys.stderr)
+        return 1
     except Exception:
-        print("REGISTERED_BACKEND_PLAN_BLOCKED", file=sys.stderr)
+        print("REGISTERED_BACKEND_PLAN_BLOCKED phase=unverified", file=sys.stderr)
         return 1
 
 

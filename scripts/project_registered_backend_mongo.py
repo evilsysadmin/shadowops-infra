@@ -163,20 +163,20 @@ def read_verified_candidate(client,project_id,anchors,store,*,fence,project=PROJ
     client=ReadOnly(client)
     spec=review(project,root)
     fence()
-    target,old_names,old=binding(client,project_id,anchors)
-    bundle=store.load()
+    target,old_names,old=phase("mongo-atlas-binding",lambda:binding(client,project_id,anchors))
+    bundle=phase("mongo-vault-read",store.load)
     if bundle is not None:
-        bundle=validate(bundle,target,spec,old_names)
+        bundle=phase("mongo-bundle-admission",lambda:validate(bundle,target,spec,old_names))
         path="/api/atlas/v2/groups/"+project_id+"/databaseUsers/admin/"+quote(bundle["credential"]["username"],safe="")
-        exact_user(client.request("GET",path),bundle)
+        phase("mongo-user-metadata",lambda:exact_user(client.request("GET",path),bundle))
     fence()
-    require(binding(client,project_id,anchors)==(target,old_names,old))
-    observed=store.load()
+    phase("mongo-atlas-recheck",lambda:require(binding(client,project_id,anchors)==(target,old_names,old)))
+    observed=phase("mongo-vault-recheck",store.load)
     if bundle is None:
-        require(observed is None)
+        phase("mongo-vault-recheck",lambda:require(observed is None))
     else:
-        require(hmac.compare_digest(canonical(bundle),canonical(validate(observed,target,spec,old_names))))
-        exact_user(client.request("GET",path),bundle)
+        phase("mongo-vault-recheck",lambda:require(hmac.compare_digest(canonical(bundle),canonical(validate(observed,target,spec,old_names)))))
+        phase("mongo-user-metadata",lambda:exact_user(client.request("GET",path),bundle))
     fence()
     return bundle
 

@@ -50,6 +50,15 @@ class PlanTests(unittest.TestCase):
                 image=lambda _:{"status":"image-attested","digest":DIGEST},
                 custody=lambda *a,**kw:{"mongo_custody":"fixture-secret","identity_custody":"absent"})
 
+    def test_failed_phase_returns_fixed_reason_not_provider_exception(self):
+        def bad(*args,**kwargs):
+            raise RuntimeError("PRIVATE_PROVIDER_DETAIL")
+        with self.assertRaises(plan.PlanBlocked) as caught:
+            plan.observe(self.env(),admit=lambda _:("7",INFRA,SOURCE),
+                image=lambda _:{"status":"image-attested","digest":DIGEST},custody=bad)
+        self.assertEqual(str(caught.exception),"custody-observation")
+        self.assertIsNone(caught.exception.__cause__)
+
     def test_uri_strict_dedicated_tls_no_credential_disclosure(self):
         self.assertTrue(plan.valid_mongo_uri(URI))
         for bad in (URI.replace("shadowops_tactics_staging","shadowops_identity_staging"),
