@@ -20,6 +20,8 @@ CAPACITY_WORKFLOW = "oci-host-probe.yml"
 CAPACITY_COMMAND = re.compile(r"/shadowops staging a1-production-(capacity|candidate|load) ([0-9a-f]{40})")
 CONSUMER_WORKFLOW = "project-registered-consumer-onboard.yml"
 CONSUMER_COMMAND = re.compile(r"/shadowops staging identity-consumer-(inspect|reconcile) (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40}) ([0-9a-f]{40}) (sha256:[0-9a-f]{64})")
+REGISTERED_R2_BUCKET_WORKFLOW = "project-private-r2-bucket.yml"
+REGISTERED_R2_BUCKET_COMMAND = re.compile(r"/shadowops staging backend-r2-bucket (inventory|create) (tactics-of-matthias) ([0-9a-f]{40})")
 BACKEND_DNS_WORKFLOW = "project-registered-backend-dns.yml"
 BACKEND_DNS_COMMAND = re.compile(r"/shadowops staging backend-dns (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40}) ([1-9][0-9]{0,18})")
 BACKEND_FIRST_WORKFLOW = "project-registered-backend-first.yml"
@@ -109,6 +111,11 @@ def authorize(event, env, now):
         mode, project, infra, reader, source, digest = consumer.groups()
         require(infra == env["GITHUB_SHA"])
         return issue_number, str(comment["id"]), "identity-consumer-"+mode, infra, (project, reader, source, digest)
+    bucket = REGISTERED_R2_BUCKET_COMMAND.fullmatch(comment["body"])
+    if bucket is not None:
+        mode, project, infra = bucket.groups()
+        require(infra == env["GITHUB_SHA"])
+        return issue_number, str(comment["id"]), "backend-r2-bucket", infra, (mode, project)
     dns = BACKEND_DNS_COMMAND.fullmatch(comment["body"])
     if dns is not None:
         project, infra, source, first_run = dns.groups()
@@ -181,7 +188,7 @@ def dispatch(event, env, now, call=gh):
     # never a blind POST retry. The child verifies its own exact main SHA.
     fields = ["-f", "ref=main", "-f", f"inputs[request_id]={request_id}",
               "-f", f"inputs[infra_sha]={infra}"]
-    if operation not in ("identity-image-build", "identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan", "backend-mongo-prepare", "identity-consumer-inspect", "identity-consumer-reconcile", "backend-prepare", "backend-first", "backend-tunnel-inspect", "backend-dns"):
+    if operation not in ("identity-image-build", "identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan", "backend-mongo-prepare", "identity-consumer-inspect", "identity-consumer-reconcile", "backend-prepare", "backend-first", "backend-tunnel-inspect", "backend-dns", "backend-r2-bucket"):
         fields.extend(["-f", f"inputs[identity_sha]={identity}"])
     if operation == "identity-probe":
         target = WORKFLOW
@@ -204,6 +211,11 @@ def dispatch(event, env, now, call=gh):
         for key, value in zip(("project", "reader_sha", "identity_sha", "identity_digest"), identity):
             fields.extend(["-f", f"inputs[{key}]={value}"])
         fields.extend(["-f", "inputs[confirm]=RECONCILE_REGISTERED_STAGING_CONSUMER"])
+    elif operation == "backend-r2-bucket":
+        target = REGISTERED_R2_BUCKET_WORKFLOW
+        fields.extend(["-f", f"inputs[project]={identity[1]}",
+                       "-f", f"inputs[operation]={identity[0]}",
+                       "-f", "inputs[confirm_bucket]=tactics-staging-private" if identity[0]=="create" else "inputs[confirm_bucket]="])
     elif operation == "backend-dns":
         target = BACKEND_DNS_WORKFLOW
         fields.extend(["-f", f"inputs[project]={identity[0]}",
@@ -286,6 +298,28 @@ def admit_image_build(env, now, call=gh):
     return f"STAGING_DISPATCH_IDENTITY_BUILD_ADMITTED request_id={request} infra_sha={infra}"
 
 
+def admit_registered_r2_bucket(env, now, call=gh):
+    """Fixed Tactics bucket operation; preserve existing manual project paths."""
+    check_context(env, "workflow_dispatch")
+    request, issue, infra, project, mode, confirm=(env.get(key,"") for key in
+        ("REQUEST_ID","DISPATCH_ISSUE","INFRA_SHA","PROJECT","OPERATION","CONFIRM_BUCKET"))
+    require(NUMBER.fullmatch(request) and NUMBER.fullmatch(issue) and infra==env["GITHUB_SHA"]
+        and project=="tactics-of-matthias" and mode in ("inventory","create")
+        and confirm==("tactics-staging-private" if mode=="create" else "")
+        and env.get("GITHUB_ACTOR")==env.get("GITHUB_TRIGGERING_ACTOR")=="github-actions[bot]")
+    prefix=f"repos/{REPO}";current=call(f"{prefix}/issues/{issue}");comment=call(f"{prefix}/issues/comments/{request}")
+    require(current["state"]=="open" and "pull_request" not in current and str(current["number"])==issue
+        and owner(current["user"]) and current["author_association"]=="OWNER")
+    require(comment["id"]==int(request) and comment["issue_url"]==f"https://api.github.com/{prefix}/issues/{issue}"
+        and owner(comment["user"]) and comment["author_association"]=="OWNER"
+        and comment["created_at"]==comment["updated_at"]
+        and comment["body"]==f"/shadowops staging backend-r2-bucket {mode} {project} {infra}")
+    created=dt.datetime.fromisoformat(comment["created_at"].replace("Z","+00:00"))
+    require(dt.timedelta(0)<=now-created<=dt.timedelta(hours=2))
+    require(call(f"{prefix}/git/ref/heads/main")["object"]["sha"]==infra)
+    return True
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -317,6 +351,9 @@ def main():
             with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as file:
                 event = json.load(file)
             print(dispatch(event, os.environ, dt.datetime.now(dt.timezone.utc)))
+        elif sys.argv[1:] == ["registered-r2-bucket-admission"]:
+            require(admit_registered_r2_bucket(os.environ,dt.datetime.now(dt.timezone.utc)))
+            print("REGISTERED_R2_BUCKET_OWNER_ADMITTED")
         elif sys.argv[1:] == ["image-build-admission"]:
             print(admit_image_build(os.environ, dt.datetime.now(dt.timezone.utc)))
         elif sys.argv[1:] == ["probe"]:

@@ -38,6 +38,7 @@ jobs:
       startsWith(github.event.comment.body, '/shadowops staging identity-consumer-reconcile ') ||
       startsWith(github.event.comment.body, '/shadowops staging backend-first ') ||
       startsWith(github.event.comment.body, '/shadowops staging backend-dns ') ||
+      startsWith(github.event.comment.body, '/shadowops staging backend-r2-bucket ') ||
       startsWith(github.event.comment.body, '/shadowops staging backend-prepare ') ||
       startsWith(github.event.comment.body, '/shadowops staging backend-tunnel-inspect ') ||
       startsWith(github.event.comment.body, '/shadowops staging backend-plan ') ||

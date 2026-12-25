@@ -1,4 +1,4 @@
-name: Project · private R2 bucket (private-r2-godot-v1)
+name: Project · private R2 bucket
 
 on:
   pull_request:
@@ -20,8 +20,16 @@ on:
       - 'config/projects/**'
   workflow_dispatch:
     inputs:
+      request_id:
+        description: "Owner dispatcher request for registered Tactics bucket"
+        required: false
+        type: string
+      infra_sha:
+        description: "Exact reviewed Infra SHA for owner dispatcher"
+        required: false
+        type: string
       project:
-        description: "Registered project with release profile private-r2-godot-v1"
+        description: "Registered project with private R2 release profile"
         required: true
         type: string
       operation:
@@ -59,16 +67,27 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
-      github.repository == 'evilsysadmin/shadowops-infra'
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      (inputs.project != 'tactics-of-matthias' ||
+       (github.actor == 'github-actions[bot]' && github.triggering_actor == 'github-actions[bot]' &&
+        github.run_attempt == '1' && inputs.infra_sha == github.sha &&
+        vars.SHADOWOPS_LOCKED_ONBOARDING_ENABLED == 'enabled' &&
+        (inputs.operation == 'inventory' || inputs.operation == 'create')))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment:
       name: staging
+    permissions:
+      contents: read
+      issues: read
     env:
       PROJECT: ${{ inputs.project }}
       OPERATION: ${{ inputs.operation }}
       CONFIRM_BUCKET: ${{ inputs.confirm_bucket }}
       GH_TOKEN: ${{ github.token }}
+      REQUEST_ID: ${{ inputs.request_id }}
+      INFRA_SHA: ${{ inputs.infra_sha }}
+      DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -79,20 +98,27 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          if [[ "$PROJECT" == tactics-of-matthias ]]; then
+            python3 scripts/staging_dispatch.py registered-r2-bucket-admission
+          fi
           python3 scripts/project_private_r2.py "$PROJECT" plan --github-output "$GITHUB_OUTPUT"
       - name: Inventory or create only the exact private bucket
         if: inputs.operation != 'plan'
         shell: bash
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          # One reviewed line per private-r2-godot-v1 project, so the runner
-          # only ever receives that project's provisioning token.
-          PAGES_PROVISION_TOKEN: ${{ (inputs.project == 'shadowops-black-protocol' && secrets.SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN) || '' }}
+          # Shared staging R2 provisioning is a distinct capability, not the
+          # general infrastructure credential. Its exact bucket inventory is
+          # verified before creation; Black Protocol's mapping is unchanged.
+          PAGES_PROVISION_TOKEN: ${{ (inputs.project == 'shadowops-black-protocol' && secrets.SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN) || (inputs.project == 'tactics-of-matthias' && secrets.SHADOWOPS_STAGING_R2_PROVISION_TOKEN) || '' }}
           BUCKET: ${{ steps.target.outputs.bucket }}
         run: |
           set -euo pipefail
           if [[ "$OPERATION" == create && "$CONFIRM_BUCKET" != "$BUCKET" ]]; then
             echo "::error::confirm_bucket must be exactly $BUCKET"
             exit 1
+          fi
+          if [[ "$PROJECT" == tactics-of-matthias ]]; then
+            python3 scripts/staging_dispatch.py registered-r2-bucket-admission
           fi
           python3 scripts/project_private_r2.py "$PROJECT" "$OPERATION" --confirm-bucket "$CONFIRM_BUCKET"
