@@ -1,5 +1,7 @@
 """Offline writer gate: real receipt metadata, private create-only custody and replay."""
 import copy
+import io
+import urllib.error
 import datetime as dt
 from pathlib import Path
 import sys
@@ -83,6 +85,42 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             w.run({},Mock(),admit=lambda _:ADMISSION,proof=Mock(side_effect=ValueError()),factory=factory)
         factory.assert_not_called()
+
+
+class LogTransportTests(unittest.TestCase):
+    def response(self,body):
+        response=io.BytesIO(body)
+        response.status=200
+        return response
+
+    def redirect(self,location):
+        return urllib.error.HTTPError("https://api.github.com/fixture",302,"Found",{"Location":location},io.BytesIO(b""))
+
+    def test_signed_download_does_not_forward_github_token(self):
+        token="ghs_"+"a"*40
+        address="https://productionresults.blob.core.windows.net/logs/fixture?sig=private"
+        opener=Mock()
+        opener.open.side_effect=[self.redirect(address),self.response(b"receipt")]
+        self.assertEqual(w.read_log(790,token=token,opener=opener),"receipt")
+        first,second=[call.args[0] for call in opener.open.call_args_list]
+        self.assertEqual(first.get_header("Authorization"),"Bearer "+token)
+        self.assertEqual(second.full_url,address)
+        self.assertIsNone(second.get_header("Authorization"))
+        self.assertIsNone(second.get_header("Cookie"))
+
+    def test_untrusted_or_oversized_download_rejected(self):
+        token="ghs_"+"a"*40
+        for address in ("http://productionresults.blob.core.windows.net/log", "https://evil.example/log",
+                        "https://u:p@productionresults.blob.core.windows.net/log",
+                        "https://productionresults.blob.core.windows.net:1234/log"):
+            opener=Mock()
+            opener.open.side_effect=self.redirect(address)
+            with self.assertRaises(ValueError):w.read_log(790,token=token,opener=opener)
+            opener.open.assert_called_once()
+        opener=Mock()
+        opener.open.return_value=self.response(b"x"*2_000_001)
+        with self.assertRaises(ValueError):w.read_log(790,token=token,opener=opener)
+
 
 
 class WriterTests(unittest.TestCase):
