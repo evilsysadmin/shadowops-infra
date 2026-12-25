@@ -1519,3 +1519,28 @@ with no receipt still requires review. This offline change grants no live
 permissions or action dispatch. The protected controller, actual service
 credential custody and host readiness remain prerequisites. No production
 or staging deployment is part of this test.
+
+### Dedicated Atlas game credential candidate (Tactics pilot)
+
+Use the existing staged Atlas project authorization and shared OCI Vault.
+The owner-dispatch command
+`/shadowops staging backend-mongo-prepare tactics-of-matthias INFRA_SHA SOURCE_SHA`
+is restricted to exact protected Infra main, current game main and its signed
+API image, the adopted Frankfurt A1 Vault, and the reviewed locked Tactics
+descriptor. It matches the existing staging SRV host to exactly one Atlas
+cluster; the existing Identity credentials serve only to anchor that host and
+identify existing users whose assignment metadata must remain unchanged.
+
+A new random SCRAM principal has **only** the built-in `readWrite` role on
+`shadowops_tactics_staging`, scoped to the one cluster. A create-only separate
+Vault candidate is persisted and re-read *before* submitting the user
+creation. No existing principal's password or role is changed. Replay adopts
+only the exact private candidate and exact role/scope/labels; a conflict or
+unverified response blocks. The controller never emits the URI, username,
+password, Atlas host, Vault ID or token. It uses no new GitHub secret.
+
+The receipt proves provider metadata and private custody only. Authentication,
+effective database privileges, runtime readiness, Identity reconciliation,
+and protected R2 publication are separate admission steps. The existing
+locked holding shell remains unchanged, and no production resources are
+affected. No workflow runs this mutation on PRs.
