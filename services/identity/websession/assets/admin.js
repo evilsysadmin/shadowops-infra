@@ -156,7 +156,7 @@
   }
   function showManagementActions(result){
     if (!Array.isArray(result.actions)) throw Error('invalid');
-    const actions=result.actions.filter(action=>Object.hasOwn(actionText,action));
+    const actions=result.actions.filter(action=>Object.prototype.hasOwnProperty.call(actionText,action));
     if(!actions.length){setManageStatus('Esta cuenta está protegida o no admite cambios.');return;}
     setManageStatus('Elige qué hacer con esta cuenta.');
     for(const action of actions){
@@ -173,16 +173,25 @@
       const response=await send('/api/identity/admin/accounts/manage/prepare',{subject:target.subject,...(action?{action}:{})});
       if(!dialog.open || management!==target)return;
       if(!response.ok){setManageStatus(manageFailure(response.status));return;}
-      const result=await response.json();
-      if(result.subject!==target.subject || result.name!==target.name || !Array.isArray(result.actions))throw Error('invalid');
+      let result;
+      try{result=await response.json();}
+      catch{setManageStatus('Respuesta de gestión no válida (MGMT_JSON). Cierra y actualiza el listado.');return;}
+      if(!result || result.subject!==target.subject || result.name!==target.name){
+        setManageStatus('La cuenta recibida no coincide con el listado (MGMT_TARGET). Cierra y actualiza el listado.');return;
+      }
+      if(!Array.isArray(result.actions)){
+        setManageStatus('Permisos de gestión no válidos (MGMT_ACTIONS). Cierra y actualiza el listado.');return;
+      }
       if(!action){showManagementActions(result);return;}
-      if(!result.actions.includes(action) || !Object.hasOwn(actionText,action) || typeof result.challenge!=='string' || !result.challenge ||
-        !Number.isFinite(Date.parse(result.expiresAt)) || Date.parse(result.expiresAt)<=Date.now())throw Error('invalid');
+      if(!result.actions.includes(action) || !Object.prototype.hasOwnProperty.call(actionText,action) || typeof result.challenge!=='string' || !result.challenge ||
+        !Number.isFinite(Date.parse(result.expiresAt)) || Date.parse(result.expiresAt)<=Date.now()){
+        setManageStatus('La confirmación no es válida o ha caducado (MGMT_CHALLENGE). Vuelve a consultar.');return;
+      }
       challenge={value:result.challenge,expiresAt:result.expiresAt};
       $('manage-action-title').textContent=actionText[action][0];$('manage-explanation').textContent=actionText[action][1];
       $('manage-submit').textContent=actionText[action][0];$('manage-submit').classList.toggle('danger',action==='native-retire');
       $('manage-confirm').hidden=false;setManageStatus('');
-    }catch{setManageStatus('No se pudo verificar esta cuenta. Cierra y actualiza el listado.');}
+    }catch{setManageStatus('No se pudo consultar la gestión (MGMT_REQUEST). Cierra y actualiza el listado.');}
     finally{managementBusy=false;updateManagementControls();if(dialog.open && challenge)$('manage-alias').focus();}
   }
   function openManagement(subject,name){
