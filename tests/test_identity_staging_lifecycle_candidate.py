@@ -1,4 +1,6 @@
 import datetime as dt
+import hashlib
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -77,6 +79,63 @@ class CandidateEvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError): candidate.command('verify',{})
         hashes[next(iter(hashes))]='evil;env'
         with self.assertRaises(ValueError): candidate.command('verify',hashes)
+
+    def test_compact_oci_transport_preserves_every_guard(self):
+        # Actual Bash, fixture-only paths and UID, never sudo or real host files.
+        for mode in candidate.OPERATIONS:
+            hashes={name:hashlib.sha256(name.encode()).hexdigest() for name in candidate.SOURCES}
+            script=candidate.command(mode,hashes)
+            self.assertLessEqual(len(script.encode('ascii')),4096)
+            self.assertEqual(script.count('check_file '),len(candidate.SOURCES))
+            self.assertEqual(script.count('check_dir '),4)
+            for name,(path,bits) in candidate.SOURCES.items():
+                self.assertIn(f'check_file {path} 0:{bits} {hashes[name]} || blocked',script)
+            with tempfile.TemporaryDirectory() as tmp:
+                fake=Path(tmp)/'local'
+                for directory in (fake,fake/'sbin',fake/'lib',fake/'lib/shadowops'):
+                    directory.mkdir()
+                    directory.chmod(0o755)
+                for name,(path,bits) in candidate.SOURCES.items():
+                    file=Path(path.replace('/usr/local',str(fake)))
+                    file.write_text(name)
+                    file.chmod(int(bits,8))
+                wrapper=candidate.PREPARE_WRAPPER if mode=='prepare' else candidate.WRAPPER
+                script=script.replace('sudo --non-interactive '+wrapper+' '+mode,
+                                      "printf '%s\\n' FIXTURE_COMMAND_REACHED")
+                script=script.replace('/usr/local',str(fake)).replace('0:755',f'{os.getuid()}:755').replace('0:644',f'{os.getuid()}:644')
+                def execute():
+                    return subprocess.run(['bash','-c',script],capture_output=True,text=True,timeout=10)
+                self.assertEqual(execute().stdout.strip(),'FIXTURE_COMMAND_REACHED')
+                # Same bytes but wrong permission; changed bytes; symlink.
+                name=next(iter(candidate.SOURCES))
+                path,bits=candidate.SOURCES[name]
+                file=Path(path.replace('/usr/local',str(fake)))
+                file.chmod(0o777)
+                self.assertNotEqual(execute().returncode,0)
+                file.chmod(int(bits,8))
+                file.write_text('changed')
+                failed=execute()
+                self.assertNotEqual(failed.returncode,0)
+                self.assertNotIn('FIXTURE_COMMAND_REACHED',failed.stdout)
+                self.assertEqual(failed.stderr.strip(),'LIFECYCLE_V3_HOST_SOURCE_GUARD_BLOCKED')
+                file.unlink()
+                other=fake/'same-bytes'
+                other.write_text(name)
+                other.chmod(int(bits,8))
+                file.symlink_to(other)
+                self.assertNotEqual(execute().returncode,0)
+        with patch.object(candidate,'MAX_TEXT_BYTES',100):
+            with self.assertRaises(ValueError):
+                candidate.command('prepare',hashes)
+
+    def test_diagnostics_do_not_emit_provider_details(self):
+        with self.assertRaises(candidate.StageBlocked) as exc:
+            candidate.operate({},admit=Mock(side_effect=ValueError('private-fixture')))
+        self.assertEqual(str(exc.exception),'owner-admission')
+        with self.assertRaises(candidate.StageBlocked) as exc:
+            candidate.exact_receipt('FAILED',SimpleNamespace(exit_code=1,
+                text='private-fixture\nLIFECYCLE_V3_HOST_SOURCE_GUARD_BLOCKED'),READER,'prepare')
+        self.assertEqual(str(exc.exception),'host-source-guard')
 
     def test_prepare_is_literal_root_command_and_exact_candidate_receipt(self):
         hashes={name:'1'*64 for name in candidate.SOURCES}
