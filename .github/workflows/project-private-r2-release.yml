@@ -1,4 +1,4 @@
-name: Project · private R2 release upload (private-r2-godot-v1)
+name: Project · private R2 release upload
 
 on:
   pull_request:
@@ -30,8 +30,16 @@ on:
       - 'tests/project-private-r2-worker*.test.mjs'
   workflow_dispatch:
     inputs:
+      request_id:
+        description: Exact owner dispatcher request for Tactics
+        required: false
+        type: string
+      infra_sha:
+        description: Exact trusted Infra main for owner dispatcher
+        required: false
+        type: string
       project:
-        description: "Registered project with release profile private-r2-godot-v1"
+        description: "Registered project with a private R2 release profile"
         required: true
         type: string
       source_sha:
@@ -83,17 +91,28 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
-      github.repository == 'evilsysadmin/shadowops-infra'
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      (inputs.project != 'tactics-of-matthias' ||
+       (github.actor == 'github-actions[bot]' && github.triggering_actor == 'github-actions[bot]' &&
+        github.run_attempt == '1' && inputs.infra_sha == github.sha &&
+        vars.SHADOWOPS_LOCKED_ONBOARDING_ENABLED == 'enabled'))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment:
       name: staging
+    permissions:
+      contents: read
+      actions: read
+      issues: read
     env:
       PROJECT: ${{ inputs.project }}
       OPERATION: ${{ inputs.operation }}
       SOURCE_SHA: ${{ inputs.source_sha }}
       CONFIRM_RELEASE: ${{ inputs.confirm_release }}
       GH_TOKEN: ${{ github.token }}
+      REQUEST_ID: ${{ inputs.request_id }}
+      INFRA_SHA: ${{ inputs.infra_sha }}
+      DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -103,6 +122,9 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
+          if [[ "$PROJECT" == tactics-of-matthias ]]; then
+            python3 scripts/staging_dispatch.py registered-r2-release-admission
+          fi
           python3 scripts/project_private_r2.py "$PROJECT" plan
       - name: Install pinned S3 client
         run: python3 -m pip install --disable-pip-version-check 'boto3==1.40.45'
@@ -113,9 +135,12 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           # One reviewed line per private-r2-godot-v1 project, so the runner
           # only ever receives that project's provisioning token.
-          PAGES_PROVISION_TOKEN: ${{ (inputs.project == 'shadowops-black-protocol' && secrets.SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN) || '' }}
+          PAGES_PROVISION_TOKEN: ${{ (inputs.project == 'shadowops-black-protocol' && secrets.SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN) || (inputs.project == 'tactics-of-matthias' && secrets.SHADOWOPS_STAGING_R2_PROVISION_TOKEN) || '' }}
         run: |
           set -euo pipefail
+          if [[ "$PROJECT" == tactics-of-matthias ]]; then
+            python3 scripts/staging_dispatch.py registered-r2-release-admission
+          fi
           python3 scripts/project_private_r2_publish.py "$PROJECT" "$OPERATION" \
             --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/candidate" \
             --confirm-release "$CONFIRM_RELEASE"

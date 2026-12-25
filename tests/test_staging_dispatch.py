@@ -130,6 +130,39 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaises(d.Blocked):verify(main=IDENTITY)
         with self.assertRaises(d.Blocked):verify(comment={**self.current_comment,"updated_at":"2026-12-23T21:24:01Z"})
 
+    def test_registered_r2_release_dispatch_requires_exact_source_and_release(self):
+        for mode,release in (("plan","-"),("upload","releases/"+"a"*16)):
+            body=f"/shadowops staging backend-r2-release {mode} tactics-of-matthias {INFRA} {IDENTITY} {release}"
+            self.event["comment"]["body"]=body
+            self.current_comment["body"]=body
+            call=Mock(side_effect=[self.event["issue"],self.current_comment,{"object":{"sha":INFRA}},None])
+            d.dispatch(self.event,self.env,NOW,call)
+            call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.REGISTERED_R2_RELEASE_WORKFLOW}/dispatches",
+                "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+                "-f","inputs[project]=tactics-of-matthias","-f",f"inputs[operation]={mode}",
+                "-f",f"inputs[source_sha]={IDENTITY}","-f",f"inputs[confirm_release]={release if mode=='upload' else ''}")
+        for invalid in (body+" extra",body.replace("upload","plan"),body.replace(release,"-"),body.replace("staging","production")):
+            self.event["comment"]["body"]=invalid
+            call=Mock()
+            with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
+    def test_registered_release_child_rechecks_owner_sha_and_release(self):
+        release="releases/"+"a"*16
+        self.current_comment["body"]=f"/shadowops staging backend-r2-release upload tactics-of-matthias {INFRA} {IDENTITY} {release}"
+        env={**self.env,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_ACTOR":"github-actions[bot]",
+             "GITHUB_TRIGGERING_ACTOR":"github-actions[bot]","REQUEST_ID":"456","INFRA_SHA":INFRA,
+             "PROJECT":"tactics-of-matthias","OPERATION":"upload","SOURCE_SHA":IDENTITY,"CONFIRM_RELEASE":release}
+        import project_registered_backend as backend
+        repo={"id":backend.target("tactics-of-matthias")["source_repository_id"],"full_name":"evilsysadmin/tactics-of-matthias","private":False,"default_branch":"main"}
+        def verify(e=env,comment=self.current_comment,main=INFRA,source=IDENTITY):
+            return d.admit_registered_r2_release(e,NOW,Mock(side_effect=[self.event["issue"],comment,{"object":{"sha":main}},repo,{"object":{"sha":source}}]))
+        self.assertTrue(verify())
+        for patch in ({"CONFIRM_RELEASE":"-"},{"OPERATION":"plan"},{"PROJECT":"other"},{"SOURCE_SHA":"c"*40},{"GITHUB_TRIGGERING_ACTOR":"someone"}):
+            with self.assertRaises(d.Blocked):verify({**env,**patch})
+        with self.assertRaises(d.Blocked):verify(main=IDENTITY)
+        with self.assertRaises(d.Blocked):verify(source=INFRA)
+
     def test_exact_owner_dispatch(self):
         self.assertIn("request_id=456", d.dispatch(self.event, self.env, NOW, self.call))
         self.assertEqual(self.call.call_count, 4)
