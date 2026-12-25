@@ -17,7 +17,7 @@ import tempfile
 sys.path.insert(0,'/usr/local/lib/shadowops')
 from identity_staging_atlas_backup import snapshot
 from identity_staging_atlas_backup_v3 import (BACKUP_RECEIPT, DIRECTORY, RESTORE_RECEIPT,
-    private_directory, read_file, read_json, readers_digest, receipt_base,
+    private_directory, read_file, read_json, readers_digest, receipt_base, INSTALLED_READERS,
     require_v3_backup, require_v3_restore, validate_v3_config)
 from identity_staging_atlas_lock import exclusive
 from identity_staging_atlas_restore import rehearse, MARKER
@@ -26,14 +26,7 @@ from identity_staging_backup import BackupError, MAX_BYTES, decrypt_snapshot
 STATE=Path('/var/lib/shadowops/identity-staging')
 CONFIG=Path('/etc/shadowops/identity-staging/atlas-backup-v3.json')
 LIB=Path('/usr/local/lib/shadowops')
-READERS={
-    'host/identity-atlas-staging-backup-v3.py':Path('/usr/local/sbin/shadowops-identity-atlas-backup-v3'),
-    'scripts/identity_staging_atlas_backup_v3.py':LIB/'identity_staging_atlas_backup_v3.py',
-    'scripts/identity_staging_atlas_backup.py':LIB/'identity_staging_atlas_backup.py',
-    'scripts/identity_staging_backup.py':LIB/'identity_staging_backup.py',
-    'scripts/identity_staging_atlas_restore.py':LIB/'identity_staging_atlas_restore.py',
-    'scripts/identity_staging_atlas_lock.py':LIB/'identity_staging_atlas_lock.py',
-}
+READERS=INSTALLED_READERS
 
 
 def trusted_parents(path):

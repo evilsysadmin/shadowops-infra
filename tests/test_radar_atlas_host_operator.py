@@ -124,6 +124,7 @@ class HostOperatorTests(unittest.TestCase):
         journal.path.is_symlink.return_value = False
         observer, custody = Mock(), Mock()
         observer.observe.return_value = previous
+        custody.load.return_value={"environment":"staging","mongo_privilege_mode":"database-scoped"}
         restore = Mock(side_effect=[op.BackupError("expired"), {}, op.BackupError("changed")])
         def orchestrate(old, new, **kw):
             self.assertTrue(kw["restore_ready"]())
@@ -144,6 +145,37 @@ class HostOperatorTests(unittest.TestCase):
         self.assertEqual(result, {"blocked": True})
         compose.assert_not_called()
         self.assertEqual(restore.call_count,3)
+
+    def test_post_exposure_restore_gate_never_falls_back_to_legacy(self):
+        from contextlib import nullcontext
+        previous,candidate=pair(STARADVS_CONFIG),pair(RADAR_CONFIG,NEW,"d"*40)
+        backup=Mock()
+        journal=Mock()
+        journal.path.exists.return_value=False
+        journal.path.is_symlink.return_value=False
+        observer,custody=Mock(),Mock()
+        observer.observe.return_value=previous
+        active={"environment":"staging","admin_lifecycle_enabled":True,"admin_lifecycle_mongo_uri":"private"}
+        custody.load.return_value=active
+        restore=Mock()
+        def orchestrate(old,new,**kw):
+            self.assertTrue(kw["restore_ready"]())
+            with self.assertRaises(op.BackupError):
+                kw["restore_ready"]()
+            return {"blocked":True}
+        with patch.object(op,"HostObservation",return_value=observer), \
+             patch.object(op,"PrivateConfig",return_value=custody), \
+             patch.object(op,"lifecycle_restore_mode",return_value=True), \
+             patch.object(op,"lifecycle_timer_ready",return_value=True), \
+             patch("identity_staging_atlas_backup_v3.require_installed_v3_restore",side_effect=[{},op.BackupError("stale")]) as v3, \
+             patch.object(op,"activate_radar",side_effect=orchestrate):
+            result=op.update(previous,candidate,prepare=Mock(),release_helper=Mock(),preflight=Mock(),
+                backup=backup,vault_service=Mock(),image_admitted=Mock(),lock=lambda _:nullcontext(),
+                check_shared=Mock(),restore=restore,compose=Mock(),checkpoint=lambda _:journal)
+        self.assertEqual(result,{"blocked":True})
+        self.assertEqual(v3.call_count,2)
+        restore.assert_not_called()
+        backup.ensure_restore_locked.assert_not_called()
 
     def test_pending_journal_blocks_before_host_or_vault_access(self):
         @contextmanager

@@ -410,3 +410,18 @@ schema 1/2 backup, rehearsal and restore paths, even when an old receipt
 is otherwise valid. Existing encrypted snapshots and receipts are
 retained untouched. The schema 3 operator remains eligible. There is no
 operator command to clear the fence.
+
+### Compatibility with subsequent registered deliveries
+
+The registered reader inventory admits only the two exact lifecycle
+mounts, never an arbitrary path. New consumer registrations and same-mount
+image upgrades retain the current runtime/inventory/writer connection
+and lifecycle flag byte-for-byte; the generic service Vault cannot
+introduce or replace the writer. A scoped writer-bearing transition in
+progress blocks generic delivery until lifecycle reconciliation completes.
+
+After the exposure fence, registered delivery requires the active
+scoped enabled config, a recent authenticated schema 3 restore matching
+the host and installed reader fingerprint, and an enabled/active v3
+timer with exact root-reviewed service/timer unit bytes and no drop-ins.
+It never falls back to schema 2 or automatically renews legacy evidence.
