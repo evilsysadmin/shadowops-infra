@@ -23,3 +23,28 @@ a{color:#a6d8db}a:hover{color:#d1f2f1}a:focus-visible{outline:3px solid #f7d086;
 #manage-status{color:#ffe0a5}
 #manage-confirm h3{margin:12px 0;font-size:19px}
 @media(max-width:600px){#manage-account{padding:18px}.account .manage-entry{justify-self:stretch}.manage-header{gap:8px}}
+
+/* The activity disclosure spans the full account card, rather than wrapping
+   every title and timestamp into the narrow identity column. */
+.account{grid-template-columns:minmax(0,1fr) auto auto auto;grid-template-areas:"identity badge sessions manage" "history history history history";align-items:center}
+.account .account-identity{grid-area:identity;min-width:0}
+.account .badge{grid-area:badge}
+.account .sessions{grid-area:sessions}
+.account .manage-entry{grid-area:manage}
+.account .game-access{grid-area:history;margin:0;padding:12px 0 2px;border-top:1px solid #344e60;min-width:0}
+.game-access summary{display:list-item;padding:6px 0}
+.game-access summary strong{display:inline;color:#a6d8db;font-size:14px}
+.access-latest{display:block;color:#a6bdca;margin-left:17px;margin-top:3px;overflow-wrap:anywhere}
+.game-access h3{margin:14px 0 6px;color:#c0d3de;font-size:12px;letter-spacing:.04em}
+.game-access .access-records{list-style:none;padding:0;margin:0}
+.access-records li{display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin:0;padding:8px 0;border-bottom:1px solid #344e60}
+.access-records li strong{font-size:14px;color:#edf4fa}
+.access-dates{display:flex;gap:14px;flex-wrap:wrap;justify-content:flex-end;color:#b8c9d5;text-align:right}
+.access-dates time{color:#edf4fa}
+.access-empty{font-size:12px;line-height:1.55;margin:9px 0;color:#a6bdca;overflow-wrap:anywhere}
+@media(max-width:600px){
+  .account{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"identity sessions" "badge manage" "history history";align-items:start}
+  .account .manage-entry{justify-self:end}
+  .access-records li{display:block}
+  .access-dates{justify-content:flex-start;text-align:left;gap:4px 12px;margin-top:4px}
+}

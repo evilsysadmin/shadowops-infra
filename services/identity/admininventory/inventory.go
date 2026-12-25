@@ -15,6 +15,23 @@ import (
 )
 
 var ErrInvalid = errors.New("invalid staging inventory request")
+
+// Display-only audiences reviewed in the staging Identity platform contract.
+// This list never grants access or creates an application signer.
+var accessApplications = []string{
+	"chess-studio", "chronicles", "staradvs", "tactical", "football",
+	"snooker", "bridgesquad", "pawn-action", "blackprotocol", "tactics",
+	"universe-portal", "cka-simulator", "cyberradar",
+}
+
+func accessApplicationFilter() bson.A {
+	values := make(bson.A, 0, len(accessApplications))
+	for _, application := range accessApplications {
+		values = append(values, application)
+	}
+	return values
+}
+
 var subjectPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
 // Account contains only administrative display fields; no authentication
@@ -51,6 +68,7 @@ type Page struct {
 	Next                   string    `json:"next,omitempty"`
 	RecentAccessAvailable  bool      `json:"recentAccessAvailable"`
 	AccessHistoryAvailable bool      `json:"accessHistoryAvailable"`
+	AccessHistoryApplications []string `json:"accessHistoryApplications,omitempty"`
 }
 
 type Inventory struct{ accounts, sessions, tokens, history *mongo.Collection }
@@ -125,6 +143,9 @@ func (i *Inventory) List(ctx context.Context, after string, limit int) (Page, er
 		return Page{}, err
 	}
 	page := Page{Accounts: rows, RegisteredTotal: total, RegisteredLast7Days: recent, RecentAccessAvailable: i.tokens != nil, AccessHistoryAvailable: i.history != nil}
+	if i.history != nil {
+		page.AccessHistoryApplications = append([]string(nil), accessApplications...)
+	}
 	if len(rows) > limit {
 		page.Accounts = rows[:limit]
 		page.Next = rows[limit-1].Subject
@@ -142,14 +163,15 @@ func (i *Inventory) List(ctx context.Context, after string, limit int) (Page, er
 		for _, account := range page.Accounts {
 			ids = append(ids, account.Subject)
 		}
-		allowed := bson.A{"chess-studio", "chronicles", "cka-simulator", "football", "pawn-action"}
+		allowed := accessApplicationFilter()
 		filter := bson.D{{Key: "environment", Value: "staging"}, {Key: "subject", Value: bson.D{{Key: "$in", Value: ids}}}, {Key: "application", Value: bson.D{{Key: "$in", Value: allowed}}}}
-		cursor, err := i.history.Find(ctx, filter, options.Find().SetProjection(bson.D{{Key: "_id", Value: 0}, {Key: "subject", Value: 1}, {Key: "application", Value: 1}, {Key: "first_at", Value: 1}, {Key: "last_at", Value: 1}}).SetSort(bson.D{{Key: "subject", Value: 1}, {Key: "application", Value: 1}}).SetLimit(int64(len(page.Accounts)*5+1)))
+		cursor, err := i.history.Find(ctx, filter, options.Find().SetProjection(bson.D{{Key: "_id", Value: 0}, {Key: "subject", Value: 1}, {Key: "application", Value: 1}, {Key: "first_at", Value: 1}, {Key: "last_at", Value: 1}}).SetSort(bson.D{{Key: "subject", Value: 1}, {Key: "application", Value: 1}}).SetLimit(int64(len(page.Accounts)*len(accessApplications)+1)))
 		if err != nil {
 			return Page{}, err
 		}
 		defer cursor.Close(ctx)
 		bySubject := make(map[string][]ApplicationAccess, len(page.Accounts))
+		seen := make(map[string]bool)
 		count := 0
 		for cursor.Next(ctx) {
 			var row struct {
@@ -162,9 +184,11 @@ func (i *Inventory) List(ctx context.Context, after string, limit int) (Page, er
 				return Page{}, err
 			}
 			count++
-			if count > len(page.Accounts)*5 || row.FirstAt.IsZero() || row.LastAt.Before(row.FirstAt) {
+			key := row.Subject + ":" + row.Application
+			if count > len(page.Accounts)*len(accessApplications) || seen[key] || row.FirstAt.IsZero() || row.LastAt.Before(row.FirstAt) {
 				return Page{}, ErrInvalid
 			}
+			seen[key] = true
 			bySubject[row.Subject] = append(bySubject[row.Subject], ApplicationAccess{Application: row.Application, FirstAt: row.FirstAt, LastAt: row.LastAt})
 		}
 		if err := cursor.Err(); err != nil {
@@ -205,7 +229,7 @@ func (i *Inventory) List(ctx context.Context, after string, limit int) (Page, er
 		page.Accounts[index].CurrentSessions = counts[page.Accounts[index].Subject]
 	}
 	if i.tokens != nil {
-		apps := bson.A{"chess-studio", "chronicles", "cka-simulator", "football", "pawn-action"}
+		apps := accessApplicationFilter()
 		pipeline := mongo.Pipeline{
 			{{Key: "$match", Value: bson.D{{Key: "issuer", Value: "https://id-staging.shadowops.dpdns.org"}, {Key: "$or", Value: pairs}, {Key: "audience", Value: bson.D{{Key: "$in", Value: apps}}}, {Key: "issued_at", Value: bson.D{{Key: "$gte", Value: now.Add(-2 * time.Minute)}, {Key: "$lte", Value: now.Add(30 * time.Second)}}}}}},
 			{{Key: "$group", Value: bson.D{{Key: "_id", Value: bson.D{{Key: "subject", Value: "$subject"}, {Key: "application", Value: "$audience"}}}, {Key: "at", Value: bson.D{{Key: "$max", Value: "$issued_at"}}}}}},

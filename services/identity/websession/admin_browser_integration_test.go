@@ -47,7 +47,11 @@ func TestChromiumAdminInventoryJourney(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = history.Drop(context.Background()) })
-	if _, err := history.InsertOne(context.Background(), bson.M{"_id": testSubject + ":chronicles", "environment": "staging", "subject": testSubject, "application": "chronicles", "first_at": time.Now().Add(-48 * time.Hour).UTC(), "last_at": time.Now().Add(-24 * time.Hour).UTC()}); err != nil {
+	if _, err := history.InsertMany(context.Background(), []any{
+        bson.M{"_id": testSubject + ":chronicles", "environment": "staging", "subject": testSubject, "application": "chronicles", "first_at": time.Now().Add(-48 * time.Hour).UTC(), "last_at": time.Now().Add(-24 * time.Hour).UTC()},
+        bson.M{"_id": testSubject + ":blackprotocol", "environment": "staging", "subject": testSubject, "application": "blackprotocol", "first_at": time.Now().Add(-6 * time.Hour).UTC(), "last_at": time.Now().Add(-time.Hour).UTC()},
+        bson.M{"_id": testSubject + ":universe-portal", "environment": "staging", "subject": testSubject, "application": "universe-portal", "first_at": time.Now().Add(-4 * time.Hour).UTC(), "last_at": time.Now().Add(-30 * time.Minute).UTC()},
+    }); err != nil {
 		t.Fatal(err)
 	}
 	audit := f.db.Collection("admin_inventory_audit")

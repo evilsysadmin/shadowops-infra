@@ -2,12 +2,15 @@
   const $ = id => document.getElementById(id);
   let cursor = '';
   let busy = false, paginated = false;
-  const labels={'chess-studio':'Chess Studio','chronicles':'Chronicles','cka-simulator':'CKA','football':'Football','pawn-action':'Pawn Action'};
+  const gameLabels={'chess-studio':'Chess Studio','chronicles':'Chronicles','staradvs':'Star Adventures','tactical':'Tactical ShadowOps','football':'Football','snooker':'Snooker','bridgesquad':'Bridge Squad','pawn-action':'Pawn Action','blackprotocol':'Black Protocol','tactics':'Tactics of Matthias'};
+  const otherLabels={'universe-portal':'Portal ShadowOps','cka-simulator':'CKA','cyberradar':'CyberRadar'};
+  const labels={...gameLabels,...otherLabels};
+  const legacyHistory=['chess-studio','chronicles','cka-simulator','football','pawn-action'];
   const status = message => { $('status').textContent = message; };
   async function send(path, body) {
     return fetch(path, {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
   }
-  const presenceLabels={...labels,tactical:'Tactical ShadowOps'};
+  const presenceLabels=gameLabels;
   const phaseLabels={lobby:'En el menú',playing:'Jugando',results:'Resultados',hideout:'En el refugio',briefing:'Preparando misión',mission:'En misión',debrief:'Informe de misión'};
   function clearObservatory() {
     $('observatory').hidden=true; $('game-presence').replaceChildren(); $('presence-headline').textContent=''; $('presence-note').textContent=''; $('registration-headline').textContent=''; $('registration-note').textContent=''; $('observation-time').textContent='';
@@ -38,25 +41,56 @@
     $('observation-time').textContent='Última consulta: '+new Intl.DateTimeFormat('es',{timeStyle:'short'}).format(new Date());
     $('observatory').hidden=false;
   }
-  function accountItem(account, recentAccessAvailable, accessHistoryAvailable, active) {
+  function accountItem(account, recentAccessAvailable, accessHistoryAvailable, active, coveredApplications) {
     const item=document.createElement('li'); item.className='account'; item.dataset.subject=account.subject;
-    const identity=document.createElement('div'); const name=document.createElement('strong'); name.textContent=account.name;
+    const identity=document.createElement('div'); identity.className='account-identity'; const name=document.createElement('strong'); name.textContent=account.name;
     identity.append(name);
     if (Number.isFinite(Date.parse(account.createdAt))) { const created=document.createElement('small'); created.textContent='Cuenta creada: '+new Intl.DateTimeFormat('es',{dateStyle:'medium',timeStyle:'short'}).format(new Date(account.createdAt)); identity.append(created); }
     const playing=Object.entries(active || {}).filter(([game,phase])=>presenceLabels[game] && phaseLabels[phase]).map(([game,phase])=>presenceLabels[game]+' · '+phaseLabels[phase]);
     if (playing.length) { const status=document.createElement('small'); status.className='activity-now'; status.textContent=playing.join(' / '); identity.append(status); }
     if (recentAccessAvailable) { const games=(account.recentApplications || []).map(a=>labels[a.application]).filter(Boolean); const recent=document.createElement('small'); recent.textContent=games.length?'Intercambios de acceso (2 min): '+games.join(', '):'Sin intercambios recientes visibles'; identity.append(recent); }
+    let accessDetails=null;
     if (accessHistoryAvailable) {
-      const history=Array.isArray(account.accessHistory)?account.accessHistory:[];
+      const covered=new Set((Array.isArray(coveredApplications)?coveredApplications:legacyHistory).filter(app=>Object.hasOwn(labels,app)));
+      const history=(Array.isArray(account.accessHistory)?account.accessHistory:[])
+        .filter(record=>record && covered.has(record.application) && Number.isFinite(Date.parse(record.firstAt)) && Number.isFinite(Date.parse(record.lastAt)) && Date.parse(record.firstAt)<=Date.parse(record.lastAt))
+        .sort((a,b)=>Date.parse(b.lastAt)-Date.parse(a.lastAt));
+      const format=value=>new Intl.DateTimeFormat('es',{dateStyle:'medium',timeStyle:'short'}).format(new Date(value));
+      const accessedGames=history.filter(record=>Object.hasOwn(gameLabels,record.application));
+      const otherAccess=history.filter(record=>Object.hasOwn(otherLabels,record.application));
       const details=document.createElement('details'); details.className='game-access';
-      const summary=document.createElement('summary'); summary.textContent='Accesos por juego'; details.append(summary);
-      const list=document.createElement('ul'); const format=value=>new Intl.DateTimeFormat('es',{dateStyle:'medium',timeStyle:'short'}).format(new Date(value));
-      for (const [application,label] of Object.entries(labels)) {
-        const record=history.find(a=>a && a.application===application && Number.isFinite(Date.parse(a.firstAt)) && Number.isFinite(Date.parse(a.lastAt)));
-        const entry=document.createElement('li'); entry.textContent=record?`${label}: primero ${format(record.firstAt)} · último ${format(record.lastAt)}`:`${label}: sin canjes registrados`;
-        list.append(entry);
+      const summary=document.createElement('summary');
+      const headline=document.createElement('strong'); headline.textContent='Accesos por juego · '+accessedGames.length+' con registros';
+      summary.append(headline);
+      if(accessedGames.length){
+        const latest=document.createElement('span'); latest.className='access-latest';
+        latest.textContent='Último acceso: '+gameLabels[accessedGames[0].application]+' · '+format(accessedGames[0].lastAt);
+        summary.append(latest);
       }
-      details.append(list); identity.append(details);
+      details.append(summary);
+      function section(title, rows, catalog) {
+        const heading=document.createElement('h3');heading.textContent=title;details.append(heading);
+        if(rows.length){
+          const list=document.createElement('ul');list.className='access-records';
+          for(const record of rows){
+            const entry=document.createElement('li'), label=document.createElement('strong'), dates=document.createElement('div');
+            label.textContent=catalog[record.application];dates.className='access-dates';
+            for(const [caption,value] of [['Último',record.lastAt],['Primero',record.firstAt]]){
+              const date=document.createElement('span');const time=document.createElement('time');
+              time.dateTime=new Date(value).toISOString();time.textContent=format(value);date.append(caption+': ',time);dates.append(date);
+            }
+            entry.append(label,dates);list.append(entry);
+          }
+          details.append(list);
+        }
+        const without=Object.keys(catalog).filter(app=>covered.has(app)&&!rows.some(record=>record.application===app));
+        const unknown=Object.keys(catalog).filter(app=>!covered.has(app));
+        if(without.length){const empty=document.createElement('p');empty.className='access-empty';empty.textContent='Sin accesos registrados: '+without.map(app=>catalog[app]).join(' · ');details.append(empty);}
+        if(unknown.length){const unavailable=document.createElement('p');unavailable.className='access-empty';unavailable.textContent='Sin cobertura de historial: '+unknown.map(app=>catalog[app]).join(' · ');details.append(unavailable);}
+      }
+      section('Juegos',accessedGames,gameLabels);
+      section('Otros servicios',otherAccess,otherLabels);
+      accessDetails=details;
     }
     const badge=document.createElement('span'); const enabled=account.state==='active' && !account.credentialsDisabled;
     badge.className=enabled?'badge':'badge disabled'; badge.textContent=enabled?'Activa':account.state==='admin-retired'?'Borrada':account.state==='admin-suspended'?'Suspendida':account.credentialsDisabled?'Acceso deshabilitado':'No activa';
@@ -70,6 +104,7 @@
       manage.addEventListener('click',()=>openManagement(account.subject,account.name));
       item.append(manage);
     }
+    if(accessDetails)item.append(accessDetails);
     return item;
   }
   async function load(append=false) {
@@ -81,7 +116,7 @@
       const page=await response.json(); if (!Array.isArray(page.accounts)) throw Error('invalid');
       if (!append) $('account-list').replaceChildren();
       showObservatory(page);
-      for (const [index,account] of page.accounts.entries()) $('account-list').append(accountItem(account,page.recentAccessAvailable,page.accessHistoryAvailable,page.accountActivity?.[index]));
+      for (const [index,account] of page.accounts.entries()) $('account-list').append(accountItem(account,page.recentAccessAvailable,page.accessHistoryAvailable,page.accountActivity?.[index],page.accessHistoryApplications));
       cursor=typeof page.next==='string'?page.next:''; $('next').hidden=!cursor;
       $('history-note').hidden=!page.accessHistoryAvailable; $('empty').hidden=$('account-list').children.length!==0; $('signin').hidden=true; $('accounts').hidden=false; $('logout').hidden=false; status('');
     } catch { clearObservatory(); $('account-list').replaceChildren(); $('chronicles-list').replaceChildren(); $('chronicles-next').hidden=true; $('next').hidden=true; $('signin').hidden=false; $('accounts').hidden=true; $('logout').hidden=true; status('No se pudieron cargar las cuentas. Inténtalo de nuevo.'); }
