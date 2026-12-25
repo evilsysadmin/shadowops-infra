@@ -65,6 +65,12 @@ class Coverage(unittest.TestCase):
         self.assertIn(("tactics-of-matthias", "staging", "canonical", "staging.tactics.shadowops.dpdns.org", "/", "GET"), list(e.probes()))
         self.assertIn(("universe-portal", "staging", "canonical", "staging.shadowops.dpdns.org", "/", "GET"), list(e.probes()))
 
+    def test_generic_audit_never_guesses_pages_hostname_from_project(self):
+        for game, surface, host in e.endpoints():
+            self.assertEqual(surface, "canonical")
+            self.assertEqual(host, game.hostname)
+        self.assertFalse(any(host.endswith(".pages.dev") for _, _, _, host, _, _ in e.probes()))
+
     def test_anonymous_200_including_pages_dev_is_never_accepted(self):
         for surface in ("canonical", "pages-dev-main"):
             self.assertEqual(e.classify(200, surface), "anonymous_content_review")

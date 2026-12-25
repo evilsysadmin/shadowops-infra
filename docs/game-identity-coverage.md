@@ -9,16 +9,19 @@ The registry in `scripts/game_identity_exposure.py` covers the ten separate
 game repositories, including Black Protocol and Tactics of Matthias. The latter
 is also probed while its standalone origin is in holding; once published, move
 it from `HOLDING` into `GAMES`. The universe staging portal and the CKA/CyberRadar
-auxiliary login surfaces are also inventoried. Predictable Pages project aliases
-are checked; opaque immutable aliases still need a separate read-only provider
-inventory.
+auxiliary login surfaces are also inventoried. This credential-free audit checks
+canonical custom hosts only. Pages project names are not assigned hostnames:
+a provider may append a suffix, and an unsuffixed hostname could belong to an
+unrelated account. The separate read-only provider inventory resolves and tests
+actual main and historical aliases, including holding projects.
 
 **Strict guest contract:** canonical game root and `/index.html` must not
 silently serve anonymous application content. Both GET and HEAD are checked.
-Main Pages aliases must not serve the game either. HTTP 200/206 raises
+Actual Pages aliases must not serve the game either, as checked by the separate
+[provider inventory](game-identity-pages-history.md). HTTP 200/206 raises
 `REVIEW_ANONYMOUS_200`, even if the response might be an intentionally public
 login shell. An anonymous web shell alone does not establish a private API leak.
-The report separates frontend/alias/asset observations from actual private API
+The report separates frontend/asset observations from actual private API
 status; a 200 on either remains a review signal. The read-only Identity account
 list uses a fixed unauthenticated POST with a limit of one, never an account
 management or deletion operation. No response bodies are read or printed.

@@ -81,9 +81,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def endpoints():
     for game in GAMES + HOLDING + ADDITIONAL:
         yield game, "canonical", game.hostname
-        if game.pages_project:
-            # Does not cover immutable preview aliases; they need Cloudflare inventory.
-            yield game, "pages-dev-main", game.pages_project + ".pages.dev"
+        # A project name is not an assigned hostname. Only the authenticated
+        # Cloudflare inventory may resolve and probe its actual Pages aliases.
 
 
 def classify(status: int, surface: str) -> str:
@@ -172,9 +171,10 @@ def main(argv):
         "published_game_origins": len(GAMES),
         "unpublished_games": UNPUBLISHED,
         "additional_surfaces": [g.slug for g in ADDITIONAL],
+        "pages_alias_inventory": "separate-provider-audit-required",
         "private_api_status": outcome([o for o in observations if o.surface == "private-api"])[0],
-        "frontend_status": outcome([o for o in observations if o.surface in ("canonical", "pages-dev-main", "protected-asset")])[0],
-        "note": "HTTP status only; public frontend and private API are classified separately. No live login, Identity freshness or immutable Pages aliases verified",
+        "frontend_status": outcome([o for o in observations if o.surface in ("canonical", "protected-asset")])[0],
+        "note": "HTTP status only; frontend and private API are classified separately. No live login, Identity freshness or Pages alias ownership verified; use the provider inventory.",
         "observations": [asdict(o) for o in observations],
     }, sort_keys=True))
     return exit_code
