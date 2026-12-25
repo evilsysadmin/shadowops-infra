@@ -22,7 +22,7 @@ APPLICATIONS=frozenset({'chess-studio','chronicles','cka-simulator','football','
                         'snooker','staradvs','bridgesquad','cyberradar','tactical'})
 # Reviewed registered staging-only audiences. Access history is data, never
 # authority; do not extend the legacy issuer or accept arbitrary strings.
-REGISTERED_SNAPSHOT_APPLICATIONS=frozenset({'universe-portal','blackprotocol'})
+REGISTERED_SNAPSHOT_APPLICATIONS=frozenset({'universe-portal','blackprotocol','tactics'})
 SNAPSHOT_APPLICATIONS=APPLICATIONS | REGISTERED_SNAPSHOT_APPLICATIONS
 MAX_BYTES=16*1024*1024
 
