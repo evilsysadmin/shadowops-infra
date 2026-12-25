@@ -109,7 +109,7 @@ class DispatchTests(unittest.TestCase):
                 d.dispatch(bad,self.env,NOW,Mock())
 
     def test_lifecycle_candidate_dispatch_exact_modes_only(self):
-        for mode in ('verify','refresh'):
+        for mode in ('verify','refresh','prepare'):
             body=f"/shadowops staging identity-lifecycle-v3-{mode} {INFRA} {IDENTITY}"
             self.event["comment"]["body"]=body
             self.current_comment["body"]=body

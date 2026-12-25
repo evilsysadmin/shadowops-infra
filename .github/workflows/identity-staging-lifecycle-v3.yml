@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'host/install-identity-staging-lifecycle-v3.sh'
+      - 'host/install-shadowops-staging-operators.sh'
+      - 'host/install-identity-staging.sh'
       - 'host/identity-staging-lifecycle-v3.sudoers'
       - 'host/identity-atlas-staging-backup-v3.py'
       - 'host/identity-atlas-staging-lifecycle-prepare.py'
@@ -31,7 +33,7 @@ on:
       mode:
         required: true
         type: choice
-        options: [verify, refresh]
+        options: [verify, refresh, prepare]
       confirm:
         required: true
         type: choice
@@ -49,7 +51,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_identity_staging_lifecycle_candidate.py -v
       - run: python3 -m unittest discover -s tests -p test_identity_staging_lifecycle_host_candidate.py -v
       - run: python3 -m unittest discover -s tests -p test_staging_dispatch.py -v
-      - run: bash -n host/install-identity-staging-lifecycle-v3.sh && sudo visudo -cf host/identity-staging-lifecycle-v3.sudoers
+      - run: bash -n host/install-identity-staging-lifecycle-v3.sh && bash -n host/install-shadowops-staging-operators.sh && bash -n host/install-identity-staging.sh && sudo visudo -cf host/identity-staging-lifecycle-v3.sudoers
   evidence:
     needs: contracts
     if: >-

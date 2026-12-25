@@ -78,6 +78,25 @@ class CandidateEvidenceTests(unittest.TestCase):
         hashes[next(iter(hashes))]='evil;env'
         with self.assertRaises(ValueError): candidate.command('verify',hashes)
 
+    def test_prepare_is_literal_root_command_and_exact_candidate_receipt(self):
+        hashes={name:'1'*64 for name in candidate.SOURCES}
+        command=candidate.command('prepare',hashes)
+        self.assertTrue(command.endswith('sudo --non-interactive '+candidate.PREPARE_WRAPPER+' prepare\n'))
+        self.assertEqual(command.count('sudo --non-interactive'),1)
+        self.assertIn(candidate.PREPARE_WRAPPER,command)
+        self.assertNotIn('backup-vault',command)
+        output=f'IDENTITY_LIFECYCLE_CANDIDATE_PREPARED reader_sha={READER} source_sha={INFRA} digest=sha256:{DIGEST}'
+        self.assertEqual(candidate.exact_receipt('SUCCEEDED',SimpleNamespace(exit_code=0,text=output),READER,'prepare'),
+                         {'source_sha':INFRA,'digest':'sha256:'+DIGEST})
+        for invalid in (output+'\nextra',output.replace(READER,'f'*40),output.replace('source_sha='+INFRA,'source_sha=main')):
+            with self.assertRaises(ValueError):
+                candidate.exact_receipt('SUCCEEDED',SimpleNamespace(exit_code=0,text=invalid),READER,'prepare')
+        with patch.object(candidate,'config_from_env',return_value={}):
+            receipt=candidate.operate({},admit=lambda env:('456',INFRA,READER,'prepare'),
+                sources=lambda *args:hashes,run=lambda *args:{'source_sha':INFRA,'digest':'sha256:'+DIGEST},sdk=Mock())
+        self.assertEqual(receipt,
+            f'STAGING_DISPATCH_LIFECYCLE_CANDIDATE_PREPARED request_id=456 infra_sha={INFRA} reader_sha={READER} source_sha={INFRA} digest=sha256:{DIGEST}')
+
     def test_actual_git_source_ancestry_and_unchanged_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
@@ -149,6 +168,8 @@ class CandidateEvidenceTests(unittest.TestCase):
         self.assertIn(candidate.WRAPPER+' refresh, '+candidate.WRAPPER+' verify',policy)
         self.assertNotIn('*',policy)
         self.assertNotIn(' readers',policy)
+        self.assertIn(candidate.PREPARE_WRAPPER+' prepare',policy)
+        self.assertNotIn(candidate.PREPARE_WRAPPER+' prepare ',policy)
         installer=(root/'host/install-identity-staging-lifecycle-v3.sh').read_text()
         for forbidden in ('systemctl','backup-vault','atlas-backup-v3.json','docker ','--force'):
             self.assertNotIn(forbidden,installer)
@@ -161,6 +182,16 @@ class CandidateEvidenceTests(unittest.TestCase):
                          'group: shadowops-oci-host-operations','cancel-in-progress: false'):
             self.assertIn(required,workflow)
         self.assertNotIn('actions: write',workflow)
+        batch=(root/'host/install-shadowops-staging-operators.sh').read_text()
+        self.assertIn('ls-remote --exit-code https://github.com/evilsysadmin/shadowops-infra.git refs/heads/main',batch)
+        self.assertIn('install-identity-staging.sh" "$expected" --readers-only',batch)
+        self.assertIn('install-identity-staging-lifecycle-v3.sh" "$expected"',batch)
+        self.assertNotIn('systemctl',batch)
+        self.assertNotIn('docker ',batch)
+        common=(root/'host/install-identity-staging.sh').read_text()
+        self.assertIn('if [[ "$readers_only" != --readers-only ]]; then\n  install -o root -g root -m 0644 "$repo/host/identity-staging-backup.service"',common)
+        self.assertIn('systemctl enable --now shadowops-identity-staging-backup.timer\nfi',common)
+
 
 
 if __name__=='__main__': unittest.main()
