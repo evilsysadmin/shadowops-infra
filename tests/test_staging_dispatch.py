@@ -32,6 +32,41 @@ class DispatchTests(unittest.TestCase):
         self.call = Mock(side_effect=[self.event["issue"], self.current_comment,
                                      {"object": {"sha": INFRA}}, None])
 
+    def test_identity_build_dispatch_has_only_fixed_main_and_request(self):
+        body=f"/shadowops staging identity-image-build {INFRA}"
+        self.event["comment"]["body"]=body
+        self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.IMAGE_BUILD_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}")
+        for invalid in (body+" extra", body+";id", body.replace(INFRA, IDENTITY), body.replace("staging", "production")):
+            self.event["comment"]["body"]=invalid
+            call=Mock()
+            with self.assertRaises(d.Blocked):
+                d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
+    def test_identity_build_child_rechecks_owner_exact_current_main(self):
+        body=f"/shadowops staging identity-image-build {INFRA}"
+        self.current_comment["body"]=body
+        env={**self.env,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_ACTOR":"github-actions[bot]",
+             "GITHUB_TRIGGERING_ACTOR":"github-actions[bot]","REQUEST_ID":"456","INFRA_SHA":INFRA}
+        def verify(comment=None, main=INFRA, context=env):
+            call=Mock(side_effect=[self.event["issue"],comment or self.current_comment,{"object":{"sha":main}}])
+            return d.admit_image_build(context,NOW,call)
+        self.assertIn("request_id=456",verify())
+        for comment in ({**self.current_comment,"updated_at":"2026-12-23T21:24:01Z"},
+                        {**self.current_comment,"body":body+" extra"},
+                        {**self.current_comment,"user":{**USER,"id":1}}):
+            with self.assertRaises(d.Blocked):
+                verify(comment)
+        with self.assertRaises(d.Blocked):
+            verify(main=IDENTITY)
+        with self.assertRaises(d.Blocked):
+            verify(context={**env,"GITHUB_TRIGGERING_ACTOR":"attacker"})
+        with self.assertRaises(d.Blocked):
+            verify(context={**env,"INFRA_SHA":IDENTITY})
+
     def test_exact_owner_dispatch(self):
         self.assertIn("request_id=456", d.dispatch(self.event, self.env, NOW, self.call))
         self.assertEqual(self.call.call_count, 4)

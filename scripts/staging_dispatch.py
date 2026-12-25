@@ -27,6 +27,8 @@ LIFECYCLE_PLAN_WORKFLOW = "identity-staging-lifecycle-role-plan.yml"
 LIFECYCLE_PLAN_COMMAND = re.compile(r"/shadowops staging identity-lifecycle-role-(plan|prepare|principals) ([0-9a-f]{40})")
 LIFECYCLE_WORKFLOW = "identity-staging-lifecycle-v3.yml"
 LIFECYCLE_COMMAND = re.compile(r"/shadowops staging identity-lifecycle-v3-(verify|refresh|prepare|stage-writer|scope|enable) ([0-9a-f]{40}) ([0-9a-f]{40})")
+IMAGE_BUILD_WORKFLOW = "identity-service.yml"
+IMAGE_BUILD_COMMAND = re.compile(r"/shadowops staging identity-image-build ([0-9a-f]{40})")
 UPGRADE_WORKFLOW = "identity-staging-registered-upgrade.yml"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 UPGRADE_COMMAND = re.compile(r"/shadowops staging identity-upgrade ([0-9a-f]{40}) ([0-9a-f]{40}) (sha256:[0-9a-f]{64}) ([0-9a-f]{40}) (sha256:[0-9a-f]{64})")
@@ -72,6 +74,11 @@ def authorize(event, env, now):
     require(comment["created_at"] == comment["updated_at"])
     timestamp = dt.datetime.fromisoformat(comment["created_at"].replace("Z", "+00:00"))
     require(dt.timedelta(0) <= now - timestamp <= dt.timedelta(minutes=15))
+    build = IMAGE_BUILD_COMMAND.fullmatch(comment["body"])
+    if build is not None:
+        infra = build.group(1)
+        require(infra == env["GITHUB_SHA"])
+        return issue_number, str(comment["id"]), "identity-image-build", infra, None
     upgrade = UPGRADE_COMMAND.fullmatch(comment["body"])
     if upgrade is not None:
         infra, old_sha, old_digest, new_sha, new_digest = upgrade.groups()
@@ -139,10 +146,12 @@ def dispatch(event, env, now, call=gh):
     # never a blind POST retry. The child verifies its own exact main SHA.
     fields = ["-f", "ref=main", "-f", f"inputs[request_id]={request_id}",
               "-f", f"inputs[infra_sha]={infra}"]
-    if operation not in ("identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan", "backend-mongo-prepare"):
+    if operation not in ("identity-image-build", "identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan", "backend-mongo-prepare"):
         fields.extend(["-f", f"inputs[identity_sha]={identity}"])
     if operation == "identity-probe":
         target = WORKFLOW
+    elif operation == "identity-image-build":
+        target = IMAGE_BUILD_WORKFLOW
     elif operation == "invite-verify":
         target = INVITE_WORKFLOW
         fields.extend(["-f", "inputs[confirm]=VERIFY_STAGING_INVITATION"])
@@ -190,6 +199,30 @@ def dispatch(event, env, now, call=gh):
     return f"STAGING_DISPATCH_ACCEPTED request_id={request_id} infra_sha={infra}"
 
 
+def admit_image_build(env, now, call=gh):
+    """Build only the exact, still-current main from the original owner request."""
+    check_context(env, "workflow_dispatch")
+    request, issue, infra = (env.get(key, "") for key in ("REQUEST_ID", "DISPATCH_ISSUE", "INFRA_SHA"))
+    require(NUMBER.fullmatch(request) and NUMBER.fullmatch(issue) and infra == env["GITHUB_SHA"])
+    require(env.get("GITHUB_ACTOR") == "github-actions[bot]" and
+            env.get("GITHUB_TRIGGERING_ACTOR") == "github-actions[bot]")
+    prefix = f"repos/{REPO}"
+    current = call(f"{prefix}/issues/{issue}")
+    comment = call(f"{prefix}/issues/comments/{request}")
+    require(current["state"] == "open" and "pull_request" not in current
+            and str(current["number"]) == issue and owner(current["user"])
+            and current["author_association"] == "OWNER")
+    require(comment["id"] == int(request) and owner(comment["user"])
+            and comment["author_association"] == "OWNER"
+            and comment["issue_url"] == f"https://api.github.com/{prefix}/issues/{issue}"
+            and comment["created_at"] == comment["updated_at"])
+    require(comment["body"] == f"/shadowops staging identity-image-build {infra}")
+    created = dt.datetime.fromisoformat(comment["created_at"].replace("Z", "+00:00"))
+    require(dt.timedelta(0) <= now-created <= dt.timedelta(hours=2))
+    require(call(f"{prefix}/git/ref/heads/main")["object"]["sha"] == infra)
+    return f"STAGING_DISPATCH_IDENTITY_BUILD_ADMITTED request_id={request} infra_sha={infra}"
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -221,6 +254,8 @@ def main():
             with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as file:
                 event = json.load(file)
             print(dispatch(event, os.environ, dt.datetime.now(dt.timezone.utc)))
+        elif sys.argv[1:] == ["image-build-admission"]:
+            print(admit_image_build(os.environ, dt.datetime.now(dt.timezone.utc)))
         elif sys.argv[1:] == ["probe"]:
             print(probe(os.environ))
         else:

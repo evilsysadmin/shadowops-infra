@@ -6,6 +6,8 @@ on:
       - '.github/workflows/identity-service.yml'
       - 'scripts/identity_image_source_admission.py'
       - 'tests/test_identity_image_source_admission.py'
+      - 'scripts/staging_dispatch.py'
+      - 'tests/test_staging_dispatch.py'
   push:
     branches: [main]
     paths:
@@ -14,6 +16,15 @@ on:
       - 'scripts/identity_image_source_admission.py'
       - 'tests/test_identity_image_source_admission.py'
   workflow_dispatch:
+    inputs:
+      request_id:
+        description: Owner dispatcher request ID (leave empty for manual builds)
+        required: false
+        type: string
+      infra_sha:
+        description: Exact main source for the owner dispatcher
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -21,14 +32,27 @@ jobs:
     name: Authenticated TLS runtime and least-privilege Mongo gate
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
     env:
       GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - name: Admit exact owner-dispatched staging image build
+        if: github.event_name == 'workflow_dispatch' && (github.actor == 'github-actions[bot]' || inputs.request_id != '' || inputs.infra_sha != '')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+        run: python3 -B scripts/staging_dispatch.py image-build-admission
       - name: Test immutable image source admission (offline)
-        run: PYTHONPATH=scripts python3 -m unittest discover -s tests -p test_identity_image_source_admission.py -v
+        run: |
+          PYTHONPATH=scripts python3 -m unittest discover -s tests -p test_identity_image_source_admission.py -v
+          python3 -m unittest discover -s tests -p test_staging_dispatch.py -v
       - uses: actions/setup-go@v7
         with:
           go-version: '1.27.5'
@@ -65,6 +89,7 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+      issues: read
       packages: write
       id-token: write
       attestations: write
@@ -75,6 +100,14 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Admit exact owner-dispatched staging image build
+        if: github.event_name == 'workflow_dispatch' && (github.actor == 'github-actions[bot]' || inputs.request_id != '' || inputs.infra_sha != '')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+        run: python3 -B scripts/staging_dispatch.py image-build-admission
       - name: Require current or identical trusted Identity source before publication
         id: admission
         env:
@@ -82,6 +115,10 @@ jobs:
         run: |
           set -euo pipefail
           mode="$(python3 scripts/identity_image_source_admission.py)"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_ACTOR" == "github-actions[bot]" && "$mode" != exact-main ]]; then
+            echo "::error::Owner-dispatched build was superseded"
+            exit 65
+          fi
           case "$mode" in
             exact-main|identical-identity-inputs)
               echo 'publish=true' >> "$GITHUB_OUTPUT"

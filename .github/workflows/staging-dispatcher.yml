@@ -25,6 +25,7 @@ jobs:
       (startsWith(github.event.comment.body, '/shadowops staging identity-probe ') ||
       startsWith(github.event.comment.body, '/shadowops staging invite-verify ') ||
       startsWith(github.event.comment.body, '/shadowops staging identity-upgrade ') ||
+      startsWith(github.event.comment.body, '/shadowops staging identity-image-build ') ||
       startsWith(github.event.comment.body, '/shadowops staging pawn-presence-verify ') ||
       startsWith(github.event.comment.body, '/shadowops staging a1-production-capacity ') ||
       startsWith(github.event.comment.body, '/shadowops staging a1-production-candidate ') ||
