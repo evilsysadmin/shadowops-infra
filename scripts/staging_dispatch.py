@@ -20,6 +20,8 @@ CAPACITY_WORKFLOW = "oci-host-probe.yml"
 CAPACITY_COMMAND = re.compile(r"/shadowops staging a1-production-(capacity|candidate|load) ([0-9a-f]{40})")
 CONSUMER_WORKFLOW = "project-registered-consumer-onboard.yml"
 CONSUMER_COMMAND = re.compile(r"/shadowops staging identity-consumer-(inspect|reconcile) (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40}) ([0-9a-f]{40}) (sha256:[0-9a-f]{64})")
+BACKEND_DNS_WORKFLOW = "project-registered-backend-dns.yml"
+BACKEND_DNS_COMMAND = re.compile(r"/shadowops staging backend-dns (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40}) ([1-9][0-9]{0,18})")
 BACKEND_FIRST_WORKFLOW = "project-registered-backend-first.yml"
 BACKEND_FIRST_COMMAND = re.compile(r"/shadowops staging backend-first (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40}) ([1-9][0-9]{0,18})")
 BACKEND_TUNNEL_INSPECT_WORKFLOW = "project-registered-backend-tunnel-inspect.yml"
@@ -107,6 +109,11 @@ def authorize(event, env, now):
         mode, project, infra, reader, source, digest = consumer.groups()
         require(infra == env["GITHUB_SHA"])
         return issue_number, str(comment["id"]), "identity-consumer-"+mode, infra, (project, reader, source, digest)
+    dns = BACKEND_DNS_COMMAND.fullmatch(comment["body"])
+    if dns is not None:
+        project, infra, source, first_run = dns.groups()
+        require(infra == env["GITHUB_SHA"])
+        return issue_number, str(comment["id"]), "backend-dns", infra, (project, source, first_run)
     first = BACKEND_FIRST_COMMAND.fullmatch(comment["body"])
     if first is not None:
         project, infra, source, prepared = first.groups()
@@ -174,7 +181,7 @@ def dispatch(event, env, now, call=gh):
     # never a blind POST retry. The child verifies its own exact main SHA.
     fields = ["-f", "ref=main", "-f", f"inputs[request_id]={request_id}",
               "-f", f"inputs[infra_sha]={infra}"]
-    if operation not in ("identity-image-build", "identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan", "backend-mongo-prepare", "identity-consumer-inspect", "identity-consumer-reconcile", "backend-prepare", "backend-first", "backend-tunnel-inspect"):
+    if operation not in ("identity-image-build", "identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan", "backend-mongo-prepare", "identity-consumer-inspect", "identity-consumer-reconcile", "backend-prepare", "backend-first", "backend-tunnel-inspect", "backend-dns"):
         fields.extend(["-f", f"inputs[identity_sha]={identity}"])
     if operation == "identity-probe":
         target = WORKFLOW
@@ -197,6 +204,12 @@ def dispatch(event, env, now, call=gh):
         for key, value in zip(("project", "reader_sha", "identity_sha", "identity_digest"), identity):
             fields.extend(["-f", f"inputs[{key}]={value}"])
         fields.extend(["-f", "inputs[confirm]=RECONCILE_REGISTERED_STAGING_CONSUMER"])
+    elif operation == "backend-dns":
+        target = BACKEND_DNS_WORKFLOW
+        fields.extend(["-f", f"inputs[project]={identity[0]}",
+                       "-f", f"inputs[source_sha]={identity[1]}",
+                       "-f", f"inputs[first_run_id]={identity[2]}",
+                       "-f", "inputs[confirm]=PUBLISH_REGISTERED_STAGING_BACKEND_DNS"])
     elif operation == "backend-first":
         target = BACKEND_FIRST_WORKFLOW
         fields.extend(["-f", f"inputs[project]={identity[0]}",
