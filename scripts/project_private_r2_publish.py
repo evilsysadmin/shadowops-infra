@@ -262,6 +262,13 @@ def main(argv=None, env=None):
     args = parser.parse_args(argv)
     env = os.environ if env is None else env
     try:
+        def fence():
+            if args.project == "tactics-of-matthias":
+                import datetime as dt
+                from staging_dispatch import admit_registered_r2_release
+                if not admit_registered_r2_release(env, dt.datetime.now(dt.timezone.utc)):
+                    raise PublishError("Registered release fence unverified")
+        fence()
         spec = private_r2.target(args.project)
         manifest, proof = admitted_candidate(args.project, args.source_sha, args.candidate,
                                              token=env.get("SOURCE_READ_TOKEN", ""))
@@ -280,7 +287,9 @@ def main(argv=None, env=None):
         else:
             if args.confirm_release != "releases/" + manifest["release"]:
                 raise PublishError("Upload requires --confirm-release releases/" + manifest["release"])
+            fence()
             result = publish(s3, bucket_client, manifest, entries)
+            fence()
     except (PublishError, package.PackageError, private_r2.BucketError,
             onboarding.OnboardingError) as exc:
         print("PRIVATE_R2_RELEASE_BLOCKED: " + str(exc), file=sys.stderr, flush=True)

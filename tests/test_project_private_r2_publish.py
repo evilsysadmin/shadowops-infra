@@ -206,6 +206,15 @@ class CliAndWorkflowTests(unittest.TestCase):
         upload.assert_not_called()
         self.assertIn("releases/0123456789abcdef", err.getvalue())
 
+    def test_tactics_upload_stale_admission_cannot_open_bucket(self):
+        with patch("staging_dispatch.admit_registered_r2_release",side_effect=ValueError("rejected")), \
+             patch.object(publish,"admitted_candidate") as artifact, patch.object(publish.private_r2,"Client") as bucket, \
+             patch("sys.stderr",io.StringIO()):
+            code=publish.main(["tactics-of-matthias","upload","--source-sha",SHA,"--candidate","/nonexistent",
+                               "--confirm-release","releases/0123456789abcdef"],env={})
+        self.assertEqual(code,1)
+        artifact.assert_not_called();bucket.assert_not_called()
+
     def test_workflow_is_manual_main_only_and_scopes_the_token(self):
         text = (ROOT / ".github/workflows/project-private-r2-release.yml").read_text()
         self.assertIn("github.ref == 'refs/heads/main'", text)
@@ -214,7 +223,10 @@ class CliAndWorkflowTests(unittest.TestCase):
         self.assertNotIn("secrets[", text)
         self.assertNotIn("CLOUDFLARE_API_TOKEN", text)
         pairs = re.findall(r"inputs\.project == '([a-z0-9-]+)' && secrets\.([A-Z0-9_]+)\)", text)
-        self.assertEqual(pairs, [(PROJECT, "SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN")])
+        self.assertEqual(pairs, [(PROJECT, "SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN"),
+                                 ("tactics-of-matthias","SHADOWOPS_STAGING_R2_PROVISION_TOKEN")])
+        self.assertEqual(text.count("registered-r2-release-admission"),2)
+        self.assertIn("inputs.infra_sha == github.sha",text)
         self.assertNotIn("${{ inputs.", text.split("run: |", 1)[1])
 
 
