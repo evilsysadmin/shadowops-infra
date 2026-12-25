@@ -86,6 +86,7 @@ def update(previous, candidate, *, prepare, release_helper, preflight, backup,
 def lifecycle_restore_mode(active,state=STATE):
     from identity_staging_atlas_admission import lifecycle_exposed
     marker=lifecycle_exposed(state)
+    if not isinstance(active,dict):raise ActivationBlocked("Private lifecycle config required")
     enabled=active.get("admin_lifecycle_enabled",False)
     writer=active.get("admin_lifecycle_mongo_uri","")
     if marker:
