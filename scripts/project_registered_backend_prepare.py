@@ -163,7 +163,7 @@ def host_inspect(sdk,config,request,host,infra,source,digest,wrapper_sha,*,pause
 
 def operate(env,*,sdk=None,root=ROOT,admit=admitted,image=plan.image_observation,identity=identity_release,
             public=dispatch.identity_release,host_find=verified_run_command_host,inspect_host=host_inspect,
-            inspect_identity=consumer.run_once,identity_read=read_identity,mongo_read=read_verified_candidate,
+            inspect_identity=consumer.run_once,admit_identity_reader=consumer.source_admission,identity_read=read_identity,mongo_read=read_verified_candidate,
             atlas_factory=AtlasClient,mongo_factory=GameMongoVault,cf_factory=provider.Client,
             tunnel_factory=provider.Tunnel,vault_factory=provider.Vault,journal_factory=journal.Journal):
     request,infra,source=phase('owner-source-admission',lambda:admit(env))
@@ -183,8 +183,10 @@ def operate(env,*,sdk=None,root=ROOT,admit=admitted,image=plan.image_observation
     capacity=phase('host-admission',lambda:inspect_host(sdk,config,request,host,infra,source,digest,wrapper_hash))
     reader=capacity.get('reader_sha','');require(dispatch.SHA.fullmatch(reader),'host-admission')
     identity_hash=hashlib.sha256((root/consumer.SOURCE).read_bytes()).hexdigest()
-    live=phase('identity-active-admission',lambda:inspect_identity(sdk,config,request,host,'inspect-consumer',infra,reader,identity_source,identity_digest,identity_hash))
-    require(live=={'present':True,'active':True},'identity-not-active')
+    live=phase('identity-active-admission',lambda:inspect_identity(sdk,config,request,host,'inspect-consumer',infra,None,identity_source,identity_digest,identity_hash))
+    identity_reader=live.get('reader_sha','')
+    require(live=={'present':True,'active':True,'reader_sha':identity_reader} and dispatch.SHA.fullmatch(identity_reader),'identity-not-active')
+    phase('identity-reader-source-admission',lambda:admit_identity_reader(identity_reader,infra,root=root))
     source_fence()
     store=phase('mongo-vault-binding',lambda:mongo_factory(sdk,config,request))
     runtime=phase('runtime-vault-binding',lambda:vault_factory(PROJECT,sdk,config,root=root))

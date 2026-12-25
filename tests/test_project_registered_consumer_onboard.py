@@ -53,6 +53,18 @@ class ControllerTests(unittest.TestCase):
             parse(base.replace('inspect-consumer','activate-consumer')+' custody=present active=false','activate-consumer')
         with self.assertRaisesRegex(m.Blocked,'host-receipt-unverified-inspect'):
             parse('provider-secret',state='FAILED',code=1)
+    def test_discover_identity_reader_only_on_exact_read_only_receipt(self):
+        count=len(m.REGISTERED_SOURCES)+len(m.ROOT_ONLY_SOURCES)
+        base=(f'REGISTERED_CONSUMER_HOST_OK mode=inspect-consumer project={m.PROJECT} infra_sha={INFRA}'
+              f' reader_sha={READER} files={count} source_sha={SOURCE} digest={DIGEST}')
+        def parse(text,mode='inspect-consumer'):
+            return m.receipt('SUCCEEDED',SimpleNamespace(text=text,exit_code=0),mode,INFRA,None,SOURCE,DIGEST)
+        self.assertEqual(parse(base+' custody=present active=true'),{'reader_sha':READER,'present':True,'active':True})
+        for raw in (base+' custody=absent active=true',base+' custody=present active=true\nPRIVATE',base.replace(SOURCE,INFRA)+' custody=present active=true'):
+            with self.assertRaises(m.Blocked):parse(raw)
+        with self.assertRaisesRegex(m.Blocked,'reader-discovery-inspect-only'):
+            parse(base.replace('inspect-consumer','activate-consumer')+' custody=present active=true','activate-consumer')
+
     def test_run_command_posts_once_and_blocks_on_unknown_receipt(self):
         # All OCI objects are synthetic; no provider credentials or real host.
         from types import SimpleNamespace as N
