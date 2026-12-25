@@ -19,6 +19,12 @@ RECEIPT_SCHEMA = 2
 DIRECTORY = 'atlas-backups-v3'
 BACKUP_RECEIPT = 'last-atlas-backup-v3.json'
 RESTORE_RECEIPT = 'last-atlas-restore-v3.json'
+INSTALLED_READERS={
+    'host/identity-atlas-staging-backup-v3.py':Path('/usr/local/sbin/shadowops-identity-atlas-backup-v3'),
+    **{'scripts/'+name+'.py':Path('/usr/local/lib/shadowops')/(name+'.py') for name in (
+       'identity_staging_atlas_backup_v3','identity_staging_atlas_backup',
+       'identity_staging_backup','identity_staging_atlas_restore','identity_staging_atlas_lock')},
+}
 BASE_FIELDS = {'environment','host','username','password','backup_key'}
 CONFIG_FIELDS = BASE_FIELDS | {'snapshot_schema','reader_sha','readers_sha256'}
 COMMON_FIELDS = {'schema','snapshot_schema','environment','backend','created_at','cluster_sha256','reader_sha','readers_sha256'}
@@ -153,3 +159,31 @@ def require_v3_restore(config, state, *, now=None, expected_uid=0):
         return admitted
     except (OSError,ValueError,TypeError,KeyError,OverflowError):
         raise BackupError('Recent matching lifecycle schema 3 restore evidence required') from None
+
+
+def installed_readers_digest(*,paths=INSTALLED_READERS):
+    observed={}
+    if set(paths)!=set(INSTALLED_READERS):
+        raise BackupError("Unexpected lifecycle readers")
+    for label,path in paths.items():
+        path=Path(path)
+        for parent in path.parents:
+            meta=parent.lstat()
+            if not stat.S_ISDIR(meta.st_mode) or meta.st_uid!=0 or meta.st_mode&0o022:
+                raise BackupError("Unsafe lifecycle reader directory")
+        observed[label]=read_file(path,maximum=1024*1024,private=False)
+    return readers_digest(observed)
+
+
+def require_installed_v3_restore(active,state,*,config_path=Path('/etc/shadowops/identity-staging/atlas-backup-v3.json'),
+                                 verify_readers=installed_readers_digest):
+    """Fixed private v3 gate for later registered delivery; never refresh v2."""
+    from identity_staging_atlas import _connection
+    config=read_json(config_path)
+    validate_v3_config(config)
+    if (active.get("admin_lifecycle_enabled") is not True or not active.get("admin_lifecycle_mongo_uri")
+            or active.get("mongo_privilege_mode","")!="" or active.get("environment")!="staging"
+            or _connection(active.get("mongo_uri"))[0]!=config["host"]
+            or verify_readers()!=config["readers_sha256"]):
+        raise BackupError("Active lifecycle backup custody differs")
+    return require_v3_restore(config,state)

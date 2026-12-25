@@ -80,6 +80,59 @@ class RegisteredTransitionTests(unittest.TestCase):
             self.assertEqual(compose.call_count, 2)
             return result
 
+    def test_lifecycle_active_mount_and_writer_preserved_by_registered_consumer(self):
+        from identity_staging_atlas import normalize_atlas_uri
+        with tempfile.TemporaryDirectory() as directory:
+            f=self.fixture(directory)
+            active=deepcopy(f.active)
+            active.pop("mongo_privilege_mode")
+            active["admin_inventory_mongo_uri"]=active["admin_inventory_mongo_uri"].replace("inventory:fixture","inventory:other-fixture")
+            active["admin_lifecycle_mongo_uri"]=normalize_atlas_uri(
+                "mongodb+srv://writer:writer-fixture@cluster.mongodb.net/shadowops_identity_staging?tls=true&authSource=admin")
+            active["admin_lifecycle_enabled"]=True
+            self.assertEqual(self.policy.config_path(pair(transition.LIFECYCLE_ENABLED_CONFIG)),Path(transition.LIFECYCLE_ENABLED_CONFIG))
+            self.assertEqual(self.policy.config_path(pair(transition.LIFECYCLE_WRITER_CONFIG)),Path(transition.LIFECYCLE_WRITER_CONFIG))
+            candidate=self.policy.consumer.candidate_config(active,f.vault)
+            self.assertTrue(candidate["admin_lifecycle_enabled"])
+            self.assertEqual(candidate["admin_lifecycle_mongo_uri"],active["admin_lifecycle_mongo_uri"])
+            self.assertNotIn("mongo_privilege_mode",candidate)
+            self.assertEqual(candidate["consumers"]["example-game"],f.vault["consumers"]["example-game"])
+            self.assertEqual(self.policy.unchanged_image_config(active,f.vault),active)
+            from project_registered_identity import RegisteredIdentityBlocked
+            for unsafe in ({**active,"admin_lifecycle_mongo_uri":active["mongo_uri"]},
+                           {**active,"mongo_privilege_mode":"database-scoped"}):
+                with self.assertRaises((ValueError,RegisteredIdentityBlocked)):
+                    self.policy.consumer.candidate_config(unsafe,f.vault)
+            with self.assertRaises(ValueError):
+                self.policy.consumer.candidate_config(active,{**f.vault,"admin_lifecycle_mongo_uri":active["admin_lifecycle_mongo_uri"]})
+
+    def test_post_exposure_generic_update_never_uses_legacy_backup_gate(self):
+        active={"mongo_privilege_mode":"","admin_lifecycle_enabled":True,"admin_lifecycle_mongo_uri":"private"}
+        with patch("identity_staging_atlas_admission.lifecycle_exposed",return_value=True):
+            self.assertTrue(host_operator.lifecycle_restore_mode(active))
+            with self.assertRaises(ActivationBlocked):
+                host_operator.lifecycle_restore_mode({"mongo_privilege_mode":"database-scoped"})
+            with self.assertRaises(ActivationBlocked):
+                host_operator.lifecycle_restore_mode({**active,"admin_lifecycle_enabled":False})
+        with patch("identity_staging_atlas_admission.lifecycle_exposed",return_value=False):
+            with self.assertRaises(ActivationBlocked):host_operator.lifecycle_restore_mode(active)
+            self.assertFalse(host_operator.lifecycle_restore_mode({"mongo_privilege_mode":"database-scoped"}))
+        calls=[]
+        def run(args,**kwargs):
+            calls.append(args)
+            name=args[2]
+            return SimpleNamespace(returncode=0,stdout="FragmentPath=/etc/systemd/system/"+name+
+                 "\nDropInPaths=\nActiveState=active\nUnitFileState=enabled\n")
+        self.assertTrue(host_operator.lifecycle_timer_ready(run,unit_check=lambda:True))
+        self.assertEqual([x[2] for x in calls],["identity-atlas-staging-backup-v3.service","identity-atlas-staging-backup-v3.timer"])
+        self.assertFalse(host_operator.lifecycle_timer_ready(run,unit_check=lambda:False))
+        def drift(args,**kwargs):
+            value=run(args,**kwargs)
+            value.stdout=value.stdout.replace("DropInPaths=","DropInPaths=/etc/override")
+            return value
+        self.assertFalse(host_operator.lifecycle_timer_ready(drift,unit_check=lambda:True))
+
+
     def test_registered_consumer_uses_existing_transition_and_journal(self):
         with tempfile.TemporaryDirectory() as directory:
             f = self.fixture(directory)

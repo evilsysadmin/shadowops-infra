@@ -83,6 +83,57 @@ def update(previous, candidate, *, prepare, release_helper, preflight, backup,
                    observation_factory=HostObservation, custody_factory=PrivateConfig)
 
 
+def lifecycle_restore_mode(active,state=STATE):
+    from identity_staging_atlas_admission import lifecycle_exposed
+    marker=lifecycle_exposed(state)
+    enabled=active.get("admin_lifecycle_enabled",False)
+    writer=active.get("admin_lifecycle_mongo_uri","")
+    if marker:
+        if enabled is not True or not writer or active.get("mongo_privilege_mode","")!="":
+            raise ActivationBlocked("Lifecycle exposure requires reviewed active scoped runtime")
+        return True
+    if enabled or writer:
+        raise ActivationBlocked("Lifecycle transition requires reconciliation")
+    return False
+
+
+def verify_lifecycle_timer_units():
+    """Compare exact installed systemd unit bytes to the root-owned checkout."""
+    from identity_staging_host_catalog import trusted_catalog_root
+    from identity_staging_registered_reader_policy import read_installed
+    root=trusted_catalog_root()
+    if root!=Path("/opt/shadowops-infra"):return False
+    for suffix in ("service","timer"):
+        source=f"host/identity-atlas-staging-backup-v3.{suffix}"
+        installed=f"/etc/systemd/system/identity-atlas-staging-backup-v3.{suffix}"
+        result=subprocess.run(["/usr/bin/git","--no-optional-locks","-C",str(root),
+            "-c","core.fsmonitor=false","-c","core.hooksPath=/dev/null","show","HEAD:"+source],
+            capture_output=True,timeout=20,env={"PATH":"/usr/bin:/bin","GIT_CONFIG_NOSYSTEM":"1","GIT_CONFIG_GLOBAL":"/dev/null"})
+        if result.returncode or len(result.stdout)>65536 or read_installed(installed,"644")!=result.stdout:return False
+    return True
+
+
+def lifecycle_timer_ready(executor=subprocess.run,unit_check=verify_lifecycle_timer_units):
+    try:
+        if unit_check() is not True:return False
+        for suffix in ("service","timer"):
+            name=f"identity-atlas-staging-backup-v3.{suffix}"
+            result=executor(["/usr/bin/systemctl","show",name,"--no-pager","--all",
+                "--property=FragmentPath,DropInPaths,ActiveState,UnitFileState"],
+                capture_output=True,text=True,timeout=10,env={"PATH":"/usr/sbin:/usr/bin:/sbin:/bin"})
+            if result.returncode!=0 or not isinstance(result.stdout,str) or len(result.stdout)>4096:return False
+            items=[line.split("=",1) for line in result.stdout.splitlines()]
+            if len(items)!=4 or any(len(row)!=2 for row in items):return False
+            values=dict(items)
+            if set(values)!={"FragmentPath","DropInPaths","ActiveState","UnitFileState"} or values["DropInPaths"]!="":
+                return False
+            if values["FragmentPath"]!="/etc/systemd/system/"+name:return False
+            if suffix=="timer" and (values["UnitFileState"]!="enabled" or values["ActiveState"]!="active"):return False
+        return True
+    except Exception:
+        return False
+
+
 def _update(previous, candidate, *, prepare, release_helper, preflight, backup,
             vault_service, image_admitted, lock, check_shared, restore, runner,
             compose, checkpoint, pair_policy, activation, observation_factory, custody_factory,
@@ -111,6 +162,7 @@ def _update(previous, candidate, *, prepare, release_helper, preflight, backup,
             raise ActivationBlocked("Expected previous release differs")
         custody = custody_factory(prepare)
         active = custody.load(previous["config"])
+        use_v3=lifecycle_restore_mode(active,STATE)
         supplied = deepcopy(vault_service())
 
         def custody_ready():
@@ -120,6 +172,12 @@ def _update(previous, candidate, *, prepare, release_helper, preflight, backup,
 
         def restore_ready():
             nonlocal restore_checked
+            if use_v3:
+                from identity_staging_atlas_backup_v3 import require_installed_v3_restore
+                if not lifecycle_timer_ready():
+                    raise ActivationBlocked("Lifecycle backup timer not verified")
+                require_installed_v3_restore(active,STATE)
+                return True
             # Only the initial admission may renew the receipt. The final
             # gate remains read-only and refuses any changed/expired evidence.
             if not restore_checked:
@@ -420,11 +478,11 @@ def upgrade_registered_image(project, old_sha, old_digest, new_sha, new_digest, 
     # Validate the immutable pair before any host observation.
     placeholder = {"config": policy.candidate_config, "source_sha": old_sha, "digest": old_digest}
     policy.check_image_pair(placeholder, {**placeholder, "source_sha": new_sha, "digest": new_digest})
-    from project_registered_identity_transition import INVITE_CONFIG
+    from project_registered_identity_transition import INVITE_CONFIG, LIFECYCLE_ENABLED_CONFIG
     # The normal registered mount is project-specific. Invitation activation
     # uses a fixed shared mount, which may be retained by an explicit upgrade.
     observed = HostObservation(runner, registered_policy=policy).observe()
-    if observed["config"] not in (policy.candidate_config, INVITE_CONFIG):
+    if observed["config"] not in (policy.candidate_config, INVITE_CONFIG, LIFECYCLE_ENABLED_CONFIG):
         raise ActivationBlocked("Expected previous release differs")
     previous = {"config": observed["config"], "source_sha": old_sha, "digest": old_digest}
     if observed != previous:

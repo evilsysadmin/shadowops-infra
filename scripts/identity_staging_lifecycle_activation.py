@@ -12,11 +12,12 @@ from identity_staging_lifecycle_host_candidate import derive
 from identity_staging_lifecycle_writer_bundle import validate_writer, private_writer_uri
 from identity_staging_atlas import _connection
 from identity_staging_atlas_activation import activate_consumer
-from project_registered_identity_transition import ReleasePolicy, CONFIG_ROOT, RegisteredCheckpoint
+from project_registered_identity_transition import (ReleasePolicy, RegisteredCheckpoint,
+    LIFECYCLE_WRITER_CONFIG, LIFECYCLE_ENABLED_CONFIG)
 from identity_staging_atlas_transition import AtlasTransitionBlocked
 
-WRITER_CONFIG=str(CONFIG_ROOT/"atlas-lifecycle-v3-writer-service.json")
-ENABLED_CONFIG=str(CONFIG_ROOT/"atlas-lifecycle-v3-enabled-service.json")
+WRITER_CONFIG=LIFECYCLE_WRITER_CONFIG
+ENABLED_CONFIG=LIFECYCLE_ENABLED_CONFIG
 PHASES={"scope":WRITER_CONFIG,"enable":ENABLED_CONFIG}
 
 
@@ -45,7 +46,7 @@ class LifecyclePolicy(ReleasePolicy):
         kwargs={} if root is None else {"root":root}
         super().__init__("shadowops-black-protocol",**kwargs)
         self.phase=phase
-        self._legacy_paths=frozenset(self._registered_paths)
+        self._legacy_paths=frozenset(self._registered_paths)-set(PHASES.values())
         self._registered_paths.update({path:Path(path) for path in PHASES.values()})
         self.candidate_config=PHASES[phase]
 

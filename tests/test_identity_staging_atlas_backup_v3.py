@@ -80,6 +80,19 @@ class LifecycleCandidateTests(unittest.TestCase):
   self.assertEqual(old.read_text(),'v2 receipt')
   self.assertFalse(list((self.state/'atlas-backups').iterdir()))
 
+ def test_installed_v3_restore_requires_active_cluster_and_fingerprint(self):
+  active={"environment":"staging","mongo_uri":"mongodb+srv://app:fixture@cluster.mongodb.net/shadowops_identity_staging?tls=true&authSource=admin",
+          "admin_lifecycle_enabled":True,"admin_lifecycle_mongo_uri":"private"}
+  with patch.object(v3,"read_json",return_value=self.cfg),patch.object(v3,"require_v3_restore",return_value={"receipt":{"sha256":"a"*64}}) as restore:
+   self.assertEqual(v3.require_installed_v3_restore(active,self.state,verify_readers=lambda:self.cfg["readers_sha256"])["receipt"]["sha256"],"a"*64)
+   restore.assert_called_once_with(self.cfg,self.state)
+   restore.reset_mock()
+   for bad in ({**active,"admin_lifecycle_enabled":False},{**active,"mongo_privilege_mode":"database-scoped"},
+               {**active,"mongo_uri":active["mongo_uri"].replace("cluster.mongodb.net","foreign.mongodb.net")}):
+    with self.assertRaises(BackupError):v3.require_installed_v3_restore(bad,self.state,verify_readers=lambda:self.cfg["readers_sha256"])
+   with self.assertRaises(BackupError):v3.require_installed_v3_restore(active,self.state,verify_readers=lambda:"f"*64)
+   restore.assert_not_called()
+
  def test_schema3_remains_eligible_after_permanent_exposure(self):
   from identity_staging_atlas_admission import mark_lifecycle_exposed
   digest=self.backup();self.rehearsal()

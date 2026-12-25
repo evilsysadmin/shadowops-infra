@@ -11,7 +11,7 @@ import subprocess
 
 REGISTERED_MODULES = (
     "identity_staging_bundle", "identity_staging_backup", "identity_staging_atlas_backup",
-    "identity_staging_atlas_admission", "identity_staging_atlas_restore",
+    "identity_staging_atlas_admission", "identity_staging_atlas_restore", "identity_staging_atlas_backup_v3",
     "identity_staging_invite_activation",
     "identity_staging_host_catalog", "identity_staging_registered_reader_policy", "identity_staging_atlas_consumer_config",
     "project_registered_identity", "project_registered_identity_transition", "portal_registered_host_readiness",
