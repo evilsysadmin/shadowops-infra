@@ -355,8 +355,11 @@ request may the separate writer preparation run:
 The newly protected workflow requires the same candidate opt-in. It
 independently admits the original unedited owner comment, protected-main
 workflow path and bot actors, successful first-attempt contracts and
-evidence jobs, exact reader revision, and single exact timestamped
-backup/restore receipt less than 24 hours old. Current role definitions
+evidence jobs, exact reader revision, and the single immutable, digested
+backup/restore receipt artifact less than 24 hours old. The writer admits
+artifact metadata before downloading it with the GitHub Actions artifact
+interface, then verifies a bounded exact receipt file. Logs are diagnostic
+only; no cross-run log scraping or new token is required. Current role definitions
 and old/candidate principals are re-observed before each mutation.
 
 The writer gets a new random SCRAM principal scoped only to the same
