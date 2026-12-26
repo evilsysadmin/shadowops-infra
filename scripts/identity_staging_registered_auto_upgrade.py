@@ -66,7 +66,7 @@ def exact_receipt(state, content, pair):
     allowed = {"candidate-failed-rollback-verified","rollback-unverified-stop","active-release-changed",
                "lock-busy","image-attestation-failed","reader-compatibility-unverified",
                "restore-evidence-invalid","pending-transition","identity-unhealthy","vault-custody",
-               "source-or-reader-compatibility-blocked","reader-checkout-changed"}
+               "source-or-reader-compatibility-blocked","reader-checkout-changed","active-mount-unverified"}
     prefix = "REGISTERED_AUTO_UPGRADE_BLOCKED reason="
     for line in text.splitlines():
         if line.startswith(prefix) and line[len(prefix):] in allowed:

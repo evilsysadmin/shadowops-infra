@@ -3,9 +3,14 @@
 The existing OCI Run Command agent is unprivileged. Its new narrow sudo
 entrypoint accepts **only** four immutable image fields and the upgrade
 verb. No general sudo, Docker, shell, caller-controlled project, path or Vault.
-It uses the active reviewed Black Protocol registered mount as the anchor
-for the shared staging Identity (including the invitation mount); it never
-activates a project or modifies config, consumers, credentials or production.
+The operator derives the owning project from the exact observed active mount
+of shared staging Identity and the installed, byte-verified registration
+catalog. No project or mount may be provided by the caller. The two existing
+shared invitation and lifecycle-enabled mounts keep the fixed Black Protocol
+anchor; legacy, incomplete writer, unknown and ambiguous mounts fail closed.
+It never activates a project or modifies config, consumers, credentials or
+production. The selected root operation still verifies active custody and the
+exact mount again under the existing Atlas lock.
 
 A one-time reviewed root bootstrap installs the wrapper and exact sudoers
 rule via the existing `host/install-identity-staging.sh` operator mechanism.

@@ -122,16 +122,53 @@ def installed_policy():
                            | {"compose.identity.atlas.staging.yaml", "scripts/shared_a1_host_guard.py"}))
     return proof, vault, sources
 
-def release(pair, vault, *, runner=subprocess.run):
+def active_mount_project(pair, *, root=ROOT, observe=None):
+    """Select only the reviewed owner of the actual live staging mount.
+
+    Installed reader/catalog proof has already been checked by execute().
+    No caller-controlled project or path is accepted. The fixed root operator
+    independently rechecks active custody, exact release and mount under lock.
+    """
+    from identity_staging_registered_reader_policy import CATALOG
+    from project_registered_identity import PORTAL_AUDIENCE, RegisteredIdentityBlocked
+    from project_registered_identity_transition import ReleasePolicy, INVITE_CONFIG, LIFECYCLE_ENABLED_CONFIG
+    from radar_atlas_host_observation import HostObservation
+    anchor = ReleasePolicy(PROJECT, root=root)
+    current = (observe or (lambda policy: HostObservation(registered_policy=policy).observe()))(anchor)
+    if (not isinstance(current, dict) or set(current) != {"config", "source_sha", "digest"}
+            or (current["source_sha"], current["digest"]) != pair[:2]):
+        raise Blocked("active-release-changed")
+    mount = current["config"]
+    # Preserve the two previously admitted common active mounts; never admit
+    # the incomplete lifecycle writer or legacy mount through this route.
+    if mount in (INVITE_CONFIG, LIFECYCLE_ENABLED_CONFIG):
+        return PROJECT
+    matches = []
+    # Only descriptors in the installed reader byte-proof inventory may own
+    # a delegated image upgrade. Portal is the existing explicit registration.
+    for project in sorted({name.removesuffix(".json") for name in CATALOG} | {PORTAL_AUDIENCE}):
+        try:
+            policy = ReleasePolicy(project, root=root)
+        except RegisteredIdentityBlocked:
+            continue
+        if mount == policy.candidate_config:
+            matches.append(project)
+    if len(matches) != 1:
+        raise Blocked("active-mount-unverified")
+    return matches[0]
+
+
+def release(pair, vault, *, runner=subprocess.run, select=active_mount_project):
     old_sha, old_digest, new_sha, new_digest = pair
     if not VAULT.fullmatch(vault):
         raise Blocked("vault-custody")
+    project = select(pair)
     # Fixed root operator retains all original gates and rollback; never
     # print arbitrary remote output or the private local custody locator.
-    result = runner([OPERATOR, "upgrade-registered-image", PROJECT, vault,
+    result = runner([OPERATOR, "upgrade-registered-image", project, vault,
                      old_sha, old_digest, new_sha, new_digest],
                     env=ENV, capture_output=True, text=True)
-    expected = "REGISTERED_IMAGE_UPGRADE_OK project=" + PROJECT + " source_sha=" + new_sha + " digest=" + new_digest
+    expected = "REGISTERED_IMAGE_UPGRADE_OK project=" + project + " source_sha=" + new_sha + " digest=" + new_digest
     if result.returncode == 0 and result.stdout.splitlines().count(expected) == 1 and not result.stderr.strip():
         return "REGISTERED_AUTO_UPGRADE_OK old_sha=" + old_sha + " source_sha=" + new_sha + " digest=" + new_digest
     allowed = {"candidate-failed-rollback-verified", "rollback-unverified-stop",
