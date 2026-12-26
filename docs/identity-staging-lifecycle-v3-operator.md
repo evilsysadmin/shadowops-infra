@@ -337,6 +337,23 @@ mounted or unsafe files, changed credentials, unrelated reader ancestry and
 old evidence are rejected. The old encrypted snapshots are retained. The
 new fingerprint requires a fresh backup and isolated restore receipt.
 
+After the durable lifecycle exposure marker, the same owner-dispatched
+`prepare` command may repair the **existing** backup reader binding only.
+It requires the healthy signed active scoped staging release, the exact
+runtime and inventory credentials from its original candidate Vault bundle,
+a distinct scoped writer on the same host, the exact active backup timer,
+a pre-existing private backup config and the common exclusive lock with no
+pending transition. It refuses to create a missing backup, rotate any
+credential or key, prepare a service candidate, create an index, change a
+timer or restart Identity. The exact predecessor reader fingerprint and
+unchanged private fields are checked before the atomic metadata-only CAS.
+The receipt `STAGING_DISPATCH_LIFECYCLE_ACTIVE_BACKUP_READER` reports
+`status=rebound` or `status=current`; neither proves new restore evidence.
+Use the existing owner-dispatched `refresh`, then `verify`, on the same
+reviewed installed reader before attempting an image-only upgrade. Existing
+encrypted history is retained, no fallback to schema 2 is allowed, and a
+failed refresh remains a blocker. No new token or sudo command is added.
+
 A blocked root backup reports only fixed phase/reason categories (for
 example, `backup/application-history`, `backup/atlas-transport`,
 `restore/restore-command`, or `verify/restore-evidence`). The dispatcher

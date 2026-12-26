@@ -140,6 +140,85 @@ class BackupReaderRebind(unittest.TestCase):
 
 
 
+class ActiveBackupReaderRebind(unittest.TestCase):
+    def setUp(self):
+        self.bundle=bundle.make_bundle(TARGET,OLD)
+        self.active,self.prior=candidate.derive(ACTIVE,self.bundle,SHA,FINGERPRINT)
+        self.active.update(admin_lifecycle_enabled=True,
+            admin_lifecycle_mongo_uri="mongodb+srv://writer-fixed:fixture-pass-2026@sample.mongodb.net/shadowops_identity_staging?tls=true&authSource=admin")
+        self.desired={**self.prior,"reader_sha":"e"*40,"readers_sha256":"f"*64}
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.path=Path(self.temp.name)/"backup.json"
+        self.path.write_text(json.dumps(self.prior));self.path.chmod(0o400)
+        self.prepare=Mock()
+        self.prepare.load_private.side_effect=lambda path,uid:json.loads(path.read_text())
+        self.prepare.candidate_is_mounted.return_value=False
+        self.observe=Mock(return_value=copy.deepcopy(RELEASE))
+        self.load_active=Mock(return_value=copy.deepcopy(self.active))
+        self.vault=Mock(return_value=copy.deepcopy(self.bundle))
+        self.preflight=Mock();self.network=Mock();self.schema=Mock();self.shared=Mock()
+        self.scope=Mock(return_value=True);self.timer=Mock(return_value=True);self.reader=Mock(return_value=True)
+        # Exercise the actual existing backup CAS with a synthetic historical
+        # fingerprint proof, not with any system credential or mount.
+        original_inspect=host.inspect_backup_rebind
+        original_replace=host.replace_backup_reader
+        self.prior_proof=Mock()
+        self.enterContext(patch.object(host,"inspect_backup_rebind",side_effect=lambda path,desired,**kwargs:
+            original_inspect(path,desired,**{**kwargs,"verify_prior":self.prior_proof,"uid":os.getuid()})))
+        self.enterContext(patch.object(host,"replace_backup_reader",side_effect=lambda path,previous,desired,**kwargs:
+            original_replace(path,previous,desired,verify_prior=self.prior_proof,uid=os.getuid(),**kwargs)))
+        self.enterContext(patch.object(host,"validate_existing",side_effect=lambda path,desired,uid,**kwargs:
+            path==self.path and json.loads(path.read_text())==desired))
+
+    def execute(self):
+        return host.prepare_locked("e"*40,"f"*64,observe=self.observe,load_active=self.load_active,
+            read_bundle=self.vault,prepare=self.prepare,preflight=self.preflight,admit_image=Mock(return_value=True),
+            shared=self.shared,network_command=self.network,schema=self.schema,backup_path=self.path,
+            lifecycle_exposed=self.scope,timer_ready=self.timer,reader_ready=self.reader)
+
+    def assert_no_service_write(self):
+        self.prepare._write_new.assert_not_called();self.preflight.assert_not_called()
+        self.network.assert_not_called();self.schema.assert_not_called()
+
+    def test_active_reader_metadata_only_and_repeated_prepare_is_noop(self):
+        self.assertEqual(candidate.derive_active_backup(self.active,self.bundle,"e"*40,"f"*64),self.desired)
+        result=self.execute()
+        self.assertIn("IDENTITY_LIFECYCLE_ACTIVE_BACKUP_READER status=rebound",result)
+        self.assertEqual(json.loads(self.path.read_text()),self.desired)
+        self.assertNotIn(self.bundle["backup_key"],result)
+        before=self.path.stat().st_ino
+        self.assertIn("status=current",self.execute());self.assertEqual(self.path.stat().st_ino,before)
+        self.assert_no_service_write()
+
+    def test_missing_backup_scope_or_timer_denies_without_writes(self):
+        self.scope.return_value=False
+        with self.assertRaises(ValueError):self.execute()
+        self.scope.return_value=True;self.timer.return_value=False
+        with self.assertRaises(ValueError):self.execute()
+        self.timer.return_value=True;self.reader.return_value=False
+        with self.assertRaises(ValueError):self.execute()
+        self.reader.return_value=True;self.path.unlink()
+        with self.assertRaises(ValueError):self.execute()
+        self.assertFalse(self.path.exists());self.assert_no_service_write()
+
+    def test_reject_foreign_bundle_or_active_connection(self):
+        self.vault.return_value=bundle.make_bundle(TARGET,OLD)
+        with self.assertRaises(ValueError):self.execute()
+        self.vault.return_value=self.bundle
+        self.load_active.return_value={**self.active,"admin_lifecycle_mongo_uri":self.active["admin_lifecycle_mongo_uri"].replace("sample.mongodb.net","foreign.mongodb.net")}
+        with self.assertRaises(ValueError):self.execute()
+        self.assertEqual(json.loads(self.path.read_text()),self.prior);self.assert_no_service_write()
+
+    def test_changed_observation_or_backup_secret_refuses_before_write(self):
+        self.observe.side_effect=[RELEASE,{**RELEASE,"source_sha":"f"*40}]
+        with self.assertRaises(ValueError):self.execute()
+        self.observe.side_effect=None;self.observe.return_value=RELEASE
+        prior={**self.prior,"password":"changed-private-fixture-0123456789"}
+        self.path.chmod(0o600);self.path.write_text(json.dumps(prior));self.path.chmod(0o400)
+        with self.assertRaises(ValueError):self.execute()
+        self.assertEqual(json.loads(self.path.read_text()),prior);self.assert_no_service_write()
+
+
 class RootTransaction(unittest.TestCase):
     def setUp(self):
         self.bundle=bundle.make_bundle(TARGET,OLD)
@@ -161,7 +240,8 @@ class RootTransaction(unittest.TestCase):
     def execute(self):
         return host.prepare_locked(SHA,FINGERPRINT,observe=self.observe,load_active=self.active,
             read_bundle=self.vault,prepare=self.prepare,preflight=self.preflight,admit_image=self.admit,
-            shared=self.shared,network_command=self.network,schema=self.schema,nonce="f"*24)
+            shared=self.shared,network_command=self.network,schema=self.schema,nonce="f"*24,
+            lifecycle_exposed=lambda:False,timer_ready=lambda:False,reader_ready=lambda:True)
 
     def test_create_distinct_files_then_actual_preflight_then_bounded_schema(self):
         result=self.execute()
