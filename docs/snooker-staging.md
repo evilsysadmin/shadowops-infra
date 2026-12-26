@@ -682,11 +682,11 @@ server-side revocation and Snooker cookie logout. With a still-present edge
 cookie, revocation must immediately deny protected files. After logout the
 login shell must return and no WebGL assets may be served to a guest.
 
-Game screenshots are captured **only after authentication**, with short
-retention; the Identity login, password, cookies, user subject, JWT, recovery
-codes and secret values are never photographed or logged. The workflow
-rechecks published SHA after play and does not write to Cloudflare, DNS or
-Vault. The current POC deliberately resets an unfinished rack on F5; this
+Authenticated game screenshots are captured **only in runner memory** for the
+pixel assertion, with no disk file or artifact upload: Infra is public.
+The Identity login, password, cookies, user subject, JWT, recovery codes
+and secret values are never photographed or logged. The workflow rechecks
+published SHA after play and does not write to Cloudflare, DNS or Vault. The current POC deliberately resets an unfinished rack on F5; this
 journey asserts that behavior rather than claiming game-state persistence.
 
 A green offline PR or postmerge contract run is **not** a completed signed-in

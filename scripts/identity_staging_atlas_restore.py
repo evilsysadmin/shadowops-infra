@@ -10,7 +10,7 @@ import subprocess
 import time
 
 from identity_staging_atlas_backup import IMAGE
-from identity_staging_backup import (BackupError, COLLECTIONS, MAX_BYTES,
+from identity_staging_backup import (BackupError, COLLECTIONS, LIFECYCLE_COLLECTIONS, MAX_BYTES,
     quarantine_restore, restore_script)
 
 LABEL='shadowops.identity.atlas-restore=staging'
@@ -44,12 +44,14 @@ def verify_container(value):
         raise BackupError('Unsafe restore container')
 
 
-def rehearse(snapshot, *, runner=run, nonce=None, pause=time.sleep):
-    if snapshot.get('schema')!=2:
-        raise BackupError('Schema 2 restore rehearsal required')
+def rehearse(snapshot, *, require_lifecycle=False, runner=run, nonce=None, pause=time.sleep):
+    expected_schema=3 if require_lifecycle else 2
+    if snapshot.get('schema')!=expected_schema:
+        raise BackupError('Explicit matching snapshot schema required for rehearsal')
+    names=LIFECYCLE_COLLECTIONS if require_lifecycle else COLLECTIONS
     # The original snapshot (including real hashes and sessions) is never sent
     # to Mongo. The existing restore primitive quarantines the plan again.
-    plan=quarantine_restore(snapshot)
+    plan=quarantine_restore(snapshot,require_lifecycle=require_lifecycle)
     suffix=nonce if nonce is not None else secrets.token_hex(12)
     if not isinstance(suffix,str) or not re.fullmatch(r'[a-f0-9]{24}',suffix):
         raise BackupError('Invalid restore identity')
@@ -86,21 +88,21 @@ def rehearse(snapshot, *, runner=run, nonce=None, pause=time.sleep):
             'if(!db.hello().isWritablePrimary) throw Error("primary");\n'
             'db.getSiblingDB("admin").createUser({user:"identity_root",pwd:'+json.dumps(password)+',roles:["root"]});\n'
             'const d=db.getSiblingDB("shadowops_identity_staging");\n'
-            'for(const n of '+json.dumps(sorted(COLLECTIONS))+') d.createCollection(n);')
-        if mongo(restore_script(password,snapshot))!='IDENTITY_STAGING_QUARANTINE_RESTORE_OK':
+            'for(const n of '+json.dumps(sorted(names))+') d.createCollection(n);')
+        if mongo(restore_script(password,snapshot,require_lifecycle=require_lifecycle))!='IDENTITY_STAGING_QUARANTINE_RESTORE_OK':
             raise BackupError('Restore receipt missing')
         expected=plan
         script='const d=db.getSiblingDB("shadowops_identity_staging");const out={};\n'
-        script+='for(const n of '+json.dumps(sorted(COLLECTIONS))+') out[n]=EJSON.serialize(d.getCollection(n).find({}).limit(10001).toArray(),{relaxed:false});\nprint(JSON.stringify(out));'
+        script+='for(const n of '+json.dumps(sorted(names))+') out[n]=EJSON.serialize(d.getCollection(n).find({}).limit(10001).toArray(),{relaxed:false});\nprint(JSON.stringify(out));'
         actual=json.loads(mongo(script))
         def canonical(rows):
             return sorted(json.dumps(row,sort_keys=True,separators=(',',':')) for row in rows)
-        if (set(actual)!=COLLECTIONS or any(not isinstance(actual[n],list) or
-                canonical(actual[n])!=canonical(expected['collections'][n]) for n in COLLECTIONS)):
+        if (set(actual)!=names or any(not isinstance(actual[n],list) or
+                canonical(actual[n])!=canonical(expected['collections'][n]) for n in names)):
             raise BackupError('Restored quarantine differs from snapshot')
         # Prove the guard refuses a nonempty target, even for empty backups.
         mongo('db.getSiblingDB("shadowops_identity_staging").sessions.insertOne({_id:"restore-denial-sentinel"});')
-        denial='let denied=false;try{'+restore_script(password,snapshot)+'}catch(error){if(!String(error).includes("restore refuses nonempty destination")) throw error;denied=true;}\n'
+        denial='let denied=false;try{'+restore_script(password,snapshot,require_lifecycle=require_lifecycle)+'}catch(error){if(!String(error).includes("restore refuses nonempty destination")) throw error;denied=true;}\n'
         denial+='if(!denied) throw Error("restore accepted nonempty destination");print("DENIED");'
         if mongo(denial)!='DENIED':raise BackupError('Restore accepted a nonempty destination')
         if mongo('if(!db.getSiblingDB("shadowops_identity_staging").sessions.findOne({_id:"restore-denial-sentinel"})) throw Error("sentinel");print("UNCHANGED");')!='UNCHANGED':

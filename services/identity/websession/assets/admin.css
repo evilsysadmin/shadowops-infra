@@ -5,3 +5,46 @@ a{color:#a6d8db}a:hover{color:#d1f2f1}a:focus-visible{outline:3px solid #f7d086;
 
 /* Editorial activity briefing, rather than a grid of dashboard widgets. */
 .observatory{margin:24px 0 32px;padding:24px 0;border-top:1px solid #53675f;border-bottom:1px solid #53675f}.dispatch{padding:10px 0 18px}.dispatch-headline{font-size:clamp(23px,3vw,34px);line-height:1.16;font-weight:720;letter-spacing:-.03em;color:#edf4fa;margin:8px 0}.dispatch p:last-child{margin-bottom:0}.game-presence{list-style:none;padding:0;margin:20px 0 0}.game-presence li{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:13px 0;border-top:1px solid #344e60}.game-presence li span{text-align:right;color:#c0d3de;line-height:1.4}.registrations{border-top:1px solid #344e60;padding-top:24px}.observation-time{font-size:12px;color:#a6bdca;margin-bottom:0}.account .activity-now{color:#a9e7cc;font-weight:650}@media(max-width:600px){.game-presence li{display:block}.game-presence li span{display:block;text-align:left;margin-top:5px}}
+
+
+/* Account operations are explicit, isolated from the read-only briefing. */
+.account .manage-entry{justify-self:end;grid-column:1/-1;min-height:44px;font-size:13px}
+#manage-account{color:#edf4fa;background:#182936;border:1px solid #608092;border-radius:12px;width:min(510px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;padding:24px;box-shadow:0 12px 50px #0008}
+#manage-account::backdrop{background:#071019b8}
+.manage-header,.manage-buttons{display:flex;justify-content:space-between;align-items:start;gap:12px}
+.manage-header p:last-child{overflow-wrap:anywhere;margin:8px 0}
+.manage-actions{display:grid;gap:10px;margin-top:18px}
+.manage-actions button{text-align:left}
+#manage-account .danger{color:#ffd9ce;background:#542e29;border-color:#bc8171}
+#manage-account .danger:hover{background:#704238}
+.manage-buttons{flex-wrap:wrap;margin-top:18px}
+.manage-buttons button{flex:1}
+.manage-expiry{font-size:13px}
+#manage-status{color:#ffe0a5}
+#manage-confirm h3{margin:12px 0;font-size:19px}
+@media(max-width:600px){#manage-account{padding:18px}.account .manage-entry{justify-self:stretch}.manage-header{gap:8px}}
+
+/* The activity disclosure spans the full account card, rather than wrapping
+   every title and timestamp into the narrow identity column. */
+.account{grid-template-columns:minmax(0,1fr) auto auto auto;grid-template-areas:"identity badge sessions manage" "history history history history";align-items:center}
+.account .account-identity{grid-area:identity;min-width:0}
+.account .badge{grid-area:badge}
+.account .sessions{grid-area:sessions}
+.account .manage-entry{grid-area:manage}
+.account .game-access{grid-area:history;margin:0;padding:12px 0 2px;border-top:1px solid #344e60;min-width:0}
+.game-access summary{display:list-item;padding:6px 0}
+.game-access summary strong{display:inline;color:#a6d8db;font-size:14px}
+.access-latest{display:block;color:#a6bdca;margin-left:17px;margin-top:3px;overflow-wrap:anywhere}
+.game-access h3{margin:14px 0 6px;color:#c0d3de;font-size:12px;letter-spacing:.04em}
+.game-access .access-records{list-style:none;padding:0;margin:0}
+.access-records li{display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin:0;padding:8px 0;border-bottom:1px solid #344e60}
+.access-records li strong{font-size:14px;color:#edf4fa}
+.access-dates{display:flex;gap:14px;flex-wrap:wrap;justify-content:flex-end;color:#b8c9d5;text-align:right}
+.access-dates time{color:#edf4fa}
+.access-empty{font-size:12px;line-height:1.55;margin:9px 0;color:#a6bdca;overflow-wrap:anywhere}
+@media(max-width:600px){
+  .account{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"identity sessions" "badge manage" "history history";align-items:start}
+  .account .manage-entry{justify-self:end}
+  .access-records li{display:block}
+  .access-dates{justify-content:flex-start;text-align:left;gap:4px 12px;margin-top:4px}
+}

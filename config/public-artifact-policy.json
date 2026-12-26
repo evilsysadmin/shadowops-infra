@@ -1,0 +1,896 @@
+[
+  {
+    "file": ".github/workflows/bridgesquad-production-release.yml",
+    "job": "prepare",
+    "kind": "upload",
+    "job_if": "github.event_name == 'workflow_dispatch' && github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && inputs.confirm == 'RELEASE_BRIDGESQUAD_PRODUCTION'",
+    "environment": null,
+    "step": {
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "bridgesquad-promote-${{ inputs.target_sha }}-${{ github.sha }}",
+        "path": "${{ runner.temp }}/bridgesquad-protected/",
+        "retention-days": 1,
+        "if-no-files-found": "error"
+      }
+    },
+    "classification": "legacy-protected-build"
+  },
+  {
+    "file": ".github/workflows/bridgesquad-source-admission.yml",
+    "job": "sealed-candidate",
+    "kind": "upload",
+    "job_if": "github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')",
+    "environment": null,
+    "step": {
+      "name": "Archive private Infra candidate for later protected delivery",
+      "if": "steps.duplicate.outputs.sealed_exists != 'true'",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "bridgesquad-sealed-${{ steps.source.outputs.source_sha }}-${{ github.sha }}",
+        "path": "${{ runner.temp }}/bridgesquad-sealed/",
+        "retention-days": 14,
+        "if-no-files-found": "error"
+      }
+    },
+    "classification": "legacy-protected-build"
+  },
+  {
+    "file": ".github/workflows/chronicles-api-staging.yml",
+    "job": "deploy",
+    "kind": "upload",
+    "job_if": "always() && needs.admit.result == 'success' && needs.admit.outputs.deploy_needed == 'true'",
+    "environment": {
+      "name": "${{ inputs.environment || 'staging' }}",
+      "url": "${{ inputs.environment == 'production' && 'https://chronicles-api.shadowops.dpdns.org/api/health' || 'https://chronicles-api-staging.shadowops.dpdns.org/api/health' }}"
+    },
+    "step": {
+      "name": "Publish verified generation receipt (idempotent future sync)",
+      "if": "inputs.environment != 'production' && steps.staging_freshness.outputs.fresh == 'true'",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "chronicles-api-staging-${{ needs.admit.outputs.source_sha }}",
+        "path": "verified-staging/generation.txt",
+        "retention-days": 90
+      }
+    },
+    "classification": "receipt"
+  },
+  {
+    "file": ".github/workflows/chronicles-api-staging.yml",
+    "job": "deploy",
+    "kind": "upload",
+    "job_if": "always() && needs.admit.result == 'success' && needs.admit.outputs.deploy_needed == 'true'",
+    "environment": {
+      "name": "${{ inputs.environment || 'staging' }}",
+      "url": "${{ inputs.environment == 'production' && 'https://chronicles-api.shadowops.dpdns.org/api/health' || 'https://chronicles-api-staging.shadowops.dpdns.org/api/health' }}"
+    },
+    "step": {
+      "name": "Save verified production API receipt for Pages promotion",
+      "if": "inputs.environment == 'production'",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "chronicles-api-production-${{ needs.admit.outputs.source_sha }}",
+        "path": "verified-production/api.json",
+        "retention-days": 90
+      }
+    },
+    "classification": "receipt"
+  },
+  {
+    "file": ".github/workflows/chronicles-autonomous-playtest.yml",
+    "job": "playtest",
+    "kind": "upload",
+    "job_if": "github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'",
+    "environment": {
+      "name": "staging",
+      "url": "https://staging.chronicles.shadowops.dpdns.org"
+    },
+    "step": {
+      "name": "Preserve bounded QA reports and browser captures",
+      "if": "always()",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "chronicles-autonomous-playtest-${{ github.run_id }}",
+        "path": "chronicles-source/frontend/chronicles-playtest-report.json\nchronicles-source/frontend/chronicles-playtest-*.png\n",
+        "if-no-files-found": "ignore",
+        "retention-days": 7
+      }
+    },
+    "classification": "legacy-live-capture"
+  },
+  {
+    "file": ".github/workflows/chronicles-guide-public-census.yml",
+    "job": "guide-census",
+    "kind": "upload",
+    "job_if": null,
+    "environment": {
+      "name": "staging"
+    },
+    "step": {
+      "name": "Preserve guide screenshot for diagnosis only",
+      "if": "always()",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "chronicles-guide-census-${{ github.run_id }}",
+        "path": "chronicles-source/frontend/chronicles-public-first-steps-duplicate-*.png\nchronicles-source/frontend/chronicles-public-world-*.png\n",
+        "if-no-files-found": "ignore",
+        "retention-days": 3
+      }
+    },
+    "classification": "legacy-live-capture"
+  },
+  {
+    "file": ".github/workflows/chronicles-live-browser-journey.yml",
+    "job": "live",
+    "kind": "upload",
+    "job_if": "github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && github.event_name != 'pull_request'",
+    "environment": {
+      "name": "staging",
+      "url": "https://staging.chronicles.shadowops.dpdns.org"
+    },
+    "step": {
+      "name": "Keep browser captures for failures or inspection",
+      "if": "always()",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "chronicles-live-journey-${{ github.run_id }}",
+        "path": "chronicles-source/frontend/chronicles-journey-*.png\nchronicles-source/frontend/chronicles-combat-*.png\n",
+        "retention-days": 7,
+        "if-no-files-found": "ignore"
+      }
+    },
+    "classification": "legacy-live-capture"
+  },
+  {
+    "file": ".github/workflows/chronicles-pages-release.yml",
+    "job": "release",
+    "kind": "upload",
+    "job_if": "needs.api-ready.outputs.publish == 'true'",
+    "environment": {
+      "name": "staging",
+      "url": "https://staging.chronicles.shadowops.dpdns.org"
+    },
+    "step": {
+      "name": "Preserve public-browser screenshots as deployment evidence",
+      "if": "steps.entry_freshness.outputs.fresh == 'true' && (always() && (steps.live.outputs.already_published == 'true' || steps.deploy.outputs.published == 'true'))",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "chronicles-public-browser-${{ needs.staging-candidate.outputs.source_sha }}",
+        "path": "chronicles-source/frontend/chronicles-public-*.png\nchronicles-source/frontend/chronicles-journey-*.png\nchronicles-source/frontend/chronicles-combat-*.png\n",
+        "if-no-files-found": "ignore",
+        "retention-days": 7
+      }
+    },
+    "classification": "legacy-live-capture"
+  },
+  {
+    "file": ".github/workflows/chronicles-pages-release.yml",
+    "job": "release",
+    "kind": "upload",
+    "job_if": "needs.api-ready.outputs.publish == 'true'",
+    "environment": {
+      "name": "staging",
+      "url": "https://staging.chronicles.shadowops.dpdns.org"
+    },
+    "step": {
+      "name": "Save verified Pages receipt for idempotent hourly sync",
+      "if": "steps.entry_freshness.outputs.fresh == 'true' && (steps.source_freshness.outputs.fresh == 'true')",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "chronicles-pages-staging-${{ steps.source.outputs.sha }}",
+        "path": "verified-pages/",
+        "retention-days": 90
+      }
+    },
+    "classification": "legacy-review"
+  },
+  {
+    "file": ".github/workflows/chronicles-pages-release.yml",
+    "job": "release",
+    "kind": "upload",
+    "job_if": "needs.api-ready.outputs.publish == 'true'",
+    "environment": {
+      "name": "staging",
+      "url": "https://staging.chronicles.shadowops.dpdns.org"
+    },
+    "step": {
+      "name": "Publish readable staging release notes (HTML and Markdown)",
+      "if": "steps.entry_freshness.outputs.fresh == 'true' && (steps.source_freshness.outputs.fresh == 'true')",
+      "continue-on-error": true,
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "chronicles-staging-release-notes-${{ steps.source.outputs.sha }}",
+        "path": "verified-pages/RELEASE_NOTES.md\nverified-pages/release-notes.html\n",
+        "if-no-files-found": "ignore",
+        "retention-days": 90
+      }
+    },
+    "classification": "receipt"
+  },
+  {
+    "file": ".github/workflows/chronicles-pages-release.yml",
+    "job": "production",
+    "kind": "upload",
+    "job_if": "github.event_name == 'workflow_dispatch' && inputs.environment == 'production' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'",
+    "environment": {
+      "name": "production",
+      "url": "https://chronicles.shadowops.dpdns.org"
+    },
+    "step": {
+      "name": "Save verified production Pages receipt",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "chronicles-pages-production-${{ steps.source.outputs.sha }}",
+        "path": "verified-production-pages/evidence.json",
+        "retention-days": 90
+      }
+    },
+    "classification": "receipt"
+  },
+  {
+    "file": ".github/workflows/chronicles-production-train.yml",
+    "job": "preflight",
+    "kind": "upload",
+    "job_if": "github.event_name == 'workflow_dispatch' && inputs.dry_run == true && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'",
+    "environment": null,
+    "step": {
+      "name": "Archive admitted source SHA and planned action",
+      "if": "always()",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "chronicles-production-train-preflight-${{ github.run_id }}",
+        "path": "${{ runner.temp }}/chronicles-production-train.json",
+        "if-no-files-found": "error",
+        "retention-days": 30
+      }
+    },
+    "classification": "legacy-review"
+  },
+  {
+    "file": ".github/workflows/chronicles-production-train.yml",
+    "job": "train",
+    "kind": "upload",
+    "job_if": "(github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.dry_run != true)) && github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main'",
+    "environment": {
+      "name": "production",
+      "url": "https://chronicles.shadowops.dpdns.org"
+    },
+    "step": {
+      "name": "Archive source SHA and child run IDs even on partial failure",
+      "if": "always()",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "chronicles-production-train-${{ github.run_id }}",
+        "path": "${{ runner.temp }}/chronicles-production-train.json",
+        "if-no-files-found": "error",
+        "retention-days": 90
+      }
+    },
+    "classification": "legacy-review"
+  },
+  {
+    "file": ".github/workflows/chronicles-public-browser-smoke.yml",
+    "job": "browser",
+    "kind": "upload",
+    "job_if": "github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'",
+    "environment": {
+      "name": "staging",
+      "url": "https://staging.chronicles.shadowops.dpdns.org"
+    },
+    "step": {
+      "name": "Keep only temporary-account browser screenshots",
+      "if": "always()",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "chronicles-public-browser-${{ github.run_id }}",
+        "path": "frontend/chronicles-public-*.png\nfrontend/chronicles-combat-*.png\n",
+        "if-no-files-found": "ignore",
+        "retention-days": 7
+      }
+    },
+    "classification": "legacy-review"
+  },
+  {
+    "file": ".github/workflows/chronicles-r2-media-copy.yml",
+    "job": "candidate",
+    "kind": "upload",
+    "job_if": "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.action == 'plan' ||\n (inputs.action == 'publish' && inputs.confirm_bucket == 'chronicles'))",
+    "environment": {
+      "name": "staging"
+    },
+    "step": {
+      "name": "Retain candidate manifest for independent source activation PR",
+      "if": "inputs.action == 'publish'",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "chronicles-media-r2-candidate-${{ inputs.source_sha }}",
+        "retention-days": 14,
+        "if-no-files-found": "error",
+        "path": "chronicles-media-r2-candidate.json"
+      }
+    },
+    "classification": "receipt"
+  },
+  {
+    "file": ".github/workflows/chronicles-r2-portraits.yml",
+    "job": "candidate",
+    "kind": "upload",
+    "job_if": "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.action == 'plan' ||\n (inputs.action == 'publish' && inputs.confirm_bucket == 'chronicles'))",
+    "environment": {
+      "name": "staging"
+    },
+    "step": {
+      "name": "Retain candidate URLs as a manual activation receipt (no pointer writes)",
+      "if": "inputs.action == 'publish'",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "chronicles-portraits-r2-candidate-${{ inputs.source_sha }}",
+        "retention-days": 14,
+        "if-no-files-found": "error",
+        "path": "chronicles-source/frontend/.portrait-r2-stage/manifest.candidate.json\nchronicles-source/frontend/.portrait-r2-stage/sha256sums.json\n"
+      }
+    },
+    "classification": "receipt"
+  },
+  {
+    "file": ".github/workflows/cka-account-staging.yml",
+    "job": "operate",
+    "kind": "upload",
+    "job_if": "${{ false && (always() && needs.contracts.result == 'success' && github.event_name == 'workflow_dispatch' && inputs.action != 'pages' && inputs.action != 'admit' && (inputs.action != 'deploy' || needs.admit.result == 'success') && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra') }}",
+    "environment": "staging",
+    "step": {
+      "uses": "actions/upload-artifact@v4",
+      "if": "inputs.action == 'deploy'",
+      "with": {
+        "name": "cka-account-staging-${{ needs.admit.outputs.source_sha }}",
+        "path": "${{ runner.temp }}/cka-account-receipt.json",
+        "if-no-files-found": "error"
+      }
+    },
+    "classification": "receipt"
+  },
+  {
+    "file": ".github/workflows/cka-account-staging.yml",
+    "job": "pages",
+    "kind": "upload",
+    "job_if": "${{ false && (github.event_name == 'workflow_dispatch' && inputs.action == 'pages' && needs.admit.result == 'success' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra') }}",
+    "environment": {
+      "name": "staging",
+      "url": "https://staging.cka.shadowops.dpdns.org"
+    },
+    "step": {
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "cka-account-pages-${{ needs.admit.outputs.source_sha }}",
+        "path": "${{ runner.temp }}/cka-account-pages.json",
+        "if-no-files-found": "error"
+      }
+    },
+    "classification": "receipt"
+  },
+  {
+    "file": ".github/workflows/cka-factory-preflight.yml",
+    "job": "preflight",
+    "kind": "upload",
+    "job_if": "${{ false && (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra') }}",
+    "environment": null,
+    "step": {
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "cka-factory-staging-preflight-${{ steps.source.outputs.sha }}",
+        "path": "${{ runner.temp }}/cka-factory-preflight/receipt.json",
+        "if-no-files-found": "error",
+        "retention-days": 14
+      }
+    },
+    "classification": "receipt"
+  },
+  {
+    "file": ".github/workflows/cka-lab-publish.yml",
+    "job": "publish-browser",
+    "kind": "upload",
+    "job_if": "${{ false }}",
+    "environment": {
+      "name": "staging",
+      "url": "https://staging.cka.shadowops.dpdns.org"
+    },
+    "step": {
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "cka-lab-publication-${{ needs.admit.outputs.source }}",
+        "path": "${{ runner.temp }}/cka-lab-publication.json",
+        "if-no-files-found": "error"
+      }
+    },
+    "classification": "receipt"
+  },
+  {
+    "file": ".github/workflows/cka-pages-preview.yml",
+    "job": "publish",
+    "kind": "upload",
+    "job_if": "${{ false && ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra') }}",
+    "environment": {
+      "name": "staging",
+      "url": "https://cka.shadowops.dpdns.org"
+    },
+    "step": {
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "cka-pages-preview-${{ steps.source.outputs.sha }}",
+        "path": "${{ runner.temp }}/cka-pages-receipt.json",
+        "if-no-files-found": "error",
+        "retention-days": 30
+      }
+    },
+    "classification": "receipt"
+  },
+  {
+    "file": ".github/workflows/football-pages-staging.yml",
+    "job": "browser",
+    "kind": "upload",
+    "job_if": "${{ always() && needs.contracts.result == 'success' && (\n    github.event_name == 'pull_request' || needs.publish.result == 'success' ||\n    (github.event_name == 'workflow_dispatch' && inputs.real_identity_smoke == true &&\n     needs.candidate.result == 'success' && needs.candidate.outputs.publish == 'false' &&\n     needs.candidate.outputs.source_sha != '') ||\n    (github.event_name == 'workflow_dispatch' && inputs.request_id != '' &&\n     needs.candidate.result == 'success' && needs.candidate.outputs.publish == 'false' &&\n     needs.candidate.outputs.source_sha != '')\n  ) }}",
+    "environment": null,
+    "step": {
+      "uses": "actions/upload-artifact@v4",
+      "if": "always()",
+      "with": {
+        "name": "football-public-browser-${{ github.sha }}",
+        "path": ".artifacts/football-public",
+        "if-no-files-found": "error",
+        "retention-days": 7
+      }
+    },
+    "classification": "legacy-review"
+  },
+  {
+    "file": ".github/workflows/identity-production-image.yml",
+    "job": "publish-candidate",
+    "kind": "docker-build-record",
+    "job_if": "github.repository == 'evilsysadmin/shadowops-infra' && github.event_name == 'push' && github.ref == 'refs/heads/main'",
+    "environment": null,
+    "step": {
+      "uses": "docker/build-push-action@v7",
+      "id": "push",
+      "if": "steps.admission.outputs.publish == 'true'",
+      "with": {
+        "context": "services/identity",
+        "file": "services/identity/Dockerfile.production",
+        "platforms": "linux/arm64,linux/amd64",
+        "push": true,
+        "build-args": "IDENTITY_SOURCE_SHA=${{ github.sha }}",
+        "tags": "${{ env.IMAGE }}:sha-${{ github.sha }}"
+      }
+    },
+    "classification": "legacy-build-record"
+  },
+  {
+    "file": ".github/workflows/identity-replica.yml",
+    "job": "revocation",
+    "kind": "upload",
+    "job_if": null,
+    "environment": null,
+    "step": {
+      "uses": "actions/upload-artifact@v4",
+      "if": "always()",
+      "with": {
+        "name": "identity-login-desktop-mobile",
+        "path": "${{ runner.temp }}/identity-browser-artifacts",
+        "if-no-files-found": "ignore",
+        "retention-days": 7
+      }
+    },
+    "classification": "synthetic-qa"
+  },
+  {
+    "file": ".github/workflows/identity-service.yml",
+    "job": "publish",
+    "kind": "docker-build-record",
+    "job_if": "github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'",
+    "environment": null,
+    "step": {
+      "uses": "docker/build-push-action@v7",
+      "id": "push",
+      "if": "steps.admission.outputs.publish == 'true'",
+      "with": {
+        "context": "services/identity",
+        "platforms": "linux/arm64,linux/amd64",
+        "push": true,
+        "build-args": "IDENTITY_SOURCE_SHA=${{ github.sha }}",
+        "tags": "${{ env.IMAGE }}:staging-${{ github.sha }}",
+        "labels": "org.opencontainers.image.revision=${{ github.sha }}\norg.opencontainers.image.source=https://github.com/evilsysadmin/shadowops-infra\n"
+      }
+    },
+    "classification": "legacy-build-record"
+  },
+  {
+    "file": ".github/workflows/identity-staging-lifecycle-v3.yml",
+    "job": "evidence",
+    "kind": "upload",
+    "job_if": "github.event_name == 'workflow_dispatch' && github.repository == 'evilsysadmin/shadowops-infra' && github.repository_id == '1421049151' && github.ref == 'refs/heads/main' && github.actor == 'github-actions[bot]' && github.triggering_actor == 'github-actions[bot]' && github.run_attempt == '1' && inputs.infra_sha == github.sha && inputs.confirm == 'COLLECT_STAGING_LIFECYCLE_V3_EVIDENCE'",
+    "environment": "staging",
+    "step": {
+      "name": "Seal exact successful refresh receipt",
+      "if": "inputs.mode == 'refresh'",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "identity-lifecycle-v3-receipt",
+        "path": "${{ runner.temp }}/identity-lifecycle-v3-evidence/receipt.txt",
+        "if-no-files-found": "error",
+        "retention-days": 1
+      }
+    },
+    "classification": "receipt"
+  },
+  {
+    "file": ".github/workflows/pawn-action-art-r2.yml",
+    "job": "custody",
+    "kind": "upload",
+    "job_if": "github.event_name == 'workflow_dispatch' && github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && (inputs.action == 'inventory' || ((inputs.action == 'publish' || inputs.action == 'verify-crouch' || (inputs.action == 'verify-upload' && inputs.credential_mode == 'dedicated-s3')) && inputs.confirm_bucket == 'pawn-action'))",
+    "environment": "staging",
+    "step": {
+      "name": "Retain verified candidate manifest, not runtime activation",
+      "if": "inputs.action == 'publish' || inputs.action == 'verify-crouch' || inputs.action == 'verify-upload'",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "pawn-action-art-r2-candidate",
+        "path": "pawn-action-art-candidate.json",
+        "if-no-files-found": "error",
+        "retention-days": 14
+      }
+    },
+    "classification": "receipt"
+  },
+  {
+    "file": ".github/workflows/pawn-action-private-release.yml",
+    "job": "release",
+    "kind": "upload",
+    "job_if": "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.operation == 'prepare' || inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || inputs.operation == 'reconcile' || inputs.operation == 'release' || inputs.operation == 'capacity' || inputs.operation == 'receipt-preview' || inputs.operation == 'receipt-cleanup-preview' || inputs.operation == 'retention-plan' || inputs.operation == 'retention-apply' || inputs.operation == 'cleanup-plan' || inputs.operation == 'cleanup-apply')",
+    "environment": "staging",
+    "step": {
+      "name": "Preserve exact cutover receipt",
+      "id": "preserve_receipt",
+      "if": "steps.cutover_receipt.outcome == 'success'",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "pawn-action-release-receipt-${{ github.run_id }}-${{ github.run_attempt }}",
+        "path": "${{ runner.temp }}/pawn-action-release-receipt.json",
+        "if-no-files-found": "error",
+        "retention-days": 90
+      }
+    },
+    "classification": "receipt"
+  },
+  {
+    "file": ".github/workflows/portal-protected-cutover.yml",
+    "job": "candidate",
+    "kind": "upload",
+    "job_if": "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && (inputs.confirm == 'PROTECT_PORTAL_STAGING_NOW' || inputs.confirm == 'RESUME_PORTAL_STAGING_FROM_HOLDING' || inputs.confirm == 'RESUME_PORTAL_STAGING_BOUND_HOLDING')",
+    "environment": null,
+    "step": {
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "portal-protected-cutover-candidate",
+        "path": "${{ runner.temp }}/portal-sealed",
+        "if-no-files-found": "error",
+        "retention-days": 1
+      }
+    },
+    "classification": "legacy-protected-build"
+  },
+  {
+    "file": ".github/workflows/portal-root-release.yml",
+    "job": "promote",
+    "kind": "upload",
+    "job_if": "github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.repository == 'evilsysadmin/shadowops-infra'",
+    "environment": {
+      "name": "production",
+      "url": "https://shadowops.dpdns.org"
+    },
+    "step": {
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "shadowops-universe-production-verified-${{ steps.stage.outputs.source_sha }}",
+        "path": "root-receipt/",
+        "if-no-files-found": "error",
+        "retention-days": 90
+      }
+    },
+    "classification": "legacy-review"
+  },
+  {
+    "file": ".github/workflows/project-release-observation.yml",
+    "job": "observe",
+    "kind": "upload",
+    "job_if": "(github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'",
+    "environment": null,
+    "step": {
+      "name": "Retain observation report",
+      "if": "always() && (steps.observe.outcome == 'success' || steps.observe.outcome == 'failure')",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "fleet-release-observation-${{ github.run_id }}-${{ github.run_attempt }}",
+        "path": "${{ runner.temp }}/fleet-release-report.json",
+        "if-no-files-found": "error",
+        "retention-days": 3
+      }
+    },
+    "classification": "receipt"
+  },
+  {
+    "file": ".github/workflows/project-source-read-matrix.yml",
+    "job": "observe",
+    "kind": "upload",
+    "job_if": "github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && vars.SHADOWOPS_SOURCE_READ_AUTH == 'github-app' && needs.discover.outputs.count != '0'",
+    "environment": null,
+    "step": {
+      "name": "Retain source metadata proof",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "source-read-proof-${{ matrix.project }}-${{ github.run_id }}-${{ github.run_attempt }}",
+        "path": "${{ runner.temp }}/source-proof.json",
+        "retention-days": 3,
+        "if-no-files-found": "error"
+      }
+    },
+    "classification": "receipt"
+  },
+  {
+    "file": ".github/workflows/project-source-read-matrix.yml",
+    "job": "fleet",
+    "kind": "upload",
+    "job_if": "${{ !cancelled() && needs.discover.result == 'success' && github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && vars.SHADOWOPS_SOURCE_READ_AUTH == 'github-app' }}",
+    "environment": null,
+    "step": {
+      "id": "retain-source-report",
+      "name": "Retain consolidated metadata report",
+      "if": "always() && (steps.report.outcome == 'success' || steps.report.outcome == 'failure')",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "source-read-report-${{ github.run_id }}-${{ github.run_attempt }}",
+        "path": "${{ runner.temp }}/source-read-report.json",
+        "retention-days": 3,
+        "if-no-files-found": "error"
+      }
+    },
+    "classification": "receipt"
+  },
+  {
+    "file": ".github/workflows/project-source-read-matrix.yml",
+    "job": "fleet",
+    "kind": "upload",
+    "job_if": "${{ !cancelled() && needs.discover.result == 'success' && github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && vars.SHADOWOPS_SOURCE_READ_AUTH == 'github-app' }}",
+    "environment": null,
+    "step": {
+      "name": "Retain advisory fleet report even on blocked observations",
+      "if": "always() && (steps.reconcile.outcome == 'success' || steps.reconcile.outcome == 'failure')",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "matrix-fleet-report-${{ github.run_id }}-${{ github.run_attempt }}",
+        "path": "${{ runner.temp }}/matrix-fleet-report.json",
+        "retention-days": 3,
+        "if-no-files-found": "error"
+      }
+    },
+    "classification": "receipt"
+  },
+  {
+    "file": ".github/workflows/shadowops-portal-ci.yml",
+    "job": "portal",
+    "kind": "upload",
+    "job_if": null,
+    "environment": null,
+    "step": {
+      "name": "Export compiled GLB art to browser QA",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "portal-compiled-art",
+        "path": "portal/public/art/\nportal/experiments/atlas-chamber/compiled/\nportal/src/*.generated.mjs\nportal/src/covers/*.webp\n",
+        "if-no-files-found": "error",
+        "retention-days": 1
+      }
+    },
+    "classification": "public-art-transfer"
+  },
+  {
+    "file": ".github/workflows/shadowops-portal-ci.yml",
+    "job": "browser-visual-qa",
+    "kind": "upload",
+    "job_if": null,
+    "environment": null,
+    "step": {
+      "name": "Always attach visual evidence",
+      "if": "always()",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "shadowops-portal-visual-evidence",
+        "path": "portal/playwright-report/\nportal/test-results/\n",
+        "if-no-files-found": "warn",
+        "retention-days": 14
+      }
+    },
+    "classification": "synthetic-qa"
+  },
+  {
+    "file": ".github/workflows/snooker-guest-browser-journey.yml",
+    "job": "live",
+    "kind": "upload",
+    "job_if": "github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'",
+    "environment": null,
+    "step": {
+      "name": "Preserve public guest screenshots only",
+      "if": "always()",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "snooker-guest-browser-${{ github.run_id }}",
+        "path": "artifacts/snooker-guest-*.png",
+        "retention-days": 3,
+        "if-no-files-found": "ignore"
+      }
+    },
+    "classification": "legacy-review"
+  },
+  {
+    "file": ".github/workflows/staging-vault-locator.yml",
+    "job": "locate",
+    "kind": "upload",
+    "job_if": "github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'",
+    "environment": "staging",
+    "step": {
+      "name": "Upload encrypted staging Vault reference",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "vault-locator-${{ inputs.request_id }}",
+        "path": "vault-locator.enc",
+        "if-no-files-found": "error",
+        "retention-days": 1
+      }
+    },
+    "classification": "encrypted-locator"
+  },
+  {
+    "file": ".github/workflows/staradvs-k47-glb-publication.yml",
+    "job": "audit",
+    "kind": "upload",
+    "job_if": null,
+    "environment": null,
+    "step": {
+      "name": "Preserve public-byte proof only if all three CDN assets exist",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "k47-public-cdn-bytes-${{ env.K47_AUDITED_SOURCE_SHA }}",
+        "path": "k47-public-byte-proof/public-proof.json",
+        "if-no-files-found": "ignore",
+        "retention-days": 14
+      }
+    },
+    "classification": "receipt"
+  },
+  {
+    "file": ".github/workflows/staradvs-k47-glb-publication.yml",
+    "job": "candidate",
+    "kind": "upload",
+    "job_if": "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && inputs.action == 'publish' && inputs.confirm_reviewed == 'K47-VISUAL-APPROVED'",
+    "environment": {
+      "name": "staging",
+      "url": "https://staging.staradvs.shadowops.dpdns.org"
+    },
+    "step": {
+      "name": "Retain receipt for a separate source manifest activation review",
+      "if": "inputs.action == 'publish'",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "staradvs-k47-original-glb-public-verified-${{ inputs.source_sha }}",
+        "path": "verified-staradvs-k47/receipt.json",
+        "if-no-files-found": "error",
+        "retention-days": 30
+      }
+    },
+    "classification": "receipt"
+  },
+  {
+    "file": ".github/workflows/staradvs-operator-recovery-plan.yml",
+    "job": "operator_plan",
+    "kind": "upload",
+    "job_if": "github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'",
+    "environment": {
+      "name": "staging",
+      "url": "https://staging.staradvs.shadowops.dpdns.org"
+    },
+    "step": {
+      "name": "Preserve read-only operator plan for audit",
+      "if": "always()",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "staradvs-operator-readonly-${{ github.run_id }}",
+        "path": "staradvs-operator-evidence.log",
+        "if-no-files-found": "ignore",
+        "retention-days": 7
+      }
+    },
+    "classification": "legacy-review"
+  },
+  {
+    "file": ".github/workflows/staradvs-pages-staging.yml",
+    "job": "release",
+    "kind": "upload",
+    "job_if": "needs.candidate.outputs.publish == 'true'",
+    "environment": {
+      "name": "staging",
+      "url": "https://staging.staradvs.shadowops.dpdns.org"
+    },
+    "step": {
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "staradvs-staging-verified-${{ needs.candidate.outputs.source_sha }}",
+        "path": "verified-staradvs/",
+        "if-no-files-found": "error",
+        "retention-days": 30
+      }
+    },
+    "classification": "legacy-review"
+  },
+  {
+    "file": ".github/workflows/staradvs-protected-candidate.yml",
+    "job": "candidate",
+    "kind": "upload",
+    "job_if": null,
+    "environment": null,
+    "step": {
+      "name": "Retain exact protected candidate for separately approved cutover",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "staradvs-protected-candidate-${{ needs.admit.outputs.sha }}",
+        "path": "staradvs-source/frontend/dist/",
+        "if-no-files-found": "error",
+        "retention-days": 7
+      }
+    },
+    "classification": "legacy-protected-build"
+  },
+  {
+    "file": ".github/workflows/staradvs-public-browser.yml",
+    "job": "live",
+    "kind": "upload",
+    "job_if": "github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && (github.event_name == 'push' ||\n github.event_name == 'workflow_dispatch' ||\n github.event_name == 'schedule' ||\n (github.event_name == 'workflow_run' &&\n  github.event.workflow_run.conclusion == 'success' &&\n  github.event.workflow_run.head_branch == 'main' &&\n  github.event.workflow_run.repository.full_name == 'evilsysadmin/shadowops-infra' &&\n  github.event.workflow_run.event != 'pull_request' &&\n  needs.contracts.outputs.upstream_published == 'true'))",
+    "environment": {
+      "name": "staging",
+      "url": "https://staging.staradvs.shadowops.dpdns.org"
+    },
+    "step": {
+      "name": "Keep real browser screenshots for inspection",
+      "if": "always()",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "staradvs-public-browser-${{ github.run_id }}",
+        "path": "staradvs-source/frontend/staradvs-public-captures/*.png",
+        "if-no-files-found": "ignore",
+        "retention-days": 7
+      }
+    },
+    "classification": "legacy-review"
+  },
+  {
+    "file": ".github/workflows/tactical-staging.yml",
+    "job": "publish",
+    "kind": "upload",
+    "job_if": "github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'",
+    "environment": {
+      "name": "staging",
+      "url": "https://staging.tactical.shadowops.dpdns.org/"
+    },
+    "step": {
+      "if": "steps.admit.outputs.admitted == 'true'",
+      "name": "Retain publisher composite receipt (advisory only)",
+      "continue-on-error": true,
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "tactical-composite-receipt-${{ github.run_id }}-${{ github.run_attempt }}",
+        "path": "${{ runner.temp }}/tactical-composite-receipt.json",
+        "if-no-files-found": "warn",
+        "retention-days": 7
+      }
+    },
+    "classification": "receipt"
+  }
+]

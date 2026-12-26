@@ -53,14 +53,23 @@ class Coverage(unittest.TestCase):
             self.assertNotIn(":", host)
             self.assertIn(game.environment, ("staging", "production"))
 
-    def test_new_staging_targets_are_exact_and_unpublished_games_not_probed(self):
+    def test_new_staging_targets_and_holding_are_probed(self):
         targets = {(g.slug, g.environment): (g.hostname, g.pages_project) for g in e.GAMES}
         self.assertEqual(targets[("tactical-shadowops", "staging")],
                          ("staging.tactical.shadowops.dpdns.org", "tactical-staging"))
         self.assertEqual(targets[("matthias-bridge-squad", "staging")],
                          ("staging.bridgesquad.shadowops.dpdns.org", "bridgesquad-staging"))
-        self.assertIn("ShadowOps-black-protocol", e.UNPUBLISHED)
-        self.assertNotIn(("ShadowOps-black-protocol", "staging"), targets)
+        self.assertEqual(targets[("ShadowOps-black-protocol", "staging")],
+                         ("staging.blackprotocol.shadowops.dpdns.org", "blackprotocol-staging"))
+        self.assertIn("tactics-of-matthias", e.UNPUBLISHED)
+        self.assertIn(("tactics-of-matthias", "staging", "canonical", "staging.tactics.shadowops.dpdns.org", "/", "GET"), list(e.probes()))
+        self.assertIn(("universe-portal", "staging", "canonical", "staging.shadowops.dpdns.org", "/", "GET"), list(e.probes()))
+
+    def test_generic_audit_never_guesses_pages_hostname_from_project(self):
+        for game, surface, host in e.endpoints():
+            self.assertEqual(surface, "canonical")
+            self.assertEqual(host, game.hostname)
+        self.assertFalse(any(host.endswith(".pages.dev") for _, _, _, host, _, _ in e.probes()))
 
     def test_anonymous_200_including_pages_dev_is_never_accepted(self):
         for surface in ("canonical", "pages-dev-main"):
@@ -87,11 +96,33 @@ class Coverage(unittest.TestCase):
             return 401 if ".shadowops.dpdns.org" in url else 404
         observations = e.audit(fake)
         self.assertEqual(len(observations),
-                         len(list(e.endpoints())) * len(e.ROUTES) * len(e.METHODS))
-        self.assertEqual({method for _, method in calls}, {"GET", "HEAD"})
+                         len(list(e.probes())))
+        self.assertEqual({method for _, method in calls}, {"GET", "HEAD", "POST"})
+        self.assertEqual([url for url, method in calls if method=="POST"], [e.IDENTITY_LIST])
         self.assertEqual(e.outcome(observations), ("GUEST_DENIAL_OBSERVED", 0))
         self.assertTrue(all(url.startswith("https://") and "?" not in url
                             for url, _ in calls))
+
+    def test_api_coverage_separate_and_never_treats_public_shell_as_safe(self):
+        observations=e.audit(lambda url,method: 200 if url=="https://staging.chess-studio.shadowops.dpdns.org/" else 401)
+        self.assertEqual(e.outcome(observations),("REVIEW_ANONYMOUS_200",1))
+        self.assertEqual(e.outcome([o for o in observations if o.surface=="private-api"]),("GUEST_DENIAL_OBSERVED",0))
+        observations=e.audit(lambda url,method: 200 if url==e.IDENTITY_LIST else 401)
+        self.assertEqual(e.outcome([o for o in observations if o.surface=="private-api"]),("REVIEW_ANONYMOUS_200",1))
+        self.assertEqual(e.outcome(observations),("REVIEW_ANONYMOUS_200",1))
+        self.assertRaises(ValueError,e.fetch_status,"https://example.invalid/","POST")
+
+    def test_unauthenticated_list_probe_does_not_read_response_body(self):
+        from unittest.mock import Mock,patch
+        opener=Mock();reply=Mock();reply.__enter__=Mock(return_value=reply);reply.__exit__=Mock(return_value=False)
+        reply.status=200;opener.open.return_value=reply
+        with patch.object(e.urllib.request,"build_opener",return_value=opener):
+            self.assertEqual(e.fetch_status(e.IDENTITY_LIST,"POST"),200)
+        reply.read.assert_not_called()
+        req=opener.open.call_args.args[0]
+        self.assertEqual(req.data,b'{"after":"","limit":1}')
+        self.assertNotIn("Authorization",req.headers)
+        self.assertNotIn("Cookie",req.headers)
 
     def test_unreachable_cannot_be_claimed_protected(self):
         observations = e.audit(lambda _url, _method: 0)

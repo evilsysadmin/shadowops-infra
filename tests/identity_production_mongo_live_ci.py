@@ -8,6 +8,8 @@ replica set and port. Runtime proof is independently performed by real Go code.
 from __future__ import annotations
 
 import importlib.util
+import json
+import platform
 import os
 from pathlib import Path
 import secrets
@@ -30,10 +32,12 @@ PORT = 27029
 REPLICA = "identity-prod-ci-rs"
 CONTAINER = "identity-prod-mongo-fixture-ci"
 ROOT_USER = "identity_test_root"
+ARM_IMAGE = "mongo@sha256:8bb4442761a63a8dda452744082cdac9644b429807eb977b42324a63cef59ca4"
+LOAD_CONTAINER = "identity-prod-capacity-contention-ci"
 
 
-def run(*args: str, cwd: Path | None = None, env: dict | None = None, output: bool = False):
-    result = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True, timeout=140)
+def run(*args: str, cwd: Path | None = None, env: dict | None = None, output: bool = False, timeout: int = 140):
+    result = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
     if result.returncode != 0:
         # Do not echo process arguments or stderr: driver errors can contain
         # credentials from the synthetic Mongo URI.
@@ -63,7 +67,7 @@ def tls_material(path: Path):
     path.chmod(0o755)
 
 
-def start_mongo(path: Path):
+def start_mongo(path: Path, cpu: str | None = None):
     # MongoDB internal keyfile enables authenticated replica-set use.
     # Only bind loopback; no host data volumes or public/external Mongo URI.
     script = """
@@ -78,9 +82,11 @@ exec gosu mongodb mongod --replSet identity-prod-ci-rs --keyFile /tmp/replica.ke
  --tlsMode requireTLS --tlsCertificateKeyFile /tmp/mongo.pem \\
  --tlsCAFile /tmp/ca.pem --tlsAllowConnectionsWithoutCertificates
 """
-    run("docker", "run", "-d", "--name", CONTAINER, "--network", "host",
+    limits = ("--cpuset-cpus", cpu, "--cpus", "0.75", "--memory", "768m",
+              "--memory-swap", "768m") if cpu is not None else ()
+    run("docker", "run", "-d", "--name", CONTAINER, "--network", "host", *limits,
         "--mount", f"type=bind,src={path},dst=/fixture,readonly",
-        "--entrypoint", "bash", "mongo:7.0", "-c", script)
+        "--entrypoint", "bash", ARM_IMAGE if cpu is not None else "mongo:7.0", "-c", script)
 
 
 def client(uri: str, ca: Path) -> MongoClient:
@@ -146,11 +152,122 @@ def assert_runtime_boundaries(runtime):
               "admin user inventory")
 
 
+def assert_limits(name: str, cpu: str, nano: int, memory: int):
+    raw = run("docker", "inspect", "--format",
+              "[{{.HostConfig.NanoCpus}},{{.HostConfig.Memory}},{{.HostConfig.MemorySwap}},{{json .HostConfig.CpusetCpus}}]", name)
+    if json.loads(raw) != [nano, memory, memory, cpu]:
+        raise AssertionError("disposable container resource limits differ")
+
+
+def restart_tight_mongo(p: Path, cpu: str, runtime_uri: str):
+    # This is the same disposable fixture, never a remote/production host.
+    # Check recovery to an authenticated primary under the smaller quota,
+    # after the synthetic background load has started.
+    run("docker", "update", "--cpus", "0.25", CONTAINER)
+    assert_limits(CONTAINER, cpu, 250_000_000, 768 * 1024**2)
+    start = time.monotonic()
+    run("docker", "restart", "--time", "10", CONTAINER)
+    runtime = client(runtime_uri, p / "ca.pem")
+    try:
+        until = start + 60
+        while time.monotonic() < until:
+            try:
+                hello = runtime.admin.command({"hello": 1})
+                if hello.get("setName") == REPLICA and hello.get("isWritablePrimary"):
+                    if not operator.expected_grants(runtime.admin.command(
+                            {"connectionStatus": 1, "showPrivileges": True})[
+                                "authInfo"]["authenticatedUserPrivileges"]):
+                        raise AssertionError("tight fixture runtime role differs")
+                    break
+            except PyMongoError:
+                pass
+            time.sleep(1)
+        else:
+            raise AssertionError("tight fixture primary recovery timed out")
+    finally:
+        runtime.close()
+    if run("docker", "exec", CONTAINER, "cat", "/sys/fs/cgroup/cpu.max") != "25000 100000":
+        raise AssertionError("tight fixture live Mongo quota differs")
+    if run("docker", "exec", CONTAINER, "cat", "/sys/fs/cgroup/memory.max") != "805306368":
+        raise AssertionError("tight fixture live Mongo memory cap differs")
+    print(f"CAPACITY_MONGO_RESTART phase=shared_pilot elapsed_ms={int((time.monotonic()-start)*1000)}", flush=True)
+
+
+def capacity_rehearsal(p: Path, cpu: str, env: dict, runtime_uri: str):
+    assert_limits(CONTAINER, cpu, 750_000_000, 768 * 1024**2)
+    for phase in ("baseline", "contended", "shared_pilot"):
+        loaded = False
+        try:
+            tight = phase == "shared_pilot"
+            background = "0.40" if tight else "0.20"
+            identity_cpu = "0.20" if tight else "0.60"
+            if phase != "baseline":
+                # Fixed, bounded synthetic contention only on this ephemeral
+                # hosted runner's selected CPU; never on the deployed A1.
+                run("docker", "run", "-d", "--name", LOAD_CONTAINER, "--network", "none",
+                    "--cpuset-cpus", cpu, "--cpus", background, "--memory", "32m",
+                    "--memory-swap", "32m", "--read-only", "--entrypoint", "bash",
+                    ARM_IMAGE, "-c", "timeout 240 bash -c 'while :; do :; done'")
+                loaded = True
+                assert_limits(LOAD_CONTAINER, cpu, 400_000_000 if tight else 200_000_000, 32 * 1024**2)
+            if tight:
+                restart_tight_mongo(p, cpu, runtime_uri)
+            result = subprocess.run(
+                ["docker", "run", "--rm", "--network", "host", "--cpuset-cpus", cpu,
+                 "--cpus", identity_cpu, "--memory", "512m", "--memory-swap", "512m",
+                 "--read-only", "--user", "65532:65532", "--cap-drop", "ALL",
+                 "--security-opt", "no-new-privileges:true",
+                 "--mount", f"type=bind,src={p / 'capacity.test'},dst=/fixture/capacity.test,readonly",
+                 "--mount", f"type=bind,src={p / 'ca.pem'},dst={p / 'ca.pem'},readonly",
+                 "-e", "GITHUB_ACTIONS=true", "-e", "CI=true",
+                 "-e", "IDENTITY_PRODUCTION_MONGO_LIVE_CI=1", "-e", "IDENTITY_PRODUCTION_BOUNDED_CI=1",
+                 "-e", "IDENTITY_PRODUCTION_TEST_RUNTIME_PASSWORD", "-e", "IDENTITY_PRODUCTION_TEST_CA_FILE",
+                 "-e", "GOMAXPROCS=1", "-e", f"IDENTITY_PRODUCTION_CAPACITY_PHASE={phase}",
+                 "--entrypoint", "/fixture/capacity.test", ARM_IMAGE,
+                 "-test.v", "-test.run", "^TestDisposableProductionCapacity$", "-test.timeout=110s"],
+                env=env, capture_output=True, text=True, timeout=125)
+            # Print only test-generated finite aggregate markers and status;
+            # never forward arbitrary client/body/credential errors.
+            import re
+            lines = [line.strip() for line in result.stdout.splitlines()
+                     if re.fullmatch(r"[a-z_]+\.go:[0-9]+: CAPACITY_[A-Z_]+ [A-Za-z0-9 .=_-]+", line.strip())]
+            for line in lines:
+                print(line.split(": ", 1)[1], flush=True)
+            if result.returncode or not any(f"CAPACITY_RESULT phase={phase} cycles=8 errors=0" in line for line in lines):
+                print(f"CAPACITY_FIXTURE_FAILED phase={phase} exit={result.returncode}", flush=True)
+                raise AssertionError("disposable capacity rehearsal failed")
+            if loaded and run("docker", "inspect", "-f", "{{.State.Running}}", LOAD_CONTAINER) != "true":
+                raise AssertionError("synthetic background load exited during rehearsal")
+            if tight:
+                for metric in ("memory.peak", "cpu.stat"):
+                    raw = " ".join(run("docker", "exec", CONTAINER, "cat", "/sys/fs/cgroup/" + metric).split())
+                    # Newer kernels expose dotted counter names (for example
+                    # core_sched.force_idle_usec). Permit only numeric values
+                    # and kernel-style keys, not arbitrary command output.
+                    pattern = (r"[0-9]+" if metric == "memory.peak" else
+                               r"[a-z][a-z0-9_.]* [0-9]+(?: [a-z][a-z0-9_.]* [0-9]+)*")
+                    if not re.fullmatch(pattern, raw):
+                        print(f"CAPACITY_MONGO_COUNTER_INVALID metric={metric}", flush=True)
+                        raise AssertionError("invalid Mongo resource counters")
+                    print(f"CAPACITY_MONGO_CGROUP phase={phase} metric={metric} {raw}", flush=True)
+            print(f"CAPACITY_FIXTURE_OK phase={phase}", flush=True)
+        finally:
+            if loaded:
+                subprocess.run(["docker", "rm", "-f", LOAD_CONTAINER],
+                               capture_output=True, timeout=40, check=False)
+
+
 def main():
     if (os.environ.get("GITHUB_ACTIONS") != "true" or
             os.environ.get("IDENTITY_PRODUCTION_MONGO_LIVE_CI") != "1" or
             os.environ.get("CI") != "true"):
         raise AssertionError("refusing non-CI executable fixture")
+    bounded = os.environ.get("IDENTITY_PRODUCTION_BOUNDED_CI") == "1"
+    cpu = None
+    if bounded:
+        if platform.machine() != "aarch64":
+            raise AssertionError("capacity fixture requires native ARM64")
+        cpu = str(min(os.sched_getaffinity(0)))
     # Ensure the runner is not already listening on our reserved port.
     import socket
     sock = socket.socket()
@@ -162,11 +279,16 @@ def main():
     with tempfile.TemporaryDirectory(prefix="identity-prod-mongo-ci-", dir="/tmp") as temp:
         p = Path(temp)
         tls_material(p)
+        if bounded:
+            run("go", "test", "-c", "-o", str(p / "capacity.test"), "./production",
+                cwd=ROOT / "services/identity", env={**os.environ, "CGO_ENABLED": "0"}, timeout=240)
+            (p / "capacity.test").chmod(0o755)
+            (p / "ca.pem").chmod(0o644)
         root_pass = secrets.token_hex(32)
         runtime_pass = secrets.token_hex(32)
         started = False
         try:
-            start_mongo(p)
+            start_mongo(p, cpu)
             started = True
             print("DISPOSABLE_MONGO_CONTAINER_CREATED", flush=True)
             bootstrap = ready_without_auth(p / "ca.pem")
@@ -218,6 +340,9 @@ def main():
                     "IDENTITY_PRODUCTION_TEST_CA_FILE": str(p / "ca.pem"),
                     "IDENTITY_PRODUCTION_MONGO_EXPECT_DRIFT": "0",
                 }
+                if bounded:
+                    capacity_rehearsal(p, cpu, env, runtime_uri)
+                    return
                 run("go", "test", "-race", "-count=1", "-v",
                     "./production", "-run", "^TestDisposableTLSMongoProductionRoleAndFailClosedDrift$",
                     cwd=ROOT / "services/identity", env=env, output=True)

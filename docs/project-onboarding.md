@@ -938,9 +938,11 @@ Register `tactics-of-matthias` with the locked holding profile, dedicated
 Pages project `tactics-staging`, hostname
 `staging.tactics.shadowops.dpdns.org` and inert staging-only audience
 `tactics`. This is independent of Tactical ShadowOps and Chronicles.
-The Go API and its dedicated Mongo database are deferred; no release
-profile, application credentials, login activation or gameplay publication
-is authorized by DNS registration.
+The Go API and its dedicated Mongo database are deferred. The independently
+reviewed private-R2 Vite release profile is now declared alongside the
+locked-domain contract, so Identity custody can be planned without changing
+DNS. Neither registration authorizes runtime, login activation or gameplay
+publication.
 
 ```sh
 make onboard-game PROJECT=tactics-of-matthias MODE=plan
@@ -1287,3 +1289,323 @@ characters, no spaces); never put the code into workflow inputs or Git.
    account: existing login, missing/wrong invitation denied, correct invitation
    reaches the duplicate-name guard (no intended account creation), and logout.
    The final receipt contains statuses and source SHA, not any credentials.
+
+### Private R2 delivery: Vite candidate profile (offline expansion)
+
+The Black Protocol immutable private-R2 publisher is the common delivery
+system for additional web engines. Do not copy its publisher or fall back to
+public Pages assets. The new `private-r2-vite-v1` profile defines source CI
+metadata and candidate bytes only: `ci.yml`, job
+`Validate private Vite candidate`, tests/build/Chromium/source-package/upload
+steps fixed in Infra, artifact namespace from the existing descriptor.
+Packages use the same release ID, receipt and manifest algorithm as Godot,
+with an exact `index.html` plus bounded, hashed `assets/` files. Every HTML
+module/stylesheet reference must resolve to one of those admitted files.
+Godot's flat closed filename profile remains unchanged.
+
+Tactics retains its existing locked holding and common onboarding token while
+explicitly declaring the Vite release profile. The common object
+inventory/upload and Worker compiler understand this profile:
+only keys of the selected profile are admitted, uploads remain create-only
+with byte-for-byte readback, the Worker pins the exact nested asset set, and
+its Vite CSP excludes WASM evaluation and inline scripts. Godot retains its
+original CSP, asset list and explicit-export lineage policy; Vite admission
+requires the exact main candidate. No publication workflow or credentials
+are enabled by this registration: live first/update publication remains
+restricted to its already reviewed project. Before admitting Tactics to
+those operations, wire the common orchestration and verify the private API
+route and backend/persistence readiness. Source CI must never deploy directly.
+
+Tactics uses the existing registered Identity custody transition, including
+the hostname-label audience `tactics` (same independent proof as the
+existing Godot profile's alias policy, not a second token). The optional
+reviewed backend relay declaration is only eligible for this project's
+Vite profile, with an exact `tactics-runs-v1` route set and specific
+`https://tactics-api-staging.shadowops.dpdns.org` tunnel origin. The shared
+Worker checks live user session, same-origin JSON POST, bounded bodies and
+then forwards the verified bearer JWT on the exact routes. The already
+existing audience service credential signs a short-lived, domain-separated
+request receipt (method, path, user-token hash, body hash), not the raw key.
+The backend must independently verify both the receipt and actual JWT.
+No generic proxy, redirect following, client Authorization or cookies
+are forwarded. Invalid origin proof is a 503 dependency error rather than
+a spurious user relogin. Only game routes may be exposed by the private
+tunnel; health/readiness and source probes stay in the private A1 network.
+The declaration permits read-only custody planning and offline packaging;
+no live domain, Worker, backend, relay or Identity consumer changes.
+
+The common onboarding workflow also provides a read-only `backend-plan`
+mode for the reviewed Tactics descriptor. The existing owner dispatcher
+accepts only `/shadowops staging backend-plan tactics-of-matthias <infra-sha> <source-sha>`
+on the control issue; both SHAs must still be exact main. The plan checks
+the API image's immutable ARM64/AMD64 manifest and GitHub source
+attestation, and reports only missing configuration **names** and bounded
+custody status. The existing shared Atlas/OCI credentials are used inside
+the protected job for read-only inspection; Cloudflare credentials remain
+presence booleans. The old per-game GitHub URI secret is no longer needed:
+the plan reads the fixed dedicated `shadowops-tactics-staging-mongo-candidate`
+Vault bundle, validates the exact database, TLS URI, unique cluster and
+readWrite-only Atlas principal metadata, and rechecks custody and source.
+It also observes whether the selected Identity proof is present in the
+existing staging Vault (not whether active). It does not authenticate to Mongo,
+start an operator, confirm live privileges or prove tunnel ownership.
+No provider write or publication is authorized by this plan.
+
+The reviewed backend inventory now lives in `config/registered-backends`.
+The common `go-atlas-tunnel-v1` runtime contract derives image name,
+service/network, Vault bundle name, backend origin, env prefix and private
+runtime directory from each registered staging project and audience. No
+caller-selected image, path, command, secret name or network is accepted.
+Tactics reserves loopback 18083 only (existing shared ports excluded), with
+an initial bounded API 350m CPU / 192 MiB and tunnel 150m CPU / 128 MiB.
+These are review caps, not live capacity evidence. The generated Compose
+policy pins immutable ARM64 images, non-root, read-only, no privileges,
+mounts or public published port. API and tunnel receive separate literal
+env files from the exact per-project Vault bundle: dedicated Mongo URI,
+existing Identity audience service proof and provider-issued tunnel token.
+The future host operator starts the API first and verifies loopback
+readiness plus exact source SHA before starting its tunnel. The same
+functions feed the read-only onboarding plan and the registered host adapter;
+they perform no provider writes. A trusted root operator must install the
+bounded adapter once; the existing image-upgrade-only sudo rule must not
+be expanded into a general remote installer.
+
+
+### Registered backend host admission (offline contract)
+
+The host adapter will consume only the data from the exact reviewed Infra main.
+`project_registered_backend_snapshot.py` fetches the fixed protected main into
+a private temporary bare repository, matches the requested revision and reads
+only bounded normal JSON blobs from the catalog, registered backend specs and
+Identity platform contract. It never checks out or executes the fetched revision;
+the already-installed trusted parser validates the snapshot. Symlinks,
+executables, unexpected paths and stale revisions are rejected.
+
+Before a **first** deployment, `project_registered_backend_host_plan.py`
+retains the shared A1 guard, checks for even stopped containers reserving the
+assigned port, conflicting network/project/runtime state, actual ARM64,
+loopback bind availability, at least 1 GiB memory left after the configured
+API and tunnel limits, and at least 2 GiB free Docker storage. These are
+conservative eligibility checks, not a deployment authorization or CPU load
+guarantee. Existing registered backends need a separate explicit update and
+rollback contract. Recheck under the deployment lock immediately before mutation.
+
+These modules are offline contracts until the reviewed root-owned operator is
+installed. No sudoers, host installation, live provider calls, Docker changes,
+Vault writes or publication are introduced by this change.
+
+
+### First registered backend transaction
+
+The reviewed first-only transaction consumes the installed runtime contract,
+verified source admission and exact immutable ARM64 images. It does not expose
+a CLI or install a privileged entrypoint. Under the future host lock, it checks
+admission and capacity before pulling and again before creating new mode-0700
+state/runtime directories. The two environment files and generated Compose JSON
+are created atomically without replacing existing files, mode 0600. It starts
+only the API and waits for exact loopback readiness (no proxies), rechecks the
+candidate, then starts the tunnel. It checks tunnel state, API readiness and
+candidate again before recording a private first-release receipt. This receipt
+does not attest external DNS, Identity, tunnel routing, or game publication.
+
+A failed first attempt stops/removes only its own generated Compose services
+and verifies the project is absent before discarding only newly created known
+files. No volume or orphan deletion, no recursive removal, and no existing
+service adoption. If cleanup cannot be verified it preserves private files as a
+quarantine and blocks retries. Updates and privileged installation are still
+separate reviewed contracts.
+
+
+### Root-owned registered backend inspector
+
+The dedicated host entrypoint delegates exactly
+`inspect PROJECT INFRA_SHA SOURCE_SHA sha256:DIGEST` to the existing OCI agent
+user. The reviewed operator installs fixed
+modules in an isolated root-owned library, binds every module and the wrapper
+to a local SHA-256 manifest, and refuses mismatched or unexpected installed
+files. The read-only inspector verifies that policy before imports and after
+observation, under the registered backend lock. The installer checks the exact
+reviewed root checkout, protected Infra main, Git tree bytes/modes, and sudoers;
+it never runs through OCI Run Command, touches containers or services, installs
+packages or updates an existing different policy.
+
+The registered backend descriptor carries the immutable GitHub source
+repository ID. Admission verifies the signed OCI bundle against both owner
+and source repository IDs, exact source SHA, signer workflow, subject digest
+and provenance type; it checks both Infra and source main before and after the
+attestation. No GitHub/Docker personal credential, arbitrary URL or command is
+accepted. The resulting host receipt confirms first capacity and image
+attestation only; Vault, Identity, tunnel ownership, and deployment remain
+explicitly unverified. First-release mutation is **not** delegated by this installer. Batch this
+bootstrap with the remaining reviewed deployment and Identity operator changes;
+do not install merely to run offline tests.
+
+
+### Root-only first-release binding
+
+The uninstalled root entrypoint also binds the first-only transaction to
+`first PROJECT INFRA_SHA SOURCE_SHA sha256:DIGEST`. This operation is
+deliberately **not** in sudoers; the provider custody and owner-controlled
+dispatch gates must be reviewed before delegation. No invocation is authorized
+merely by installing the inspector.
+
+After the signed exact candidate and capacity checks, the root operator reads
+only the derived staging runtime bundle name through the existing OCI Instance
+Principal and fixed root-private Frankfurt Vault locator. The JSON must be
+duplicate-free, bounded, and pass the project/environment/database credential
+contract. No caller-supplied Vault ID, secret name, provider credential,
+registry login or raw output. It pins the admitted API digest and existing
+tunnel image, pulls only linux/arm64, checks OS/architecture and exact API
+revision/non-root user without inspecting environment values. The transaction
+rechecks the installed reader and current main/source before mutation and before
+publication-independent receipt. No new Vault, Atlas, DNS, OCI or Cloudflare
+mutation is introduced by this change; deployment is not live until the
+controller verifies custody, Identity, and private tunnel ownership.
+
+### Registered backend provider resource ownership
+
+The controller-side `project_registered_backend_provider.py` adapter uses
+the existing Cloudflare account and adopted Frankfurt host's staging Vault
+and key. It has no standalone CLI or live workflow; the dispatcher must
+still bind a protected, serialized controller and the actual prerequisites.
+It checks complete exact-name inventories, the zone/account, and the
+registered project's fixed tunnel name and flat API hostname. It never
+adopts by name. A new tunnel ID must be durably recorded by that controller
+before configuring it. Only a proven-owned, inactive, empty tunnel can be
+configured; a replay with exact readback does no writes, and conflicting
+ingress, existing DNS, ambiguous inventories or missing receipts fail shut.
+A lost create response is not permission to adopt or delete a resource.
+
+The tunnel admits only the registered game's fixed routes to the isolated
+`api:8080` service, with a final deny-only rule and no private-network
+routing. Health, release and readiness stay on A1 loopback. DNS is inspected
+but **not created** by this preparation; it belongs to a later verified
+activation. The API must still independently verify the signed request and
+live user session. Reference: [Cloudflare ingress configuration](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/configuration-file/).
+
+The Vault adapter accepts the exact same per-project validated runtime
+bundle as the host reader, derives the secret name, checks exact project tags,
+compartment, Vault and key, and creates only when absent. After obtaining
+and recording the exact secret OCID, it reads CURRENT for that name and
+compares the private bytes without logging them. Replay checks that same
+receipt and content; it never creates another version, overwrites, rotates
+or deletes a secret. The request-specific OCI retry token is bounded to that
+one creation call. References: [OCI Vault SDK](https://docs.oracle.com/en-us/iaas/tools/python/latest/api/vault/client/oci.vault.VaultsClient.html),
+[OCI Secrets SDK](https://docs.oracle.com/en-us/iaas/tools/python/latest/api/secrets/client/oci.secrets.SecretsClient.html).
+
+These offline contracts exercise ownership conflicts, incomplete inventory,
+failed admission, interrupted receipt persistence, ambiguous configuration
+response and repeat readback. The missing Tactics Mongo configuration and
+the reviewed controller/host installation remain blockers; no provider
+was called and the existing staging holding page and production are unchanged.
+
+### Hash-only provider ownership journal
+
+The uninstalled controller's journal contract uses the existing owner control
+issue rather than introducing a new token, storage service or secret per
+operation. A resource's raw identifier stays inside the controller process.
+The recorded bot comment contains only its domain-separated SHA-256, project,
+kind, source/Infra revisions, owner request and workflow run IDs. No tunnel
+token, OCI OCID, Mongo URI, Identity proof or bundle bytes enter the issue.
+
+Only the exact protected `project-registered-backend-prepare.yml` workflow
+(contract not yet wired) on main, via an original owner-only
+`backend-prepare PROJECT INFRA_SHA SOURCE_SHA` request, can record a receipt.
+The verified run name is `Registered backend prepare PROJECT REQUEST_ID`.
+The journal verifies immutable owner and bot identities, exact issue, run,
+request and timestamps, reads the newly recorded comment back before any
+next mutation, and rejects duplicate, edited, missing or malformed evidence.
+Public comments cannot nominate an owned resource. Pagination is bounded
+and incomplete inventories block. Existing receipts remain valid across
+unrelated main advances. A deleted receipt does not authorize adoption.
+
+On a subsequent run, the exact filtered provider inventory must match the
+recorded hash before the private ID is recovered, with the original scope
+and ownership checks repeated. An ambiguous issue POST can be recovered
+only by finding and verifying that exact receipt; a lost provider create
+with no receipt still requires review. This offline change grants no live
+permissions or action dispatch. The protected controller, actual service
+credential custody and host readiness remain prerequisites. No production
+or staging deployment is part of this test.
+
+### Dedicated Atlas game credential candidate (Tactics pilot)
+
+Use the existing staged Atlas project authorization and shared OCI Vault.
+The owner-dispatch command
+`/shadowops staging backend-mongo-prepare tactics-of-matthias INFRA_SHA SOURCE_SHA`
+is restricted to exact protected Infra main, current game main and its signed
+API image, the adopted Frankfurt A1 Vault, and the reviewed locked Tactics
+descriptor. It matches the existing staging SRV host to exactly one Atlas
+cluster; the existing Identity credentials serve only to anchor that host and
+identify existing users whose assignment metadata must remain unchanged.
+
+A new random SCRAM principal has **only** the built-in `readWrite` role on
+`shadowops_tactics_staging`, scoped to the one cluster. A create-only separate
+Vault candidate is persisted and re-read *before* submitting the user
+creation. No existing principal's password or role is changed. Replay adopts
+only the exact private candidate and exact role/scope/labels; a conflict or
+unverified response blocks. The controller never emits the URI, username,
+password, Atlas host, Vault ID or token. It uses no new GitHub secret.
+
+The receipt proves provider metadata and private custody only. Authentication,
+effective database privileges, runtime readiness, Identity reconciliation,
+and protected R2 publication are separate admission steps. The existing
+locked holding shell remains unchanged, and no production resources are
+affected. No workflow runs this mutation on PRs.
+
+
+### Combined staging operator bootstrap: first registered Tactics back end
+
+The owner-only `host/install-shadowops-staging-operators.sh` now installs the
+reviewed registered backend operator alongside the Identity and lifecycle-v3
+readers. The install is code/policy only: no Docker/Compose invocation,
+provider write, runtime secret read, service restart or account operation.
+Inspect and first-release may then be invoked only through the fixed root
+capability (first is restricted to `tactics-of-matthias`). No update, arbitrary
+project first release, shell, caller file or Vault locator argument is delegated.
+
+The root backend operator compares every installed code hash against the
+exact reviewed current Infra main without importing fetched code. Runtime
+custody is queried by fixed name and the existing root-private Vault locator.
+Before first release, the installed Identity project reader proves the exact
+registered consumer is active and its private proof matches the backend's
+runtime proof; a second read detects drift. No proof, URI, alias or provider
+identifier is returned. The signed ARM64 image, host capacity, dedicated
+loopback port, generated root-private files, local readiness and tunnel start
+still use the existing transactional rollback; public DNS/frontend remain
+separate. No backend runtime is started by merging or installing this policy.
+
+### Owner-dispatched backend preparation
+
+`/shadowops staging backend-prepare tactics-of-matthias INFRA_SHA SOURCE_SHA`
+uses the existing owner control issue and the common staging credentials.
+The workflow checks exact current source and signed multiarch API image;
+requires the installed A1 capacity/port admission and independently verifies
+the registered Identity audience is active at the observed signed image.
+Dedicated Mongo role metadata and private Vault candidate are rechecked.
+Only then may it create an absent tunnel, record its immutable hash-only
+ownership receipt, reconcile the exact restricted ingress configuration and
+create the fixed game-runtime Vault bundle. Recovery adopts nothing by name:
+existing resources must match the verified historical bot receipt and exact
+bytes. An ambiguous create without durable evidence stops rather than retries.
+
+Each mutation fences current Infra/game main, public Identity release and
+unchanged private custody; the provider response and selected proof never
+appear in public logs or artifacts. The public ledger has only salted-by-
+project resource hashes, source SHAs and GitHub request/run IDs. The tunnel
+is configured without DNS, and the runtime is not started. Final metadata
+proves only preparation; the first-release controller and protected publication
+require independent live evidence.
+
+Once an exact preparation run is successful, the separate owner request
+`/shadowops staging backend-first tactics-of-matthias INFRA_SHA SOURCE_SHA PREPARE_RUN_ID`
+revalidates the original prepare workflow, its unchanged owner request, and
+current source/Infra ancestry. It reuses the same host, Identity and dedicated
+Mongo checks but opens the resource ledger read-only: both durable resource
+hashes must exist, the exact configured tunnel and token must match the runtime
+Vault bytes, and DNS must still be absent. No provider creation or update is
+available on this path. One root first-release command starts the API only
+following fresh admission and verifies its exact source/readiness before starting
+the tunnel. A failure rolls back only this newly-created private runtime;
+uncertain outcomes stop for inspection. DNS and authenticated private-R2
+publication remain separate steps, never inferred from a green CI result.

@@ -32,7 +32,7 @@ class UpdateTests(unittest.TestCase):
                     "PAGES_PROVISION_TOKEN":"provision","CLOUDFLARE_ACCOUNT_ID":ACCOUNT}
         self.client=Mock(account=ACCOUNT)
         self.bucket=Mock(account=ACCOUNT,bucket=self.manifest["bucket"])
-        self.ready=Mock();self.fence=Mock();self.store=Mock()
+        self.ready=Mock();self.fence=Mock();self.store=Mock();self.retire=Mock(return_value=[])
         self.observe=Mock(return_value=True)
         self.prior=snapshot(PRIOR,PRIOR_TAG)
         self.actual=(self.prior,(PRIOR,PRIOR_ID),PRIOR_TAG)
@@ -49,7 +49,7 @@ class UpdateTests(unittest.TestCase):
     def run_update(self):
         return update.update(PROJECT,PRIOR,SHA,self.candidate,self.edge,client=self.client,bucket=self.bucket,
             s3=Mock(),fence=self.fence,env=self.env,ready=self.ready,observe=self.observe,
-            prepare=self.prepare,upload=self.upload,store_objects=self.store,sleep=Mock(),snapshot=self.snapshot)
+            prepare=self.prepare,upload=self.upload,store_objects=self.store,sleep=Mock(),snapshot=self.snapshot,retire=self.retire)
 
     def test_exact_forward_release_create_only_then_worker_once(self):
         result=self.run_update()
@@ -77,6 +77,16 @@ class UpdateTests(unittest.TestCase):
         self.observe.side_effect=[True]+[False]*10
         with self.assertRaises(update.Blocked):self.run_update()
         self.store.assert_called_once();self.upload.assert_called_once()
+
+    def test_retention_runs_on_the_live_source_and_can_stop_the_upload(self):
+        self.run_update()
+        self.assertEqual(self.retire.call_args.args[4],PRIOR)
+        self.retire.side_effect=update.retention.RetentionError("no")
+        self.actual=(self.prior,(PRIOR,PRIOR_ID),PRIOR_TAG)
+        self.store.reset_mock();self.upload.reset_mock()
+        self.edge=self.directory/"second-edge"
+        with self.assertRaises(update.retention.RetentionError):self.run_update()
+        self.store.assert_not_called();self.upload.assert_not_called()
 
     def test_ancestry_strict_and_two_way(self):
         reader=Mock()

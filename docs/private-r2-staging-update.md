@@ -15,10 +15,23 @@ bucket exactly once. Subsequent releases must use
    runtime upload and before one Worker-only Pages deploy.
 4. An exact canonical composite receipt and guest denial on canonical and
    old/new aliases is mandatory. The private release inventory remains
-   private. The prior deployment ID is printed before any write, and all
-   old R2 bytes remain. An ambiguous write is not retried; inspect the
-   canonical receipt and retain the prior deployment for an explicitly
-   reviewed rollback, never delete old objects as part of this update.
+   private. The prior deployment ID is printed before any write. An
+   ambiguous write or delete is not retried; inspect the canonical receipt
+   and the bucket before doing anything else.
+
+## Retention
+
+Old releases stay until the next one would not fit the bucket's 1 GiB
+budget. Only then, before uploading, the update deletes whole releases,
+oldest upload first and no more than the new one needs. It never deletes:
+
+- the release being published;
+- the live release, found by the source SHA stamped into its `index.html`;
+- the two most recently uploaded releases besides those.
+
+If the live release cannot be found, or the new release would still not fit,
+nothing is deleted and the update stops. A Pages rollback is only good for a
+deployment whose release is still in the bucket.
 
 The compiled Worker serves `/release.json` only after live session
 authorization. It contains the pinned source SHA, release identity and

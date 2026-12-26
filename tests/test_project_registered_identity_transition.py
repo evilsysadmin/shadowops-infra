@@ -80,6 +80,59 @@ class RegisteredTransitionTests(unittest.TestCase):
             self.assertEqual(compose.call_count, 2)
             return result
 
+    def test_lifecycle_active_mount_and_writer_preserved_by_registered_consumer(self):
+        from identity_staging_atlas import normalize_atlas_uri
+        with tempfile.TemporaryDirectory() as directory:
+            f=self.fixture(directory)
+            active=deepcopy(f.active)
+            active.pop("mongo_privilege_mode")
+            active["admin_inventory_mongo_uri"]=active["admin_inventory_mongo_uri"].replace("inventory:fixture","inventory:other-fixture")
+            active["admin_lifecycle_mongo_uri"]=normalize_atlas_uri(
+                "mongodb+srv://writer:writer-fixture@cluster.mongodb.net/shadowops_identity_staging?tls=true&authSource=admin")
+            active["admin_lifecycle_enabled"]=True
+            self.assertEqual(self.policy.config_path(pair(transition.LIFECYCLE_ENABLED_CONFIG)),Path(transition.LIFECYCLE_ENABLED_CONFIG))
+            self.assertEqual(self.policy.config_path(pair(transition.LIFECYCLE_WRITER_CONFIG)),Path(transition.LIFECYCLE_WRITER_CONFIG))
+            candidate=self.policy.consumer.candidate_config(active,f.vault)
+            self.assertTrue(candidate["admin_lifecycle_enabled"])
+            self.assertEqual(candidate["admin_lifecycle_mongo_uri"],active["admin_lifecycle_mongo_uri"])
+            self.assertNotIn("mongo_privilege_mode",candidate)
+            self.assertEqual(candidate["consumers"]["example-game"],f.vault["consumers"]["example-game"])
+            self.assertEqual(self.policy.unchanged_image_config(active,f.vault),active)
+            from project_registered_identity import RegisteredIdentityBlocked
+            for unsafe in ({**active,"admin_lifecycle_mongo_uri":active["mongo_uri"]},
+                           {**active,"mongo_privilege_mode":"database-scoped"}):
+                with self.assertRaises((ValueError,RegisteredIdentityBlocked)):
+                    self.policy.consumer.candidate_config(unsafe,f.vault)
+            with self.assertRaises(ValueError):
+                self.policy.consumer.candidate_config(active,{**f.vault,"admin_lifecycle_mongo_uri":active["admin_lifecycle_mongo_uri"]})
+
+    def test_post_exposure_generic_update_never_uses_legacy_backup_gate(self):
+        active={"mongo_privilege_mode":"","admin_lifecycle_enabled":True,"admin_lifecycle_mongo_uri":"private"}
+        with patch("identity_staging_atlas_admission.lifecycle_exposed",return_value=True):
+            self.assertTrue(host_operator.lifecycle_restore_mode(active))
+            with self.assertRaises(ActivationBlocked):
+                host_operator.lifecycle_restore_mode({"mongo_privilege_mode":"database-scoped"})
+            with self.assertRaises(ActivationBlocked):
+                host_operator.lifecycle_restore_mode({**active,"admin_lifecycle_enabled":False})
+        with patch("identity_staging_atlas_admission.lifecycle_exposed",return_value=False):
+            with self.assertRaises(ActivationBlocked):host_operator.lifecycle_restore_mode(active)
+            self.assertFalse(host_operator.lifecycle_restore_mode({"mongo_privilege_mode":"database-scoped"}))
+        calls=[]
+        def run(args,**kwargs):
+            calls.append(args)
+            name=args[2]
+            return SimpleNamespace(returncode=0,stdout="FragmentPath=/etc/systemd/system/"+name+
+                 "\nDropInPaths=\nActiveState=active\nUnitFileState=enabled\n")
+        self.assertTrue(host_operator.lifecycle_timer_ready(run,unit_check=lambda:True))
+        self.assertEqual([x[2] for x in calls],["identity-atlas-staging-backup-v3.service","identity-atlas-staging-backup-v3.timer"])
+        self.assertFalse(host_operator.lifecycle_timer_ready(run,unit_check=lambda:False))
+        def drift(args,**kwargs):
+            value=run(args,**kwargs)
+            value.stdout=value.stdout.replace("DropInPaths=","DropInPaths=/etc/override")
+            return value
+        self.assertFalse(host_operator.lifecycle_timer_ready(drift,unit_check=lambda:True))
+
+
     def test_registered_consumer_uses_existing_transition_and_journal(self):
         with tempfile.TemporaryDirectory() as directory:
             f = self.fixture(directory)
@@ -460,6 +513,44 @@ class RegisteredTransitionTests(unittest.TestCase):
                     with self.assertRaisesRegex(ActivationBlocked, "Pending"):
                         host_operator.reconcile_registered("example-game", **kwargs)
                     update.assert_not_called()
+
+    def test_exact_consumer_reconcile_checks_live_pair_and_v3_before_activation(self):
+        import identity_staging_atlas_backup_v3 as v3
+        with tempfile.TemporaryDirectory() as directory:
+            f=self.fixture(directory)
+            observer=unittest.mock.Mock()
+            observer.observe.return_value=f.previous
+            private=unittest.mock.Mock()
+            private.load.return_value=deepcopy(f.active)
+            with patch.object(host_operator,"STATE",Path(directory)), \
+                 patch.object(host_operator,"HostObservation",return_value=observer), \
+                 patch.object(host_operator,"PrivateConfig",return_value=private), \
+                 patch.object(host_operator,"lifecycle_restore_mode",return_value=True) as marker, \
+                 patch.object(host_operator,"lifecycle_timer_ready",return_value=True) as timer, \
+                 patch.object(v3,"require_installed_v3_restore") as restore, \
+                 patch.object(host_operator,"update_registered",return_value={"source_sha":f.previous["source_sha"]}) as update, \
+                 patch.object(transition.ReleasePolicy,"checkpoint",lambda policy,path:transition.RegisteredCheckpoint(path,policy=policy,expected_uid=os.getuid())):
+                kwargs=dict(root=self.root,prepare=unittest.mock.Mock(),release_helper=unittest.mock.Mock(),
+                            preflight=unittest.mock.Mock(),backup=unittest.mock.Mock(),
+                            vault_service=lambda:deepcopy(f.vault),lock=lambda _:nullcontext(),check_shared=lambda:None)
+                with self.assertRaisesRegex(ActivationBlocked,"Expected previous release differs"):
+                    host_operator.reconcile_registered("example-game",expected_release=("f"*40,f.previous["digest"]),**kwargs)
+                private.load.assert_not_called();update.assert_not_called()
+                expected=(f.previous["source_sha"],f.previous["digest"])
+                marker.return_value=False
+                with self.assertRaisesRegex(ActivationBlocked,"Lifecycle backup timer not verified"):
+                    host_operator.reconcile_registered("example-game",expected_release=expected,**kwargs)
+                restore.assert_not_called();update.assert_not_called()
+                marker.return_value=True;timer.return_value=False
+                with self.assertRaises(ActivationBlocked):
+                    host_operator.reconcile_registered("example-game",expected_release=expected,**kwargs)
+                restore.assert_not_called();update.assert_not_called()
+                timer.return_value=True
+                result=host_operator.reconcile_registered("example-game",expected_release=expected,**kwargs)
+                self.assertTrue(result["activation_performed"])
+                restore.assert_called_once_with(f.active,Path(directory))
+                self.assertEqual(update.call_args.args,("example-game",f.previous,f.candidate))
+                private.stage.assert_not_called()
 
     def test_registered_host_adapter_runs_locked_transition_and_rollback(self):
         for rollback in (False, True):

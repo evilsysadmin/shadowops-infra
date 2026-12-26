@@ -8,4 +8,15 @@
 <div class="dispatch registrations"><p class="eyebrow">LA COMUNIDAD</p><p id="registration-headline" class="dispatch-headline"></p><p id="registration-note"></p></div>
 <p class="observation-time" id="observation-time"></p></div>
 <p><a href="https://staging.chronicles.shadowops.dpdns.org/">Abrir Chronicles staging</a></p><div class="note"><h3>Actividad de Chronicles</h3><p>Última actividad y progreso guardado de cuentas compartidas en staging.</p><button type="button" id="chronicles-load">Consultar actividad</button><p id="chronicles-status" role="status"></p><ul id="chronicles-list"></ul><button type="button" id="chronicles-next" hidden>Ver más actividad</button></div><ul id="account-list" class="account-list"></ul><p id="empty" hidden>No hay cuentas para mostrar.</p><button id="next" type="button" hidden>Ver más cuentas</button><p id="history-note" class="note" hidden>Los canjes se registran desde la activación y no indican si se ha jugado.</p><p class="note">Una sesión vigente no implica estar jugando. La presencia solo cubre juegos instrumentados.</p></section>
-<p id="status" role="status" aria-live="polite"></p><noscript>Activa JavaScript para usar la administración.</noscript></main></body></html>
+<dialog id="manage-account" aria-labelledby="manage-title">
+<div class="manage-header"><div><p class="eyebrow">CUENTAS · STAGING</p><h2 id="manage-title">Gestionar cuenta</h2><p id="manage-name"></p></div><button id="manage-cancel" type="button" autofocus>Cerrar</button></div>
+<p id="manage-status" role="status" aria-live="polite"></p>
+<div id="manage-actions" class="manage-actions" hidden></div>
+<form id="manage-confirm" hidden>
+<h3 id="manage-action-title"></h3><p id="manage-explanation"></p>
+<label id="manage-alias-label" for="manage-alias">Alias de la cuenta seleccionada</label><input id="manage-alias" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="32" aria-describedby="manage-alias-hint" required><p id="manage-alias-hint" class="manage-expiry" aria-live="polite"></p>
+<label for="manage-password">Tu contraseña de administrador</label><input id="manage-password" type="password" autocomplete="current-password" maxlength="4096" required>
+<p class="manage-expiry">La autorización caduca en un minuto. No se realizará ninguna acción hasta confirmar.</p>
+<div class="manage-buttons"><button id="manage-back" type="button">Volver</button><button id="manage-submit" type="submit" disabled>Confirmar</button></div>
+</form>
+</dialog><p id="status" role="status" aria-live="polite"></p><noscript>Activa JavaScript para usar la administración.</noscript></main></body></html>

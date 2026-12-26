@@ -114,6 +114,74 @@ class UpgradeTests(unittest.TestCase):
         with self.assertRaisesRegex(mod.Blocked,"candidate-failed-rollback-verified"):
             mod.release(PAIR,VAULT,runner=lambda *_a,**_k:SimpleNamespace(returncode=1,stdout="",stderr="IDENTITY_ATLAS_RADAR_BLOCKED reason=candidate-failed-rollback-verified\n"))
 
+    def test_consumer_exact_project_and_no_caller_vault(self):
+        args=["inspect-consumer",mod.CONSUMER_PROJECT,MAIN,OLD,D1]
+        self.assertEqual(mod.parse_consumer(args),tuple(args))
+        for bad in (["activate-consumer",mod.PROJECT,MAIN,OLD,D1],args+[VAULT],
+                    ["restore",*args[1:]],[*args[:-1],D1+";id"],
+                    [*args[:2],"-n",OLD,D1]):
+            with self.assertRaises(mod.Blocked): mod.parse_consumer(bad)
+        with self.assertRaises(mod.Blocked): mod.execute_consumer(args,uid=lambda:1000)
+
+    def test_consumer_needs_exact_latest_main_and_compatible_readers(self):
+        calls=[]
+        def git(*args):
+            calls.append(args)
+            if args[0]=="rev-parse":
+                return (MAIN if args[-1].endswith("^{commit}") else READER).encode()
+            return b""
+        mod.admit_consumer(MAIN,READER,("config/projects/tactics-of-matthias.json",),run_git=git)
+        self.assertIn(("merge-base","--is-ancestor",READER,MAIN),calls)
+        diff=next(c for c in calls if c[0]=="diff")
+        self.assertEqual(diff[:5],("diff","--quiet",READER,MAIN,"--"))
+        self.assertIn(mod.SOURCE,diff)
+        self.assertIn("config/projects/tactics-of-matthias.json",diff)
+        self.assertFalse(any(c[0] in ("checkout","reset","pull") for c in calls))
+        with self.assertRaises(mod.Blocked): mod.admit_consumer(NEW,READER,(),run_git=git)
+
+    def test_consumer_inspect_activate_and_failure_never_replay(self):
+        args=["inspect-consumer",mod.CONSUMER_PROJECT,MAIN,OLD,D1]
+        proof={"source_sha":READER,"files":39}
+        known=lambda:(proof,VAULT,("fixed",))
+        calls=[]
+        common=dict(uid=lambda:0,lock=nullcontext,policy=known,admit=lambda *a:calls.append("fence"))
+        got=mod.execute_consumer(args,**common,probe=lambda *a:(False,False),
+                                 activate=lambda *a:self.fail("read-only"))
+        self.assertTrue(got.endswith("custody=absent active=false"))
+        self.assertNotIn(VAULT,got)
+        args[0]="activate-consumer"
+        with self.assertRaisesRegex(mod.Blocked,"consumer-custody-absent"):
+            mod.execute_consumer(args,**common,probe=lambda *a:(False,False),activate=lambda *a:self.fail("no custody"))
+        states=iter([(True,False),(True,True)])
+        got=mod.execute_consumer(args,**common,probe=lambda *a:next(states),
+                                 activate=lambda *a:calls.append("activate"))
+        self.assertTrue(got.endswith("custody=present active=true"))
+        self.assertEqual(calls.count("activate"),1)
+        with self.assertRaisesRegex(mod.Blocked,"consumer-activation-unverified-inspect"):
+            mod.execute_consumer(args,**common,probe=lambda *a:(True,False),
+                                 activate=lambda *a:calls.append("activate"))
+        self.assertEqual(calls.count("activate"),2)
+
+    def test_root_receipt_is_exact_and_provider_output_is_not_emitted(self):
+        p=mod.CONSUMER_PROJECT
+        proof={"source_sha":READER,"files":39}
+        read=(f"REGISTERED_READERS_LOCAL_VERIFIED project={p} reader_sha={READER} files=39 "
+              f"source_sha={OLD} digest={D1} custody=present active=false")
+        activated=f"REGISTERED_RECONCILE_OK project={p} status=activated source_sha={OLD} digest={D1}"
+        def fake(args,**kw):
+            self.assertEqual(args[0],mod.OPERATOR)
+            self.assertEqual(args[2:4],[p,VAULT])
+            if args[1]=="verify-registered-readers":
+                self.assertEqual(len(args),4)
+                return SimpleNamespace(returncode=0,stdout=read+"\n",stderr="")
+            self.assertEqual(args,[mod.OPERATOR,"reconcile-registered-exact",p,VAULT,OLD,D1])
+            return SimpleNamespace(returncode=0,stdout=activated+"\n",stderr="")
+        self.assertEqual(mod.consumer_probe(p,VAULT,proof,OLD,D1,runner=fake),(True,False))
+        self.assertEqual(mod.consumer_activate(p,VAULT,OLD,D1,runner=fake),"activated")
+        for bad in (read+"\nprivate-value",read.replace(OLD,NEW),read.replace("present","absent").replace("false","true")):
+            with self.assertRaisesRegex(mod.Blocked,"consumer-reader-receipt-unverified"):
+                mod.consumer_probe(p,VAULT,proof,OLD,D1,runner=lambda *a,**kw:SimpleNamespace(returncode=0,stdout=bad,stderr=""))
+
     def test_install_delegates_only_new_fixed_verb_not_generic_root_operator(self):
         sudoers=(P.parent/"identity-staging.sudoers").read_text()
         install=(P.parent/"install-identity-staging.sh").read_text()

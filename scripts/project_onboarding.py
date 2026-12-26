@@ -22,10 +22,10 @@ DATABASE = re.compile(r"shadowops_[a-z][a-z0-9_]*_staging\Z")
 # Opt-in for the shared Pages/deny-all holding/domain phases without any
 # release profile: a locked staging hostname, never publication authority.
 LOCKED_DOMAIN = "locked-holding-v1"
-# Pages-published protected web, and Godot Web delivered from private R2.
-# Only protected-web-v1 has a publication adapter; the other one stops at
-# the locked domain until its private delivery adapter is reviewed.
-RELEASE_PROFILES = ("protected-web-v1", "private-r2-godot-v1")
+# Pages-published protected web and private-R2 web profiles. Vite has
+# offline candidate admission only; a reviewed delivery adapter is still
+# required before any registered project can publish it.
+RELEASE_PROFILES = ("protected-web-v1", "private-r2-godot-v1", "private-r2-vite-v1")
 
 
 class OnboardingError(ValueError):
@@ -66,7 +66,14 @@ def validate(item, identity):
                 "identity", "frontend", "backend", "persistence")
     optional = tuple(key for key in ("release", "staging_domain") if isinstance(item, dict) and key in item)
     fields(item, required + optional)
-    require(len(optional) <= 1, "Release profile already includes the staging domain phases")
+    # A private frontend can retain the existing shared-token, deny-only
+    # domain onboarding contract while its separate release is prepared.
+    # Never let a Pages-published or another legacy profile acquire this path.
+    require(len(optional) <= 1 or (item.get("project") == "tactics-of-matthias"
+            and isinstance(item.get("release"), dict)
+            and item["release"].get("profile") == "private-r2-vite-v1"
+            and item.get("staging_domain") == LOCKED_DOMAIN),
+            "Release profile already includes the staging domain phases")
     require(type(item["schema_version"]) is int and item["schema_version"] == 1,
             "Unsupported descriptor version")
     require(item["environment"] == "staging", "Only staging onboarding is supported")
@@ -103,9 +110,19 @@ def validate(item, identity):
         raise OnboardingError("Invalid canonical Identity contract") from None
     backend = item["backend"]
     if backend is not None:
-        fields(backend, ("provider", "rollout"))
+        relay = backend.get("relay") if isinstance(backend, dict) else None
+        fields(backend, ("provider", "rollout") + (("relay",) if relay is not None else ()))
         require(backend["provider"] == "oci-a1" and backend["rollout"] == "deferred",
                 "Backend adapter not available; defer it")
+        if relay is not None:
+            # Declaration only. Actual origin, runtime credentials, readiness
+            # and first publication require separate reviewed live admission.
+            fields(relay, ("profile", "origin"))
+            require(name == "tactics-of-matthias" and audience == "tactics"
+                    and item.get("release", {}).get("profile") == "private-r2-vite-v1"
+                    and relay["profile"] == "tactics-runs-v1"
+                    and relay["origin"] == "https://tactics-api-staging.shadowops.dpdns.org",
+                    "Unreviewed private API relay")
     persistence = item["persistence"]
     if persistence is not None:
         fields(persistence, ("provider", "database", "rollout"))
@@ -188,7 +205,8 @@ def fleet_release_catalog(root=ROOT):
     """
     projects = catalog(root)
     return {name: entry for name, entry in release_catalog(root).items()
-            if projects.get(name, {}).get("release", {}).get("profile") != "private-r2-godot-v1"}
+            if projects.get(name, {}).get("release", {}).get("profile") not in
+               ("private-r2-godot-v1", "private-r2-vite-v1")}
 
 
 def release_registration(project, root=ROOT):

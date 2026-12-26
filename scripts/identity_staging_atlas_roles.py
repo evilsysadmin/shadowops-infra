@@ -36,9 +36,32 @@ ROLE_ACTIONS = {
     },
 }
 
-def payloads():
+# Versioned roles are review material only. The existing manager calls the
+# unchanged payloads() and cannot silently expand or assign these roles.
+LIFECYCLE_ROLE_ACTIONS = {
+    'shadowops_identity_staging_lifecycle_writer': {
+        'pending_accounts': ('UPDATE',),
+        'sessions': ('UPDATE', 'REMOVE'),
+        'staging_cka_tokens': ('UPDATE',),
+        'admin_native_stepup_journal': ('INSERT', 'LIST_INDEXES'),
+    },
+    'shadowops_identity_staging_lifecycle_schema': {
+        'admin_native_stepup_journal': ('CREATE_INDEX', 'LIST_INDEXES'),
+    },
+    'shadowops_identity_staging_backup_v3': {
+        **ROLE_ACTIONS['shadowops_identity_staging_backup'],
+        'admin_native_stepup_journal': ('FIND',),
+    },
+    'shadowops_identity_staging_restore_v3': {
+        **ROLE_ACTIONS['shadowops_identity_staging_restore'],
+        'admin_native_stepup_journal': ('FIND', 'INSERT'),
+    },
+}
+
+
+def _payloads(role_actions):
     roles = []
-    for role, collections in ROLE_ACTIONS.items():
+    for role, collections in role_actions.items():
         grouped = {}
         for collection, actions in collections.items():
             for action in actions:
@@ -48,11 +71,24 @@ def payloads():
         ], 'inheritedRoles': []})
     return roles
 
+def payloads():
+    return _payloads(ROLE_ACTIONS)
+
+
+def lifecycle_payloads():
+    """Only explicit versioned staging role plans; never applies them."""
+    return _payloads(LIFECYCLE_ROLE_ACTIONS)
+
+
 def main():
-    if len(sys.argv) != 1:
-        print('No arguments accepted', file=sys.stderr)
+    if sys.argv[1:] == ['--lifecycle-v3']:
+        selected = lifecycle_payloads()
+    elif len(sys.argv) == 1:
+        selected = payloads()
+    else:
+        print('Expected no arguments or --lifecycle-v3', file=sys.stderr)
         return 2
-    print(json.dumps(payloads(), indent=2))
+    print(json.dumps(selected, indent=2))
     return 0
 
 if __name__ == '__main__':

@@ -147,6 +147,8 @@ def main():
             DIRECTORY.mkdir(mode=0o700, exist_ok=True)
         trusted(DIRECTORY, directory=True)
         with atlas_lock(STATE):
+            from identity_staging_atlas_admission import require_no_lifecycle_exposure
+            require_no_lifecycle_exposure(STATE)
             config = private_config()
             if sys.argv[1] == 'verify':
                 from identity_staging_atlas_admission import require_recent_atlas_backup
@@ -184,6 +186,7 @@ def main():
             'Atlas snapshot JSON invalid': 'json',
             'Snapshot exceeds bounded pilot size': 'size',
             'Invalid independent backup key': 'key',
+            'Legacy snapshot forbidden after lifecycle exposure': 'lifecycle-exposed',
         }
         reason = reasons.get(str(exc), 'unclassified') if isinstance(exc, BackupError) else 'unclassified'
         print('IDENTITY_ATLAS_STAGING_BACKUP_BLOCKED type=' + type(exc).__name__ + ' reason=' + reason, file=sys.stderr)

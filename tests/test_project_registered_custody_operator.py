@@ -220,6 +220,19 @@ class RootOperatorTests(unittest.TestCase):
                     operate=lambda *a, **kw: self.fail("operate must not run"))
         self.assertEqual(loaded, [])
 
+    def test_registered_exact_operation_passes_pinned_live_release(self):
+        seen=[]
+        source="a"*40
+        digest="sha256:"+"b"*64
+        argv=["reconcile-registered-exact",PROJECT,VAULT,source,digest]
+        self.host.execute_registered_operation(argv,uid=lambda:0,load=lambda *a:object(),
+            policy_for=self.policy,operate=lambda project,**kw:seen.append((project,kw)))
+        self.assertEqual(seen[0][1]["expected_release"],(source,digest))
+        for bad in (argv[:-1],argv+["/bin/sh"],argv[:-1]+["bad"],argv[:3]+["invalid",digest]):
+            with self.assertRaises(ValueError):
+                self.host.execute_registered_operation(bad,uid=lambda:0,load=lambda *a:self.fail("invalid loaded"),
+                    policy_for=self.policy,operate=lambda *a,**kw:self.fail("invalid invoked"))
+
     def test_registered_image_upgrade_root_exact_pair(self):
         seen, loaded = [], []
         load = lambda name, path: loaded.append(name) or object()

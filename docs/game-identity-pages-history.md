@@ -1,19 +1,20 @@
 # ShadowOps ID · historical Cloudflare Pages alias audit
 
-The existing generic audit checks canonical domain roots and predictable
-Pages main aliases, but **not** the opaque older deployments. Old deployments
+The generic audit checks canonical domain roots, **not** Pages aliases.
+Assigned main aliases and opaque older deployments require provider ownership
+metadata, never a guess based on a project name. Old deployments
 can remain anonymous even after a new Pages Worker secures the current
 deployment. This is a real potential bypass, not just a missing UI redirect.
 
-`scripts/game_identity_pages_history.py` queries the **seven** known Pages
-projects for the eight registered ShadowOps game repositories (Tactics is not
-independently published; Chess Studio is not Pages-hosted). It never guesses
+`scripts/game_identity_pages_history.py` queries the twelve allowlisted Pages projects across the game fleet and universe
+portal, including the Tactics holding project (Chess Studio is not Pages-hosted). It never guesses
 an alias: every immutable/preview hostname comes from Cloudflare's exact
 allowlisted project metadata or deployment inventory.
 
 - Requires an owned project name, expected `main` production branch, no
   foreign source, scoped domains, and an actual `*.pages.dev` hostname
-  derived from that project.
+  assigned by the provider for that project. An explicit suffix is supported;
+  the script never probes the similarly named but unassigned hostname.
 - Performs only Cloudflare GETs (project and paginated deployments) and
   public HTTPS GETs to each discovered main, current or historic hostname
   at `/` and `/release.json`. There are no browser cookies, redirects,

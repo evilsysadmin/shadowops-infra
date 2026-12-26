@@ -1,0 +1,93 @@
+name: Registered staging backend Mongo candidate
+run-name: Registered staging Mongo candidate ${{ inputs.project || 'contracts' }} ${{ inputs.request_id || github.run_id }}
+on:
+  pull_request:
+    paths:
+      - 'scripts/project_registered_backend_mongo.py'
+      - 'tests/test_project_registered_backend_mongo.py'
+      - 'scripts/staging_dispatch.py'
+      - 'tests/test_staging_dispatch.py'
+      - '.github/workflows/staging-dispatcher.yml'
+      - '.github/workflows/project-registered-backend-mongo.yml'
+  workflow_dispatch:
+    inputs:
+      request_id:
+        required: true
+        type: string
+      infra_sha:
+        required: true
+        type: string
+      source_sha:
+        required: true
+        type: string
+      project:
+        required: true
+        type: choice
+        options: [tactics-of-matthias]
+      confirm:
+        required: true
+        type: choice
+        options: [CREATE_REGISTERED_STAGING_MONGO_CANDIDATE]
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_project_registered_backend_mongo.py -v
+      - run: python3 -m unittest discover -s tests -p test_staging_dispatch.py -v
+  prepare:
+    needs: contracts
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.repository_id == '1421049151' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'github-actions[bot]' &&
+      github.triggering_actor == 'github-actions[bot]' &&
+      github.run_attempt == '1' &&
+      inputs.infra_sha == github.sha &&
+      inputs.project == 'tactics-of-matthias' &&
+      inputs.confirm == 'CREATE_REGISTERED_STAGING_MONGO_CANDIDATE'
+    runs-on: ubuntu-24.04
+    environment: staging
+    timeout-minutes: 20
+    concurrency:
+      group: shadowops-identity-atlas-roles
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: read
+      attestations: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-oci-sdk
+      - name: Admit exact owner request and create only dedicated staging principal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          PROJECT: ${{ inputs.project }}
+          CONFIRM: ${{ inputs.confirm }}
+          IDENTITY_ATLAS_PROJECT_ID: ${{ vars.IDENTITY_ATLAS_PROJECT_ID }}
+          ATLAS_API_PUBLIC_KEY: ${{ secrets.IDENTITY_ATLAS_API_PUBLIC_KEY }}
+          ATLAS_API_PRIVATE_KEY: ${{ secrets.IDENTITY_ATLAS_API_PRIVATE_KEY }}
+          IDENTITY_ATLAS_STAGING_RUNTIME_URI: ${{ secrets.IDENTITY_ATLAS_STAGING_RUNTIME_URI }}
+          IDENTITY_ATLAS_STAGING_INVENTORY_URI: ${{ secrets.IDENTITY_ATLAS_STAGING_INVENTORY_URI }}
+          IDENTITY_ATLAS_STAGING_BACKUP_URI: ${{ secrets.IDENTITY_ATLAS_STAGING_BACKUP_URI }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
+        run: python3 scripts/project_registered_backend_mongo.py

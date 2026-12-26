@@ -114,5 +114,111 @@ class PackageTests(unittest.TestCase):
                 package.prepare(project, path, SHA, self.receipt(digest), self.dir / project)
 
 
+class VitePackageTests(unittest.TestCase):
+    archive = PackageTests.archive
+    tearDown = PackageTests.tearDown
+    # The actual descriptor retains locked domain onboarding alongside the
+    # release profile. This temporary registry has no provider credentials.
+    def setUp(self):
+        PackageTests.setUp(self)
+        import shutil
+        self.root = self.dir / "reviewed-fixture"
+        identity = self.root / "config/identity"
+        identity.mkdir(parents=True)
+        shutil.copyfile(package.onboarding.ROOT / "config/identity/platform-contract.json",
+                        identity / "platform-contract.json")
+        projects = self.root / "config/projects"
+        projects.mkdir()
+        item = package.onboarding.load_json(package.onboarding.ROOT / "config/projects/tactics-of-matthias.json")
+        item.pop("staging_domain")
+        item["release"] = {"profile": "private-r2-vite-v1", "max_zip": 16 * 1024 * 1024}
+        (projects / "tactics-of-matthias.json").write_text(json.dumps(item))
+        self.files = {
+            "index.html": b'<!doctype html><html><head><script type="module" crossorigin src="/assets/index-C392E1Y7.js"></script><link rel="stylesheet" crossorigin href="/assets/index-DNx2NkvY.css"></head><body><div id="app"></div></body></html>',
+            "assets/index-C392E1Y7.js": b"export const fixture = 1;",
+            "assets/index-DNx2NkvY.css": b"body{background:#000}",
+        }
+
+    def vite_receipt(self, digest):
+        return {"runId": 5, "artifactId": 7, "digest": digest, "name": "tactics-staging-" + SHA}
+
+    def test_vite_uses_same_immutable_candidate_and_nested_asset_contract(self):
+        path, digest = self.archive(self.files)
+        result = package.prepare("tactics-of-matthias", path, SHA, self.vite_receipt(digest),
+                                 self.dir / "vite", root=self.root)
+        self.assertEqual(result["profile"], "private-r2-vite-v1")
+        self.assertEqual(result["bucket"], "tactics-staging-private")
+        self.assertEqual(result["hostname"], "staging.tactics.shadowops.dpdns.org")
+        self.assertFalse(result["publishAuthorized"])
+        self.assertEqual(result["files"]["assets/index-C392E1Y7.js"]["contentType"],
+                         "text/javascript; charset=utf-8")
+        self.assertEqual(result, package.validate("tactics-of-matthias", self.dir / "vite", SHA, root=self.root))
+        policy = package.context("tactics-of-matthias", self.root)["policy"]
+        self.assertEqual((policy.workflow, policy.artifact_prefix), ("ci.yml", "tactics-staging-"))
+        self.assertTrue(policy.require_artifact_run)
+        self.assertNotIn("tactics-of-matthias", package.onboarding.fleet_release_catalog(self.root))
+        # The very same offline object/Worker adapters handle this profile;
+        # private first/update workflow allowlists remain unchanged.
+        import project_private_r2_publish as publish
+        import project_private_r2_worker as worker
+        manifest, entries = publish.entries_for("tactics-of-matthias", self.dir / "vite", SHA, root=self.root)
+        self.assertEqual(manifest, result)
+        self.assertEqual(set(entries), {entry["key"] for entry in result["files"].values()})
+        import test_project_private_r2_publish as fixtures
+        from unittest.mock import patch
+        with patch.object(fixtures, "BUCKET", "tactics-staging-private"):
+            s3, target = fixtures.FakeS3(), fixtures.Bucket()
+            published = publish.publish(s3, target, manifest, entries)
+            self.assertEqual(published["created"], len(entries))
+            self.assertEqual({key: data for key, data in s3.objects.items()},
+                {result["files"][name]["key"]: data for name, data in self.files.items()})
+            again = publish.publish(s3, target, manifest, entries)
+            self.assertEqual(again["reused"], len(entries))
+            self.assertEqual(len(s3.puts), len(entries))
+        release, output = worker.render("tactics-of-matthias", self.dir / "vite", root=self.root)
+        self.assertEqual(release, result["release"])
+        source = output.decode()
+        self.assertIn("staging.tactics.shadowops.dpdns.org", source)
+        self.assertIn("assets/index-C392E1Y7.js", source)
+        self.assertNotIn("env.ASSETS", source)
+        self.assertNotIn("'wasm-unsafe-eval'", source)
+        self.assertIn("script-src 'self'; worker-src 'self';", source)
+        self.assertEqual(worker.package_worker("tactics-of-matthias", self.dir / "vite",
+            self.dir / "worker", root=self.root)["files"], ["_routes.json", "_worker.js"])
+        # Registration permits packaging, not runtime or publication.
+        actual = package.context("tactics-of-matthias")
+        self.assertEqual(actual["policy"].artifact_prefix, "tactics-staging-")
+
+    def test_vite_rejects_bad_names_missing_content_and_extra_active_html(self):
+        changes = [
+            {"assets/../index-C392E1Y7.js": b"x"}, {"assets/file.js": b"x"},
+            {"assets/index-C392E1Y7.js.map": b"x"}, {"assets/private-abcdefgh.json": b"x"},
+            {"assets/nested/index-C392E1Y7.js": b"x"}, {"assets/index-C392E1Y7.svg": b"x"},
+            {"assets/INDEX-C392E1Y7.JS": b"x"}, {"assets/INDEX-C392E1Y7.js": b"x"},
+            {"index.html": b'<script src="https://else.invalid/index.js"></script>'},
+            {"index.html": b'<script type="module" src="/assets/absent-abcdefgh.js"></script>'},
+            {"index.html": b'<meta http-equiv="refresh" content="0;url=https://else.invalid"><script type="module" src="/assets/index-C392E1Y7.js"></script>'},
+        ]
+        for number, update in enumerate(changes):
+            files = {**self.files, **update}
+            path, digest = self.archive(files, name=f"invalid-{number}.zip")
+            with self.subTest(update=list(update)), self.assertRaises(package.PackageError):
+                package.prepare("tactics-of-matthias", path, SHA, self.vite_receipt(digest),
+                                self.dir / f"bad-{number}", root=self.root)
+
+    def test_vite_disk_tamper_and_nested_links_block(self):
+        path, digest = self.archive(self.files)
+        out = self.dir / "vite"
+        package.prepare("tactics-of-matthias", path, SHA, self.vite_receipt(digest), out, root=self.root)
+        linked = out / "runtime/assets/other-abcdefgh.js"
+        linked.symlink_to("index-C392E1Y7.js")
+        with self.assertRaises(package.PackageError):
+            package.validate("tactics-of-matthias", out, SHA, root=self.root)
+        linked.unlink()
+        (out / "runtime/assets/index-C392E1Y7.js").write_bytes(b"tamper")
+        with self.assertRaises(package.PackageError):
+            package.validate("tactics-of-matthias", out, SHA, root=self.root)
+
+
 if __name__ == "__main__":
     unittest.main()

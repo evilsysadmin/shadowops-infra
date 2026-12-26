@@ -14,6 +14,8 @@ import (
 	"github.com/evilsysadmin/shadowops-infra/services/identity/issuance"
 	"github.com/evilsysadmin/shadowops-infra/services/identity/presence"
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 func TestChromiumAdminInventoryJourney(t *testing.T) {
@@ -27,7 +29,7 @@ func TestChromiumAdminInventoryJourney(t *testing.T) {
 	}
 	var extra []any
 	for n := 1; n <= 20; n++ {
-		extra = append(extra, bson.M{"_id": fmt.Sprintf("22222222-2222-4222-8222-%012x", n), "environment": "staging", "source": "shadowops-identity", "alias_key": fmt.Sprintf("player_%02d", n), "state": "active", "credentials_disabled": false, "session_version": int64(1), "created_at": time.Now().UTC()})
+		extra = append(extra, bson.M{"_id": fmt.Sprintf("22222222-2222-4222-8222-%012x", n), "environment": "staging", "source": "shadowops-identity", "alias_key": fmt.Sprintf("player_%02d", n), "state": "active", "credentials_disabled": false, "session_version": int64(1), "credential_version": int64(1), "role": "user", "created_at": time.Now().UTC()})
 	}
 	if _, err := f.db.Collection("pending_accounts").InsertMany(context.Background(), extra); err != nil {
 		t.Fatal(err)
@@ -45,7 +47,11 @@ func TestChromiumAdminInventoryJourney(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = history.Drop(context.Background()) })
-	if _, err := history.InsertOne(context.Background(), bson.M{"_id": testSubject + ":chronicles", "environment": "staging", "subject": testSubject, "application": "chronicles", "first_at": time.Now().Add(-48 * time.Hour).UTC(), "last_at": time.Now().Add(-24 * time.Hour).UTC()}); err != nil {
+	if _, err := history.InsertMany(context.Background(), []any{
+		bson.M{"_id": testSubject + ":chronicles", "environment": "staging", "subject": testSubject, "application": "chronicles", "first_at": time.Now().Add(-48 * time.Hour).UTC(), "last_at": time.Now().Add(-24 * time.Hour).UTC()},
+		bson.M{"_id": testSubject + ":blackprotocol", "environment": "staging", "subject": testSubject, "application": "blackprotocol", "first_at": time.Now().Add(-6 * time.Hour).UTC(), "last_at": time.Now().Add(-time.Hour).UTC()},
+		bson.M{"_id": testSubject + ":universe-portal", "environment": "staging", "subject": testSubject, "application": "universe-portal", "first_at": time.Now().Add(-4 * time.Hour).UTC(), "last_at": time.Now().Add(-30 * time.Minute).UTC()},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	audit := f.db.Collection("admin_inventory_audit")
@@ -69,6 +75,27 @@ func TestChromiumAdminInventoryJourney(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	journal := f.db.Collection("admin_native_stepup_journal")
+	if err := journal.Drop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = journal.Drop(context.Background()) })
+	if _, err := journal.Indexes().CreateOne(context.Background(), mongo.IndexModel{
+		Keys:    bson.D{{Key: "environment", Value: int32(1)}, {Key: "action", Value: int32(1)}, {Key: "nonce", Value: int32(1)}},
+		Options: options.Index().SetName("staging_native_stepup_nonce_unique").SetUnique(true),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := mongo.Connect(options.Client().ApplyURI(replicaURL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Disconnect(context.Background())
+	service.browser = f.h
+	lifecycle, err := service.NewStagingAdminLifecycleHandler(context.Background(), writer)
+	if err != nil {
+		t.Fatal(err)
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:19443")
 	if err != nil {
 		t.Fatal(err)
@@ -79,6 +106,8 @@ func TestChromiumAdminInventoryJourney(t *testing.T) {
 			StagingAdminPage(w, r)
 		case AdminInventoryPath:
 			inventory.ServeHTTP(w, r)
+		case AdminLifecyclePreparePath:
+			lifecycle.ServeHTTP(w, r)
 		default:
 			f.h.ServeHTTP(w, r)
 		}

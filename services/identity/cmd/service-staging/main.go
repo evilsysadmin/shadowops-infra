@@ -56,6 +56,7 @@ func main() {
 	cfg.SigningSeed = ""
 	cfg.MongoURI = ""
 	cfg.AdminInventoryMongoURI = ""
+	cfg.AdminLifecycleMongoURI = ""
 	cfg.TLSPrivateKey = ""
 	cfg.Consumers = nil
 	if port := os.Getenv("IDENTITY_INTERNAL_PORT"); port != "" {
@@ -73,6 +74,9 @@ func main() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = service.Server.Shutdown(ctx)
+		if service.LifecycleClient != nil {
+			_ = service.LifecycleClient.Disconnect(ctx)
+		}
 		if service.AdminClient != nil {
 			_ = service.AdminClient.Disconnect(ctx)
 		}

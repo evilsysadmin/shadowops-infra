@@ -32,6 +32,137 @@ class DispatchTests(unittest.TestCase):
         self.call = Mock(side_effect=[self.event["issue"], self.current_comment,
                                      {"object": {"sha": INFRA}}, None])
 
+    def test_identity_build_dispatch_has_only_fixed_main_and_request(self):
+        body=f"/shadowops staging identity-image-build {INFRA}"
+        self.event["comment"]["body"]=body
+        self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.IMAGE_BUILD_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}")
+        for invalid in (body+" extra", body+";id", body.replace(INFRA, IDENTITY), body.replace("staging", "production")):
+            self.event["comment"]["body"]=invalid
+            call=Mock()
+            with self.assertRaises(d.Blocked):
+                d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
+    def test_identity_build_child_rechecks_owner_exact_current_main(self):
+        body=f"/shadowops staging identity-image-build {INFRA}"
+        self.current_comment["body"]=body
+        env={**self.env,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_ACTOR":"github-actions[bot]",
+             "GITHUB_TRIGGERING_ACTOR":"github-actions[bot]","REQUEST_ID":"456","INFRA_SHA":INFRA}
+        def verify(comment=None, main=INFRA, context=env):
+            call=Mock(side_effect=[self.event["issue"],comment or self.current_comment,{"object":{"sha":main}}])
+            return d.admit_image_build(context,NOW,call)
+        self.assertIn("request_id=456",verify())
+        for comment in ({**self.current_comment,"updated_at":"2026-12-23T21:24:01Z"},
+                        {**self.current_comment,"body":body+" extra"},
+                        {**self.current_comment,"user":{**USER,"id":1}}):
+            with self.assertRaises(d.Blocked):
+                verify(comment)
+        with self.assertRaises(d.Blocked):
+            verify(main=IDENTITY)
+        with self.assertRaises(d.Blocked):
+            verify(context={**env,"GITHUB_TRIGGERING_ACTOR":"attacker"})
+        with self.assertRaises(d.Blocked):
+            verify(context={**env,"INFRA_SHA":IDENTITY})
+
+    def test_read_only_backend_tunnel_inspect_dispatch_is_fixed(self):
+        body=f"/shadowops staging backend-tunnel-inspect tactics-of-matthias {INFRA} {IDENTITY}"
+        self.event["comment"]["body"]=body
+        self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.BACKEND_TUNNEL_INSPECT_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[project]=tactics-of-matthias","-f",f"inputs[source_sha]={IDENTITY}",
+            "-f","inputs[confirm]=INSPECT_REGISTERED_STAGING_TUNNEL")
+        for bad in (body+" extra",body.replace("tactics-of-matthias","other"),body.replace("staging","production")):
+            self.event["comment"]["body"]=bad
+            call=Mock()
+            with self.assertRaises(d.Blocked):
+                d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
+    def test_backend_dns_dispatch_is_owner_exact_first_run_only(self):
+        body=f"/shadowops staging backend-dns tactics-of-matthias {INFRA} {IDENTITY} 12345"
+        self.event["comment"]["body"]=body
+        self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.BACKEND_DNS_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[project]=tactics-of-matthias","-f",f"inputs[source_sha]={IDENTITY}",
+            "-f","inputs[first_run_id]=12345","-f","inputs[confirm]=PUBLISH_REGISTERED_STAGING_BACKEND_DNS")
+        for bad in (body+" extra",body.replace("12345","abc"),body.replace("staging","production")):
+            self.event["comment"]["body"]=bad
+            call=Mock()
+            with self.assertRaises(d.Blocked):
+                d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
+    def test_registered_r2_bucket_dispatch_uses_fixed_exact_project_and_mode(self):
+        for mode,confirm in (("inventory",""),("create","tactics-staging-private")):
+            body=f"/shadowops staging backend-r2-bucket {mode} tactics-of-matthias {INFRA}"
+            self.event["comment"]["body"]=body
+            self.current_comment["body"]=body
+            call=Mock(side_effect=[self.event["issue"],self.current_comment,{"object":{"sha":INFRA}},None])
+            d.dispatch(self.event,self.env,NOW,call)
+            call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.REGISTERED_R2_BUCKET_WORKFLOW}/dispatches",
+                "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+                "-f","inputs[project]=tactics-of-matthias","-f",f"inputs[operation]={mode}",
+                "-f",f"inputs[confirm_bucket]={confirm}")
+        for invalid in (body+" extra",body.replace("create","delete"),body.replace("tactics-of-matthias","other"),body.replace("staging","production")):
+            self.event["comment"]["body"]=invalid
+            call=Mock()
+            with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
+    def test_registered_r2_child_rechecks_owner_sha_exact_bucket_confirmation(self):
+        body=f"/shadowops staging backend-r2-bucket create tactics-of-matthias {INFRA}"
+        self.current_comment["body"]=body
+        env={**self.env,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_ACTOR":"github-actions[bot]",
+             "GITHUB_TRIGGERING_ACTOR":"github-actions[bot]","REQUEST_ID":"456","INFRA_SHA":INFRA,
+             "PROJECT":"tactics-of-matthias","OPERATION":"create","CONFIRM_BUCKET":"tactics-staging-private"}
+        def verify(e=env,comment=self.current_comment,main=INFRA):
+            return d.admit_registered_r2_bucket(e,NOW,Mock(side_effect=[self.event["issue"],comment,{"object":{"sha":main}}]))
+        self.assertTrue(verify())
+        for patch in ({"CONFIRM_BUCKET":"foreign"},{"OPERATION":"inventory"},{"PROJECT":"other"},{"GITHUB_TRIGGERING_ACTOR":"someone"}):
+            with self.assertRaises(d.Blocked):verify({**env,**patch})
+        with self.assertRaises(d.Blocked):verify(main=IDENTITY)
+        with self.assertRaises(d.Blocked):verify(comment={**self.current_comment,"updated_at":"2026-12-23T21:24:01Z"})
+
+    def test_registered_r2_release_dispatch_requires_exact_source_and_release(self):
+        for mode,release in (("plan","-"),("upload","releases/"+"a"*16)):
+            body=f"/shadowops staging backend-r2-release {mode} tactics-of-matthias {INFRA} {IDENTITY} {release}"
+            self.event["comment"]["body"]=body
+            self.current_comment["body"]=body
+            call=Mock(side_effect=[self.event["issue"],self.current_comment,{"object":{"sha":INFRA}},None])
+            d.dispatch(self.event,self.env,NOW,call)
+            call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.REGISTERED_R2_RELEASE_WORKFLOW}/dispatches",
+                "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+                "-f","inputs[project]=tactics-of-matthias","-f",f"inputs[operation]={mode}",
+                "-f",f"inputs[source_sha]={IDENTITY}","-f",f"inputs[confirm_release]={release if mode=='upload' else ''}")
+        for invalid in (body+" extra",body.replace("upload","plan"),body.replace(release,"-"),body.replace("staging","production")):
+            self.event["comment"]["body"]=invalid
+            call=Mock()
+            with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
+    def test_registered_release_child_rechecks_owner_sha_and_release(self):
+        release="releases/"+"a"*16
+        self.current_comment["body"]=f"/shadowops staging backend-r2-release upload tactics-of-matthias {INFRA} {IDENTITY} {release}"
+        env={**self.env,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_ACTOR":"github-actions[bot]",
+             "GITHUB_TRIGGERING_ACTOR":"github-actions[bot]","REQUEST_ID":"456","INFRA_SHA":INFRA,
+             "PROJECT":"tactics-of-matthias","OPERATION":"upload","SOURCE_SHA":IDENTITY,"CONFIRM_RELEASE":release}
+        import project_registered_backend as backend
+        repo={"id":backend.target("tactics-of-matthias")["source_repository_id"],"full_name":"evilsysadmin/tactics-of-matthias","private":False,"default_branch":"main"}
+        def verify(e=env,comment=self.current_comment,main=INFRA,source=IDENTITY):
+            return d.admit_registered_r2_release(e,NOW,Mock(side_effect=[self.event["issue"],comment,{"object":{"sha":main}},repo,{"object":{"sha":source}}]))
+        self.assertTrue(verify())
+        for patch in ({"CONFIRM_RELEASE":"-"},{"OPERATION":"plan"},{"PROJECT":"other"},{"SOURCE_SHA":"c"*40},{"GITHUB_TRIGGERING_ACTOR":"someone"}):
+            with self.assertRaises(d.Blocked):verify({**env,**patch})
+        with self.assertRaises(d.Blocked):verify(main=IDENTITY)
+        with self.assertRaises(d.Blocked):verify(source=INFRA)
+
     def test_exact_owner_dispatch(self):
         self.assertIn("request_id=456", d.dispatch(self.event, self.env, NOW, self.call))
         self.assertEqual(self.call.call_count, 4)
@@ -47,6 +178,216 @@ class DispatchTests(unittest.TestCase):
                                      "-f", "ref=main", "-f", "inputs[request_id]=456",
                                      "-f", f"inputs[infra_sha]={INFRA}", "-f", f"inputs[identity_sha]={IDENTITY}",
                                      "-f", "inputs[confirm]=VERIFY_STAGING_INVITATION")
+
+    def test_a1_candidate_dispatch_has_only_fixed_mode_and_exact_sha(self):
+        self.event["comment"]["body"] = f"/shadowops staging a1-production-candidate {INFRA}"
+        self.current_comment["body"] = self.event["comment"]["body"]
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.CAPACITY_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[probe]=production-candidate")
+        for suffix in (" extra", ";id"):
+            bad=copy.deepcopy(self.event)
+            bad["comment"]["body"]+=suffix
+            call=Mock()
+            with self.assertRaises(d.Blocked):
+                d.dispatch(bad,self.env,NOW,call)
+            call.assert_not_called()
+
+    def test_a1_load_dispatch_has_only_fixed_mode_and_exact_sha(self):
+        self.event["comment"]["body"] = f"/shadowops staging a1-production-load {INFRA}"
+        self.current_comment["body"] = self.event["comment"]["body"]
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.CAPACITY_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[probe]=production-load")
+        for suffix in (" extra", ";id"):
+            bad=copy.deepcopy(self.event)
+            bad["comment"]["body"]+=suffix
+            call=Mock()
+            with self.assertRaises(d.Blocked):
+                d.dispatch(bad,self.env,NOW,call)
+            call.assert_not_called()
+
+    def test_a1_capacity_dispatch_has_only_fixed_mode_and_exact_sha(self):
+        self.event["comment"]["body"] = f"/shadowops staging a1-production-capacity {INFRA}"
+        self.current_comment["body"] = self.event["comment"]["body"]
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.CAPACITY_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[probe]=production-capacity")
+        for suffix in (" extra", ";id", " "+IDENTITY):
+            bad=copy.deepcopy(self.event)
+            bad["comment"]["body"]+=suffix
+            call=Mock()
+            with self.assertRaises(d.Blocked):
+                d.dispatch(bad,self.env,NOW,call)
+            call.assert_not_called()
+
+    def test_registered_consumer_only_exact_project_and_pinned_release(self):
+        reader="c"*40;digest="sha256:"+"d"*64
+        body=f"/shadowops staging identity-consumer-reconcile tactics-of-matthias {INFRA} {reader} {IDENTITY} {digest}"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.CONSUMER_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[mode]=reconcile","-f","inputs[project]=tactics-of-matthias",
+            "-f",f"inputs[reader_sha]={reader}","-f",f"inputs[identity_sha]={IDENTITY}",
+            "-f",f"inputs[identity_digest]={digest}","-f","inputs[confirm]=RECONCILE_REGISTERED_STAGING_CONSUMER")
+        for invalid in (body+" extra",body.replace("tactics-of-matthias","pawn-action"),body.replace("reconcile","delete"),body.replace(INFRA,reader)):
+            self.event["comment"]["body"]=invalid;call=Mock()
+            with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
+    def test_registered_backend_prepare_only_fixed_project(self):
+        body=f"/shadowops staging backend-prepare tactics-of-matthias {INFRA} {IDENTITY}"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.BACKEND_PREPARE_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[project]=tactics-of-matthias","-f",f"inputs[source_sha]={IDENTITY}",
+            "-f","inputs[confirm]=PREPARE_REGISTERED_STAGING_BACKEND")
+        for invalid in (body+" extra",body.replace("tactics-of-matthias","pawn-action"),body.replace("prepare","delete")):
+            self.event["comment"]["body"]=invalid;call=Mock()
+            with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
+    def test_registered_backend_first_requires_exact_successful_prepare_run_id(self):
+        body=f"/shadowops staging backend-first tactics-of-matthias {INFRA} {IDENTITY} 12345"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.BACKEND_FIRST_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[project]=tactics-of-matthias","-f",f"inputs[source_sha]={IDENTITY}","-f","inputs[prepare_run_id]=12345",
+            "-f","inputs[confirm]=START_REGISTERED_STAGING_BACKEND_FIRST")
+        for invalid in (body+" extra",body.replace("12345","0"),body.replace("tactics-of-matthias","pawn-action")):
+            self.event["comment"]["body"]=invalid;call=Mock()
+            with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
+    def test_registered_backend_mongo_dispatch_is_fixed_dedicated_candidate(self):
+        body=f"/shadowops staging backend-mongo-prepare tactics-of-matthias {INFRA} {IDENTITY}"
+        self.event["comment"]["body"]=body
+        self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.BACKEND_MONGO_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[project]=tactics-of-matthias","-f",f"inputs[source_sha]={IDENTITY}",
+            "-f","inputs[confirm]=CREATE_REGISTERED_STAGING_MONGO_CANDIDATE")
+        for invalid in (body+" admin",body.replace("tactics-of-matthias","pawn-action"),body.replace(INFRA,"c"*40)):
+            bad=copy.deepcopy(self.event)
+            bad["comment"]["body"]=invalid
+            with self.assertRaises(d.Blocked):
+                d.dispatch(bad,self.env,NOW,Mock())
+
+    def test_registered_backend_plan_dispatch_is_fixed_read_only_mode(self):
+        body=f"/shadowops staging backend-plan tactics-of-matthias {INFRA} {IDENTITY}"
+        self.event["comment"]["body"]=body
+        self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.BACKEND_PLAN_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[project]=tactics-of-matthias","-f",f"inputs[source_sha]={IDENTITY}",
+            "-f","inputs[mode]=backend-plan","-f","inputs[confirm]=OBSERVE_REGISTERED_STAGING_BACKEND")
+        for invalid in (body+" extra",body.replace("tactics-of-matthias","unreviewed"),body.replace(INFRA,"c"*40)):
+            bad=copy.deepcopy(self.event)
+            bad["comment"]["body"]=invalid
+            with self.assertRaises(d.Blocked):
+                d.dispatch(bad,self.env,NOW,Mock())
+
+    def test_lifecycle_candidate_dispatch_exact_modes_only(self):
+        for mode in ('verify','refresh','prepare'):
+            body=f"/shadowops staging identity-lifecycle-v3-{mode} {INFRA} {IDENTITY}"
+            self.event["comment"]["body"]=body
+            self.current_comment["body"]=body
+            call=Mock(side_effect=[self.event["issue"],self.current_comment,{"object":{"sha":INFRA}},None])
+            d.dispatch(self.event,self.env,NOW,call)
+            call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.LIFECYCLE_WORKFLOW}/dispatches",
+                "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+                "-f",f"inputs[reader_sha]={IDENTITY}","-f",f"inputs[mode]={mode}",
+                "-f","inputs[confirm]=COLLECT_STAGING_LIFECYCLE_V3_EVIDENCE")
+        for body in (f"/shadowops staging identity-lifecycle-v3-deploy {INFRA} {IDENTITY}",
+                     f"/shadowops staging identity-lifecycle-v3-refresh {INFRA} {IDENTITY};id"):
+            self.event["comment"]["body"]=body
+            call=Mock()
+            with self.assertRaises(d.Blocked):
+                d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
+    def test_lifecycle_writer_dispatch_exact_backup_receipt(self):
+        digest="c"*64
+        body=f"/shadowops staging identity-lifecycle-role-writer {INFRA} {IDENTITY} 12345 {digest}"
+        self.event["comment"]["body"]=body
+        self.current_comment["body"]=body
+        call=Mock(side_effect=[self.event["issue"],self.current_comment,{"object":{"sha":INFRA}},None])
+        d.dispatch(self.event,self.env,NOW,call)
+        call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.LIFECYCLE_PLAN_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f",f"inputs[reader_sha]={IDENTITY}","-f","inputs[evidence_run]=12345",
+            "-f",f"inputs[backup_sha256]={digest}","-f","inputs[confirm]=CREATE_STAGING_LIFECYCLE_WRITER")
+        for invalid in (body+" extra",body.replace("12345","0"),body.replace(digest,"invalid"),body.replace("role-writer","role-activate")):
+            self.event["comment"]["body"]=invalid
+            with self.assertRaises(d.Blocked):
+                d.authorize(self.event,self.env,NOW)
+
+    def test_lifecycle_role_plan_dispatch_fixed_no_mutation(self):
+        body=f"/shadowops staging identity-lifecycle-role-plan {INFRA}"
+        self.event["comment"]["body"]=body
+        self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.LIFECYCLE_PLAN_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[confirm]=OBSERVE_STAGING_LIFECYCLE_ROLES")
+        for suffix in (" extra", ";id"):
+            self.event["comment"]["body"]=body+suffix
+            call=Mock()
+            with self.assertRaises(d.Blocked):
+                d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
+    def test_lifecycle_role_prepare_requires_exact_distinct_command(self):
+        body=f"/shadowops staging identity-lifecycle-role-prepare {INFRA}"
+        self.event["comment"]["body"]=body
+        self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.LIFECYCLE_PLAN_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[confirm]=CREATE_STAGING_LIFECYCLE_ROLE_DEFINITIONS")
+        for invalid in (body+" extra",body.replace(INFRA,"c"*40),body.replace("staging","production")):
+            bad=copy.deepcopy(self.event)
+            bad["comment"]["body"]=invalid
+            with self.assertRaises(d.Blocked):d.dispatch(bad,self.env,NOW,Mock())
+
+    def test_lifecycle_candidate_principals_requires_exact_distinct_command(self):
+        body=f"/shadowops staging identity-lifecycle-role-principals {INFRA}"
+        self.event["comment"]["body"]=body
+        self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.LIFECYCLE_PLAN_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[confirm]=CREATE_STAGING_LIFECYCLE_CANDIDATE_PRINCIPALS")
+        for invalid in (body+" writer",body.replace(INFRA,"c"*40),body.replace("staging","production")):
+            bad=copy.deepcopy(self.event)
+            bad["comment"]["body"]=invalid
+            with self.assertRaises(d.Blocked):d.dispatch(bad,self.env,NOW,Mock())
+
+    def test_pawn_presence_dispatch_has_exact_fixed_workflow(self):
+        release = "c"*16
+        self.event["comment"]["body"] = f"/shadowops staging pawn-presence-verify {INFRA} {IDENTITY} {release}"
+        self.current_comment["body"] = self.event["comment"]["body"]
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.PRESENCE_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f",f"inputs[identity_sha]={IDENTITY}","-f",f"inputs[pawn_release]={release}",
+            "-f","inputs[confirm]=VERIFY_PAWN_STAGING_PRESENCE")
+
+    def test_pawn_presence_rejects_noncanonical_release_or_extra_arguments(self):
+        for suffix in ("x"*16,"a"*16+" extra","a"*40):
+            self.event["comment"]["body"] = f"/shadowops staging pawn-presence-verify {INFRA} {IDENTITY} {suffix}"
+            call=Mock()
+            with self.assertRaises(d.Blocked):
+                d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
 
     def test_upgrade_dispatch_has_exact_pair_fixed_workflow(self):
         old_digest="sha256:"+"1"*64
