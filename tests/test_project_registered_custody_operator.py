@@ -220,6 +220,57 @@ class RootOperatorTests(unittest.TestCase):
                     operate=lambda *a, **kw: self.fail("operate must not run"))
         self.assertEqual(loaded, [])
 
+    def test_registered_exact_operation_passes_pinned_live_release(self):
+        seen=[]
+        source="a"*40
+        digest="sha256:"+"b"*64
+        argv=["reconcile-registered-exact",PROJECT,VAULT,source,digest]
+        self.host.execute_registered_operation(argv,uid=lambda:0,load=lambda *a:object(),
+            policy_for=self.policy,operate=lambda project,**kw:seen.append((project,kw)))
+        self.assertEqual(seen[0][1]["expected_release"],(source,digest))
+        for bad in (argv[:-1],argv+["/bin/sh"],argv[:-1]+["bad"],argv[:3]+["invalid",digest]):
+            with self.assertRaises(ValueError):
+                self.host.execute_registered_operation(bad,uid=lambda:0,load=lambda *a:self.fail("invalid loaded"),
+                    policy_for=self.policy,operate=lambda *a,**kw:self.fail("invalid invoked"))
+
+    def test_registered_image_upgrade_root_exact_pair(self):
+        seen, loaded = [], []
+        load = lambda name, path: loaded.append(name) or object()
+        pair = ["a"*40, "sha256:"+"b"*64, "c"*40, "sha256:"+"d"*64]
+        argv = ["upgrade-registered-image", PROJECT, VAULT, *pair]
+        self.host.execute_registered_image_upgrade(argv, uid=lambda: 0, load=load,
+            policy_for=self.policy, operate=lambda project, **kw: seen.append((project, kw)))
+        self.assertEqual(seen[0][0], PROJECT)
+        self.assertEqual(seen[0][1]["image_pair"], tuple(pair))
+        self.assertEqual(set(loaded), set(self.host.HELPERS))
+        loaded.clear()
+        for bad, uid in ((argv, 1000), (argv[:-1], 0),
+                         (["upgrade-registered-image", "blackprotocol", VAULT, *pair], 0),
+                         (["upgrade-registered-image", PROJECT, "wrong", *pair], 0),
+                         (["upgrade-registered-image", PROJECT, VAULT, *pair[:2], *pair[:2]], 0)):
+            with self.subTest(bad=bad, uid=uid), self.assertRaises(ValueError):
+                self.host.execute_registered_image_upgrade(bad, uid=lambda: uid, load=load,
+                    policy_for=self.policy, operate=lambda *a, **k: self.fail("operate must not run"))
+        self.assertEqual(loaded, [])
+
+    def test_registered_image_upgrade_pins_black_protocol_mount(self):
+        from unittest.mock import patch
+        import radar_atlas_host_operator as operator
+        from project_registered_identity_transition import ReleasePolicy
+        policy = ReleasePolicy(PROJECT, root=ROOT)
+        with patch.object(operator, "HostObservation") as observe, \
+                patch.object(operator, "_update", return_value={"source_sha": "c"*40}) as update:
+            observe.return_value.observe.return_value = {"config": policy.candidate_config,
+                "source_sha":"a"*40, "digest":"sha256:"+"b"*64}
+            operator.upgrade_registered_image(PROJECT, "a"*40, "sha256:"+"b"*64,
+                 "c"*40, "sha256:"+"d"*64, root=ROOT, prepare=object(),
+                 release_helper=object(), preflight=object(), backup=object(), vault_service=lambda:{})
+            old, new = update.call_args.args
+            self.assertEqual(old["config"], policy.candidate_config)
+            self.assertEqual(new["config"], old["config"])
+            self.assertEqual(update.call_args.kwargs["activation"].__name__, "activate_image")
+            self.assertEqual(update.call_args.kwargs["checkpoint"].__name__, "image_checkpoint")
+
     def test_custody_reader_requires_project_proof_and_fences_installed_code(self):
         proof = {"status": "registered-reader-compatible", "project": PROJECT, "custody_present": True,
                  "reader_sha": "a" * 40, "reader_files": 34}

@@ -105,3 +105,16 @@ Owner-uploaded key `matthias/pistol_vertical_v2.webp` (487510 bytes, 2048 × 512
 ### Pistol diagonal v1 staging preview
 
 Independent immutable owner-uploaded key `matthias/pistol_diagonal_v1.webp` (509542 bytes, 2048 × 512, SHA-256 `425c047ba2f7e98e1d4e5f4903aff2b69c95c1fc7b0ad3ab1809c350d6d31d85`). Exact authenticated route only. Two 8-frame diagonal rows share the horizontal/vertical bank's boot pivot and use pinned per-frame muzzle sockets. Existing vertical v1/v2 keys remain allowed. No production route or scope changes; protected staging visual acceptance remains pending.
+
+## Owner-uploaded original filenames
+
+Owner confirmed the four originals were uploaded to bucket `pawn-action`.
+Use `verify-upload` with `confirm_bucket=pawn-action` and `credential_mode=dedicated-s3` (no writes) to check exact bytes, PNG dimensions, bounded
+size and privacy from R2 itself. It accepts only the pinned content-addressed
+key, `matthias/strict-v6/<original-filename>`, or the original filename at
+bucket root, in that preference order. Any existing conflicting copy fails
+closed. The receipt records the verified key and digest, not a public URL.
+This mode needs the same dedicated bucket S3 credentials (object read is
+sufficient); it does not depend on fetching the old CDN during the live step.
+Do not delete the original shared or uploaded objects. Serving and runtime
+promotion remain separate reviewed changes.

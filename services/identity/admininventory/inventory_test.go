@@ -77,14 +77,14 @@ func TestInventoryStagingPaginationAndIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(first.Accounts) != 1 || first.Accounts[0].Subject != ids[0] || first.Accounts[0].CurrentSessions != 1 || first.Next != ids[0] {
+	if len(first.Accounts) != 1 || first.Accounts[0].Subject != ids[0] || first.Accounts[0].CurrentSessions != 1 || first.Next != ids[0] || first.RegisteredTotal != 2 || first.RegisteredLast7Days != 2 {
 		t.Fatalf("unexpected first page: %+v", first)
 	}
 	next, err := inventory.List(ctx, first.Next, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(next.Accounts) != 1 || next.Accounts[0].Subject != ids[1] || next.Accounts[0].CurrentSessions != 0 || next.Next != "" {
+	if len(next.Accounts) != 1 || next.Accounts[0].Subject != ids[1] || next.Accounts[0].CurrentSessions != 0 || next.Next != "" || next.RegisteredTotal != 2 || next.RegisteredLast7Days != 2 {
 		t.Fatalf("unexpected second page: %+v", next)
 	}
 	encoded, _ := json.Marshal(first)
@@ -99,7 +99,7 @@ func TestInventoryStagingPaginationAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Collection("staging_admin_recent_access").Drop(context.Background()) })
-	tokenIDs := []string{"recent-chronicles", "recent-duplicate", "recent-football", "recent-old", "recent-other-env", "recent-invalid-app", "recent-old-version"}
+	tokenIDs := []string{"recent-chronicles", "recent-duplicate", "recent-football", "recent-old", "recent-other-env", "recent-invalid-app", "recent-old-version", "recent-tactical", "recent-blackprotocol", "recent-staradvs", "recent-tactics"}
 	rows := []any{}
 	for index, id := range tokenIDs {
 		issuer, app, issued, version := "https://id-staging.shadowops.dpdns.org", "chronicles", now, int64(2)
@@ -114,6 +114,14 @@ func TestInventoryStagingPaginationAndIsolation(t *testing.T) {
 			app = "unknown"
 		case 6:
 			version = 1
+		case 7:
+			app = "tactical"
+		case 8:
+			app = "blackprotocol"
+		case 9:
+			app = "staradvs"
+		case 10:
+			app = "tactics"
 		}
 		rows = append(rows, bson.M{"_id": id, "issuer": issuer, "audience": app, "subject": ids[0], "session_version": version, "issued_at": issued, "session_digest": "secret-digest"})
 	}
@@ -129,14 +137,14 @@ func TestInventoryStagingPaginationAndIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !withPage.RecentAccessAvailable || len(withPage.Accounts[0].RecentApplications) != 2 {
+	if !withPage.RecentAccessAvailable || len(withPage.Accounts[0].RecentApplications) != 6 {
 		t.Fatalf("unexpected recent access: %+v", withPage)
 	}
 	appNames := map[string]bool{}
 	for _, app := range withPage.Accounts[0].RecentApplications {
 		appNames[app.Application] = true
 	}
-	if !appNames["chronicles"] || !appNames["football"] {
+	if !appNames["chronicles"] || !appNames["football"] || !appNames["tactical"] || !appNames["blackprotocol"] || !appNames["staradvs"] || !appNames["tactics"] {
 		t.Fatal("wrong recent applications", appNames)
 	}
 	encoded, _ = json.Marshal(withPage)
@@ -147,13 +155,16 @@ func TestInventoryStagingPaginationAndIsolation(t *testing.T) {
 		t.Fatal("history enabled without explicit configuration")
 	}
 	history := db.Collection("staging_application_access_history")
-	historyIDs := []string{"history-chronicles", "history-disabled", "history-other-env", "history-unknown"}
+	historyIDs := []string{"history-chronicles", "history-disabled", "history-other-env", "history-unknown", "history-tactical", "history-blackprotocol", "history-tactics"}
 	old := now.Add(-90 * 24 * time.Hour)
 	if _, err := history.InsertMany(ctx, []any{
 		bson.M{"_id": historyIDs[0], "environment": "staging", "subject": ids[0], "application": "chronicles", "first_at": old, "last_at": old.Add(time.Hour), "private": "secret"},
 		bson.M{"_id": historyIDs[1], "environment": "staging", "subject": ids[1], "application": "football", "first_at": old, "last_at": old},
 		bson.M{"_id": historyIDs[2], "environment": "production", "subject": ids[0], "application": "football", "first_at": old, "last_at": old},
 		bson.M{"_id": historyIDs[3], "environment": "staging", "subject": ids[0], "application": "unknown", "first_at": old, "last_at": old},
+		bson.M{"_id": historyIDs[4], "environment": "staging", "subject": ids[0], "application": "tactical", "first_at": old, "last_at": old},
+		bson.M{"_id": historyIDs[5], "environment": "staging", "subject": ids[0], "application": "blackprotocol", "first_at": old, "last_at": old},
+		bson.M{"_id": historyIDs[6], "environment": "staging", "subject": ids[0], "application": "tactics", "first_at": old, "last_at": old},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -166,9 +177,14 @@ func TestInventoryStagingPaginationAndIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !historyPage.AccessHistoryAvailable || len(historyPage.Accounts[0].AccessHistory) != 1 || historyPage.Accounts[0].AccessHistory[0].Application != "chronicles" || !historyPage.Accounts[0].AccessHistory[0].FirstAt.Equal(old.Truncate(time.Millisecond)) {
+	if !historyPage.AccessHistoryAvailable || len(historyPage.AccessHistoryApplications) != 13 || len(historyPage.Accounts[0].AccessHistory) != 4 {
 		t.Fatal("history missing or wrong", historyPage)
 	}
+	for _, row := range historyPage.Accounts[0].AccessHistory {
+        if row.Application != "chronicles" && row.Application != "tactical" && row.Application != "blackprotocol" && row.Application != "tactics" || !row.FirstAt.Equal(old.Truncate(time.Millisecond)) {
+            t.Fatal("wrong history application or first date", row)
+        }
+    }
 	disabledPage, err := withHistory.List(ctx, historyPage.Next, 1)
 	if err != nil || len(disabledPage.Accounts[0].AccessHistory) != 1 {
 		t.Fatal("disabled account history missing", err)

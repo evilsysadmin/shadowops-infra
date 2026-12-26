@@ -4,6 +4,7 @@ import os
 import re
 import stat
 import sys
+import subprocess
 from pathlib import Path
 from importlib.machinery import SourceFileLoader
 from importlib.util import spec_from_loader, module_from_spec
@@ -317,23 +318,32 @@ def registered_custody_reader(*, project, audience, vault, local_reader, root, p
 
 
 def installed_registered_operation(project, *, vault, local_reader, prepare, release_helper,
-                                   preflight, backup):
+                                   preflight, backup, image_pair=None, expected_release=None):
     prepare_imports()
     from identity_staging_host_catalog import trusted_catalog_root
     from identity_staging_registered_reader_policy import verify_installation
     from portal_registered_host_readiness import verify_registered_host_readers
     from project_registered_identity import ConsumerPolicy
-    from radar_atlas_host_operator import reconcile_registered
+    from radar_atlas_host_operator import reconcile_registered, upgrade_registered_image
 
     root = trusted_catalog_root()
     audience = ConsumerPolicy(project, root=root).audience
     proof = verify_registered_host_readers(project, vault=vault, local_reader=local_reader,
                                            prepare=prepare, root=root)
+    if expected_release is not None and (proof["identity_source_sha"], proof["identity_digest"]) != expected_release:
+        raise ValueError("Expected previous release differs")
     current = registered_custody_reader(
         project=project, audience=audience, vault=vault, local_reader=local_reader, root=root,
         proof=proof, verify_code=verify_installation, catalog_root=trusted_catalog_root)
-    return reconcile_registered(project, root=root, prepare=prepare, release_helper=release_helper,
-                                preflight=preflight, backup=backup, vault_service=current)
+    helpers = dict(root=root, prepare=prepare, release_helper=release_helper,
+                   preflight=preflight, backup=backup, vault_service=current)
+    if image_pair is not None:
+        if proof.get("active") is not True:
+            raise ValueError("Registered active custody required")
+        return upgrade_registered_image(project, *image_pair, **helpers)
+    if expected_release is not None:
+        helpers["expected_release"] = expected_release
+    return reconcile_registered(project, **helpers)
 
 
 def execute_registered_operation(argv, *, uid=os.geteuid, load=load_helper,
@@ -342,9 +352,75 @@ def execute_registered_operation(argv, *, uid=os.geteuid, load=load_helper,
     """Config-only activation of one registered project, behind its custody proof."""
     if uid() != 0:
         raise ValueError("Root operator only")
-    project, vault, _ = registered_project(argv, "reconcile-registered", policy_for)
+    if len(argv) == 5 and argv[0] == "reconcile-registered-exact":
+        project, vault, _ = registered_project(argv[:3], "reconcile-registered-exact", policy_for)
+        if not SHA.fullmatch(argv[3]) or not DIGEST.fullmatch(argv[4]):
+            raise ValueError("Exact registered release required")
+        extra = {"expected_release": tuple(argv[3:])}
+    else:
+        project, vault, _ = registered_project(argv, "reconcile-registered", policy_for)
+        extra = {}
     helpers = {name: load(name, SBIN / filename) for name, filename in HELPERS.items()}
-    return operate(project, vault=vault, **helpers)
+    return operate(project, vault=vault, **helpers, **extra)
+
+
+def execute_registered_image_upgrade(argv, *, uid=os.geteuid, load=load_helper,
+                                     policy_for=registered_policy,
+                                     operate=installed_registered_operation):
+    """Root-only exact image pair, same reviewed active registered mount."""
+    if uid() != 0:
+        raise ValueError("Root operator only")
+    if len(argv) != 7:
+        raise ValueError("Distinct immutable image pair required")
+    project, vault, _ = registered_project(argv[:3], "upgrade-registered-image", policy_for)
+    old_sha, old_digest, new_sha, new_digest = argv[3:]
+    if (not SHA.fullmatch(old_sha) or not SHA.fullmatch(new_sha)
+            or not DIGEST.fullmatch(old_digest) or not DIGEST.fullmatch(new_digest)
+            or old_sha == new_sha or old_digest == new_digest):
+        raise ValueError("Distinct immutable image pair required")
+    helpers = {name: load(name, SBIN / filename) for name, filename in HELPERS.items()}
+    return operate(project, vault=vault,
+                   image_pair=(old_sha, old_digest, new_sha, new_digest), **helpers)
+
+
+def installed_registration_invite_activation(source_sha, digest, *, vault, local_reader,
+                                            prepare, release_helper, preflight, backup):
+    prepare_imports()
+    from identity_staging_host_catalog import trusted_catalog_root
+    from identity_staging_registered_reader_policy import verify_installation
+    from radar_atlas_host_operator import reconcile_registration_invite
+
+    root = trusted_catalog_root()
+    expected = verify_installation(root)
+    # First activation is only allowed on a signed descendant of the closed
+    # registration implementation. Never activate on the old public image.
+    result = subprocess.run(
+        ["/usr/bin/git", "-C", str(root), "merge-base", "--is-ancestor",
+         "9f7074dbb2893aa2428b517be090754ed24742f4", source_sha],
+        env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root",
+             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"},
+        capture_output=True, timeout=20)
+    if result.returncode:
+        raise ValueError("Unreviewed staging invitation image")
+
+    def current():
+        if trusted_catalog_root() != root or verify_installation(root) != expected:
+            raise ValueError("Installed registered readers differ from reviewed checkout")
+        return local_reader.registered_service_config(vault)
+
+    return reconcile_registration_invite(source_sha, digest, root=root, prepare=prepare,
+        release_helper=release_helper, preflight=preflight, backup=backup, vault_service=current)
+
+
+def execute_registration_invite_activation(argv, *, uid=os.geteuid, load=load_helper,
+                                           operate=installed_registration_invite_activation):
+    if (uid() != 0 or len(argv) != 4 or argv[0] != "activate-registration-invite"
+            or not VAULT.fullmatch(argv[1]) or not argv[1].startswith("ocid1.vault.oc1.eu-frankfurt-1.")
+            or not SHA.fullmatch(argv[2]) or not DIGEST.fullmatch(argv[3])):
+        raise ValueError("Invalid explicit staging invitation activation")
+    _, vault, source_sha, digest = argv
+    helpers = {name: load(name, SBIN / filename) for name, filename in HELPERS.items()}
+    return operate(source_sha, digest, vault=vault, **helpers)
 
 
 def installed_image_upgrade(*args, **helpers):
@@ -380,6 +456,11 @@ BLOCK_REASONS = {
     "Root operator only": "root-required",
     "Portal custody and compatible readers required": "portal-custody-or-readers-unverified",
     "Registered custody and compatible readers required": "registered-custody-or-readers-unverified",
+    "Registered active custody required": "registered-active-custody-unverified",
+    "Invalid explicit staging invitation activation": "invitation-activation-invalid",
+    "Unreviewed staging invitation image": "invitation-image-unreviewed",
+    "Staging invitation custody missing": "invitation-custody-missing",
+    "Existing invitation configuration differs": "invitation-config-differs",
     "Invalid registered project request": "invalid-registered-project-request",
     "Invalid portal operation": "invalid-portal-operation",
     "Distinct image and unchanged registered config required": "invalid-release-pair",
@@ -487,11 +568,23 @@ def main():
                   + ("present" if result["custody_present"] else "absent") + " active="
                   + ("true" if result["active"] else "false"))
             return 0
-        if sys.argv[1:2] == ["reconcile-registered"]:
+        if sys.argv[1:2] in (["reconcile-registered"], ["reconcile-registered-exact"]):
             result = execute_registered_operation(sys.argv[1:])
             if result.get("status") not in ("activated", "already-configured-callbacks-verified"):
                 raise ValueError("Unknown reconciliation result")
             print("REGISTERED_RECONCILE_OK project=" + sys.argv[2] + " status=" + result["status"]
+                  + " source_sha=" + result["source_sha"] + " digest=" + result["digest"])
+            return 0
+        if sys.argv[1:2] == ["upgrade-registered-image"]:
+            result = execute_registered_image_upgrade(sys.argv[1:])
+            print("REGISTERED_IMAGE_UPGRADE_OK project=" + sys.argv[2]
+                  + " source_sha=" + result["source_sha"] + " digest=" + result["digest"])
+            return 0
+        if sys.argv[1:2] == ["activate-registration-invite"]:
+            result = execute_registration_invite_activation(sys.argv[1:])
+            if result.get("status") not in ("activated", "already-configured-callbacks-verified"):
+                raise ValueError("Unknown reconciliation result")
+            print("STAGING_INVITATION_ACTIVATED status=" + result["status"]
                   + " source_sha=" + result["source_sha"] + " digest=" + result["digest"])
             return 0
         if sys.argv[1:2] in (["reconcile-project"], ["verify-project"]):

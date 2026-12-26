@@ -22,13 +22,15 @@ def validate_backup_config(value):
         raise BackupError('Invalid Atlas backup configuration')
 
 
-def snapshot(value, network, runner=subprocess.run):
+def snapshot(value, network, runner=subprocess.run, *, include_lifecycle=False):
     """Return an encrypted snapshot; Docker receives credentials only on stdin.
 
     Caller must hold the shared deployment lock and create an isolated,
     temporary network. Never log subprocess output or exceptions.
     """
     validate_backup_config(value)
+    if type(include_lifecycle) is not bool:
+        raise BackupError('Explicit snapshot schema required')
     if not isinstance(network, str) or not NETWORK.fullmatch(network):
         raise BackupError('Invalid Atlas backup network')
     uri = 'mongodb+srv://' + value['host'] + '/' + DATABASE + '?tls=true&authSource=admin'
@@ -38,7 +40,7 @@ def snapshot(value, network, runner=subprocess.run):
             '--tmpfs', '/tmp:rw,noexec,nosuid,size=32m', '-e', 'HOME=/tmp',
             '--entrypoint', 'mongosh', IMAGE, '--quiet', '--norc', uri, '--file', '/dev/stdin']
     try:
-        result = runner(args, input=atlas_export_script(value['username'], value['password']),
+        result = runner(args, input=atlas_export_script(value['username'], value['password'], include_lifecycle=include_lifecycle),
                         text=True, capture_output=True, timeout=90,
                         env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin'})
         if result.returncode != 0 or not isinstance(result.stdout, str) or len(result.stdout.encode()) > MAX_BYTES:
@@ -47,7 +49,10 @@ def snapshot(value, network, runner=subprocess.run):
             value_json = json.loads(result.stdout)
         except (ValueError, TypeError):
             raise BackupError('Atlas snapshot JSON invalid') from None
-        return encrypt_snapshot(value_json, value['backup_key'])
+        encrypted = encrypt_snapshot(value_json, value['backup_key'])
+        if value_json['schema'] != (3 if include_lifecycle else 2):
+            raise BackupError('Atlas snapshot schema mismatch')
+        return encrypted
     except BackupError:
         raise
     except (OSError, subprocess.SubprocessError, ValueError, TypeError):

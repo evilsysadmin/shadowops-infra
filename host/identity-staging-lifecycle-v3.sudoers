@@ -1,0 +1,4 @@
+# Fixed lifecycle phases; no reader installation, active config, live restore,
+# arbitrary paths or root shell. Each command validates its own root-private state.
+Cmnd_Alias SHADOWOPS_IDENTITY_ATLAS_LIFECYCLE_V3 = /usr/local/sbin/shadowops-identity-atlas-backup-v3 refresh, /usr/local/sbin/shadowops-identity-atlas-backup-v3 verify, /usr/local/sbin/shadowops-identity-atlas-lifecycle-prepare prepare, /usr/local/sbin/shadowops-identity-lifecycle-activate stage-writer, /usr/local/sbin/shadowops-identity-lifecycle-activate scope, /usr/local/sbin/shadowops-identity-lifecycle-activate enable
+ocarun ALL=(root) NOPASSWD: SHADOWOPS_IDENTITY_ATLAS_LIFECYCLE_V3

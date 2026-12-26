@@ -145,3 +145,155 @@ test('a broken release or missing binding fails closed as unavailable',async()=>
  const noProof=await gate.handle(await signed('/index.wasm'),{PRIVATE_R2:bucket()},options);
  assert.equal(noProof.status,503);
 });
+
+test('same compiled gate streams only pinned Vite nested assets with strict CSP; no public fallback',async()=>{
+ const vdir=join(dir,'vite');
+ const vrelease=execFileSync('python3',['-c',`import sys,json
+sys.path[:0]=["scripts","tests"]
+from pathlib import Path
+import shutil
+import test_project_private_r2_package as fixture
+import project_private_r2_package as package
+import project_private_r2_worker as worker
+suite=fixture.VitePackageTests()
+suite.setUp()
+target=Path(sys.argv[1])
+target.mkdir()
+try:
+ descriptor=suite.root/"config/projects/tactics-of-matthias.json"
+ item=json.loads(descriptor.read_text())
+ # This test exercises the explicit no-relay variant; the next test
+ # separately exercises the reviewed live API relay.
+ item["backend"].pop("relay",None)
+ descriptor.write_text(json.dumps(item))
+ path,digest=suite.archive(suite.files)
+ value=package.prepare("tactics-of-matthias",path,fixture.SHA,suite.vite_receipt(digest),target/"candidate",root=suite.root)
+ worker.package_worker("tactics-of-matthias",target/"candidate",target/"edge",root=suite.root)
+ print(value["release"])
+finally: suite.tearDown()`,vdir],{cwd:root}).toString().trim();
+ const vite=await import('file://'+join(vdir,'edge','_worker.js'));
+ const host='https://staging.tactics.shadowops.dpdns.org',cookie='__Host-tactics_staging';
+ const reads=[];
+ const names=['index.html','assets/index-C392E1Y7.js','assets/index-DNx2NkvY.css'];
+ let fresh=true;
+ const object=(key,body)=>{
+  reads.push(key);
+  const name=names.find(n=>key==='releases/'+vrelease+'/'+n);
+  if(!name)return null;
+  const bytes=readFileSync(join(vdir,'candidate','runtime',name));
+  return {size:bytes.length,body:body?new Blob([bytes]).stream():undefined};
+ };
+ const env={SHADOWOPS_TACTICS_SERVICE_CREDENTIAL:proof,PRIVATE_R2:{async head(key){return object(key,false);},
+  async get(key){return object(key,true);}}};
+ const opts={request:async(url,init)=>{
+  if(url===vite.ISSUER+'/api/identity/jwks')return Response.json({keys:[jwk]});
+  assert.equal(url,vite.ISSUER+'/api/identity/freshness');
+  assert.equal(init.headers.Authorization,'Bearer '+proof);
+  if(!fresh)return new Response('',{status:401});
+  const p=JSON.parse(init.body);
+  return Response.json({issuer:vite.ISSUER,audience:'tactics',subject:p.subject,session_version:p.session_version,
+   token_jti:p.token_jti,account_active:true,session_active:true,token_active:true,checked_at:Math.floor(Date.now()/1000)});
+ }};
+ const asset='/assets/index-C392E1Y7.js';
+ for(const path of ['/','/release.json',asset,'/assets/index-DNx2NkvY.css'])
+  assert.equal((await vite.handle(new Request(host+path),env,opts)).status,401);
+ assert.deepEqual(reads,[]);
+ const signedRequest=async(path,audience='tactics',method='GET')=>new Request(host+path,
+  {method,headers:{Cookie:cookie+'='+await token(audience)}});
+ const ok=await vite.handle(await signedRequest(asset),env,opts);
+ assert.equal(ok.status,200);
+ assert.equal(ok.headers.get('Content-Type'),'text/javascript; charset=utf-8');
+ assert.match(ok.headers.get('Content-Security-Policy'),/script-src 'self'; worker-src 'self';/);
+ assert.doesNotMatch(ok.headers.get('Content-Security-Policy'),/wasm-unsafe-eval|unsafe-inline/);
+ assert.deepEqual(Buffer.from(await ok.arrayBuffer()),readFileSync(join(vdir,'candidate','runtime',asset.slice(1))));
+ assert.equal((await vite.handle(await signedRequest('/assets/index-DNx2NkvY.css','tactics','HEAD'),env,opts)).status,200);
+ const previousReads=reads.length;
+ for(const path of ['/assets/other-abcdefgh.js','/index.wasm','/assets/index-C392E1Y7.js?other=1','/api/tactics/runs'])
+  assert.equal((await vite.handle(await signedRequest(path),env,opts)).status,404);
+ assert.equal((await vite.handle(await signedRequest(asset,'blackprotocol'),env,opts)).status,401);
+ assert.equal((await vite.handle(new Request('https://tactics-staging.pages.dev'+asset),env,opts)).status,404);
+ fresh=false;
+ assert.equal((await vite.handle(await signedRequest(asset),env,opts)).status,401);
+ assert.equal(reads.length,previousReads);
+});
+
+test('reviewed Tactics API relay demands live cookie, signs exact request, never proxies arbitrary origins',async()=>{
+ const vdir=join(dir,'tactics-relay');
+ execFileSync('python3',['-c',`import sys,json
+sys.path[:0]=["scripts","tests"]
+from pathlib import Path
+import test_project_private_r2_package as fixture
+import project_private_r2_package as package
+import project_private_r2_worker as worker
+suite=fixture.VitePackageTests()
+suite.setUp()
+target=Path(sys.argv[1]);target.mkdir()
+try:
+ descriptor=suite.root/"config/projects/tactics-of-matthias.json"
+ item=json.loads(descriptor.read_text())
+ item["backend"]["relay"]={"profile":"tactics-runs-v1","origin":"https://tactics-api-staging.shadowops.dpdns.org"}
+ descriptor.write_text(json.dumps(item))
+ path,digest=suite.archive(suite.files)
+ package.prepare("tactics-of-matthias",path,fixture.SHA,suite.vite_receipt(digest),target/"candidate",root=suite.root)
+ worker.package_worker("tactics-of-matthias",target/"candidate",target/"edge",root=suite.root)
+finally:suite.tearDown()`,vdir],{cwd:root});
+ const {createHash,createHmac}=await import('node:crypto');
+ const relay=await import('file://'+join(vdir,'edge','_worker.js'));
+ const host='https://staging.tactics.shadowops.dpdns.org',origin='https://tactics-api-staging.shadowops.dpdns.org';
+ const cookieName='__Host-tactics_staging',signed=await token('tactics');
+ const id='run-'+'b'.repeat(64),create='/api/tactics/runs',action=create+'/'+id+'/actions',bootstrap=create+'/'+id+'/bootstrap';
+ const bytes=val=>createHash('sha256').update(val).digest('hex');
+ const forwarded=[];
+ let status=201, originError=false;
+ const env={SHADOWOPS_TACTICS_SERVICE_CREDENTIAL:proof};
+ const opts={request:async(url,init)=>{
+  if(url===relay.ISSUER+'/api/identity/jwks')return Response.json({keys:[jwk]});
+  if(url===relay.ISSUER+'/api/identity/freshness'){
+   const p=JSON.parse(init.body);
+   return Response.json({issuer:relay.ISSUER,audience:'tactics',subject:p.subject,session_version:p.session_version,
+    token_jti:p.token_jti,account_active:true,session_active:true,token_active:true,checked_at:Math.floor(Date.now()/1000)});
+  }
+  assert.ok([origin+create,origin+action,origin+bootstrap].includes(url));
+  assert.equal(init.redirect,'manual');
+  assert.equal(init.headers.Authorization,'Bearer '+signed);
+  assert.equal(init.headers.Cookie,undefined);
+  assert.equal(init.headers['X-Forwarded-Host'],undefined);
+  assert.equal(init.headers.Origin,undefined);
+  const [,ts,mac]=init.headers['X-ShadowOps-Tactics-Origin'].split('.');
+  const expected=createHmac('sha256',proof).update(['shadowops:tactics:private-origin:v1',ts,init.method,
+    new URL(url).pathname,bytes(signed),bytes(init.body||'')].join('\n')).digest('hex');
+  assert.equal(mac,expected);
+  assert.ok(Math.abs(Number(ts)-Math.floor(Date.now()/1000))<10);
+  assert.ok(!JSON.stringify(init.headers).includes(proof));
+  forwarded.push([url,init.method,init.body]);
+  return Response.json({runId:id,worldVersion:1}, {status,headers:{'Set-Cookie':'bad=1','Location':'https://else.invalid/',...(originError?{'X-ShadowOps-Tactics-Origin-Error':'proof'}:{})}});
+ }};
+ const request=(path,method='POST',data='{}',originValue=host,cookie=signed)=>new Request(host+path,{
+  method,headers:{...(cookie?{Cookie:cookieName+'='+cookie}:{}),Origin:originValue,
+   'Content-Type':'application/json',Authorization:'Bearer not-trusted',
+   'X-ShadowOps-Tactics-Origin':'forged','X-Forwarded-Host':'bad.invalid'},
+  ...(method==='POST'?{body:data}:{})});
+ assert.equal((await relay.handle(request(create,'POST','{}',host,null),env,opts)).status,401);
+ assert.equal((await relay.handle(request(create,'POST','{}','https://foreign.invalid'),env,opts)).status,403);
+ assert.equal((await relay.handle(request(create+'?target=evil'),env,opts)).status,400);
+ assert.equal((await relay.handle(request(create,'GET'),env,opts)).status,405);
+ assert.equal((await relay.handle(request(action,'POST','x'.repeat(4100)),env,opts)).status,413);
+ assert.equal((await relay.handle(request(action,'POST','not-json'),env,opts)).status,400);
+ assert.equal(forwarded.length,0);
+ const accepted=await relay.handle(request(create,'POST','{"requestId":"0123456789abcdef0123456789abcdef"}'),env,opts);
+ assert.equal(accepted.status,201);
+ assert.equal(accepted.headers.get('Set-Cookie'),null);
+ assert.equal(accepted.headers.get('Location'),null);
+ assert.deepEqual(await accepted.json(),{runId:id,worldVersion:1});
+ status=200;
+ assert.equal((await relay.handle(request(bootstrap,'GET'),env,opts)).status,200);
+ status=409;
+ assert.equal((await relay.handle(request(action),env,opts)).status,409);
+ status=302;
+ assert.equal((await relay.handle(request(action),env,opts)).status,503);
+ status=403;originError=true;
+ assert.equal((await relay.handle(request(action),env,opts)).status,503);
+ assert.equal(forwarded.length,5);
+ assert.equal((await relay.handle(request('/api/tactics/admin'),env,opts)).status,405);
+ assert.equal(forwarded.length,5);
+});

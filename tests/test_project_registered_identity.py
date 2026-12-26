@@ -242,6 +242,63 @@ class PrivateR2AudienceTests(unittest.TestCase):
         self.assertEqual(registered.ConsumerPolicy("otherproto", root=self.root).project,
                          "blackprotocol")
 
+    def test_vite_uses_same_registered_custody_and_preserves_live_godot(self):
+        descriptor = onboarding.load_json(
+            onboarding.ROOT / "config/projects/tactics-of-matthias.json")
+        # The real descriptor is now registered, but no live authorization.
+        actual = registered.ConsumerPolicy("tactics-of-matthias")
+        self.assertEqual(actual.audience, "tactics")
+        self.assertFalse(actual.plan()["publication_authorized"])
+        self.assertEqual(descriptor["staging_domain"], onboarding.LOCKED_DOMAIN)
+        descriptor.pop("staging_domain")
+        descriptor["release"] = {"profile": "private-r2-vite-v1", "max_zip": 16 * 1024 * 1024}
+        self.extra = {"tactics-of-matthias": descriptor}
+        self.save()
+        self.vault["consumers"]["tactics"] = "soc1_" + key(7)
+        black = registered.ConsumerPolicy("shadowops-black-protocol", root=self.root)
+        prior = black.candidate_config(self.active, self.vault)
+        original = deepcopy((prior, self.vault))
+        for target in ("tactics-of-matthias", "tactics"):
+            policy = registered.ConsumerPolicy(target, root=self.root)
+            self.assertEqual((policy.project, policy.audience, policy.origin),
+                             ("tactics-of-matthias", "tactics", "https://staging.tactics.shadowops.dpdns.org"))
+            result = policy.candidate_config(prior, self.vault)
+            expected = deepcopy(prior)
+            expected["consumers"]["tactics"] = self.vault["consumers"]["tactics"]
+            expected["registered_origins"]["tactics"] = "https://staging.tactics.shadowops.dpdns.org"
+            self.assertEqual(result, expected)
+            self.assertEqual((prior, self.vault), original)
+            plan = policy.plan()
+            self.assertEqual(plan["credential_binding"], "SHADOWOPS_TACTICS_SERVICE_CREDENTIAL")
+            self.assertFalse(plan["publication_authorized"])
+            self.assertNotIn(self.vault["consumers"]["tactics"], json.dumps(plan))
+            self.assertEqual(policy.callbacks_for(result)["tactics"],
+                             "https://staging.tactics.shadowops.dpdns.org/?shadowops=central")
+        # Relay declaration is exact, private to this profile and does not
+        # authorize a runtime or change the custody candidate.
+        descriptor["backend"]["relay"] = {"profile": "tactics-runs-v1",
+            "origin": "https://tactics-api-staging.shadowops.dpdns.org"}
+        self.save()
+        self.assertEqual(registered.ConsumerPolicy("tactics", root=self.root).audience, "tactics")
+        descriptor["backend"]["relay"]["origin"] = "https://foreign.invalid"
+        self.save()
+        with self.assertRaises(registered.RegisteredIdentityBlocked):
+            registered.ConsumerPolicy("tactics", root=self.root)
+        descriptor["backend"]["relay"]["origin"] = "https://tactics-api-staging.shadowops.dpdns.org"
+        self.save()
+        # No alias/host mismatch or implicit already-active registration.
+        row = next(c for c in self.identity["environments"]["staging"]["consumers"]
+                   if c["audience"] == "tactics")
+        row["status"] = "active"
+        self.save()
+        with self.assertRaises(registered.RegisteredIdentityBlocked):
+            registered.ConsumerPolicy("tactics", root=self.root)
+        row["status"] = registered.PENDING
+        descriptor["frontend"]["hostname"] = "staging.tactics-other.shadowops.dpdns.org"
+        self.save()
+        with self.assertRaises(registered.RegisteredIdentityBlocked):
+            registered.ConsumerPolicy("tactics", root=self.root)
+
     def test_registration_grants_no_pages_publication(self):
         import project_registered_pages_provision as provision
         import project_pages_publish as publish

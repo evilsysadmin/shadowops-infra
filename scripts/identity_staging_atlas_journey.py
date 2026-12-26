@@ -12,6 +12,8 @@ import stat
 import tempfile
 import re
 import secrets
+import hashlib
+import hmac
 import socket
 import ssl
 import subprocess
@@ -166,7 +168,7 @@ def recover_pending(checkpoint,uri,network,*,mongo=mongo_action):
     return 'IDENTITY_ATLAS_CANARY_RECOVERY_OK'
 
 
-def perform(port, network, ca, config, *, http=request, mongo=mongo_action, nonce=None, checkpoint=None):
+def perform(port, network, ca, config, *, http=request, mongo=mongo_action, nonce=None, checkpoint=None, invite_code=None):
     if not isinstance(port,int) or not 1024<=port<=65535 or not NETWORK.fullmatch(network):
         raise JourneyError('Invalid isolated canary endpoint')
     suffix=nonce if nonce is not None else secrets.token_hex(8)
@@ -175,13 +177,24 @@ def perform(port, network, ca, config, *, http=request, mongo=mongo_action, nonc
     password=secrets.token_urlsafe(32)
     uri=config.get('admin_inventory_mongo_uri')
     _connection(uri)
+    invitation_digest = config.get('registration_invite_sha256')
+    if invitation_digest is not None:
+        if (not isinstance(invitation_digest, str) or not re.fullmatch(r'[a-f0-9]{64}', invitation_digest)
+                or not isinstance(invite_code, str) or not 16 <= len(invite_code.encode()) <= 128
+                or not hmac.compare_digest(hashlib.sha256(invite_code.encode()).hexdigest(), invitation_digest)):
+            raise JourneyError('Staging invitation required for synthetic enrollment')
+    elif invite_code is not None:
+        raise JourneyError('Unexpected invitation without configured digest')
     checkpoint=checkpoint if checkpoint is not None else JourneyCheckpoint()
     checkpoint.begin(name)
     registered=False
     registration_uncertain=True
     subject=None
     try:
-        status,_=http(port,ca,'/api/identity/register',{'username':name,'password':password})
+        registration = {'username':name,'password':password}
+        if invite_code is not None:
+            registration['inviteCode'] = invite_code
+        status,_=http(port,ca,'/api/identity/register',registration)
         if status!=201:
             registration_uncertain=not (400<=status<500)
             raise JourneyError('Synthetic registration failed')

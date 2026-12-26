@@ -34,6 +34,9 @@ Infrastructure handoff procedures remain in
 must continue to pass exact-SHA gates, including validated staging and
 production separation.
 
+Branch rules and required checks across the ShadowOps repositories are declared in
+[GitHub governance](docs/github-governance.md) (audit-only until enabled per repository).
+
 ## CKA staging operator commands
 
 From this repository on your operator workstation, with `make`, Bash, Git,

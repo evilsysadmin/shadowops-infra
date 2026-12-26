@@ -1,7 +1,7 @@
 // Review-only Pawn Action staging candidate: authenticated, private R2 delivery.
 // DO NOT deploy this Worker until a dedicated non-public R2 bucket exists.
 // No public assets URL, no env.ASSETS, no public CDN fallback.
-import {authorizeRequest, IdentityDenied} from './identity-gate.mjs';
+import {authorizeRequest, IdentityDenied, forwardPresence} from './identity-gate.mjs';
 import {handleSessionExchange} from './session-exchange.mjs';
 import {SCRIPT_PATH, REFRESH_SCRIPT_PATH, loginPage, sessionScript} from './browser-auth.mjs';
 
@@ -119,6 +119,41 @@ async function readPrivateArt(env, path, method) {
     status: 200, headers: {...SECURITY, 'Content-Type': path.endsWith('.webp') ? 'image/webp' : 'image/png'},
   });
 }
+// Exact same-origin telemetry route, never an asset or session-renewal
+// pathway. Its small finite phase is the only browser-provided field.
+async function handlePresence(request, env, options) {
+  if (request.method !== 'POST') return json({error: 'method_not_allowed'}, 405, request.method);
+  if (request.headers.get('Origin') !== 'https://' + HOST ||
+      (request.headers.has('Sec-Fetch-Site') && request.headers.get('Sec-Fetch-Site') !== 'same-origin') ||
+      request.headers.has('Authorization') || request.headers.has('Content-Encoding'))
+    return json({error: 'request_denied'}, 403);
+  if (request.headers.get('Content-Type') !== 'application/json' || !request.body)
+    return json({error: 'invalid_presence'}, 400);
+  const reader = request.body.getReader(), decoder = new TextDecoder('utf-8', {fatal:true});
+  let bytes = 0, text = '', value;
+  try {
+    for (;;) {
+      const part = await reader.read();
+      if (part.done) break;
+      bytes += part.value.byteLength;
+      if (bytes > 128) { await reader.cancel(); return json({error: 'invalid_presence'}, 400); }
+      text += decoder.decode(part.value, {stream:true});
+    }
+    value = JSON.parse(text + decoder.decode());
+  } catch { return json({error: 'invalid_presence'}, 400); }
+  finally { reader.releaseLock(); }
+  if (!value || Array.isArray(value) || typeof value !== 'object' ||
+      Object.keys(value).length !== 1 || !Object.hasOwn(value, 'phase') ||
+      !['lobby','playing','results'].includes(value.phase))
+    return json({error: 'invalid_presence'}, 400);
+  try {
+    await forwardPresence(request, env, value.phase, options);
+    return new Response(null, {status:204, headers:SECURITY});
+  } catch (error) {
+    const status = error instanceof IdentityDenied ? error.status : 503;
+    return json({error: status === 401 ? 'authentication_required' : 'presence_unavailable'}, status);
+  }
+}
 async function handle(request, env, options = {}) {
   let url;
   try { url = new URL(request.url); }
@@ -142,6 +177,7 @@ async function handle(request, env, options = {}) {
     return json({application: 'pawn-action', environment: 'staging',
       state: 'candidate_not_deployed', game_ready: false}, 200, request.method);
   }
+  if (url.pathname === '/api/pawn-action/presence') return handlePresence(request, env, options);
   if (url.pathname === '/api/pawn-action/session') {
     return handleSessionExchange(request, env, options);
   }

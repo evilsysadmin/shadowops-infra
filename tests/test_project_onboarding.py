@@ -1362,7 +1362,7 @@ class OnboardingTests(unittest.TestCase):
         policy = onboarding.release_policy("shadowops-black-protocol")
         self.assertEqual((policy.repository, policy.workflow, policy.event, policy.artifact_prefix),
                          ("evilsysadmin/shadowops-black-protocol", "web-export.yml",
-                          "workflow_dispatch", "blackprotocol-staging-"))
+                          "push", "blackprotocol-staging-"))
         self.assertIn("shadowops-black-protocol", onboarding.release_catalog())
         report = onboarding.plan("shadowops-black-protocol")
         phases = {p["id"]: p["status"] for p in report["phases"]}
@@ -1395,8 +1395,9 @@ class OnboardingTests(unittest.TestCase):
                                           "access": "public", "read_secret": None})
         self.assertEqual(item["identity"], {"audience": "tactics"})
         self.assertEqual(item["staging_domain"], onboarding.LOCKED_DOMAIN)
-        self.assertNotIn("release", item)
-        self.assertNotIn(project, onboarding.release_catalog())
+        self.assertEqual(item["release"], {"profile": "private-r2-vite-v1", "max_zip": 16777216})
+        self.assertIn(project, onboarding.release_catalog())
+        self.assertNotIn(project, onboarding.fleet_release_catalog())
         self.assertEqual(provision._locked_target(project, onboarding.ROOT),
                          ("tactics-staging", "staging.tactics.shadowops.dpdns.org"))
         with self.assertRaises(provision.ProvisionError):
@@ -1803,7 +1804,8 @@ class OnboardingTests(unittest.TestCase):
         policy = onboarding.release_policy("tactical-shadowops")
         self.assertEqual(policy.repository, tactical.SOURCE)
         self.assertEqual(policy.workflow, tactical.WORKFLOW)
-        self.assertEqual(dict(policy.jobs), {tactical.JOB: tactical.REQUIRED_STEPS})
+        self.assertEqual(policy.jobs, onboarding.releases.TACTICAL_SHARDED_JOBS)
+        self.assertEqual(dict(policy.legacy_jobs), {tactical.JOB: tactical.REQUIRED_STEPS})
         self.assertEqual(policy.artifact_prefix, tactical.ARTIFACT)
         self.assertEqual(policy.max_zip, tactical.MAX_ZIP)
         self.assertTrue(policy.require_head_repository)

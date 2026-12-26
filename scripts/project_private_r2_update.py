@@ -19,6 +19,7 @@ import project_pages_publish as publisher
 import project_private_r2 as private_r2
 import project_private_r2_package as package
 import project_private_r2_publish as objects
+import project_private_r2_retention as retention
 import project_private_r2_worker as worker
 import project_registered_first_publish as registered_first
 import project_registered_holding as holding
@@ -33,7 +34,7 @@ TAG = re.compile(r"shadowops-private-r2-v1:[a-f0-9]{64}\Z")
 Blocked = first.PublicationBlocked
 
 
-def require_context(env):
+def require_context(env, *, previous_required=True):
     expected = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REPOSITORY": first.evidence.REPO,
                 "GITHUB_REF": "refs/heads/main", "GITHUB_ACTOR": "evilsysadmin",
                 "GITHUB_RUN_ATTEMPT": "1", "PRIVATE_R2_UPDATE_CONFIRM": CONFIRM,
@@ -43,10 +44,10 @@ def require_context(env):
     sha = env.get("GITHUB_SHA", "")
     if not admission.SHA.fullmatch(sha) or env.get("REVIEWED_INFRA_SHA") != sha:
         raise Blocked("Exact Infra revision required")
-    for key in ("SOURCE_SHA", "PREVIOUS_SHA"):
+    for key in ("SOURCE_SHA", "PREVIOUS_SHA") if previous_required else ("SOURCE_SHA",):
         if not admission.SHA.fullmatch(env.get(key, "")):
             raise Blocked("Exact current and intended source required")
-    if env["PREVIOUS_SHA"] == env["SOURCE_SHA"]:
+    if env.get("PREVIOUS_SHA") == env["SOURCE_SHA"]:
         raise Blocked("A distinct newer source is required")
     creds = [env.get(k, "") for k in ("CLOUDFLARE_INVENTORY_READ_TOKEN",
                                       "PAGES_DEPLOY_TOKEN", "PAGES_PROVISION_TOKEN")]
@@ -65,6 +66,27 @@ def require_forward(reader, policy, previous, candidate):
             or (data.get("base_commit") or {}).get("sha") != previous
             or (data.get("merge_base_commit") or {}).get("sha") != previous):
         raise Blocked("Candidate is not a strict descendant of deployed source")
+
+
+def resolve_previous(env, policy, *, reader, live_sha):
+    """A push signal cannot know what is live, so read it when it names nothing.
+
+    Returns (env, None) to publish, or (env, reason) when there is nothing to do:
+    the candidate is already live, or live has moved past it. Anything else,
+    divergence included, is left for require_forward to refuse.
+    """
+    if env.get("PREVIOUS_SHA"):
+        return env, None
+    require_context(env, previous_required=False)
+    live, sha = live_sha(), env["SOURCE_SHA"]
+    if not isinstance(live, str) or not admission.SHA.fullmatch(live):
+        raise Blocked("Live source unavailable")
+    if live == sha:
+        return env, "already-live"
+    data = reader.get(f"/repos/{policy.repository}/compare/{sha}...{live}?per_page=1")
+    if isinstance(data, dict) and data.get("status") == "ahead" and data.get("behind_by") == 0:
+        return env, "superseded"
+    return {**env, "PREVIOUS_SHA": live}, None
 
 
 def protected_snapshot(project, client, *, root=onboarding.ROOT, expected_latest=None):
@@ -99,7 +121,7 @@ def update(project, prior_sha, sha, candidate, edge, *, client, bucket, s3, fenc
            root=onboarding.ROOT, ready=registered_first.identity_ready,
            observe=first.guest_verified, prepare=objects.admitted_candidate,
            upload=publisher._run_plan, store_objects=objects.publish, sleep=time.sleep,
-           snapshot=protected_snapshot):
+           snapshot=protected_snapshot, retire=retention.retire):
     require_context(env)
     if (project, prior_sha, sha) != (env["PROJECT"], env["PREVIOUS_SHA"], env["SOURCE_SHA"]):
         raise Blocked("Inputs differ from reviewed dispatch")
@@ -135,6 +157,9 @@ def update(project, prior_sha, sha, candidate, edge, *, client, bucket, s3, fenc
     plan = first.plan_worker(project, candidate, edge, sha, root=root)
     fence()
     pin()
+    retired = retire(s3, bucket, manifest, entries, prior_sha, guard=lambda: (fence(), pin()))
+    if retired:
+        print("PRIVATE_R2_UPDATE_RETIRED releases=" + ",".join(retired), flush=True)
     print("PRIVATE_R2_UPDATE_PHASE create-only-objects", flush=True)
     store_objects(s3, bucket, manifest, entries)
     first.verify_objects(s3, bucket, manifest, entries)
@@ -170,11 +195,18 @@ def update(project, prior_sha, sha, candidate, edge, *, client, bucket, s3, fenc
 def main():
     env = os.environ
     try:
-        require_context(env)
+        require_context(env, previous_required=bool(env.get("PREVIOUS_SHA")))
         project = env["PROJECT"]
         spec = private_r2.target(project)
         policy, private = onboarding.release_registration(project)
         source = admission.GithubEvidenceReader(policy, env.get("SOURCE_READ_TOKEN", ""), private=private)
+        client = pages.CloudflareClient({"CLOUDFLARE_ACCOUNT_ID": env["CLOUDFLARE_ACCOUNT_ID"],
+                                         "CLOUDFLARE_API_TOKEN": env["CLOUDFLARE_INVENTORY_READ_TOKEN"]})
+        env, nothing_to_do = resolve_previous(
+            env, policy, reader=source, live_sha=lambda: protected_snapshot(project, client)[1][0])
+        if nothing_to_do:
+            print("PRIVATE_R2_UPDATE_NOOP reason=" + nothing_to_do + " source_sha=" + env["SOURCE_SHA"])
+            return 0
         expected = admission.admit(source, env["SOURCE_SHA"], policy, allow_ancestor=True)
         def fence():
             if infra.head(infra.read_api) != env["REVIEWED_INFRA_SHA"]:
@@ -182,8 +214,6 @@ def main():
             if admission.admit(source, env["SOURCE_SHA"], policy, allow_ancestor=True) != expected:
                 raise Blocked("Source evidence changed")
             require_forward(source, policy, env["PREVIOUS_SHA"], env["SOURCE_SHA"])
-        client = pages.CloudflareClient({"CLOUDFLARE_ACCOUNT_ID": env["CLOUDFLARE_ACCOUNT_ID"],
-                                         "CLOUDFLARE_API_TOKEN": env["CLOUDFLARE_INVENTORY_READ_TOKEN"]})
         bucket = private_r2.Client(env, spec["bucket"])
         with tempfile.TemporaryDirectory(prefix="private-r2-update-", dir=env["RUNNER_TEMP"]) as directory:
             result = update(project, env["PREVIOUS_SHA"], env["SOURCE_SHA"], Path(directory)/"candidate",
@@ -191,8 +221,14 @@ def main():
                             fence=fence, env=env)
         print("PRIVATE_R2_UPDATED " + json.dumps(result, sort_keys=True))
         return 0
-    except Exception:
-        print("PRIVATE_R2_UPDATE_BLOCKED; inspect canonical before retry or rollback", file=sys.stderr)
+    except (Blocked, objects.PublishError) as exc:
+        # Both carry fixed messages of ours, never provider or credential detail.
+        print("PRIVATE_R2_UPDATE_BLOCKED: " + str(exc) + "; inspect canonical before retry or rollback",
+              file=sys.stderr)
+        return 1
+    except Exception as exc:
+        print("PRIVATE_R2_UPDATE_BLOCKED: " + type(exc).__name__
+              + "; inspect canonical before retry or rollback", file=sys.stderr)
         return 1
 
 

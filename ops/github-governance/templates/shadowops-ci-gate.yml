@@ -1,0 +1,27 @@
+# Template: copy the job into the workflow that runs on EVERY pull request.
+# That workflow must not use paths, paths-ignore or restrictive types filters.
+# Migration stages and rules: docs/github-governance.md
+jobs:
+  shadowops-ci-gate:
+    name: shadowops-ci-gate
+    # Without always(), a failed dependency skips this job and GitHub accepts a skipped check.
+    if: ${{ always() }}
+    needs: [REPLACE_WITH_EVERY_REQUIRED_JOB]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every dependency to succeed
+        shell: bash
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          # JSON list of job ids that may be skipped on purpose, for example ["backend"].
+          ALLOW_SKIPPED: '[]'
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          jq -e --argjson skippable "$ALLOW_SKIPPED" '
+            length > 0 and all(to_entries[];
+              .value.result == "success" or
+              (.value.result == "skipped" and (.key | IN($skippable[]))))
+          ' <<<"$NEEDS" >/dev/null || { echo "::error::A required job did not succeed"; exit 1; }

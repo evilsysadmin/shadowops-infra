@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/evilsysadmin/shadowops-infra/services/identity/password"
@@ -94,8 +95,18 @@ func (n *NativeAccounts) ready(ctx context.Context) bool {
 	return n != nil && n.issuer != nil && n.accounts != nil && ctx != nil && ctx.Err() == nil
 }
 
+// Only native staging enrollment and recovery use this policy. Login
+// continues accepting existing credentials; production has its own policy.
 func validNewPassword(candidate string) bool {
-	return len(candidate) <= 4096 && utf8.ValidString(candidate) && utf8.RuneCountInString(candidate) >= 15
+	if len(candidate) > 4096 || !utf8.ValidString(candidate) || utf8.RuneCountInString(candidate) < 8 {
+		return false
+	}
+	for _, r := range candidate {
+		if unicode.IsPunct(r) || unicode.IsSymbol(r) {
+			return true
+		}
+	}
+	return false
 }
 
 // Register returns a recovery secret ONCE, only after a majority insert. The

@@ -21,6 +21,9 @@ import identity_staging_atlas_pawn_action_release as predecessor
 
 
 CONFIG_ROOT = Path("/etc/shadowops/identity-staging")
+INVITE_CONFIG = str(CONFIG_ROOT / "atlas-registration-invite-service.json")
+LIFECYCLE_WRITER_CONFIG = str(CONFIG_ROOT / "atlas-lifecycle-v3-writer-service.json")
+LIFECYCLE_ENABLED_CONFIG = str(CONFIG_ROOT / "atlas-lifecycle-v3-enabled-service.json")
 
 
 class ReleasePolicy:
@@ -29,7 +32,7 @@ class ReleasePolicy:
         self.consumer = ConsumerPolicy(project, root=root)
         # Derive a fixed snapshot of admissible paths from reviewed registration,
         # never reconstruct a filesystem path from a Docker or journal string.
-        self._registered_paths = {}
+        self._registered_paths = {path:Path(path) for path in (INVITE_CONFIG,LIFECYCLE_WRITER_CONFIG,LIFECYCLE_ENABLED_CONFIG)}
         # The staging root portal has its explicit Identity registration, but
         # deliberately no generic game descriptor or publisher. ConsumerPolicy
         # must still admit the exact pending registration before a path exists.
@@ -157,28 +160,23 @@ class ReleasePolicy:
             raise AtlasTransitionBlocked("Distinct image and unchanged registered config required")
 
     def unchanged_image_config(self, active, supplied):
-        """Retain every active proof, origin and database-scoped connection."""
-        from identity_staging_atlas_consumer_config import _consumers, DATABASE_FIELDS
-        from identity_staging_atlas import _connection
+        """Retain every active proof, origin and reviewed database connection."""
+        from identity_staging_atlas_consumer_config import _consumers, DATABASE_FIELDS, LIFECYCLE_FIELDS, validate_active_atlas, ConsumerConfigBlocked
         self.consumer.callbacks_for(active)
         if (not isinstance(supplied, dict) or supplied.get("environment") != "staging"
-                or "registered_origins" in supplied
-                or active.get("mongo_privilege_mode") != "database-scoped"
-                or active.get("mongo_ca_pem") != ""):
+                or "registered_origins" in supplied):
             raise ActivationBlocked("Registered Atlas custody required")
         self.consumer._runtime_origins(supplied.get("consumers"))
         known = frozenset(self.consumer._callbacks)
         old, new = _consumers(active, known), _consumers(supplied, known)
         if not set(old) <= set(new) or any(new[k] != value for k, value in old.items()):
             raise ActivationBlocked("Active consumer custody differs")
-        excluded = DATABASE_FIELDS | {"consumers", "registered_origins"}
+        excluded = DATABASE_FIELDS | LIFECYCLE_FIELDS | {"consumers", "registered_origins"}
         if ({k: v for k, v in active.items() if k not in excluded}
                 != {k: v for k, v in supplied.items() if k not in excluded}):
             raise ActivationBlocked("Non-database custody changed")
-        app_host, app_user = _connection(active.get("mongo_uri"))
-        inv_host, inv_user = _connection(active.get("admin_inventory_mongo_uri"))
-        if app_host != inv_host or app_user == inv_user:
-            raise ActivationBlocked("Independent same-cluster Atlas users required")
+        try:validate_active_atlas(active,supplied)
+        except ConsumerConfigBlocked:raise ActivationBlocked("Registered Atlas custody required") from None
         return deepcopy(active)
 
     def image_checkpoint(self, directory, *, expected_uid=0):

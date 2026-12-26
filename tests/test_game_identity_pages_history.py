@@ -18,10 +18,11 @@ SHA = "a" * 40
 class FakeCloudflare:
     account = "f" * 32
 
-    def __init__(self, *, present=True, history_count=2, inject=None):
+    def __init__(self, *, present=True, history_count=2, inject=None, suffix=""):
         self.present = present
         self.history_count = history_count
         self.inject = inject
+        self.suffix = suffix
         self.calls = []
 
     def request(self, method, path, data=None):
@@ -29,7 +30,7 @@ class FakeCloudflare:
         if method != "GET" or data is not None:
             raise AssertionError("Cloudflare mutations are forbidden")
         name = path.split("/pages/projects/")[1].split("/")[0]
-        alias = name + ".pages.dev"
+        alias = name + self.suffix + ".pages.dev"
         if not self.present:
             return 404, None
         obj = {"name": name, "subdomain": alias,
@@ -61,10 +62,15 @@ def denied(url, method):
 class PagesHistoryTests(unittest.TestCase):
     def test_every_known_pages_game_is_in_inventory(self):
         expected = {(g.slug, g.environment, g.pages_project)
-                    for g in audit.exposure.GAMES if g.pages_project}
+                    for g in audit.exposure.GAMES + audit.exposure.HOLDING + audit.exposure.ADDITIONAL
+                    if g.pages_project}
         self.assertEqual({(g.slug, g.environment, g.pages_project)
                           for g in audit.projects()}, expected)
-        self.assertEqual(len(audit.projects()), 9)
+        self.assertEqual(len(audit.projects()), 12)
+        self.assertEqual(len({g.pages_project for g in audit.projects()}), 12)
+        self.assertIn(("tactics-of-matthias", "staging", "tactics-staging"), expected)
+        self.assertIn(("ShadowOps-black-protocol", "staging", "blackprotocol-staging"), expected)
+        self.assertIn(("universe-portal", "staging", "shadowops-universe-staging"), expected)
 
     def test_bounded_history_returns_main_current_and_old_aliases(self):
         cf = FakeCloudflare(history_count=2)
@@ -75,6 +81,24 @@ class PagesHistoryTests(unittest.TestCase):
         self.assertIn("current." + g.pages_project + ".pages.dev", hosts)
         self.assertIn("d0." + g.pages_project + ".pages.dev", hosts)
         self.assertEqual({m for m, _, _ in cf.calls}, {"GET"})
+
+    def test_provider_assigned_suffix_never_probes_guessed_foreign_alias(self):
+        g = next(g for g in audit.projects() if g.slug == "snooker-of-matthias")
+        cf = FakeCloudflare(suffix="-owned123")
+        seen = []
+        def check(url, method):
+            seen.append(url)
+            self.assertEqual(method, "GET")
+            self.assertIn("snooker-staging-owned123.pages.dev/", url)
+            self.assertNotIn("snooker-staging.pages.dev/", url)
+            return 404
+        report = audit.assess_one(cf, g, check)
+        self.assertEqual(len(seen), 8)
+        self.assertTrue(all("snooker-staging-owned123.pages.dev/" in url for url in seen))
+        self.assertFalse(any("snooker-staging.pages.dev/" in url for url in seen))
+        self.assertEqual(report["exposed_host_count"], 0)
+        self.assertEqual(report["state"], "NOT_FULLY_VERIFIED")
+        self.assertNotIn("owned123.pages.dev", json.dumps(report))
 
     def test_historic_anonymous_200_blocks_success_even_if_main_is_404(self):
         cf = FakeCloudflare()
@@ -222,6 +246,19 @@ class PagesHistoryTests(unittest.TestCase):
         self.assertEqual(opener.request.get_method(), "GET")
         self.assertEqual(opener.timeout, 8)
         self.assertNotIn("team.cloudflareaccess.com", repr(response))
+
+    def test_http_success_never_reads_response_body(self):
+        from unittest.mock import Mock
+        opener = Mock()
+        response = Mock()
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        response.status = 200
+        opener.open.return_value = response
+        with patch.object(audit.urllib.request, "build_opener", return_value=opener):
+            self.assertEqual(audit.fetch_pages_guest("https://old.example.pages.dev/", "GET"),
+                             audit.GuestProbe(200, False))
+        response.read.assert_not_called()
 
     def test_cloudflare_status_is_safe_but_provider_text_stays_private(self):
         g = audit.projects()[0]

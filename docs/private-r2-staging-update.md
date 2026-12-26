@@ -4,7 +4,7 @@ The first publication workflow binds the isolated staging consumer and R2
 bucket exactly once. Subsequent releases must use
 `project-private-r2-update.yml`; never rerun the first binding.
 
-1. Produce an explicit admitted web export on the game's protected main.
+1. Every push to the game's protected main produces an admitted web export.
 2. Dispatch the Infra update on exact reviewed main, providing the project
    (`shadowops-black-protocol`), its currently published exact source SHA,
    the intended newer admitted source SHA and confirmation
@@ -15,10 +15,23 @@ bucket exactly once. Subsequent releases must use
    runtime upload and before one Worker-only Pages deploy.
 4. An exact canonical composite receipt and guest denial on canonical and
    old/new aliases is mandatory. The private release inventory remains
-   private. The prior deployment ID is printed before any write, and all
-   old R2 bytes remain. An ambiguous write is not retried; inspect the
-   canonical receipt and retain the prior deployment for an explicitly
-   reviewed rollback, never delete old objects as part of this update.
+   private. The prior deployment ID is printed before any write. An
+   ambiguous write or delete is not retried; inspect the canonical receipt
+   and the bucket before doing anything else.
+
+## Retention
+
+Old releases stay until the next one would not fit the bucket's 1 GiB
+budget. Only then, before uploading, the update deletes whole releases,
+oldest upload first and no more than the new one needs. It never deletes:
+
+- the release being published;
+- the live release, found by the source SHA stamped into its `index.html`;
+- the two most recently uploaded releases besides those.
+
+If the live release cannot be found, or the new release would still not fit,
+nothing is deleted and the update stops. A Pages rollback is only good for a
+deployment whose release is still in the bucket.
 
 The compiled Worker serves `/release.json` only after live session
 authorization. It contains the pinned source SHA, release identity and
@@ -27,3 +40,16 @@ game browser monitors its embedded export SHA, renews a transient 401
 silently once, and offers reload only on user request. A successful
 deployment receipt is not authenticated gameplay; confirm a real open
 tab sees a real newer release before marking the notification proven.
+
+## Delivery on push
+
+The shared staging signal (`docs/game-staging-notification.md`) requests this
+update after a green `web-export.yml` push run, with `previous_sha` empty. The
+publisher then reads the live source from the canonical deployment. It does
+nothing when the candidate is already live or live has moved past it, and every
+other check above applies unchanged.
+
+Bursts supersede: the game cancels its older export, and this workflow's
+concurrency group lets the running publication finish while only the newest
+request waits. This is deliberate and differs from the `queue: max` contract in
+`docs/game-deployment-queue.md`: intermediate builds are not wanted.

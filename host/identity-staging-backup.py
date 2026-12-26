@@ -84,6 +84,8 @@ def main():
         private_directory(STATE);private_directory(DIRECTORY)
         with (STATE/'deploy.lock').open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            from identity_staging_atlas_admission import require_no_lifecycle_exposure
+            require_no_lifecycle_exposure(STATE)
             bundle=operator_bundle(args[1]);container=mongo_container()
             if args[0]=='backup':
                 value=json.loads(mongo_script(container,export_script(bundle['mongo_root_password'])).strip())

@@ -51,3 +51,27 @@ jobs:
         run: python3 tests/identity_production_mongo_live_ci.py
       # The fixture itself owns a try/finally cleanup, including failure paths.
       # No secrets, environment approvals, DNS, OCI or external Mongo connection.
+
+  bounded-arm-capacity:
+    name: Disposable ARM64 single-CPU production Identity latency rehearsal
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    env:
+      CI: 'true'
+      IDENTITY_PRODUCTION_MONGO_LIVE_CI: '1'
+      IDENTITY_PRODUCTION_BOUNDED_CI: '1'
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python3 -m pip install --disable-pip-version-check --no-cache-dir 'pymongo==4.16.0'
+      - name: Isolated TLS Mongo and genuine production handler with CPU and RAM limits
+        run: python3 tests/identity_production_mongo_live_ci.py

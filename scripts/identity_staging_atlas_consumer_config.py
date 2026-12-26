@@ -2,12 +2,14 @@
 import base64
 from copy import deepcopy
 import re
+from urllib.parse import urlsplit
 
-from identity_staging_atlas import _connection, AtlasConfigurationError
+from identity_staging_atlas import _connection, normalize_atlas_uri, AtlasConfigurationError
 
 DATABASE_FIELDS = frozenset({
     "mongo_uri", "admin_inventory_mongo_uri", "mongo_ca_pem", "mongo_privilege_mode",
 })
+LIFECYCLE_FIELDS=frozenset({"admin_lifecycle_enabled","admin_lifecycle_mongo_uri"})
 PROOF = re.compile(r"soc1_[A-Za-z0-9_-]{43}\Z")
 
 
@@ -23,6 +25,38 @@ def _consumers(config, known):
             or len(set(values.values())) != len(values)):
         raise ConsumerConfigBlocked("Invalid independent consumer credentials")
     return values
+
+
+def validate_active_atlas(active,supplied):
+    """Preserve scoped lifecycle custody, never acquire writer from game Vault."""
+    if (active.get("mongo_ca_pem")!="" or type(active.get("admin_lifecycle_enabled",False)) is not bool
+            or supplied.get("admin_lifecycle_enabled",False) is not False
+            or supplied.get("admin_lifecycle_mongo_uri","")!=""):
+        raise ConsumerConfigBlocked("Unreviewed lifecycle custody")
+    mode=active.get("mongo_privilege_mode","")
+    writer=active.get("admin_lifecycle_mongo_uri","")
+    try:
+        runtime=active.get("mongo_uri")
+        inventory=active.get("admin_inventory_mongo_uri")
+        app_host,app_user=_connection(runtime)
+        inv_host,inv_user=_connection(inventory)
+        if app_host!=inv_host or app_user==inv_user:
+            raise ConsumerConfigBlocked("Independent same-cluster Atlas users required")
+        if mode=="database-scoped":
+            if writer or active.get("admin_lifecycle_enabled",False):
+                raise ConsumerConfigBlocked("Database scoped writer forbidden")
+        elif mode=="":
+            # Only the reviewed writer-bearing scoped runtime is a supported
+            # active predecessor. Mere missing privilege flag is not enough.
+            writer_host,writer_user=_connection(writer)
+            if (normalize_atlas_uri(writer)!=writer or writer_host!=app_host
+                    or len({app_user,inv_user,writer_user})!=3
+                    or len({urlsplit(uri).password for uri in (runtime,inventory,writer)})!=3):
+                raise ConsumerConfigBlocked("Independent scoped lifecycle writer required")
+        else:
+            raise ConsumerConfigBlocked("Unreviewed Atlas privilege mode")
+    except (AtlasConfigurationError,TypeError):
+        raise ConsumerConfigBlocked("Invalid Atlas connection custody") from None
 
 
 def candidate_config(active, vault_service, *, audience, registered, allow_dormant=False):
@@ -44,19 +78,11 @@ def candidate_config(active, vault_service, *, audience, registered, allow_dorma
     if (base64.urlsafe_b64encode(base64.urlsafe_b64decode(proof + "=")).decode().rstrip("=") != proof
             or proof == active.get("signing_seed")):
         raise ConsumerConfigBlocked("Independent canonical consumer proof required")
-    ignored = DATABASE_FIELDS | {"consumers"}
+    ignored = DATABASE_FIELDS | LIFECYCLE_FIELDS | {"consumers"}
     if ({k: v for k, v in active.items() if k not in ignored}
             != {k: v for k, v in vault_service.items() if k not in ignored}):
         raise ConsumerConfigBlocked("Non-database custody changed")
-    if active.get("mongo_ca_pem") != "" or active.get("mongo_privilege_mode") != "database-scoped":
-        raise ConsumerConfigBlocked("Database-scoped Atlas custody required")
-    try:
-        app_host, app_user = _connection(active.get("mongo_uri"))
-        inv_host, inv_user = _connection(active.get("admin_inventory_mongo_uri"))
-    except AtlasConfigurationError:
-        raise ConsumerConfigBlocked("Invalid Atlas connection custody") from None
-    if app_host != inv_host or app_user == inv_user:
-        raise ConsumerConfigBlocked("Independent same-cluster Atlas users required")
+    validate_active_atlas(active,vault_service)
     result = deepcopy(active)
     result["consumers"][audience] = new[audience]
     return result

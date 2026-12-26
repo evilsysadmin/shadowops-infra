@@ -64,6 +64,9 @@ test('workflow gates actual remote play behind protected manual staging approval
   assert.match(browser, /getByRole\('button', \{ name: 'Entrar y continuar' \}\)/);
   assert.match(browser, /getByLabel\('Usuario ShadowOps'\)/);
   assert.match(browser, /screenshotShowsFelt/);
+  assert.doesNotMatch(yml, /upload-artifact/);
+  assert.doesNotMatch(browser, /snooker-live-.*\.png|mkdirSync|writeFileSync|storageState|tracing\.start/);
+  assert.match(browser, /const png = await page\.screenshot\(\{\s*fullPage: true/);
   assert.match(browser, /api\/identity\/logout/);
   assert.match(browser, /api\/snooker\/logout/);
   assert.doesNotMatch(browser, /page\.route\(|ignoreHTTPSErrors|addCookies\(|setExtraHTTPHeaders\(/);

@@ -1,0 +1,8 @@
+# Fixed read-only registered backend inspector; no installer or shell.
+Cmnd_Alias SHADOWOPS_REGISTERED_BACKEND_PLAN = /usr/local/sbin/shadowops-registered-backend inspect *
+ocarun ALL=(root) NOPASSWD: SHADOWOPS_REGISTERED_BACKEND_PLAN
+
+# Pilot: only first transaction for Tactics, exact source and signed digest;
+# installed root wrapper independently checks all policy bytes and custody.
+Cmnd_Alias SHADOWOPS_REGISTERED_BACKEND_FIRST_TACTICS = /usr/local/sbin/shadowops-registered-backend first tactics-of-matthias *
+ocarun ALL=(root) NOPASSWD: SHADOWOPS_REGISTERED_BACKEND_FIRST_TACTICS

@@ -5,6 +5,11 @@ on:
       - '.github/workflows/oci-host-probe.yml'
       - '.github/actions/setup-oci-sdk/**'
       - 'scripts/oci_host_probe.py'
+      - 'scripts/oci_production_host_candidate.py'
+      - 'scripts/oci_production_host_load.py'
+      - 'tests/test_oci_production_host_load.py'
+      - 'scripts/cka_lab_free_capacity.py'
+      - 'tests/test_oci_production_host_candidate.py'
       - 'scripts/oci_control_plane.py'
       - 'tests/test_oci_host_probe.py'
       - 'tests/test_oci_probe_admission.py'
@@ -15,6 +20,11 @@ on:
       - '.github/workflows/oci-host-probe.yml'
       - '.github/actions/setup-oci-sdk/**'
       - 'scripts/oci_host_probe.py'
+      - 'scripts/oci_production_host_candidate.py'
+      - 'scripts/oci_production_host_load.py'
+      - 'tests/test_oci_production_host_load.py'
+      - 'scripts/cka_lab_free_capacity.py'
+      - 'tests/test_oci_production_host_candidate.py'
       - 'scripts/oci_control_plane.py'
       - 'tests/test_oci_host_probe.py'
       - 'tests/test_oci_probe_admission.py'
@@ -23,9 +33,17 @@ on:
       probe:
         description: Fixed, non-privileged A1 observation (never installs anything)
         type: choice
-        options: [host, chronicles-wrapper]
+        options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load]
         default: host
         required: true
+      request_id:
+        description: Correlation ID for production planning probes
+        type: string
+        required: false
+      infra_sha:
+        description: Exact protected main SHA for production planning probes
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -40,6 +58,8 @@ jobs:
         run: |
           python3 -m unittest discover -s tests -p 'test_oci_host_probe.py' -v
           python3 -m unittest discover -s tests -p 'test_oci_probe_admission.py' -v
+          python3 -m unittest discover -s tests -p 'test_oci_production_host_candidate.py' -v
+          python3 -m unittest discover -s tests -p 'test_oci_production_host_load.py' -v
       - run: python3 scripts/oci_host_probe.py self-test
 
   probe:
@@ -64,7 +84,7 @@ jobs:
       - name: Install pinned read-only OCI SDK
         uses: ./.github/actions/setup-oci-sdk
       - name: Probe the pinned existing A1 without sudo or workload changes
-        if: inputs.probe != 'chronicles-wrapper'
+        if: inputs.probe == 'host'
         run: python scripts/oci_host_probe.py run
       - name: Reject a superseded Infra main before inspecting the Chronicles wrapper
         if: inputs.probe == 'chronicles-wrapper'
@@ -111,3 +131,62 @@ jobs:
             printf '\n**Verification invalidated:** protected main advanced during the OCI observation.\n' >> "$GITHUB_STEP_SUMMARY"
             exit 65
           }
+      - name: Observe existing A1 production capacity without privileged access
+        if: inputs.probe == 'production-capacity'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$REQUEST_ID" =~ ^[1-9][0-9]{0,18}$ && "$INFRA_SHA" =~ ^[a-f0-9]{40}$ && "$INFRA_SHA" == "$GITHUB_SHA" ]] || exit 65
+          current="$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)"
+          [[ "$current" == "$INFRA_SHA" ]] || exit 65
+          python scripts/oci_host_probe.py capacity
+          current="$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)"
+          [[ "$current" == "$INFRA_SHA" ]] || {
+            echo 'A1_CAPACITY_OBSERVATION_SUPERSEDED' >&2
+            exit 65
+          }
+          printf 'SHADOWOPS_A1_CAPACITY_RECEIPT request_id=%s infra_sha=%s production_admission=not-verified\n' "$REQUEST_ID" "$INFRA_SHA"
+
+      - name: Observe dedicated production A1 placement without allocating compute
+        if: inputs.probe == 'production-candidate'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$REQUEST_ID" =~ ^[1-9][0-9]{0,18}$ && "$INFRA_SHA" =~ ^[a-f0-9]{40}$ && "$INFRA_SHA" == "$GITHUB_SHA" ]] || exit 65
+          current="$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)"
+          [[ "$current" == "$INFRA_SHA" ]] || exit 65
+          python scripts/oci_production_host_candidate.py
+          current="$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)"
+          [[ "$current" == "$INFRA_SHA" ]] || {
+            echo 'A1_PRODUCTION_CANDIDATE_SUPERSEDED' >&2
+            exit 65
+          }
+          printf 'SHADOWOPS_PRODUCTION_HOST_CANDIDATE_RECEIPT request_id=%s infra_sha=%s production_admission=not-verified\n' "$REQUEST_ID" "$INFRA_SHA"
+
+      - name: Observe existing A1 historical load without host access
+        if: inputs.probe == 'production-load'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$REQUEST_ID" =~ ^[1-9][0-9]{0,18}$ && "$INFRA_SHA" =~ ^[a-f0-9]{40}$ && "$INFRA_SHA" == "$GITHUB_SHA" ]] || exit 65
+          current="$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)"
+          [[ "$current" == "$INFRA_SHA" ]] || exit 65
+          python scripts/oci_production_host_load.py
+          current="$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)"
+          [[ "$current" == "$INFRA_SHA" ]] || {
+            echo 'A1_LOAD_OBSERVATION_SUPERSEDED' >&2
+            exit 65
+          }
+          printf 'SHADOWOPS_A1_LOAD_RECEIPT request_id=%s infra_sha=%s production_admission=not-verified\n' "$REQUEST_ID" "$INFRA_SHA"

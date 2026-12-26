@@ -83,6 +83,58 @@ def update(previous, candidate, *, prepare, release_helper, preflight, backup,
                    observation_factory=HostObservation, custody_factory=PrivateConfig)
 
 
+def lifecycle_restore_mode(active,state=STATE):
+    from identity_staging_atlas_admission import lifecycle_exposed
+    marker=lifecycle_exposed(state)
+    if not isinstance(active,dict):raise ActivationBlocked("Private lifecycle config required")
+    enabled=active.get("admin_lifecycle_enabled",False)
+    writer=active.get("admin_lifecycle_mongo_uri","")
+    if marker:
+        if enabled is not True or not writer or active.get("mongo_privilege_mode","")!="":
+            raise ActivationBlocked("Lifecycle exposure requires reviewed active scoped runtime")
+        return True
+    if enabled or writer:
+        raise ActivationBlocked("Lifecycle transition requires reconciliation")
+    return False
+
+
+def verify_lifecycle_timer_units():
+    """Compare exact installed systemd unit bytes to the root-owned checkout."""
+    from identity_staging_host_catalog import trusted_catalog_root
+    from identity_staging_registered_reader_policy import read_installed
+    root=trusted_catalog_root()
+    if root!=Path("/opt/shadowops-infra"):return False
+    for suffix in ("service","timer"):
+        source=f"host/identity-atlas-staging-backup-v3.{suffix}"
+        installed=f"/etc/systemd/system/identity-atlas-staging-backup-v3.{suffix}"
+        result=subprocess.run(["/usr/bin/git","--no-optional-locks","-C",str(root),
+            "-c","core.fsmonitor=false","-c","core.hooksPath=/dev/null","show","HEAD:"+source],
+            capture_output=True,timeout=20,env={"PATH":"/usr/bin:/bin","GIT_CONFIG_NOSYSTEM":"1","GIT_CONFIG_GLOBAL":"/dev/null"})
+        if result.returncode or len(result.stdout)>65536 or read_installed(installed,"644")!=result.stdout:return False
+    return True
+
+
+def lifecycle_timer_ready(executor=subprocess.run,unit_check=verify_lifecycle_timer_units):
+    try:
+        if unit_check() is not True:return False
+        for suffix in ("service","timer"):
+            name=f"identity-atlas-staging-backup-v3.{suffix}"
+            result=executor(["/usr/bin/systemctl","show",name,"--no-pager","--all",
+                "--property=FragmentPath,DropInPaths,ActiveState,UnitFileState"],
+                capture_output=True,text=True,timeout=10,env={"PATH":"/usr/sbin:/usr/bin:/sbin:/bin"})
+            if result.returncode!=0 or not isinstance(result.stdout,str) or len(result.stdout)>4096:return False
+            items=[line.split("=",1) for line in result.stdout.splitlines()]
+            if len(items)!=4 or any(len(row)!=2 for row in items):return False
+            values=dict(items)
+            if set(values)!={"FragmentPath","DropInPaths","ActiveState","UnitFileState"} or values["DropInPaths"]!="":
+                return False
+            if values["FragmentPath"]!="/etc/systemd/system/"+name:return False
+            if suffix=="timer" and (values["UnitFileState"]!="enabled" or values["ActiveState"]!="active"):return False
+        return True
+    except Exception:
+        return False
+
+
 def _update(previous, candidate, *, prepare, release_helper, preflight, backup,
             vault_service, image_admitted, lock, check_shared, restore, runner,
             compose, checkpoint, pair_policy, activation, observation_factory, custody_factory,
@@ -111,6 +163,7 @@ def _update(previous, candidate, *, prepare, release_helper, preflight, backup,
             raise ActivationBlocked("Expected previous release differs")
         custody = custody_factory(prepare)
         active = custody.load(previous["config"])
+        use_v3=lifecycle_restore_mode(active,STATE)
         supplied = deepcopy(vault_service())
 
         def custody_ready():
@@ -120,6 +173,12 @@ def _update(previous, candidate, *, prepare, release_helper, preflight, backup,
 
         def restore_ready():
             nonlocal restore_checked
+            if use_v3:
+                from identity_staging_atlas_backup_v3 import require_installed_v3_restore
+                if not lifecycle_timer_ready():
+                    raise ActivationBlocked("Lifecycle backup timer not verified")
+                require_installed_v3_restore(active,STATE)
+                return True
             # Only the initial admission may renew the receipt. The final
             # gate remains read-only and refuses any changed/expired evidence.
             if not restore_checked:
@@ -400,14 +459,35 @@ def upgrade_active_image(old_sha, old_digest, new_sha, new_digest, *, prepare, r
                    include_pawn_action=True)
 
 
-def upgrade_registered_portal_image(old_sha, old_digest, new_sha, new_digest, *, root,
-                                    prepare, release_helper, preflight, backup, vault_service,
-                                    lock=exclusive, check_shared=verify_shared_a1_containers,
-                                    restore=require_atlas_restore_evidence, runner=observe_run):
-    """Explicit image-only upgrade on the exact active portal registered mount."""
+def upgrade_registered_portal_image(old_sha, old_digest, new_sha, new_digest, **helpers):
+    """Retain the existing portal-only entrypoint."""
+    return upgrade_registered_image("universe-portal", old_sha, old_digest, new_sha, new_digest, **helpers)
+
+
+def upgrade_registered_image(project, old_sha, old_digest, new_sha, new_digest, *, root,
+                             prepare, release_helper, preflight, backup, vault_service,
+                             lock=exclusive, check_shared=verify_shared_a1_containers,
+                             restore=require_atlas_restore_evidence, runner=observe_run):
+    """Image-only upgrade on the exact active mount of a reviewed project.
+
+    The guarded update compares the observed live release with this exact
+    registered path before any mutation; an older active audience alone is
+    insufficient. No config, consumer, database or production changes.
+    """
     from project_registered_identity_transition import ReleasePolicy
-    policy = ReleasePolicy("universe-portal", root=root)
-    previous = {"config": policy.candidate_config, "source_sha": old_sha, "digest": old_digest}
+    policy = ReleasePolicy(project, root=root)
+    # Validate the immutable pair before any host observation.
+    placeholder = {"config": policy.candidate_config, "source_sha": old_sha, "digest": old_digest}
+    policy.check_image_pair(placeholder, {**placeholder, "source_sha": new_sha, "digest": new_digest})
+    from project_registered_identity_transition import INVITE_CONFIG, LIFECYCLE_ENABLED_CONFIG
+    # The normal registered mount is project-specific. Invitation activation
+    # uses a fixed shared mount, which may be retained by an explicit upgrade.
+    observed = HostObservation(runner, registered_policy=policy).observe()
+    if observed["config"] not in (policy.candidate_config, INVITE_CONFIG, LIFECYCLE_ENABLED_CONFIG):
+        raise ActivationBlocked("Expected previous release differs")
+    previous = {"config": observed["config"], "source_sha": old_sha, "digest": old_digest}
+    if observed != previous:
+        raise ActivationBlocked("Expected previous release differs")
     candidate = {**previous, "source_sha": new_sha, "digest": new_digest}
     policy.check_image_pair(previous, candidate)
     return _update(previous, candidate, prepare=prepare, release_helper=release_helper,
@@ -422,6 +502,59 @@ def upgrade_registered_portal_image(old_sha, old_digest, new_sha, new_digest, *,
                    custody_factory=lambda helper: PrivateConfig(helper, candidate_source=policy.candidate_config,
                                                                 registered_policy=policy),
                    registered_policy=policy)
+
+
+def reconcile_registration_invite(source_sha, digest, *, root, prepare, release_helper,
+                                  preflight, backup, vault_service, lock=exclusive,
+                                  check_shared=verify_shared_a1_containers,
+                                  restore=require_atlas_restore_evidence, runner=observe_run):
+    """Initial invite activation, staging only, same signed live image."""
+    from identity_staging_invite_activation import InviteReleasePolicy, FIELD, initial_invitation_transition
+    policy = InviteReleasePolicy(root=root)
+    observation = HostObservation(runner, registered_policy=policy)
+    previous = observation.observe()
+    if previous["source_sha"] != source_sha or previous["digest"] != digest:
+        raise ActivationBlocked("Expected previous release differs")
+    custody = PrivateConfig(prepare, candidate_source=policy.candidate_config, registered_policy=policy)
+    admitted = lambda item: verify_image(item, registered_policy=policy)
+    with lock(STATE):
+        prepare.trusted_dir(ROOT)
+        prepare.trusted_dir(STATE)
+        journal = policy.checkpoint(STATE)
+        if journal.path.exists() or journal.path.is_symlink():
+            raise ActivationBlocked("Pending Atlas transition")
+        check_shared()
+        # Idempotent success is read-only and requires exact live custody,
+        # image attestation, public release and every active callback.
+        if observation.observe() != previous:
+            raise ActivationBlocked("Expected previous release differs")
+        active = custody.load(previous["config"])
+        supplied = deepcopy(vault_service())
+        if FIELD in active:
+            if (not supplied.get(FIELD) or supplied.get(FIELD) != active[FIELD]
+                    or policy.unchanged_image_config(active, supplied) != active
+                    or admitted(previous) is not True
+                    or observation.public_sha() != source_sha
+                    or observation.callbacks_ready(policy.consumer.callbacks_for(active)) is not True
+                    or observation.observe() != previous
+                    or custody.load(previous["config"]) != active
+                    or vault_service() != supplied):
+                raise ActivationBlocked("Existing invitation configuration differs")
+            return {"status": "already-configured-callbacks-verified",
+                    "source_sha": source_sha, "digest": digest}
+    candidate = initial_invitation_transition(previous, source_sha, digest, policy=policy)
+    # _update reacquires the same lock, reobserves exact release, verifies
+    # immutable config and rollback/restore evidence before any activation.
+    result = _update(previous, candidate, prepare=prepare, release_helper=release_helper,
+        preflight=preflight, backup=backup, vault_service=vault_service,
+        image_admitted=admitted, lock=lock, check_shared=check_shared, restore=restore, runner=runner,
+        compose=lambda item, *, operation: compose_run(item, operation=operation, registered_policy=policy),
+        checkpoint=policy.checkpoint, pair_policy=policy.check_pair,
+        activation=policy.activate, registered_policy=policy,
+        observation_factory=lambda active_runner: HostObservation(active_runner, registered_policy=policy),
+        custody_factory=lambda helper: PrivateConfig(helper, candidate_source=policy.candidate_config,
+                                                      registered_policy=policy))
+    return {**result, "status": "activated"}
 
 
 def update_registered(project, previous, candidate, *, root, prepare, release_helper, preflight, backup,
@@ -449,16 +582,21 @@ def update_registered(project, previous, candidate, *, root, prepare, release_he
 def reconcile_registered(project, *, root, prepare, release_helper, preflight, backup,
                          vault_service, lock=exclusive, check_shared=verify_shared_a1_containers,
                          restore=require_atlas_restore_evidence, runner=observe_run,
-                         verify_only=False):
+                         verify_only=False, expected_release=None):
     """Discover the exact config-only transition using the shared locked operator.
 
     Trusted root/custody and operator authority remain caller responsibilities.
     No caller-supplied release path or digest, no new Vault write or CLI.
     """
-    from project_registered_identity_transition import ReleasePolicy
+    from project_registered_identity_transition import ReleasePolicy, SHA, DIGEST
     policy = ReleasePolicy(project, root=root)
     if not callable(vault_service) or type(verify_only) is not bool:
         raise ActivationBlocked("Independent custody and explicit mode required")
+    if expected_release is not None:
+        if (not isinstance(expected_release, tuple) or len(expected_release) != 2
+                or any(not isinstance(value, str) for value in expected_release)
+                or not SHA.fullmatch(expected_release[0]) or not DIGEST.fullmatch(expected_release[1])):
+            raise ActivationBlocked("Exact registered release required")
     with lock(STATE):
         prepare.trusted_dir(ROOT)
         prepare.trusted_dir(STATE)
@@ -471,9 +609,18 @@ def reconcile_registered(project, *, root, prepare, release_helper, preflight, b
         observation = HostObservation(runner, registered_policy=policy)
         previous = observation.observe()
         policy.check_release(previous)
+        if expected_release is not None and (previous["source_sha"], previous["digest"]) != expected_release:
+            raise ActivationBlocked("Expected previous release differs")
         custody = PrivateConfig(prepare, candidate_source=policy.candidate_config,
                                 registered_policy=policy)
         active = custody.load(previous["config"])
+        if expected_release is not None:
+            # The delegated path is explicitly post-lifecycle-v3. Even an
+            # idempotent no-op must verify the live safety fence and restore.
+            from identity_staging_atlas_backup_v3 import require_installed_v3_restore
+            if not lifecycle_restore_mode(active, STATE) or not lifecycle_timer_ready():
+                raise ActivationBlocked("Lifecycle backup timer not verified")
+            require_installed_v3_restore(active, STATE)
         supplied = deepcopy(vault_service())
         audience = policy.consumer.audience
         callbacks = policy.consumer.callbacks_for(active)

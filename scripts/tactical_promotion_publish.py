@@ -75,6 +75,7 @@ _ADMISSION_REASONS = {
     "No green exact-main source CI push run": "source-ci-not-green",
     "Source CI job evidence missing": "source-ci-jobs",
     "Unique source job required: validate": "source-ci-jobs",
+    "Unexpected source CI job layout": "source-ci-jobs",
     "Source CI job not green": "source-ci-jobs",
     "Source CI step evidence unavailable": "source-ci-steps",
     "Required source CI step skipped": "source-ci-steps",

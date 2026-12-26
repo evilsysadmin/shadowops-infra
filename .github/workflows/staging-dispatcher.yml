@@ -1,0 +1,71 @@
+name: Staging owner dispatcher
+on:
+  issue_comment:
+    types: [created]
+permissions: {}
+jobs:
+  dispatch:
+    # Filter before allocation: arbitrary issues/comments cannot consume a runner.
+    if: >-
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.repository_id == '1421049151' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == '1' &&
+      github.actor == 'evilsysadmin' &&
+      github.triggering_actor == 'evilsysadmin' &&
+      github.event.sender.id == 12677236 &&
+      github.event.comment.user.id == 12677236 &&
+      github.event.comment.author_association == 'OWNER' &&
+      github.event.issue.user.id == 12677236 &&
+      github.event.issue.author_association == 'OWNER' &&
+      github.event.issue.state == 'open' &&
+      !github.event.issue.pull_request &&
+      vars.SHADOWOPS_STAGING_DISPATCH_ISSUE != '' &&
+      format('{0}', github.event.issue.number) == vars.SHADOWOPS_STAGING_DISPATCH_ISSUE &&
+      (startsWith(github.event.comment.body, '/shadowops staging identity-probe ') ||
+      startsWith(github.event.comment.body, '/shadowops staging invite-verify ') ||
+      startsWith(github.event.comment.body, '/shadowops staging identity-upgrade ') ||
+      startsWith(github.event.comment.body, '/shadowops staging identity-image-build ') ||
+      startsWith(github.event.comment.body, '/shadowops staging pawn-presence-verify ') ||
+      startsWith(github.event.comment.body, '/shadowops staging a1-production-capacity ') ||
+      startsWith(github.event.comment.body, '/shadowops staging a1-production-candidate ') ||
+      startsWith(github.event.comment.body, '/shadowops staging a1-production-load ') ||
+      startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-role-plan ') ||
+      startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-role-prepare ') ||
+      startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-role-principals ') ||
+      startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-role-writer ') ||
+      startsWith(github.event.comment.body, '/shadowops staging identity-consumer-inspect ') ||
+      startsWith(github.event.comment.body, '/shadowops staging identity-consumer-reconcile ') ||
+      startsWith(github.event.comment.body, '/shadowops staging backend-first ') ||
+      startsWith(github.event.comment.body, '/shadowops staging backend-dns ') ||
+      startsWith(github.event.comment.body, '/shadowops staging backend-r2-bucket ') ||
+      startsWith(github.event.comment.body, '/shadowops staging backend-r2-release ') ||
+      startsWith(github.event.comment.body, '/shadowops staging backend-prepare ') ||
+      startsWith(github.event.comment.body, '/shadowops staging backend-tunnel-inspect ') ||
+      startsWith(github.event.comment.body, '/shadowops staging backend-plan ') ||
+      startsWith(github.event.comment.body, '/shadowops staging backend-mongo-prepare ') ||
+      startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-v3-verify ') ||
+      startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-v3-refresh ') ||
+      startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-v3-prepare ') ||
+      startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-v3-stage-writer ') ||
+      startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-v3-scope ') ||
+      startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-v3-enable '))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      issues: read
+      actions: write
+    concurrency:
+      group: staging-dispatch-${{ github.event.comment.id }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate owner event and submit only the fixed reviewed operation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+        run: python3 -B scripts/staging_dispatch.py dispatch
