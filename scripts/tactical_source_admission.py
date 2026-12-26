@@ -11,6 +11,7 @@ import sys
 import zipfile
 
 import project_release_admission as shared
+import project_player_release_notes as player_notes
 
 SOURCE = "evilsysadmin/tactical-shadowops"
 WORKFLOW = "ci.yml"
@@ -66,7 +67,7 @@ def load_verified_archive(path: Path, digest: str) -> tuple[dict, bytes]:
                     raise AdmissionError("Unsafe Tactical distribution entry")
                 name = p.as_posix()
                 if name in names or not (
-                    name in {"index.html", "release.json"}
+                    name in {"index.html", "release.json", player_notes.PATH}
                     or (len(p.parts) == 2 and p.parts[0] == "assets"
                         and p.suffix in {".js", ".css", ".svg", ".png", ".woff2", ".webp", ".jpg", ".jpeg", ".wasm", ".ico"})
                     or (2 <= len(p.parts) <= 6 and p.parts[0] == "art"
@@ -78,6 +79,8 @@ def load_verified_archive(path: Path, digest: str) -> tuple[dict, bytes]:
                     or name == "audio/sfx/SOURCES.md"
                 ):
                     raise AdmissionError("Unexpected file in source distribution")
+                if name == player_notes.PATH and item.file_size > player_notes.MAX_BYTES:
+                    raise AdmissionError("Player release notes exceed budget")
                 names.add(name)
                 total += item.file_size
                 if total > MAX_UNPACKED:

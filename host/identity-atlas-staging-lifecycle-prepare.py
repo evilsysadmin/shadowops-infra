@@ -1,5 +1,5 @@
 #!/opt/shadowops/oci-venv/bin/python -I
-"""Root-only first candidate staging setup. Never changes the running service."""
+"""Root-only staging candidate setup or active backup reader rebind. Never changes the running service."""
 import base64
 import importlib.machinery
 import importlib.util
@@ -184,15 +184,31 @@ def replace_backup_reader(path,previous,desired,*,prepare,verify_prior=verify_ba
 
 
 def prepare_locked(reader,reader_fingerprint,*,observe,load_active,read_bundle,prepare,
-                   preflight,admit_image,shared,network_command=output,schema=None,
-                   service_path=SERVICE,backup_path=BACKUP,nonce=None):
-    from identity_staging_lifecycle_host_candidate import derive,verify_schema
+                   preflight,admit_image,shared,lifecycle_exposed,timer_ready,reader_ready,
+                   network_command=output,schema=None,service_path=SERVICE,backup_path=BACKUP,nonce=None):
+    from identity_staging_lifecycle_host_candidate import derive,derive_active_backup,verify_schema
     schema=schema or verify_schema
     shared()
     previous=observe()
     active=load_active(previous["config"])
     check(admit_image(previous) is True)
     bundle=read_bundle()
+    if lifecycle_exposed():
+        # After the durable exposure fence, never reconstruct a service
+        # candidate or run schema operations. Only the existing fixed backup
+        # config may change its two nonsecret reader fields.
+        check(timer_ready() is True and reader_ready() is True)
+        backup=derive_active_backup(active,bundle,reader,reader_fingerprint)
+        exists,prior=inspect_backup_rebind(backup_path,backup,prepare=prepare)
+        check(exists and observe()==previous and load_active(previous["config"])==active
+              and read_bundle()==bundle and lifecycle_exposed() and timer_ready() is True and reader_ready() is True)
+        if prior is not None:replace_backup_reader(backup_path,prior,backup,prepare=prepare)
+        check(validate_existing(backup_path,backup,0,prepare=prepare))
+        check(observe()==previous and load_active(previous["config"])==active
+              and read_bundle()==bundle and lifecycle_exposed() and timer_ready() is True and reader_ready() is True)
+        shared()
+        return ("IDENTITY_LIFECYCLE_ACTIVE_BACKUP_READER status="+("rebound" if prior is not None else "current")
+                +" reader_sha="+reader+" source_sha="+previous["source_sha"]+" digest="+previous["digest"])
     service,backup=derive(active,bundle,reader,reader_fingerprint)
     # Both destinations must be safe and inactive before either is created.
     service_exists=validate_existing(service_path,service,65532,prepare=prepare)
@@ -236,6 +252,8 @@ def main():
         for path in LIB.glob("*.py"):trusted(path)
         sys.path.insert(0,str(LIB))
         from identity_staging_atlas_lock import exclusive
+        from identity_staging_atlas_admission import lifecycle_exposed
+        from radar_atlas_host_operator import lifecycle_timer_ready
         from radar_atlas_host_observation import HostObservation
         from radar_atlas_private_config import PrivateConfig
         from project_registered_identity_transition import ReleasePolicy
@@ -258,7 +276,9 @@ def main():
                 return probe._execute_fixed(previous["digest"],previous["source_sha"],probe.run,None,path)
             result=prepare_locked(reader,fingerprint,observe=observation.observe,load_active=private.load,
                 read_bundle=read_candidate,prepare=prepare,preflight=preflight,
-                admit_image=lambda release:verify_image(release,registered_policy=policy),shared=verify_shared_a1_containers)
+                admit_image=lambda release:verify_image(release,registered_policy=policy),shared=verify_shared_a1_containers,
+                lifecycle_exposed=lambda:lifecycle_exposed(STATE),timer_ready=lifecycle_timer_ready,
+                reader_ready=lambda:verify_policy(reader)==fingerprint)
             check(verify_policy(reader)==fingerprint)
             print(result)
         return 0

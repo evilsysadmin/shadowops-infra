@@ -22,6 +22,7 @@ import zipfile
 import project_onboarding as onboarding
 import project_private_r2 as private_r2
 import project_release_admission as admission
+import project_player_release_notes as notes
 
 PAGES_FILE_LIMIT = 25 * 1024 * 1024
 MAX_FILE = 64 * 1024 * 1024
@@ -38,6 +39,7 @@ CONTENT_TYPES = {
     "index.apple-touch-icon.png": "image/png",
     "index.audio.worklet.js": "text/javascript; charset=utf-8",
     "index.audio.position.worklet.js": "text/javascript; charset=utf-8",
+    notes.PATH: "application/json; charset=utf-8",
 }
 REQUIRED = frozenset({"index.html", "index.js", "index.wasm", "index.pck"})
 VITE_ASSET = re.compile(r"assets/[A-Za-z0-9][A-Za-z0-9_-]{0,80}-[A-Za-z0-9_-]{8,32}\.(js|css|png|webp|woff2)\Z")
@@ -160,7 +162,8 @@ def load_archive(path, digest, max_zip, profile=private_r2.PROFILE):
                 mode = stat.S_IFMT(info.external_attr >> 16)
                 if (info.is_dir() or info.flag_bits & 1 or mode not in (0, stat.S_IFREG)
                         or info.orig_filename != name or not content_type(profile, name)
-                        or name in contents or not 0 < info.file_size <= max_file):
+                        or name in contents or not 0 < info.file_size <= max_file
+                        or (name == notes.PATH and info.file_size > notes.MAX_BYTES)):
                     raise PackageError("Unexpected, unsafe or duplicate private R2 entry")
                 total += info.file_size
                 if total > max_bytes:
@@ -188,6 +191,13 @@ def manifest(ctx, contents, source_sha, artifact):
         raise PackageError("Admitted source artifact receipt required")
     profile = ctx.get("profile", private_r2.PROFILE)
     validate_contents(profile, contents)
+    if notes.PATH in contents:
+        if ctx["project"] != "shadowops-black-protocol":
+            raise PackageError("Player release notes not admitted for this project")
+        try:
+            notes.validate(contents[notes.PATH], source_sha)
+        except ValueError:
+            raise PackageError("Invalid player release notes") from None
     digest = hashlib.sha256()
     hashes = {}
     for name, data in sorted(contents.items()):
@@ -270,7 +280,9 @@ def validate(project, destination, source_sha, *, root=onboarding.ROOT):
         _, maximum, max_file, max_bytes = limits(ctx["profile"])
         if len(entries) > maximum or any(p.is_symlink() or not p.is_file()
                 or not content_type(ctx["profile"], p.relative_to(runtime).as_posix())
-                or not 0 < p.stat().st_size <= max_file for p in entries):
+                or not 0 < p.stat().st_size <= max_file
+                or (p.relative_to(runtime).as_posix() == notes.PATH and p.stat().st_size > notes.MAX_BYTES)
+                for p in entries):
             raise PackageError("Unexpected candidate runtime entry")
         if sum(p.stat().st_size for p in entries) > max_bytes:
             raise PackageError("Expanded private R2 candidate over budget")
