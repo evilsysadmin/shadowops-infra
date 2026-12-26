@@ -10,6 +10,7 @@ import zipfile
 
 import project_release_admission as admission
 import project_release_manifest as manifests
+import project_player_release_notes as player_notes
 
 MAX_FILE = 25 * 1024 * 1024
 MAX_BYTES = 50 * 1024 * 1024
@@ -44,6 +45,14 @@ def prepare(zip_path, zip_digest, sha, dest, *, application, authentication,
         if (len(names) != len(set(names)) or "_worker.js" in names
                 or any(not _safe_name(name) for name in names)):
             raise error("Unsafe protected-web source path")
+        if player_notes.PATH in names:
+            try:
+                info = candidate.getinfo(player_notes.PATH)
+                if info.file_size > player_notes.MAX_BYTES:
+                    raise ValueError()
+                player_notes.validate(candidate.read(info), sha)
+            except (ValueError, KeyError):
+                raise error("Invalid player release notes") from None
         if dest.exists() or dest.is_symlink():
             raise error("Output directory already exists; cannot reuse stale release")
         edge = trusted_worker()
@@ -100,6 +109,11 @@ def verify(root, sha, zip_digest, *, application, authentication, trusted_worker
         total += len(data)
         if not manifests.matches_file(row, data) or len(data) > MAX_FILE:
             raise error("Release bytes differ from manifest")
+        if name == player_notes.PATH:
+            try:
+                player_notes.validate(data, sha)
+            except ValueError:
+                raise error("Invalid player release notes") from None
         if total > MAX_BYTES:
             raise error("Release total exceeds budget")
     if expected["_worker.js"]["sha256"] != manifests.digest(trusted_worker()):

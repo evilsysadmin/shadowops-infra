@@ -1,0 +1,69 @@
+# ShadowOps player-facing release notes
+
+The update notice should explain what a player gets, not expose commit messages,
+PR titles, internal incidents or private repository metadata. Notes are optional
+information, never release admission or permission to reload a game.
+
+## Contract v1
+
+The game can ship an optional root asset named `release-notes.json` in the
+same immutable distribution as its existing release receipt. At build time,
+stamp the exact source SHA already used for the candidate. Example (synthetic):
+
+```json
+{
+  "schema": 1,
+  "source_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "entries": [
+    {"id": "inventory-overlay", "kind": "improvement", "text": "El almacén se abre sin salir de la estancia."},
+    {"id": "inventory-mobile-scroll", "kind": "fix", "text": "El botón Cerrar vuelve a estar accesible en móvil."}
+  ]
+}
+```
+
+- Maintain a small, newest-first journal of reviewed player-facing entries in
+  the game repository. Stable unique IDs allow a player returning after several
+  versions to see entries missing from the journal embedded in their running
+  bundle. Do not edit an existing ID into a different change. Retain at most 12
+  entries, 160 Unicode characters per text and 4096 bytes on the wire.
+- Kinds: `new`, `improvement`, `fix`. Plain text only; no URLs, HTML, external
+  fetching, private data, automatic commit messages, credentials, or detailed
+  security findings. Write the Spanish player-facing summary during PR review.
+- Use the existing exact-SHA manifest/publisher. For protected-web-v1, the file
+  is covered by the existing SHA-256/size table in `release.json`; no release
+  schema change, new public artifact, external service, or new token is needed.
+  The initial optional path is admitted only by the Tactical source adapter.
+  Invalid or mismatched notes in a candidate are rejected before extraction.
+  Historical candidates without notes remain valid and rollback-able.
+
+## Browser behavior
+
+Compare the existing protected release receipt with the running build as
+before. If it differs and its file manifest includes the notes asset, fetch that
+same-origin path with no-store, same-origin credentials, redirects disabled,
+and an eight-second timeout. Bound the body, verify size and SHA-256 against the
+already observed receipt and require its exact source SHA. Never treat notes as
+proof that a release exists. If notes are absent, malformed, unavailable, stale,
+or the receipt changes between reads, show the ordinary update notice anyway.
+Never force a reload or change authentication or save behavior.
+
+Show up to 3 new entries relative to the running bundle's known IDs; optionally
+expand to the remaining bounded entries. For a legacy client without its prior
+journal, label these as **Novedades recientes**, not an exhaustive diff. If
+there are no new reviewed notes, do not claim no changes: show the ordinary
+notice with an honest fallback. Render text with textContent, not innerHTML.
+Keep dismiss/reload semantics and gameplay safe points unchanged.
+
+## Incremental adoption
+
+1. Deploy this backwards-compatible package support without a game change.
+2. Tactical pilot: genuine source build, notes from reviewed player-facing
+   history, browser regression covering new/old/missing/racing/malformed
+   metadata and desktop/mobile notice; verify real protected staging.
+3. Extend the existing adapters game by game (Pawn Action, Star Adventures,
+   Football, Chess Studio, Snooker, Bridge Squad, Chronicles, Black Protocol,
+   Tactics of Matthias), then portal if useful. Each must preserve its own
+   immutable manifest, safe reload, routing and rollback gates. Private-R2
+   Godot/Vite adapters explicitly need a bounded path+MIME policy; no fallback
+   to public Pages or generic JSON path allowance. No migration of deploy
+   standards, provider changes, or production writes in this feature rollout.
