@@ -9,6 +9,9 @@ const HOST = 'staging.pawnaction.shadowops.dpdns.org';
 const PREFIX = 'pawn-action/releases/';
 const RELEASE = /^[a-f0-9]{16}$/;
 const MAX_OBJECT_BYTES = 128 * 1024 * 1024;
+// Filled only from an exact, offline-validated candidate by the Worker packager.
+const PLAYER_NOTES = null;
+const NOTES_FILE = 'release-notes.json';
 const FILES = Object.freeze({
   'index.html': 'text/html; charset=utf-8',
   'index.js': 'text/javascript; charset=utf-8',
@@ -19,6 +22,7 @@ const FILES = Object.freeze({
   'index.apple-touch-icon.png': 'image/png',
   'index.audio.worklet.js': 'text/javascript; charset=utf-8',
   'index.audio.position.worklet.js': 'text/javascript; charset=utf-8',
+  'release-notes.json': 'application/json; charset=utf-8',
 });
 // Exact review-only overlays. Separate binding; no arbitrary R2 key construction.
 const ART_FILES = Object.freeze({
@@ -51,7 +55,8 @@ function canonical(url) {
 }
 function fileForPath(pathname) {
   const file = pathname === '/' ? 'index.html' : pathname.slice(1);
-  // Only the nine files present in the admitted Godot Web export. A future
+  if (file === NOTES_FILE && !PLAYER_NOTES) return null;
+  // Only the reviewed Godot Web export and optional pinned player notes. A future
   // asset-list expansion must be reviewed; no arbitrary release.json/pointers.
   return Object.hasOwn(FILES, file) && (pathname === '/' || pathname === '/' + file) ?
     file : null;
@@ -70,6 +75,8 @@ async function readPrivateAsset(env, file, method) {
   // r2.dev/custom domain. That inventory is a separate deployment preflight.
   if (!revision || !bucket || typeof bucket.get !== 'function' ||
     typeof bucket.head !== 'function') return json({error: 'access_unavailable'}, 503, method);
+  if (file === NOTES_FILE && PLAYER_NOTES?.release !== revision)
+    return json({error: 'access_unavailable'}, 503, method);
   const key = PREFIX + revision + '/' + file;
   let object;
   try {
@@ -86,6 +93,13 @@ async function readPrivateAsset(env, file, method) {
   // R2 streams are length-bound by their own metadata. Do not set a
   // synthetic Content-Length on a streamed Worker Response.
   const headers = {...SECURITY, 'Content-Type': FILES[file]};
+  if (file === NOTES_FILE) {
+    if (object.size !== PLAYER_NOTES.bytes) return json({error: 'access_unavailable'}, 503, method);
+    headers['X-Pawn-Action-Release'] = revision;
+    headers['X-ShadowOps-Source-Sha'] = PLAYER_NOTES.source_sha;
+    headers['X-ShadowOps-Notes-Sha256'] = PLAYER_NOTES.sha256;
+    headers['X-ShadowOps-Notes-Bytes'] = String(PLAYER_NOTES.bytes);
+  }
   // Identify the exact authenticated document that booted, not a later
   // pointer lookup. Navigation Timing exposes this Server-Timing metric
   // to the same-origin game; HEAD can compare the current admitted release.

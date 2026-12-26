@@ -77,3 +77,17 @@ el fichero participa en el identificador de contenido y el recibo privado de
 La descarga pasa por el mismo control de sesión, sin caché ni acceso anónimo.
 Los candidatos y Workers anteriores sin notas conservan sus bytes y recibos.
 El cliente debe tolerar ausencia o fallo de notas sin impedir Actualizar.
+
+## Pawn Action (private R2, navigation-bound release)
+
+El export incluye `release-notes.json` opcional y el SHA de fuente exacto.
+Infra valida el esquema común y el límite de tamaño antes de publicar; el hash
+de contenido de la versión incluye las notas. El Worker compila desde el
+candidato revalidado sólo el ID de release, SHA, hash y longitud de las notas.
+`/release-notes.json` se sirve únicamente si esa prueba coincide con el
+release que tiene enlazado el Worker, después de comprobar la sesión viva.
+La cabecera de release debe coincidir con la observada en el HEAD de la
+navegación actual; el navegador comprueba hash, longitud y SHA. Los campos
+son informativos y no autorizan la publicación ni la recarga.
+El antiguo release sin notas mantiene la ruta cerrada; no cambia
+`/release.json`, la renovación de sesión ni la protección contra aliases.
