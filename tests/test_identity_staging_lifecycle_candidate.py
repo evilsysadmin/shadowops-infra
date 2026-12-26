@@ -164,6 +164,20 @@ class CandidateEvidenceTests(unittest.TestCase):
         self.assertEqual(receipt,
             f'STAGING_DISPATCH_LIFECYCLE_CANDIDATE_PREPARED request_id=456 infra_sha={INFRA} reader_sha={READER} source_sha={INFRA} digest=sha256:{DIGEST}')
 
+    def test_active_backup_rebind_receipt_is_distinct_and_exact(self):
+        for status in ('rebound','current'):
+            output=f'IDENTITY_LIFECYCLE_ACTIVE_BACKUP_READER status={status} reader_sha={READER} source_sha={INFRA} digest=sha256:{DIGEST}'
+            value=candidate.exact_receipt('SUCCEEDED',SimpleNamespace(exit_code=0,text=output),READER,'prepare')
+            self.assertEqual(value,{'source_sha':INFRA,'digest':'sha256:'+DIGEST,'backup_reader':status})
+            for invalid in (output+'\nextra',output.replace(status,'rotated'),output.replace(READER,'f'*40)):
+                with self.assertRaises(ValueError):
+                    candidate.exact_receipt('SUCCEEDED',SimpleNamespace(exit_code=0,text=invalid),READER,'prepare')
+            with patch.object(candidate,'config_from_env',return_value={}):
+                receipt=candidate.operate({},admit=lambda env:('456',INFRA,READER,'prepare'),
+                    sources=lambda *args: {},run=lambda *args:value,sdk=Mock())
+            self.assertIn('STAGING_DISPATCH_LIFECYCLE_ACTIVE_BACKUP_READER',receipt)
+            self.assertIn('status='+status,receipt)
+
     def test_activation_receipt_cannot_be_substituted_for_another_phase(self):
         for mode in candidate.ACTIVATION_MODES:
             output=f'IDENTITY_LIFECYCLE_ACTIVATION_OK mode={mode} reader_sha={READER} source_sha={INFRA} digest=sha256:{DIGEST}'
