@@ -38,15 +38,32 @@ test('Pages aliases, spoofed hosts, and guest app files never reach static asset
  let served=0;
  for(const name of ['https://tactical-staging.pages.dev/',
                     'https://preview.tactical-staging.pages.dev/index.html',
+                    'https://preview.tactical-staging.pages.dev/release-notes.json',
                     'https://'+HOST+'.evil.test/']){
   assert.equal((await handle(new Request(name),env(()=>served++))).status,404);
  }
- for(const path of ['/','/index.html','/assets/game.js','/assets/game.css','/release.json']){
+ for(const path of ['/','/index.html','/assets/game.js','/assets/game.css','/release.json','/release-notes.json']){
   const res=await handle(url(path),env(()=>served++));
   assert.equal(res.status,401,path);
   assert.equal(res.headers.get('Cache-Control'),'no-store');
  }
  assert.equal(served,0);
+});
+test('player release notes are protected by the same live authenticated asset gate',async()=>{
+ const f=await signed(),body={schema:1,source_sha:'a'.repeat(40),entries:[]};
+ let served=0;
+ const appEnv={...env(),ASSETS:{fetch:async req=>{
+  served++;assert.equal(new URL(req.url).pathname,'/release-notes.json');
+  return Response.json(body);
+ }}};
+ const read=()=>handle(url('/release-notes.json',{headers:{Cookie:COOKIE+'='+f.jwt}}),appEnv,f.options);
+ assert.equal((await handle(url('/release-notes.json'),appEnv,f.options)).status,401);
+ assert.equal(served,0);
+ const granted=await read();
+ assert.equal(granted.status,200);assert.deepEqual(await granted.json(),body);
+ assert.equal(granted.headers.get('Cache-Control'),'no-store');
+ assert.equal(served,1);
+ f.revoke();assert.equal((await read()).status,401);assert.equal(served,1);
 });
 test('only 401 login/bootstrap is accessible to unauthenticated custom host',async()=>{
  const script=await (await handle(url('/_shadowops/session.js'),env())).text();

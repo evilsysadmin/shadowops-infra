@@ -156,6 +156,10 @@ def exact_receipt(state,content,reader,mode):
         require(match is not None)
         return {'source_sha':match.group(1),'digest':match.group(2)}
     if mode=='prepare':
+        active=re.fullmatch('IDENTITY_LIFECYCLE_ACTIVE_BACKUP_READER status=(rebound|current) reader_sha='+reader+
+                            ' source_sha=([a-f0-9]{40}) digest=(sha256:[a-f0-9]{64})',output[0])
+        if active is not None:
+            return {'source_sha':active.group(2),'digest':active.group(3),'backup_reader':active.group(1)}
         match=re.fullmatch('IDENTITY_LIFECYCLE_CANDIDATE_PREPARED reader_sha='+reader+
                            ' source_sha=([a-f0-9]{40}) digest=(sha256:[a-f0-9]{64})',output[0])
         require(match is not None)
@@ -211,6 +215,12 @@ def operate(env, *, admit=admitted, sources=source_admission, run=run_once, sdk=
                 ' infra_sha='+infra+' reader_sha='+reader+' mode='+mode+
                 ' source_sha='+digest['source_sha']+' digest='+digest['digest'])
     if mode=='prepare':
+        if isinstance(digest,dict) and set(digest)=={'source_sha','digest','backup_reader'}:
+            require(digest['backup_reader'] in ('rebound','current') and dispatch.SHA.fullmatch(digest['source_sha'])
+                    and dispatch.DIGEST.fullmatch(digest['digest']))
+            return ('STAGING_DISPATCH_LIFECYCLE_ACTIVE_BACKUP_READER request_id='+request+
+                    ' infra_sha='+infra+' reader_sha='+reader+' status='+digest['backup_reader']+
+                    ' source_sha='+digest['source_sha']+' digest='+digest['digest'])
         require(isinstance(digest,dict) and set(digest)=={'source_sha','digest'}
                 and dispatch.SHA.fullmatch(digest['source_sha']) and dispatch.DIGEST.fullmatch(digest['digest']))
         return ('STAGING_DISPATCH_LIFECYCLE_CANDIDATE_PREPARED request_id='+request+
