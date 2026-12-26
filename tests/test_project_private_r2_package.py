@@ -56,6 +56,25 @@ class PackageTests(unittest.TestCase):
         again = package.prepare(PROJECT, reordered, SHA, self.receipt(digest2), self.dir / "again")
         self.assertEqual(again["release"], value["release"])
 
+    def test_optional_notes_are_sha_bound_and_legacy_packages_remain_valid(self):
+        data = json.dumps({"schema": 1, "source_sha": SHA,
+                           "entries": [{"id": "menu", "kind": "fix", "text": "Mejora del menú."}]}).encode()
+        files = {**EXPORT, "release-notes.json": data}
+        path, digest = self.archive(files)
+        out = self.dir / "notes"
+        result = package.prepare(PROJECT, path, SHA, self.receipt(digest), out)
+        self.assertEqual(result["files"]["release-notes.json"]["sha256"], hashlib.sha256(data).hexdigest())
+        self.assertEqual(result["files"]["release-notes.json"]["bytes"], len(data))
+        self.assertEqual(package.validate(PROJECT, out, SHA), result)
+        for i, bad in enumerate((data.replace(SHA.encode(), b"f"*40), b"{}", b"x"*4097,
+                                  data.replace(b'"menu"', b'"<script>"'))):
+            path, digest = self.archive({**EXPORT, "release-notes.json": bad}, f"bad{i}.zip")
+            with self.assertRaises(package.PackageError):
+                package.prepare(PROJECT, path, SHA, self.receipt(digest), self.dir / f"bad{i}")
+        (out / "runtime/release-notes.json").write_bytes(data + b" ")
+        with self.assertRaises(package.PackageError):
+            package.validate(PROJECT, out, SHA)
+
     def test_digest_receipt_and_destination_are_exact(self):
         path, digest = self.archive()
         for receipt in (self.receipt("sha256:" + "0" * 64), self.receipt(digest, "f" * 40),
