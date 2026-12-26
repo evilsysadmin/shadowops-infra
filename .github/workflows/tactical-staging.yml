@@ -126,7 +126,13 @@ jobs:
             echo 'TACTICAL_REVISION_RECOVERY_SOURCE_SUPERSEDED' >&2
             exit 1
           }
-          if [[ -n "$QUEUED_SOURCE_SHA" ]]; then sha="$QUEUED_SOURCE_SHA"; fi
+          if [[ -n "$QUEUED_SOURCE_SHA" ]]; then
+            if [[ "$QUEUED_SOURCE_SHA" != "$sha" ]]; then
+              ancestor="$(gh api "repos/evilsysadmin/tactical-shadowops/compare/$QUEUED_SOURCE_SHA...$sha?per_page=1" --jq ".status == \"ahead\" and .ahead_by > 0 and .behind_by == 0 and .base_commit.sha == \"$QUEUED_SOURCE_SHA\" and .merge_base_commit.sha == \"$QUEUED_SOURCE_SHA\"")"
+              [[ "$ancestor" == true ]] || { echo 'TACTICAL_QUEUED_SOURCE_NOT_IN_MAIN' >&2; exit 1; }
+            fi
+            sha="$QUEUED_SOURCE_SHA"
+          fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - id: decide
         name: Reconcile current staging or dedicated first activation

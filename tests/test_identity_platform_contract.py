@@ -1,5 +1,6 @@
 """P0 platform identity topology tests: design-only, no network and no secrets."""
 import json
+import re
 from pathlib import Path
 import unittest
 from urllib.parse import urlsplit
@@ -41,6 +42,24 @@ class IdentityPlatformContractTests(unittest.TestCase):
         self.assertEqual(self.data["status"], "design-only-not-deployed")
         self.assertEqual(set(self.data["environments"]), {"staging", "production"})
         self.assertIn("/issues/287", self.data["issue"])
+
+    def test_admin_inventory_and_labels_cover_reviewed_staging_audiences(self):
+        expected = {a["audience"] for a in self.stage["consumers"]}
+        inventory = (ROOT / "services/identity/admininventory/inventory.go").read_text()
+        match = re.search(r"var accessApplications = \[\]string\{(.*?)\}", inventory, re.S)
+        self.assertIsNotNone(match)
+        audiences = re.findall(r'"([a-z0-9-]+)"', match.group(1))
+        self.assertEqual(len(audiences), len(set(audiences)))
+        self.assertEqual(set(audiences), expected)
+        ui = (ROOT / "services/identity/websession/assets/admin.js").read_text()
+        games = re.search(r"const gameLabels=\{(.*?)\};", ui).group(1)
+        other = re.search(r"const otherLabels=\{(.*?)\};", ui).group(1)
+        game_ids = set(re.findall(r"'([a-z0-9-]+)':", games))
+        other_ids = set(re.findall(r"'([a-z0-9-]+)':", other))
+        self.assertEqual(game_ids | other_ids, expected)
+        self.assertFalse(game_ids & other_ids)
+        self.assertEqual(other_ids, {"universe-portal", "cka-simulator", "cyberradar"})
+        self.assertEqual(len(game_ids), 10)
 
     def test_explicit_staging_only_consumers_and_distinct_environment_origins(self):
         stage = {a["audience"]: a["origin"] for a in self.stage["consumers"]}
