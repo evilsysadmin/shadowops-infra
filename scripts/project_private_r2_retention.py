@@ -19,12 +19,16 @@ class RetentionError(objects.PublishError):
     pass
 
 
-def live_marker(sha):
-    """The call the game's export stamps into index.html with its source SHA."""
-    return ("mountReleaseNotice(" + json.dumps(sha) + ");").encode()
+def live_markers(sha):
+    """The calls a game export may stamp into index.html with its source SHA.
+
+    Bare until Black Protocol added player notes, which it passes after the SHA.
+    """
+    call = "mountReleaseNotice(" + json.dumps(sha)
+    return ((call + ");").encode(), (call + ",document,window,").encode())
 
 
-def _serves(s3, bucket, key, marker):
+def _serves(s3, bucket, key, markers):
     try:
         body = s3.get_object(Bucket=bucket, Key=key)["Body"]
         try:
@@ -35,7 +39,7 @@ def _serves(s3, bucket, key, marker):
         raise RetentionError("Release entry page unreadable; nothing retired") from None
     if len(data) > MAX_INDEX:
         raise RetentionError("Release entry page too large; nothing retired")
-    return marker in data
+    return any(marker in data for marker in markers)
 
 
 def plan(s3, bucket, manifest, entries, live_sha):
@@ -49,9 +53,9 @@ def plan(s3, bucket, manifest, entries, live_sha):
     releases = {}
     for key in existing:
         releases.setdefault(objects.RELEASE_KEY.fullmatch(key).group(1), []).append(key)
-    marker = live_marker(live_sha)
+    markers = live_markers(live_sha)
     live = {release for release, keys in releases.items()
-            for key in keys if key.endswith("/index.html") and _serves(s3, bucket, key, marker)}
+            for key in keys if key.endswith("/index.html") and _serves(s3, bucket, key, markers)}
     if not live:
         raise RetentionError("Live release not found in the bucket; nothing retired")
     if any(key not in uploaded for key in existing):
