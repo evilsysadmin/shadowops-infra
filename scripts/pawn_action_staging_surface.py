@@ -34,6 +34,7 @@ DENIED = (
     "/_shadowops/session.js",
     "/api/pawn-action/session",
     "/release.json",
+    "/release-notes.json",
     "/pawn-action/current.json",
     "/pawn-slug-godot/current.json",
     "/pawn-action/releases/0000000000000000/index.wasm",

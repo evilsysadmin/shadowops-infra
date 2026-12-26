@@ -16,6 +16,7 @@ import tempfile
 import zipfile
 
 from pawn_action_source_admission import AdmissionError, SHA, verify_archive
+import project_player_release_notes as notes
 
 ORIGIN = "https://staging.pawnaction.shadowops.dpdns.org"
 PREFIX = "pawn-action"
@@ -49,6 +50,11 @@ def _build_manifest(contents: dict[str, bytes], source_sha: str, artifact_digest
         raise AdmissionError("Exact GitHub artifact digest required")
     if any(type(x) is not int or x <= 0 for x in (run_id, artifact_id)):
         raise AdmissionError("Positive source run and artifact IDs required")
+    if notes.PATH in contents:
+        try:
+            notes.validate(contents[notes.PATH], source_sha)
+        except ValueError:
+            raise AdmissionError("Invalid player release notes") from None
     digest = hashlib.sha256()
     total = 0
     hashes = {}
@@ -169,6 +175,8 @@ def validate(destination: Path, source_sha: str) -> dict:
         raise AdmissionError("Unexpected or missing candidate file")
     if set(p.name for p in destination.iterdir()) != {"runtime", "release.json"}:
         raise AdmissionError("Unexpected candidate root entry")
+    if any(p.relative_to(root).as_posix() == notes.PATH and p.stat().st_size > notes.MAX_BYTES for p in files):
+        raise AdmissionError("Player release notes exceed budget")
     contents = {p.relative_to(root).as_posix(): p.read_bytes() for p in files}
     expected = _build_manifest(contents, source_sha, origin["digest"], origin["runId"], origin["artifactId"])
     if manifest != expected:
