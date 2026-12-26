@@ -67,3 +67,13 @@ Keep dismiss/reload semantics and gameplay safe points unchanged.
    Godot/Vite adapters explicitly need a bounded path+MIME policy; no fallback
    to public Pages or generic JSON path allowance. No migration of deploy
    standards, provider changes, or production writes in this feature rollout.
+
+## Black Protocol (private R2 Godot)
+
+El perfil Godot admite únicamente el fichero opcional exacto `release-notes.json`
+para Black Protocol. El candidato valida tamaño, esquema y SHA antes de publicar;
+el fichero participa en el identificador de contenido y el recibo privado de
+`/release.json` incluye solo su hash y longitud. No expone claves ni rutas de R2.
+La descarga pasa por el mismo control de sesión, sin caché ni acceso anónimo.
+Los candidatos y Workers anteriores sin notas conservan sus bytes y recibos.
+El cliente debe tolerar ausencia o fallo de notas sin impedir Actualizar.

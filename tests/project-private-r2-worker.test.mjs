@@ -7,7 +7,7 @@ import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {webcrypto} from 'node:crypto';
+import {webcrypto,createHash} from 'node:crypto';
 
 const root=resolve(fileURLToPath(new URL('..',import.meta.url)));
 const dir=mkdtempSync(join(tmpdir(),'private-r2-worker-'));
@@ -114,6 +114,49 @@ test('authenticated release receipt matches the compiled build, no R2 read or al
  assert.equal((await gate.handle(await signed('/release.json',{headers:{Range:'bytes=0-3'}}),env(r2),options)).status,416);
  assert.deepEqual(r2.reads,[]);
 });
+test('optional notes are available only with live session and exact receipt; legacy has no notes route',async()=>{
+ const ndir=join(dir,'notes');
+ const nrelease=execFileSync('python3',['-c',`import sys,json
+sys.path[:0]=["scripts","tests"]
+from pathlib import Path
+import test_project_private_r2_worker as t
+import project_private_r2_worker as w
+root=Path(sys.argv[1]);root.mkdir()
+data=json.dumps({"schema":1,"source_sha":t.SHA,"entries":[{"id":"menu","kind":"fix","text":"Mejora del menú."}]}).encode()
+path,value=t.candidate(root,{**t.EXPORT,"release-notes.json":data})
+w.package_worker(t.PROJECT,path,root/"edge")
+print(value["release"])`,ndir],{cwd:root}).toString().trim();
+ const next=await import('file://'+join(ndir,'edge','_worker.js'));
+ const data=readFileSync(join(ndir,'candidate','runtime','release-notes.json'));
+ const key='releases/'+nrelease+'/release-notes.json';
+ const reads=[];
+ const r2={
+  reads,
+  async head(k){reads.push('HEAD '+k);return k===key?{size:data.length}:null;},
+  async get(k){reads.push('GET '+k);return k===key?{size:data.length,body:new Blob([data]).stream()}:null;},
+ };
+ const configuration=env(r2);
+ assert.equal((await next.handle(new Request(HOST+'/release-notes.json'),configuration,options)).status,401);
+ assert.equal((await next.handle(await signed('/release-notes.json',{},'tactical'),configuration,options)).status,401);
+ live=false;
+ try{assert.equal((await next.handle(await signed('/release-notes.json'),configuration,options)).status,401);}
+ finally{live=true;}
+ assert.equal((await next.handle(await signed('/release-notes.json?v=1'),configuration,options)).status,404);
+ assert.equal((await next.handle(await signed('/release-notes.json',{headers:{Range:'bytes=0-4'}}),configuration,options)).status,416);
+ assert.deepEqual(reads,[]);
+ const receipt=await (await next.handle(await signed('/release.json'),configuration,options)).json();
+ assert.deepEqual(receipt.files,{'release-notes.json':{bytes:data.length,sha256:createHash('sha256').update(data).digest('hex')}});
+ assert.deepEqual(reads,[]);
+ const notes=await next.handle(await signed('/release-notes.json'),configuration,options);
+ assert.equal(notes.status,200);assert.match(notes.headers.get('Cache-Control'),/no-store/);
+ assert.equal(notes.headers.get('Content-Type'),'application/json; charset=utf-8');
+ assert.deepEqual(Buffer.from(await notes.arrayBuffer()),data);
+ assert.deepEqual(reads,['GET '+key]);
+ const old=bucket();
+ assert.equal((await gate.handle(await signed('/release-notes.json'),env(old),options)).status,404);
+ assert.deepEqual(old.reads,[]);
+});
+
 test('no path, query, range, audience or revoked session reaches another object',async()=>{
  const r2=bucket();
  for(const path of ['/release.json?version=1','/runtime/index.wasm','/index.wasm?v=2','/?shadowops=other',
