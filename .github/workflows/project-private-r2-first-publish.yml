@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/project-private-r2-first-publish.yml'
       - 'scripts/project_private_r2*.py'
+      - 'scripts/project_tactics_private_r2_admission.py'
       - 'scripts/project_registered_*.py'
       - 'scripts/project_release_admission.py'
       - 'scripts/project_pages_*.py'
@@ -17,6 +18,7 @@ on:
     paths:
       - '.github/workflows/project-private-r2-first-publish.yml'
       - 'scripts/project_private_r2*.py'
+      - 'scripts/project_tactics_private_r2_admission.py'
       - 'scripts/project_registered_*.py'
       - 'scripts/project_release_admission.py'
       - 'scripts/project_pages_*.py'
@@ -26,10 +28,22 @@ on:
       - 'tests/test_project_private_r2*.py'
   workflow_dispatch:
     inputs:
+      request_id:
+        description: Exact owner dispatcher request for Tactics
+        required: false
+        type: string
+      infra_sha:
+        description: Exact owner-reviewed Infra SHA
+        required: false
+        type: string
+      dns_run_id:
+        description: Successful exact Tactics DNS verification run
+        required: false
+        type: string
       project:
         description: Registered private R2 project
         type: choice
-        options: [shadowops-black-protocol]
+        options: [shadowops-black-protocol, tactics-of-matthias]
         required: true
       source_sha:
         description: Exact admitted source SHA of private release
@@ -81,9 +95,11 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       github.repository == 'evilsysadmin/shadowops-infra' &&
       github.ref == 'refs/heads/main' &&
-      github.actor == 'evilsysadmin' &&
       github.run_attempt == 1 &&
-      inputs.project == 'shadowops-black-protocol' &&
+      ((inputs.project == 'shadowops-black-protocol' && github.actor == 'evilsysadmin') ||
+       (inputs.project == 'tactics-of-matthias' && github.actor == 'github-actions[bot]' &&
+        github.triggering_actor == 'github-actions[bot]' && inputs.infra_sha == github.sha &&
+        vars.SHADOWOPS_LOCKED_ONBOARDING_ENABLED == 'enabled')) &&
       inputs.confirm == 'PUBLISH_PRIVATE_R2_STAGING_FIRST' &&
       vars.SHADOWOPS_REGISTERED_PAGES_APPLY == 'enabled'
     runs-on: ubuntu-24.04
@@ -92,6 +108,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      issues: read
     concurrency:
       group: shadowops-registered-pages-apply
       cancel-in-progress: false
@@ -99,6 +116,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -108,6 +126,10 @@ jobs:
       - name: First publication from exact private release and existing consumer
         env:
           PROJECT: ${{ inputs.project }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+          DNS_RUN_ID: ${{ inputs.dns_run_id }}
           SOURCE_SHA: ${{ inputs.source_sha }}
           HOLDING_SHA: ${{ inputs.holding_sha }}
           HOLDING_REQUEST_ID: ${{ inputs.holding_request_id }}
@@ -119,8 +141,8 @@ jobs:
           SOURCE_READ_TOKEN: ${{ github.token }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
-          PAGES_DEPLOY_TOKEN: ${{ secrets.SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_DEPLOY_TOKEN }}
-          PAGES_PROVISION_TOKEN: ${{ secrets.SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN }}
+          PAGES_DEPLOY_TOKEN: ${{ (inputs.project == 'shadowops-black-protocol' && secrets.SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_DEPLOY_TOKEN) || (inputs.project == 'tactics-of-matthias' && secrets.SHADOWOPS_STAGING_ONBOARDING_TOKEN) || '' }}
+          PAGES_PROVISION_TOKEN: ${{ (inputs.project == 'shadowops-black-protocol' && secrets.SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN) || (inputs.project == 'tactics-of-matthias' && secrets.SHADOWOPS_STAGING_R2_PROVISION_TOKEN) || '' }}
           OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
           OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
           OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
