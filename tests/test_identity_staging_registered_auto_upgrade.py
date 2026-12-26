@@ -62,6 +62,8 @@ class UpgradeWorkflowTests(unittest.TestCase):
                 u.exact_receipt(state,SimpleNamespace(text=text,exit_code=code),PAIR)
         with self.assertRaisesRegex(u.Blocked,"rollback-unverified-stop"):
             u.exact_receipt("FAILED",SimpleNamespace(text="REGISTERED_AUTO_UPGRADE_BLOCKED reason=rollback-unverified-stop",exit_code=1),PAIR)
+        with self.assertRaisesRegex(u.Blocked,"active-mount-unverified"):
+            u.exact_receipt("FAILED",SimpleNamespace(text="REGISTERED_AUTO_UPGRADE_BLOCKED reason=active-mount-unverified",exit_code=1),PAIR)
 
     def test_oci_exact_host_and_one_submission(self):
         client=Mock()

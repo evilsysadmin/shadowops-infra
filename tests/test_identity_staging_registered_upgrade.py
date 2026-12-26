@@ -5,8 +5,11 @@ from types import SimpleNamespace
 import unittest
 import subprocess
 import tempfile
+import sys
 
-P = Path(__file__).resolve().parents[1] / "host/identity-staging-registered-upgrade.py"
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT / "scripts"))
+P = ROOT / "host/identity-staging-registered-upgrade.py"
 spec = importlib.util.spec_from_file_location("registered_upgrade", P)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
@@ -99,20 +102,50 @@ class UpgradeTests(unittest.TestCase):
         with self.assertRaisesRegex(mod.Blocked,"reader-checkout-changed"):
             mod.execute(ARGS,uid=lambda:0,lock=nullcontext,policy=lambda:next(values),admit=lambda *_:None,upgrade=lambda *_:self.fail("updated changed policy"))
 
+    def test_active_mount_project_selects_exact_reviewed_owner(self):
+        from project_registered_identity_transition import ReleasePolicy, INVITE_CONFIG, LIFECYCLE_ENABLED_CONFIG, LIFECYCLE_WRITER_CONFIG
+        def observed(mount, sha=OLD, digest=D1):
+            return lambda _policy: {"config":mount,"source_sha":sha,"digest":digest}
+        for project in (mod.PROJECT,mod.CONSUMER_PROJECT,"universe-portal"):
+            mount=ReleasePolicy(project,root=ROOT).candidate_config
+            self.assertEqual(mod.active_mount_project(PAIR,root=ROOT,observe=observed(mount)),project)
+        for mount in (INVITE_CONFIG,LIFECYCLE_ENABLED_CONFIG):
+            self.assertEqual(mod.active_mount_project(PAIR,root=ROOT,observe=observed(mount)),mod.PROJECT)
+        for mount in (LIFECYCLE_WRITER_CONFIG,"/tmp/untrusted.json",
+                      "/etc/shadowops/identity-staging/atlas-registered-unknown-service.json",
+                      "/etc/shadowops/identity-staging/atlas-registered-tactics-service.json/../atlas-registered-blackprotocol-service.json"):
+            with self.assertRaisesRegex(mod.Blocked,"active-mount-unverified"):
+                mod.active_mount_project(PAIR,root=ROOT,observe=observed(mount))
+        with self.assertRaisesRegex(mod.Blocked,"active-release-changed"):
+            mod.active_mount_project(PAIR,root=ROOT,observe=observed(INVITE_CONFIG,sha=NEW))
+
+    def test_registered_upgrade_invokes_exact_selected_operator_once(self):
+        calls=[]
+        def run(args,**kw):
+            calls.append(args)
+            return SimpleNamespace(returncode=0,stdout=f"REGISTERED_IMAGE_UPGRADE_OK project={mod.CONSUMER_PROJECT} source_sha={NEW} digest={D2}\n",stderr="")
+        outcome=mod.release(PAIR,VAULT,runner=run,select=lambda _:mod.CONSUMER_PROJECT)
+        self.assertEqual(calls,[[mod.OPERATOR,"upgrade-registered-image",mod.CONSUMER_PROJECT,VAULT,*PAIR]])
+        self.assertEqual(outcome,"REGISTERED_AUTO_UPGRADE_OK old_sha="+OLD+" source_sha="+NEW+" digest="+D2)
+        def blocked(_):raise mod.Blocked("active-mount-unverified")
+        with self.assertRaisesRegex(mod.Blocked,"active-mount-unverified"):
+            mod.release(PAIR,VAULT,runner=run,select=blocked)
+        self.assertEqual(len(calls),1)
+
     def test_fixed_release_and_safe_receipt(self):
         expected="REGISTERED_IMAGE_UPGRADE_OK project="+mod.PROJECT+" source_sha="+NEW+" digest="+D2
         def run(args,**kwargs):
             self.assertEqual(args,[mod.OPERATOR,"upgrade-registered-image",mod.PROJECT,VAULT,*PAIR])
             self.assertEqual(kwargs["env"],mod.ENV)
             return SimpleNamespace(returncode=0,stdout="IDENTITY_ATLAS_RESTORE_EVIDENCE reused\n"+expected+"\n",stderr="")
-        outcome=mod.release(PAIR,VAULT,runner=run)
+        outcome=mod.release(PAIR,VAULT,runner=run,select=lambda _:mod.PROJECT)
         self.assertEqual(outcome,"REGISTERED_AUTO_UPGRADE_OK old_sha="+OLD+" source_sha="+NEW+" digest="+D2)
         self.assertNotIn(VAULT,outcome)
         for stdout,stderr,code in ((expected+"\n", "sensitive-detail",0),("wrong", "",0),(expected,"",1)):
             with self.assertRaises(mod.Blocked):
-                mod.release(PAIR,VAULT,runner=lambda *_a,**_k:SimpleNamespace(returncode=code,stdout=stdout,stderr=stderr))
+                mod.release(PAIR,VAULT,runner=lambda *_a,**_k:SimpleNamespace(returncode=code,stdout=stdout,stderr=stderr),select=lambda _:mod.PROJECT)
         with self.assertRaisesRegex(mod.Blocked,"candidate-failed-rollback-verified"):
-            mod.release(PAIR,VAULT,runner=lambda *_a,**_k:SimpleNamespace(returncode=1,stdout="",stderr="IDENTITY_ATLAS_RADAR_BLOCKED reason=candidate-failed-rollback-verified\n"))
+            mod.release(PAIR,VAULT,runner=lambda *_a,**_k:SimpleNamespace(returncode=1,stdout="",stderr="IDENTITY_ATLAS_RADAR_BLOCKED reason=candidate-failed-rollback-verified\n"),select=lambda _:mod.PROJECT)
 
     def test_consumer_exact_project_and_no_caller_vault(self):
         args=["inspect-consumer",mod.CONSUMER_PROJECT,MAIN,OLD,D1]
