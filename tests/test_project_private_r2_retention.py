@@ -18,11 +18,11 @@ def rid(n):
 
 
 class FakeS3:
-    def __init__(self, releases, live=None, fail_delete=False):
+    def __init__(self, releases, live=None, fail_delete=False, form=0):
         self.objects, self.times, self.deleted, self.reads = {}, {}, [], 0
         self.fail_delete = fail_delete
         for n in releases:
-            stamp = retention.live_marker(LIVE_SHA if n == live else format(n, "040x"))
+            stamp = retention.live_markers(LIVE_SHA if n == live else format(n, "040x"))[form]
             for name, data in (("index.html", stamp.ljust(SIZE, b" ")), ("index.pck", b"p" * SIZE)):
                 key = "releases/" + rid(n) + "/" + name
                 self.objects[key], self.times[key] = data, n
@@ -75,6 +75,16 @@ class RetentionTests(unittest.TestCase):
         with self.assertRaises(retention.RetentionError):
             self.run_retire(s3, budget, **kwargs)
         self.assertEqual(s3.deleted, [])
+
+    def test_the_stamps_the_game_writes_are_recognised(self):
+        bare = 'mountReleaseNotice("' + LIVE_SHA + '");'
+        noted = 'mountReleaseNotice("' + LIVE_SHA + '",document,window,[{"id":"a"}]);'
+        for stamp in (bare, noted):
+            self.assertTrue(any(m in stamp.encode() for m in retention.live_markers(LIVE_SHA)), stamp)
+
+    def test_a_live_release_with_player_notes_is_kept(self):
+        s3 = FakeS3([1, 2, 3, 4, 5], live=1, form=1)
+        self.assertEqual(self.run_retire(s3, 8 * SIZE), [rid(2), rid(3)])
 
     def test_unknown_live_release_deletes_nothing(self):
         self.refused(FakeS3([1, 2, 3, 4, 5]), 8 * SIZE)
