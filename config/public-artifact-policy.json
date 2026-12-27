@@ -838,6 +838,7 @@
     "environment": null,
     "step": {
       "name": "Retain exact protected candidate for separately approved cutover",
+      "if": "steps.intent.outputs.publish == 'true'",
       "uses": "actions/upload-artifact@v4",
       "with": {
         "name": "staradvs-protected-candidate-${{ needs.admit.outputs.sha }}",
