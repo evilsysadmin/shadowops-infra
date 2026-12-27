@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import socket
 import sys
 import time
@@ -250,7 +251,9 @@ def package(sha: str, destination: Path, *, reader=None, fetch=snapshot.download
     destination.mkdir(parents=True)
     if notes is not None:
         (destination / "release-notes.json").write_bytes(notes)
-        (destination / player_notes.SCRIPT).write_bytes(script)
+        # Copy only the reviewed repository-owned static asset, never data
+        # from a caller, source journal, runtime credentials or provider.
+        shutil.copyfile(player_notes.SCRIPT_PATH, destination / player_notes.SCRIPT)
     (destination / "index.html").write_bytes(html)
     (destination / "_worker.js").write_bytes(worker)
     (destination / "release.json").write_text(json.dumps(manifest, sort_keys=True, indent=1) + "\n")

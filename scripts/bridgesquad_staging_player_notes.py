@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 import http.client
 import ssl
@@ -57,7 +58,7 @@ def stamp(raw, sha):
 def tag(notes, sha):
     rows = common.validate(notes, sha)['entries']
     ids = ','.join(row['id'] for row in rows)
-    return (f'<script defer src="/{SCRIPT}" data-source-sha="{sha}" data-note-ids="{ids}"></script>\n').encode('ascii')
+    return (f'<script defer charset="utf-8" src="/{SCRIPT}" data-source-sha="{sha}" data-note-ids="{ids}"></script>\n').encode('ascii')
 
 
 def inject(html, notes, sha):
@@ -80,6 +81,6 @@ def trusted_script():
     if SCRIPT_PATH.is_symlink() or not SCRIPT_PATH.is_file():
         raise ValueError('Missing reviewed staging notice')
     data = SCRIPT_PATH.read_bytes()
-    if not 0 < len(data) <= 16384:
+    if not 0 < len(data) <= 16384 or re.search(rb"soc1_[A-Za-z0-9_-]{43}|ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20,}", data):
         raise ValueError('Invalid staging notice size')
     return data

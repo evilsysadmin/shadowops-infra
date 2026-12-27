@@ -24,9 +24,9 @@ def verify(browser, width, height, scenario):
     def respond(route):
         url=route.request.url; calls.append(url)
         if url==ORIGIN+'/':
-            route.fulfill(status=200,content_type='text/html',body=f'<!doctype html><body><main>Fixture</main><script defer src="/player-release-notice.js" data-source-sha="{CURRENT}" data-note-ids="known"></script></body>')
+            route.fulfill(status=200,content_type='text/html; charset=utf-8',body=f'<!doctype html><meta charset="utf-8"><body><main>Fixture</main><script defer charset="utf-8" src="/player-release-notice.js" data-source-sha="{CURRENT}" data-note-ids="known"></script></body>')
         elif url==ORIGIN+'/player-release-notice.js':
-            route.fulfill(status=200,content_type='text/javascript',body=SCRIPT.read_bytes())
+            route.fulfill(status=200,content_type='text/javascript; charset=utf-8',body=SCRIPT.read_bytes())
         elif url==ORIGIN+'/release.json':
             route.fulfill(status=401 if scenario=='unauthorized' else 200,content_type='application/json',body=json.dumps(manifest))
         elif url==ORIGIN+'/release-notes.json':
