@@ -164,11 +164,21 @@ rollback proof. A failed operation is not a release receipt.
    outcome, and byte-identical synthetic save record. The process kill is only
    in test code; the script has no service-control entrypoint or live adapter.
    Run `python3 -B -m unittest discover -s tests -p 'test_a1_runtime_*.py' -v`.
-   This is a real filesystem/process-failure rehearsal but the runtime image,
-   health and save are still JSON fixtures, not a Docker/application test or
-   the live shared A1 lock. Next use an isolated disposable application process
-   and real test persistence, then re-use the existing shared host lock and
-   capacity contract only in a separately reviewed executor. Test wrong-image,
+   The journal rehearsal runtime image, health and save are JSON fixtures, not
+   the live shared A1 lock. A further two tests exercise an **actual localhost
+   HTTP process** and SQLite persistence (separate disposable app fixture,
+   synthetic release identities and session token). A real authenticated HTTP
+   request writes a checkpoint on A, verifies same cookie/subject/save on B,
+   and confirms a separate subject sees only its own state and unauthenticated
+   requests are denied. In a separate case B has green health but returns 503
+   on authenticated journey; the journal requests exact predecessor A and the
+   harness terminates B, starts A, verifies cookie and checkpoint continuity,
+   then allows another persisted write. Journal no-op/hold retains exact live
+   observation. This is actual local process/database behavior, but **not**
+   ShadowOps ID, a real game save, an OCI image or live A1 rollback. No actual
+   Docker or root access. Next reuse the existing shared host lock and capacity
+   evidence contract, observing one real staging backend without mutation,
+   before the separately reviewed executor. Test wrong-image,
    changed policy, missing backup and unexpected runtime without touching A1.
    Only an explicit approved bootstrap can install a privileged executor.
 4. **Staging disposable pilot:** only after actual measured ARM64 capacity and
