@@ -50,7 +50,7 @@ jobs:
 
       - name: A1 shared runtime reconciliation simulation (offline)
         run: |
-          python3 -B -m unittest discover -s tests -p 'test_a1_runtime_reconcile.py' -v
+          python3 -B -m unittest discover -s tests -p 'test_a1_runtime_*.py' -v
           python3 -B scripts/a1_runtime_reconcile.py tests/fixtures/a1-runtime/prepare.json
 
       - name: ShadowOps Identity P0 isolation contracts (no secrets/network)
