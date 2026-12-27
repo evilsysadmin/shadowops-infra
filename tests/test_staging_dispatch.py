@@ -56,6 +56,22 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaises(d.Blocked): verify(context={**env,"GITHUB_RUN_ATTEMPT":"2"})
         with self.assertRaises(d.Blocked): verify(context={**env,"GITHUB_ACTOR":"attacker"})
 
+    def test_bridge_read_only_audit_command_cannot_authorize_release(self):
+        body=f"/shadowops staging bridge-release-audit {INFRA} {IDENTITY}"
+        self.event["comment"]["body"]=body; self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.BRIDGE_RELEASE_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[action]=release-audit","-f",f"inputs[game_sha]={IDENTITY}")
+        env={**self.env,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_ACTOR":"github-actions[bot]",
+             "GITHUB_TRIGGERING_ACTOR":"github-actions[bot]","REQUEST_ID":"456","INFRA_SHA":INFRA,"SOURCE_SHA":IDENTITY}
+        repo={"id":d.BRIDGE_SOURCE_ID,"full_name":d.BRIDGE_SOURCE,"private":False,"default_branch":"main"}
+        def verify(audit,comment):
+            return d.admit_bridge_release(env,NOW,Mock(side_effect=[self.event["issue"],comment,{"object":{"sha":INFRA}},repo,{"object":{"sha":IDENTITY}}]),audit=audit)
+        self.assertTrue(verify(True,self.current_comment))
+        with self.assertRaises(d.Blocked): verify(False,self.current_comment)
+        with self.assertRaises(d.Blocked): verify(True,{**self.current_comment,"body":body.replace("release-audit","release")})
+
     def test_identity_build_dispatch_has_only_fixed_main_and_request(self):
         body=f"/shadowops staging identity-image-build {INFRA}"
         self.event["comment"]["body"]=body
