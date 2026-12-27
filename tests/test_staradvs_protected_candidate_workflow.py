@@ -61,6 +61,8 @@ class ProtectedCandidateWorkflowTests(unittest.TestCase):
         self.assertIn("deployment=not-attempted", flow)
         self.assertIn("NOT DEPLOYED", flow)
         self.assertIn("actions/upload-artifact@v4", flow)
+        self.assertIn("if: steps.intent.outputs.publish == 'true'",flow)
+        self.assertIn("STARADVS_CONTRACT_ONLY_VERIFIED",flow)
 
     def test_exact_green_game_sha_required_twice_and_no_untrusted_pr_build(self):
         flow = WORKFLOW.read_text(encoding="utf-8")

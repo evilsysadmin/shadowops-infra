@@ -104,3 +104,9 @@ sin sesión tanto en el dominio canónico como en los aliases. El navegador
 muestra primero el aviso habitual y compara los IDs conocidos al recibir las
 notas; conserva el guardado y la recarga manual. No cambia el transporte ni
 la política de publicación existente.
+
+La transición inicial de Infra tiene una sola excepción de publicación, registrada
+con SHA de padre exacto, SHA de juego ya publicado y ejecución verificada.
+Esa ejecución sigue compilando y verificando el candidato anterior sin notas,
+pero no entrega un artefacto al publicador; no reemplaza ni retira la versión
+existente. Cualquier otro push o dispatch de juego usa la entrega normal.

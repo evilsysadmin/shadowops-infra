@@ -137,6 +137,36 @@ class ProtectedBundleTests(unittest.TestCase):
                 with self.assertRaises(protected.ProtectionError):
                     protected.verify(dist,SHA)
 
+    def test_contract_only_is_bound_to_one_exact_legacy_source_and_push(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = fixture(tmp)
+            protected.prepare(dist, SHA)
+            record = Path(tmp) / "rollout.json"
+            record.write_text(json.dumps({"infra_before_sha":"b"*40,
+                "already_published_source_sha":SHA,"verified_publish_run":123}))
+            self.assertFalse(protected.publish_intent(dist,SHA,"push","b"*40,record))
+            self.assertTrue(protected.publish_intent(dist,SHA,"push","c"*40,record))
+            self.assertTrue(protected.publish_intent(dist,SHA,"workflow_dispatch","",record))
+            value = json.loads(record.read_text());value["already_published_source_sha"] = "c"*40
+            record.write_text(json.dumps(value))
+            self.assertTrue(protected.publish_intent(dist,SHA,"push","b"*40,record))
+            record.write_text('{"broken":true}')
+            with self.assertRaises(protected.ProtectionError):
+                protected.publish_intent(dist,SHA,"push","b"*40,record)
+            record.unlink()
+            self.assertTrue(protected.publish_intent(dist,SHA,"push","b"*40,record))
+
+    def test_contract_only_cannot_skip_a_source_with_notes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = fixture(tmp)
+            (dist / "release-notes.json").write_text(json.dumps({"schema":1,"source_sha":SHA,"entries":[]}))
+            pages.write_manifest(dist,SHA)
+            protected.prepare(dist,SHA)
+            record=Path(tmp)/"rollout.json"
+            record.write_text(json.dumps({"infra_before_sha":"b"*40,"already_published_source_sha":SHA,"verified_publish_run":123}))
+            with self.assertRaises(protected.ProtectionError):
+                protected.publish_intent(dist,SHA,"push","b"*40,record)
+
     def test_existing_publisher_has_no_static_only_deploy_path(self):
         flow = (ROOT / ".github/workflows/staradvs-pages-staging.yml").read_text()
         self.assertIn("staradvs_protected_bundle.py gate", flow)

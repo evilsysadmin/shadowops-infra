@@ -20,6 +20,7 @@ import project_player_release_notes as notes
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = ROOT / "edge" / "staradvs-identity-gate.mjs"
 POLICY = ROOT / "config" / "staradvs-protected-release.json"
+ROLLOUT = ROOT / "config" / "staradvs-notes-rollout.json"
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 JS = re.compile(r"/assets/[A-Za-z0-9._-]+\.js\Z")
 AUTH = {
@@ -146,21 +147,63 @@ def verify(dist: Path, source_sha: str) -> None:
         raise ProtectionError("Published Worker differs from approved Infra source")
 
 
+def publish_intent(dist: Path, source_sha: str, event: str, before: str,
+                   record: Path = ROLLOUT) -> bool:
+    """One exact, reviewed Infra transition upgrades the contract, not live Pages.
+
+    This is not a general skip/deploy switch: only the already verified source
+    on the exact single push from the recorded parent can be contract-only.
+    Any later push or independently dispatched source candidate works normally.
+    The candidate must still pass all package checks. No external writes occur.
+    """
+    verify(dist, source_sha)
+    if event not in ("push", "workflow_dispatch"):
+        raise ProtectionError("Unknown protected candidate event")
+    if event == "workflow_dispatch":
+        return True
+    if not SHA.fullmatch(before):
+        raise ProtectionError("Infra push lacks exact previous revision")
+    try:
+        if not record.exists() and not record.is_symlink():
+            return True
+        value = json.loads(_read(record, 1024))
+        if (type(value) is not dict or set(value) != {"infra_before_sha", "already_published_source_sha", "verified_publish_run"}
+                or not all(isinstance(value[k], str) and SHA.fullmatch(value[k])
+                           for k in ("infra_before_sha", "already_published_source_sha"))
+                or type(value["verified_publish_run"]) is not int or value["verified_publish_run"] < 1):
+            raise ValueError()
+    except (ValueError, UnicodeError, OSError):
+        raise ProtectionError("Invalid notes rollout record") from None
+    if before != value["infra_before_sha"] or source_sha != value["already_published_source_sha"]:
+        return True
+    if (dist / notes.PATH).exists():
+        raise ProtectionError("Contract-only legacy source unexpectedly contains notes")
+    return False
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=("gate", "prepare", "verify"))
+    parser.add_argument("operation", choices=("gate", "prepare", "verify", "intent"))
     parser.add_argument("--dist", default="")
     parser.add_argument("--sha", default="")
+    parser.add_argument("--event", default="")
+    parser.add_argument("--before", default="")
     args = parser.parse_args(argv)
     try:
         if args.operation == "gate":
-            if args.dist or args.sha:
+            if args.dist or args.sha or args.event or args.before:
                 raise ProtectionError("Gate cannot accept source-controlled overrides")
             policy_status()
             print("STARADVS_PROTECTED_PUBLICATION_PAUSED pending=identity-cutover")
             return 10
         if not args.dist or not args.sha:
             raise ProtectionError("Protected package requires exact directory and SHA")
+        if args.operation == "intent":
+            state = publish_intent(Path(args.dist), args.sha, args.event, args.before)
+            print("publish=" + ("true" if state else "false"))
+            return 0
+        if args.event or args.before:
+            raise ProtectionError("Unexpected candidate event override")
         if args.operation == "prepare":
             prepare(Path(args.dist), args.sha)
         else:
