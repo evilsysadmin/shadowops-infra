@@ -199,3 +199,25 @@ rollback proof. A failed operation is not a release receipt.
 The current Chronicles repair stays its own controlled recovery; this design
 is not an excuse to bypass its authenticated backup requirement. No additional
 per-game root installer is introduced by this proof.
+
+## Disposable Docker executor evidence
+
+The path-filtered `a1-runtime-container-lab.yml` workflow exercises the
+transaction with real containers on a GitHub-hosted disposable runner. It
+builds two fixed synthetic fixtures, starts a non-root, network-isolated
+container from its exact local image ID, retains a named fixture volume,
+and proves that a healthy replacement whose authenticated journey fails
+is restored to the exact predecessor with session and checkpoint intact.
+The executor owns only its randomly named and labelled fixture resources;
+no existing service, host mount, exposed port, registry credential or
+provider token is used. It cleans up only its own resources.
+
+Local image IDs in this lab are **not** signed registry manifest digests.
+A green result proves the Docker boundary, not live A1 admission, real
+Identity/gameplay continuity, or a production rollout. The existing
+publisher is still the sole writer. The installed registered backend policy
+allows only its reviewed operations; the root installer explicitly excludes
+OCI Run Command. There is no verified rootless Docker engine on A1. A separate
+reviewed, narrowly scoped bootstrap and signed candidate proof are required
+before a disposable service can be admitted on the shared host; no generic
+root or Docker socket access is implied.
