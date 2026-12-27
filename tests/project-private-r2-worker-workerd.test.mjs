@@ -79,10 +79,14 @@ export default {fetch(request,env){return handle(request,env,{request:(url,init)
  const received=new Uint8Array(await yes.arrayBuffer());
  assert.equal(received.length,SIZE);
  assert.equal(received[0],0);assert.equal(received[received.length-1],23);
+ // The browser keeps it and asks again: same bytes, so nothing is sent.
+ const kept={Cookie:COOKIE+'='+token,'If-None-Match':yes.headers.get('ETag')};
+ const unchanged=await mf.dispatchFetch(HOST+'/index.wasm',{headers:kept});
+ assert.equal(unchanged.status,304);assert.equal((await unchanged.arrayBuffer()).byteLength,0);
  // Not uploaded: a missing object is a broken release, not a 404 oracle.
  const missing=await mf.dispatchFetch(HOST+'/index.pck',{headers:{Cookie:COOKIE+'='+token}});
  assert.equal(missing.status,503);await missing.arrayBuffer();
  live=false;
- const revoked=await mf.dispatchFetch(HOST+'/index.wasm',{headers:{Cookie:COOKIE+'='+token}});
+ const revoked=await mf.dispatchFetch(HOST+'/index.wasm',{headers:kept});
  assert.equal(revoked.status,401);await revoked.arrayBuffer();
 });

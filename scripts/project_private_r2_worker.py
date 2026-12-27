@@ -29,6 +29,9 @@ WORKER = "_worker.js"
 # Pinned Pages/Worker static assets are never part of this delivery.
 ROUTES = {"version": 1, "include": ["/*"], "exclude": []}
 CALLBACK = "?shadowops=central"
+# Opt-in per project: files the player's browser may keep and reuse, only after
+# asking again with a live session. Everything else stays no-store.
+REVALIDATED = {"shadowops-black-protocol": ("index.wasm", "index.pck")}
 
 ASSETS_BLOCK = b"""  let response;
   try{response=await env.ASSETS.fetch(request);}catch{throw new Denied(503,'edge_assets');}
@@ -45,10 +48,17 @@ DELIVERY = """// Private R2 delivery: exactly one compiled release, never Pages 
 const RELEASE='__RELEASE__';
 const SOURCE_SHA='__SOURCE_SHA__';
 const FILES=Object.freeze(__FILES__);
+// Content digests of the files a browser may keep, so an unchanged engine
+// survives a new release.
+const TAGS=Object.freeze(__TAGS__);
 const GODOT_HEADERS={...headers,'Cache-Control':'private, no-store, max-age=0, no-transform',
  'X-Frame-Options':'DENY','Cross-Origin-Opener-Policy':'same-origin',
  'Cross-Origin-Embedder-Policy':'require-corp','Cross-Origin-Resource-Policy':'same-origin',
  'Content-Security-Policy':"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' "+ISSUER+"; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; media-src 'self' blob:"};
+// Stored privately, never used again without this gate saying so. A partial copy
+// must not be resumed: ranges are refused.
+const KEPT_HEADERS={'Cache-Control':'private, no-cache, max-age=0, no-transform','Accept-Ranges':'none'};
+function holds(header,tag){return (header||'').split(',').some(v=>v.trim().replace(/^W\\//,'')===tag);}
 async function privateAsset(url,request,env){
  const bucket=env.__BINDING__;
  // The release receipt is deliberately inside the live session gate.
@@ -70,16 +80,19 @@ async function privateAsset(url,request,env){
  if(!bucket||typeof bucket.get!=='function'||typeof bucket.head!=='function')
   throw new Denied(503,'edge_private_bucket');
  const [type,size]=FILES[file];
+ const tag=Object.hasOwn(TAGS,file)?TAGS[file]:null;
+ const unchanged=tag!==null&&holds(request.headers.get('If-None-Match'),tag);
+ const bodiless=request.method==='HEAD'||unchanged;
  let object;
- try{object=request.method==='HEAD'?await bucket.head('releases/'+RELEASE+'/'+file):await bucket.get('releases/'+RELEASE+'/'+file);}
+ try{object=bodiless?await bucket.head('releases/'+RELEASE+'/'+file):await bucket.get('releases/'+RELEASE+'/'+file);}
  catch{throw new Denied(503,'edge_private_bucket');}
  // A missing or resized object is a broken release, never a user error.
  if(!object||object.size!==size)throw new Denied(503,'edge_private_release');
- if(request.method!=='HEAD'&&typeof object.body?.getReader!=='function')throw new Denied(503,'edge_private_release');
- const extra=file==='index.html'?{'X-ShadowOps-Release':RELEASE}:{};
+ if(!bodiless&&typeof object.body?.getReader!=='function')throw new Denied(503,'edge_private_release');
+ const extra=file==='index.html'?{'X-ShadowOps-Release':RELEASE}:tag?{...KEPT_HEADERS,ETag:tag}:{};
  // R2 streams are length-bound by object metadata; set no synthetic length.
- return new Response(request.method==='HEAD'?null:object.body,
-  {status:200,headers:{...GODOT_HEADERS,'Content-Type':type,...extra}});
+ return new Response(bodiless?null:object.body,
+  {status:unchanged?304:200,headers:{...GODOT_HEADERS,'Content-Type':type,...extra}});
 }
 """
 
@@ -206,7 +219,10 @@ def render(project, candidate, *, root=onboarding.ROOT):
         if template.count(marker) != 1:
             raise WorkerError("Unexpected release receipt contract")
         template = template.replace(marker, marker[:-2] + ",files:" + receipt + "};")
+    tags = {name: '"' + value["files"][name]["sha256"] + '"'
+            for name in REVALIDATED.get(project, ()) if name in pinned}
     delivery = (template.replace("__RELEASE__", release)
+                .replace("__TAGS__", json.dumps(tags, sort_keys=True, separators=(",", ":")))
                 .replace("__SOURCE_SHA__", value["sourceSha"])
                 .replace("__FILES__", json.dumps(pinned, sort_keys=True, separators=(",", ":")))
                 .replace("__CALLBACK__", CALLBACK)
