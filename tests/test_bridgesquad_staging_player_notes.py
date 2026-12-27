@@ -46,6 +46,20 @@ class Notes(unittest.TestCase):
             script.write_bytes(script.read_bytes()+b'\n// tampered')
             with self.assertRaises(staging.StagingError): staging.verify_package(out,SHA)
 
+    def test_pinned_https_fetch_no_redirects(self):
+        from unittest.mock import Mock
+        client=Mock(); connect=Mock(return_value=client)
+        response=client.getresponse.return_value; response.status=200; response.read.return_value=JOURNAL
+        self.assertEqual(notes.fetch_journal(SHA,connect=connect),JOURNAL)
+        self.assertEqual(connect.call_args.args,('raw.githubusercontent.com',))
+        self.assertEqual(client.request.call_args.args,('GET','/evilsysadmin/matthias-bridge-squad/'+SHA+'/player-release-journal.json'))
+        response.read.assert_called_once_with(4097)
+        response.status=404; self.assertIsNone(notes.fetch_journal(SHA,connect=connect))
+        response.status=302
+        with self.assertRaises(ValueError): notes.fetch_journal(SHA,connect=connect)
+        with self.assertRaises(ValueError): notes.fetch_journal('https://invalid',connect=connect)
+        self.assertEqual(connect.call_count,3)
+
     def test_injection_is_unique(self):
         stamp=notes.stamp(JOURNAL,SHA)
         for bad in (HTML+b'</body>', HTML.replace(b'</body>',b''), HTML.replace(b'</body>',b'player-release-notice.js</body>')):

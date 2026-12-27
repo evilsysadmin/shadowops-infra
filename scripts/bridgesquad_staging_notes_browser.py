@@ -45,7 +45,10 @@ def verify(browser, width, height, scenario):
         if scenario=='valid':
             assert page.get_by_text('Novedad 1').is_visible()
             assert not page.get_by_text('Novedad 4').is_visible()
-            page.get_by_text('Más novedades').click()
+            disclosure = page.locator('details > summary')
+            assert disclosure.count() == 1, 'Expected exactly one overflow disclosure'
+            assert disclosure.inner_text() == 'Más novedades'
+            disclosure.click()
             assert page.get_by_text('Novedad 4').is_visible()
         else: assert page.get_by_text('Novedad 1').count()==0
         r=button.bounding_box(); assert r and r['x']>=0 and r['y']>=0 and r['x']+r['width']<=width and r['y']+r['height']<=height

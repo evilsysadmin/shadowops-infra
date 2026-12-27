@@ -4,10 +4,8 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-import urllib.error
-import urllib.request
-
-import bridgesquad_source_snapshot as snapshot
+import http.client
+import ssl
 import project_player_release_notes as common
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,24 +23,25 @@ def receipt(data):
     return {'sha256': digest(data), 'bytes': len(data)}
 
 
-def fetch_journal(sha, *, opener=None):
+def fetch_journal(sha, *, connect=http.client.HTTPSConnection):
     if not common.SHA.fullmatch(sha):
         raise ValueError('Invalid source SHA')
-    url = snapshot.RAW + sha + JOURNAL
-    client = opener or urllib.request.build_opener(snapshot.NoRedirect())
-    req = urllib.request.Request(url, headers={'Accept': 'application/json', 'User-Agent': 'ShadowOps-BridgeSquad-SHA-Snapshot/1.0'})
+    # Fixed authority and HTTPS verification. Only the validated hex SHA is
+    # variable in a literal repository path; redirects are never followed.
+    client = connect('raw.githubusercontent.com', timeout=15, context=ssl.create_default_context())
     try:
-        with client.open(req, timeout=15) as response:
-            if response.status != 200 or response.geturl() != url:
-                raise ValueError('Journal source rejected')
-            raw = response.read(common.MAX_BYTES + 1)
-    except urllib.error.HTTPError as error:
-        if error.code == 404 and error.geturl() == url:
+        client.request('GET', '/evilsysadmin/matthias-bridge-squad/' + sha + JOURNAL,
+                       headers={'Accept': 'application/json', 'User-Agent': 'ShadowOps-BridgeSquad-SHA-Snapshot/1.0'})
+        response = client.getresponse()
+        if response.status == 404:
             return None
+        if response.status != 200:
+            raise ValueError('Journal source rejected')
+        return response.read(common.MAX_BYTES + 1)
+    except (OSError, http.client.HTTPException):
         raise ValueError('Journal source unavailable') from None
-    except (OSError, TimeoutError):
-        raise ValueError('Journal source unavailable') from None
-    return raw
+    finally:
+        client.close()
 
 
 def stamp(raw, sha):
