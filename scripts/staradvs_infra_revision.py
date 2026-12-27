@@ -29,6 +29,7 @@ def is_relevant(path: str) -> bool:
             "scripts/chronicles_api_provision.py",
             "scripts/oci_control_plane.py",
             "scripts/pages_access_readiness.py",
+            "scripts/project_player_release_notes.py",
         }
         or path.startswith(".github/workflows/staradvs-")
         or path.startswith("scripts/staradvs_")

@@ -54,7 +54,8 @@ class InfraRevisionTests(unittest.TestCase):
                      "scripts/identity_staging_bundle.py",
                      "scripts/chronicles_api_provision.py",
                      "scripts/oci_control_plane.py",
-                     "scripts/pages_access_readiness.py"):
+                     "scripts/pages_access_readiness.py",
+                     "scripts/project_player_release_notes.py"):
             with self.subTest(name=name):
                 old = tree({POLICY: "1" * 40, name: "2" * 40})
                 new = tree({POLICY: "1" * 40, name: "3" * 40})
