@@ -32,6 +32,30 @@ class DispatchTests(unittest.TestCase):
         self.call = Mock(side_effect=[self.event["issue"], self.current_comment,
                                      {"object": {"sha": INFRA}}, None])
 
+    def test_bridge_release_owner_only_exact_child(self):
+        body=f"/shadowops staging bridge-release {INFRA} {IDENTITY}"
+        self.event["comment"]["body"]=body
+        self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.BRIDGE_RELEASE_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[action]=release","-f",f"inputs[game_sha]={IDENTITY}")
+        env={**self.env,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_ACTOR":"github-actions[bot]",
+             "GITHUB_TRIGGERING_ACTOR":"github-actions[bot]","REQUEST_ID":"456","INFRA_SHA":INFRA,"SOURCE_SHA":IDENTITY}
+        repo={"id":d.BRIDGE_SOURCE_ID,"full_name":d.BRIDGE_SOURCE,"private":False,"default_branch":"main"}
+        def verify(comment=None,main=INFRA,source=IDENTITY,repository=repo,context=env):
+            call=Mock(side_effect=[self.event["issue"],comment or self.current_comment,{"object":{"sha":main}},repository,{"object":{"sha":source}}])
+            return d.admit_bridge_release(context,NOW,call)
+        self.assertTrue(verify())
+        for bad in ({**self.current_comment,"body":body+" extra"},{**self.current_comment,"updated_at":"2026-12-23T21:24:01Z"},{**self.current_comment,"user":{**USER,"id":1}},
+                    {**self.current_comment,"body":body.replace("staging","production")}):
+            with self.assertRaises(d.Blocked): verify(comment=bad)
+        with self.assertRaises(d.Blocked): verify(main=IDENTITY)
+        with self.assertRaises(d.Blocked): verify(source=INFRA)
+        with self.assertRaises(d.Blocked): verify(repository={**repo,"id":1})
+        with self.assertRaises(d.Blocked): verify(context={**env,"GITHUB_RUN_ATTEMPT":"2"})
+        with self.assertRaises(d.Blocked): verify(context={**env,"GITHUB_ACTOR":"attacker"})
+
     def test_identity_build_dispatch_has_only_fixed_main_and_request(self):
         body=f"/shadowops staging identity-image-build {INFRA}"
         self.event["comment"]["body"]=body

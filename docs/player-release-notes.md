@@ -153,3 +153,12 @@ la sesión ShadowOps ID existente y también se comprueban en aliases. Los
 paquetes antiguos siguen conservando sus tres archivos originales. El aviso
 no fuerza la recarga ni la autenticación, y advierte de una partida en curso.
 El paquete y el flujo de producción siguen intactos.
+
+La entrega rutinaria de Bridge puede solicitarse mediante el dispatcher owner:
+`/shadowops staging bridge-release <infra-main-sha> <bridge-main-sha>`.
+El nuevo modo exige un proyecto ya provisionado, proof vinculado y denegación
+anónima observada, vuelve a comprobar ambas revisiones antes de publicar y
+no provisiona, no modifica DNS, no toca Vault ni actualiza credenciales. Si el
+SHA ya coincide, no escribe; esa observación no sustituye una comprobación
+independiente del contenido autenticado. El modo `activate` original queda
+separado para el onboarding explícito. No se toca producción.
