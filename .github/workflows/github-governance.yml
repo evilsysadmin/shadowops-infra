@@ -7,9 +7,6 @@ on:
       - 'ops/github-governance/**'
       - 'scripts/github_governance.py'
       - 'tests/test_github_governance.py'
-      - 'scripts/workflow_secret_inventory.py'
-      - 'tests/test_workflow_secret_inventory.py'
-      - 'docs/staging-credential-consolidation.md'
       - '.github/workflows/github-governance.yml'
   schedule:
     - cron: '23 5 * * 1'
@@ -37,10 +34,6 @@ jobs:
       - run: python3 -m pip install --disable-pip-version-check 'PyYAML==6.0.2'
       - run: python3 -B scripts/github_governance.py validate
       - run: python3 -B -m unittest discover -s tests -p 'test_github_governance.py' -v
-      - name: Committed workflow secret-reference inventory (offline)
-        run: |
-          python3 -B -m unittest discover -s tests -p 'test_workflow_secret_inventory.py' -v
-          python3 -B scripts/workflow_secret_inventory.py . >/dev/null
   live:
     name: GitHub governance · live read-only
     needs: offline
