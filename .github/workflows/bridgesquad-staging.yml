@@ -12,6 +12,10 @@ on:
       - 'config/identity/platform-contract.json'
       - '.github/workflows/bridgesquad-staging.yml'
       - 'scripts/bridgesquad_staging.py'
+      - 'scripts/bridgesquad_staging_player_notes.py'
+      - 'scripts/project_player_release_notes.py'
+      - 'scripts/bridgesquad_staging_notes_browser.py'
+      - 'assets/bridge-staging/player-release-notice.js'
       - 'scripts/bridgesquad_source_admission.py'
       - 'scripts/bridgesquad_source_snapshot.py'
       - 'scripts/bridgesquad_alias_bootstrap.py'
@@ -24,6 +28,10 @@ on:
     paths:
       - '.github/workflows/bridgesquad-staging.yml'
       - 'scripts/bridgesquad_staging.py'
+      - 'scripts/bridgesquad_staging_player_notes.py'
+      - 'scripts/project_player_release_notes.py'
+      - 'scripts/bridgesquad_staging_notes_browser.py'
+      - 'assets/bridge-staging/player-release-notice.js'
       - 'edge/bridgesquad-staging-identity-gate.mjs'
       - 'tests/test_bridgesquad_staging*.py'
       - 'tests/bridgesquad-staging-identity-gate.test.mjs'
@@ -50,7 +58,7 @@ jobs:
   contracts:
     name: Staging Worker, packaging and Cloudflare allowlist contracts (no secrets)
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
@@ -62,6 +70,12 @@ jobs:
           node-version: '22'
       - run: node --check edge/bridgesquad-staging-identity-gate.mjs
       - run: node --test tests/bridgesquad-staging-identity-gate.test.mjs
+      - run: node --check assets/bridge-staging/player-release-notice.js
+      - name: Browser contract for optional staging update notice
+        run: |
+          python3 -m pip install --disable-pip-version-check 'playwright==1.66.0'
+          python3 -m playwright install --with-deps chromium
+          python3 scripts/bridgesquad_staging_notes_browser.py
 
   inspect:
     needs: contracts
