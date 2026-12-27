@@ -20,6 +20,8 @@ ISSUER = "https://id-staging.shadowops.dpdns.org"
 HOST = readiness.HOST
 ALIAS = "tactical-staging.pages.dev"
 KEY = "SHADOWOPS_TACTICAL_SERVICE_CREDENTIAL"
+# Optional: present only once the private save origin has been activated.
+SAVE_KEY = "TACTICAL_SAVE_SERVICE_CREDENTIAL"
 PROOF = re.compile(r"soc1_[A-Za-z0-9_-]{43}\Z")
 
 class ReadinessBlocked(ProvisionError):
@@ -104,14 +106,19 @@ def require_private(client):
             raise ReadinessBlocked("pages-policy-invalid")
     return project
 
+def bound(vars_):
+    """Identity secret always, the save secret at most, and nothing else."""
+    return (isinstance(vars_, dict) and KEY in vars_ and not set(vars_) - {KEY, SAVE_KEY}
+            and all(isinstance(value, dict) and value.get("type") == "secret_text"
+                    for value in vars_.values()))
+
+
 def require_existing_binding(project):
     """Existing-release operations must not silently repair a missing binding."""
     configs = project.get("deployment_configs") or {}
     production = (configs.get("production") or {}).get("env_vars") or {}
     preview = (configs.get("preview") or {}).get("env_vars") or {}
-    if (not isinstance(production, dict) or set(production) != {KEY}
-            or not isinstance(production[KEY], dict)
-            or production[KEY].get("type") != "secret_text"
+    if (not bound(production)
             or not isinstance(preview, dict) or preview):
         raise ReadinessBlocked("identity-binding-missing")
     return project
@@ -204,7 +211,7 @@ def bind(client, proof):
         raise BindingBlocked("preflight-project") from None
     for mode in ("production", "preview"):
         vars_ = (project.get("deployment_configs") or {}).get(mode, {}).get("env_vars") or {}
-        if not isinstance(vars_, dict) or set(vars_) - ({KEY} if mode == "production" else set()):
+        if not isinstance(vars_, dict) or set(vars_) - ({KEY, SAVE_KEY} if mode == "production" else set()):
             raise BindingBlocked("preflight-" + mode + "-vars")
     path = project_path(client)
     # The project already passed require_private() for production AND preview.
@@ -232,9 +239,7 @@ def bind(client, proof):
     except (readiness.InventoryError, ProvisionError):
         raise BindingBlocked("postpatch-policy") from None
     vars_ = (updated.get("deployment_configs") or {}).get("production", {}).get("env_vars") or {}
-    if (not isinstance(vars_, dict) or set(vars_) != {KEY}
-            or not isinstance(vars_[KEY], dict)
-            or vars_[KEY].get("type") != "secret_text"):
+    if not bound(vars_):
         raise BindingBlocked("postpatch-binding")
     return {"identity": "bound", "value_logged": "false"}
 
@@ -330,9 +335,7 @@ def domain_preflight(client, read_status, *, attempts=6, sleep=time.sleep):
     for attempt in range(attempts):
         project = domain_call("preflight-project", require_private, client)
         vars_ = (project.get("deployment_configs") or {}).get("production", {}).get("env_vars") or {}
-        if (not isinstance(vars_, dict) or set(vars_) != {KEY}
-                or not isinstance(vars_[KEY], dict)
-                or vars_[KEY].get("type") != "secret_text"):
+        if not bound(vars_):
             raise DomainBlocked("preflight-binding")
         try:
             aliases = actual_alias_hosts(project)
