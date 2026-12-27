@@ -69,3 +69,30 @@ ShadowOps ID session, actual game checkpoint rollback or permission to replace
 any existing operator. No production changes. After this proof, the next
 reviewed step is a minimal, separately authorized runtime adapter with the
 existing shared resource lock, admission and verified rollback gates.
+
+## Shadow adoption of Tactics (no cutover)
+
+The first real observed service is enrolled only in the desired/observed
+controller. `config/a1-runtime-shadow/tactics-of-matthias.json` anchors the
+public signed candidate build [51636717372](https://github.com/evilsysadmin/tactics-of-matthias/actions/runs/51636717372)
+(the SHA-pinned candidate and attestation), existing first backend
+[51827961739](https://github.com/evilsysadmin/shadowops-infra/actions/runs/51827961739),
+and DNS receipt [51830540380](https://github.com/evilsysadmin/shadowops-infra/actions/runs/51830540380).
+Its contract hash is canonical JSON of the existing registered-backend descriptor
+and the relevant source/Identity/backend/persistence fields of the non-secret
+project descriptor; frontend-only changes do not invalidate backend admission.
+There is no second mutable runtime config.
+It must advance only via reviewed exact release admission, never by polling
+moving source main. The old publisher remains the sole writer.
+
+Every successful fixed runtime-observe request now emits an extra
+`SHADOWOPS_A1_RUNTIME_SHADOW` result from the **controller**, after the owner
+recheck and original host receipt. Expected source matching the self-reported
+SHA and catalog contract matching the pinned digest yield
+`source-current-shadow`. Different observed source or locally changed catalog
+contract yields a nonzero, explicit `source-drift` / `contract-drift` result;
+malformed observation fails closed. All results say `mutation_authorized=false`,
+`writes=0`, observed image attestation, mounted host contract and authenticated
+gameplay not verified. This is not a live service migration or an adoption of
+an image solely from its self-report. No new host code, deploy path, permission,
+token or provider mutation is introduced; production remains excluded.
