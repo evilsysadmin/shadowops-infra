@@ -31,3 +31,41 @@ backup proof, user-session continuity or a production admission. Compare the
 source with the existing signed release receipt independently before adopting.
 No runtime write, DNS, frontend publication or service restart. Unknown or
 outdated results stop; don't blindly reissue, install or modify anything.
+
+## Next: disposable non-root rehearsal on the actual A1
+
+After the capacity probe, the owner can request the fixed, bounded disposable
+pilot via the same protected dispatcher issue:
+
+```text
+/shadowops staging a1-staging-runtime-pilot <current-infra-main-sha>
+```
+
+This is deliberately distinct from the read-only observation. It runs the
+26 already-reviewed reconciliation, crash/journal and HTTP/SQLite journey
+checks from immutable commit `72fdb3ca5fe5ca4787bf978f9855f3e51e1b9a3e` on the
+existing OCI agent as a **non-root** temporary test process. Exact seven files,
+size and SHA-256 per file are pinned in `scripts/a1_runtime_pilot_command.py`;
+only fixed HTTPS GitHub raw URLs, no redirects/proxy or caller-provided code,
+path, token or revision. The script refuses root, non-ARM64, less than 2 GiB
+available memory or less than 512 MiB temporary free space. Independent current
+capacity observation is still required before dispatch; the on-host bound
+rechecks immediately before running. The tests execute with a scrubbed
+process environment, per-process address-space 256 MiB, CPU 10 seconds, file
+size 2 MiB and file-descriptor 64 limits, plus 40-second process-group timeout.
+These are per-process limits, not cgroup aggregate CPU/RAM guarantees. The small
+pinned suite uses only disposable filesystem and loopback ephemeral-port
+fixtures, not any existing service, real user or data. No Docker socket,
+privileged operation, install or persistent policy is touched. Cleanup of the
+private temporary directory and absence of a surviving test process group are
+required before a success marker; a failed/unknown outcome never authorizes
+rerun or an existing service mutation.
+
+The fixture's raw log is not exported. A successful child emits only the fixed
+pinned revision, 26 tests, non-root and cleanup flags, and an exact owner/main
+request receipt. Failure is redacted. This proves the **local test suite can run
+on this ARM64 host**, not a real service deployment, production admission,
+ShadowOps ID session, actual game checkpoint rollback or permission to replace
+any existing operator. No production changes. After this proof, the next
+reviewed step is a minimal, separately authorized runtime adapter with the
+existing shared resource lock, admission and verified rollback gates.

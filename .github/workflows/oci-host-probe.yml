@@ -5,6 +5,8 @@ on:
       - '.github/workflows/oci-host-probe.yml'
       - '.github/actions/setup-oci-sdk/**'
       - 'scripts/oci_host_probe.py'
+      - 'scripts/a1_runtime_pilot_command.py'
+      - 'tests/test_a1_runtime_pilot_command.py'
       - 'scripts/oci_production_host_candidate.py'
       - 'scripts/oci_production_host_load.py'
       - 'tests/test_oci_production_host_load.py'
@@ -22,6 +24,8 @@ on:
       - '.github/workflows/oci-host-probe.yml'
       - '.github/actions/setup-oci-sdk/**'
       - 'scripts/oci_host_probe.py'
+      - 'scripts/a1_runtime_pilot_command.py'
+      - 'tests/test_a1_runtime_pilot_command.py'
       - 'scripts/oci_production_host_candidate.py'
       - 'scripts/oci_production_host_load.py'
       - 'tests/test_oci_production_host_load.py'
@@ -37,7 +41,7 @@ on:
       probe:
         description: Fixed, non-privileged A1 observation (never installs anything)
         type: choice
-        options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe]
+        options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe, staging-runtime-pilot]
         default: host
         required: true
       request_id:
@@ -61,6 +65,7 @@ jobs:
       - name: Only host-probe and admission contracts
         run: |
           python3 -m unittest discover -s tests -p 'test_oci_host_probe.py' -v
+          python3 -m unittest discover -s tests -p 'test_a1_runtime_pilot_command.py' -v
           python3 -m unittest discover -s tests -p 'test_oci_probe_admission.py' -v
           python3 -m unittest discover -s tests -p 'test_staging_dispatch.py' -v
           python3 -m unittest discover -s tests -p 'test_oci_production_host_candidate.py' -v
@@ -213,3 +218,18 @@ jobs:
           python3 -B scripts/oci_host_probe.py runtime-observe
           python3 -B scripts/staging_dispatch.py runtime-observe-admission
           printf 'SHADOWOPS_A1_STAGING_RUNTIME_RECEIPT request_id=%s infra_sha=%s host_mutations=none\n' "$REQUEST_ID" "$INFRA_SHA"
+
+      - name: Run the pinned disposable non-root runtime rehearsal on A1
+        if: inputs.probe == 'staging-runtime-pilot'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/staging_dispatch.py runtime-pilot-admission
+          python3 -B scripts/oci_host_probe.py runtime-pilot
+          python3 -B scripts/staging_dispatch.py runtime-pilot-admission
+          printf 'SHADOWOPS_A1_STAGING_RUNTIME_PILOT_RECEIPT request_id=%s infra_sha=%s existing_services=not-modified\n' "$REQUEST_ID" "$INFRA_SHA"
