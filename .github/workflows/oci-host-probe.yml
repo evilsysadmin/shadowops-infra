@@ -5,6 +5,11 @@ on:
       - '.github/workflows/oci-host-probe.yml'
       - '.github/actions/setup-oci-sdk/**'
       - 'scripts/oci_host_probe.py'
+      - 'scripts/a1_runtime_shadow.py'
+      - 'tests/test_a1_runtime_shadow.py'
+      - 'config/a1-runtime-shadow/tactics-of-matthias.json'
+      - 'config/projects/tactics-of-matthias.json'
+      - 'config/registered-backends/tactics-of-matthias.json'
       - 'scripts/a1_runtime_pilot_command.py'
       - 'tests/test_a1_runtime_pilot_command.py'
       - 'scripts/oci_production_host_candidate.py'
@@ -24,6 +29,11 @@ on:
       - '.github/workflows/oci-host-probe.yml'
       - '.github/actions/setup-oci-sdk/**'
       - 'scripts/oci_host_probe.py'
+      - 'scripts/a1_runtime_shadow.py'
+      - 'tests/test_a1_runtime_shadow.py'
+      - 'config/a1-runtime-shadow/tactics-of-matthias.json'
+      - 'config/projects/tactics-of-matthias.json'
+      - 'config/registered-backends/tactics-of-matthias.json'
       - 'scripts/a1_runtime_pilot_command.py'
       - 'tests/test_a1_runtime_pilot_command.py'
       - 'scripts/oci_production_host_candidate.py'
@@ -65,6 +75,7 @@ jobs:
       - name: Only host-probe and admission contracts
         run: |
           python3 -m unittest discover -s tests -p 'test_oci_host_probe.py' -v
+          python3 -m unittest discover -s tests -p 'test_a1_runtime_shadow.py' -v
           python3 -m unittest discover -s tests -p 'test_a1_runtime_pilot_command.py' -v
           python3 -m unittest discover -s tests -p 'test_oci_probe_admission.py' -v
           python3 -m unittest discover -s tests -p 'test_staging_dispatch.py' -v
@@ -215,9 +226,11 @@ jobs:
         run: |
           set -euo pipefail
           python3 -B scripts/staging_dispatch.py runtime-observe-admission
-          python3 -B scripts/oci_host_probe.py runtime-observe
+          observation="$(python3 -B scripts/oci_host_probe.py runtime-observe)"
           python3 -B scripts/staging_dispatch.py runtime-observe-admission
+          printf '%s\n' "$observation"
           printf 'SHADOWOPS_A1_STAGING_RUNTIME_RECEIPT request_id=%s infra_sha=%s host_mutations=none\n' "$REQUEST_ID" "$INFRA_SHA"
+          printf '%s\n' "$observation" | python3 -B scripts/a1_runtime_shadow.py --request-id "$REQUEST_ID" --infra-sha "$INFRA_SHA"
 
       - name: Run the pinned disposable non-root runtime rehearsal on A1
         if: inputs.probe == 'staging-runtime-pilot'
