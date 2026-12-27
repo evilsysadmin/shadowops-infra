@@ -243,9 +243,10 @@ def active_deployment(client, sha, snapshot):
 
 
 def require_denial(canonical, aliases, probe=readiness.read_public):
-    checks = [(pages.HOST, path, method, 401) for path in readiness.ROUTES for method in readiness.METHODS]
+    routes = (*readiness.ROUTES, "/release-notes.json")
+    checks = [(pages.HOST, path, method, 401) for path in routes for method in readiness.METHODS]
     checks += [(host, path, method, 404) for host in sorted(set(aliases) | {pages.TARGET, canonical} - {pages.HOST})
-               if host != pages.HOST for path in readiness.ROUTES for method in readiness.METHODS]
+               if host != pages.HOST for path in routes for method in readiness.METHODS]
     with ThreadPoolExecutor(max_workers=24) as pool:
         results = list(pool.map(lambda x: probe("https://" + x[0] + x[1], x[2])[0] == x[3], checks))
     if not all(results):

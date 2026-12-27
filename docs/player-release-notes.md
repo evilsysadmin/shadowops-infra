@@ -91,3 +91,16 @@ navegación actual; el navegador comprueba hash, longitud y SHA. Los campos
 son informativos y no autorizan la publicación ni la recarga.
 El antiguo release sin notas mantiene la ruta cerrada; no cambia
 `/release.json`, la renovación de sesión ni la protección contra aliases.
+
+## Star Adventures (existing protected Pages)
+
+El empaquetador de Infra vuelve a calcular `player_notes` (SHA-256 y bytes)
+para el manifiesto `release.json` sólo si hay un `release-notes.json` válido.
+La preparación y revalidación del candidato verifican ambos contra el SHA de
+fuente exacto. Los paquetes antiguos sin fichero ni recibo siguen siendo
+admisibles. El Worker existente, sin nuevos permisos ni cambios de identidad,
+protege el mismo origen; la publicación comprueba GET y HEAD de las notas
+sin sesión tanto en el dominio canónico como en los aliases. El navegador
+muestra primero el aviso habitual y compara los IDs conocidos al recibir las
+notas; conserva el guardado y la recarga manual. No cambia el transporte ni
+la política de publicación existente.

@@ -16,6 +16,7 @@ on:
       - 'scripts/chronicles_api_provision.py'
       - 'scripts/oci_control_plane.py'
       - 'scripts/pages_access_readiness.py'
+      - 'scripts/project_player_release_notes.py'
       - 'docs/staradvs-protected-candidate.md'
   push:
     branches: [main]
@@ -35,6 +36,7 @@ on:
       - 'scripts/chronicles_api_provision.py'
       - 'scripts/oci_control_plane.py'
       - 'scripts/pages_access_readiness.py'
+      - 'scripts/project_player_release_notes.py'
   workflow_dispatch:
   # Source CI notification or explicit operator dispatch replaces timer recovery.
 

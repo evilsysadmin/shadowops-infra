@@ -14,7 +14,8 @@ import re
 import sys
 from pathlib import Path
 
-from staradvs_pages import AdmissionError, entrypoint_path
+from staradvs_pages import AdmissionError, entrypoint_path, note_receipt
+import project_player_release_notes as notes
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = ROOT / "edge" / "staradvs-identity-gate.mjs"
@@ -77,6 +78,15 @@ def _manifest(dist: Path, source_sha: str, *, protected: bool) -> dict:
     keys = {"build", "environment", "entry_js"}
     if protected:
         keys.add("authentication")
+    note_path = dist / notes.PATH
+    if note_path.exists() or note_path.is_symlink():
+        keys.add("player_notes")
+        try:
+            receipt = note_receipt(dist, source_sha)
+        except AdmissionError:
+            raise ProtectionError("Invalid Star Adventures player release notes") from None
+        if not isinstance(data, dict) or data.get("player_notes") != receipt:
+            raise ProtectionError("Player release notes receipt mismatch")
     if type(data) is not dict or set(data) != keys:
         raise ProtectionError("Unexpected release manifest schema")
     if data["build"] != source_sha or data["environment"] != "staging":

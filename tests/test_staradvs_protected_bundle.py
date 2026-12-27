@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import staradvs_protected_bundle as protected
+import staradvs_pages as pages
 
 SHA = "a" * 40
 JS = b"console.log('pinned-staradvs-js')"
@@ -107,6 +108,34 @@ class ProtectedBundleTests(unittest.TestCase):
                     (dist / "_routes.json").write_text("{}")
                 with self.assertRaises(protected.ProtectionError):
                     protected.prepare(dist, SHA)
+
+    def test_optional_notes_are_sha_bound_and_receipt_verified(self):
+        for mutation in (None,"tamper","missing","bad-sha","oversize","symlink","receipt"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as tmp:
+                dist = fixture(tmp)
+                notes = dist / "release-notes.json"
+                notes.write_text(json.dumps({"schema":1,"source_sha":SHA,"entries":[{"id":"example","kind":"new","text":"Novedad"}]}))
+                pages.write_manifest(dist,SHA)
+                protected.prepare(dist,SHA)
+                protected.verify(dist,SHA)
+                if mutation is None:
+                    continue
+                if mutation == "tamper":
+                    notes.write_text(notes.read_text().replace("Novedad","Otra nota"))
+                elif mutation == "missing":
+                    notes.unlink()
+                elif mutation == "bad-sha":
+                    notes.write_text(notes.read_text().replace(SHA,"b"*40))
+                elif mutation == "oversize":
+                    notes.write_bytes(b"x"*4097)
+                elif mutation == "symlink":
+                    notes.unlink(); notes.symlink_to(dist / "index.html")
+                elif mutation == "receipt":
+                    manifest = dist / "release.json"
+                    data = json.loads(manifest.read_text()); data["player_notes"]["bytes"] += 1
+                    manifest.write_text(json.dumps(data))
+                with self.assertRaises(protected.ProtectionError):
+                    protected.verify(dist,SHA)
 
     def test_existing_publisher_has_no_static_only_deploy_path(self):
         flow = (ROOT / ".github/workflows/staradvs-pages-staging.yml").read_text()
