@@ -27,6 +27,7 @@ from html.parser import HTMLParser
 import bridgesquad_pages_readiness as readiness
 import bridgesquad_source_admission as source
 import bridgesquad_source_snapshot as snapshot
+import bridgesquad_staging_player_notes as player_notes
 from bridgesquad_alias_bootstrap import BootstrapBlocked, guest_status, _hosts, _canonical
 from bridgesquad_pages_provision import safe_provider_code
 
@@ -39,7 +40,8 @@ ISSUER = "https://id-staging.shadowops.dpdns.org"
 KEY = "SHADOWOPS_BRIDGESQUAD_SERVICE_CREDENTIAL"
 PROOF = re.compile(r"soc1_[A-Za-z0-9_-]{43}\Z")
 STRICT = "global_fetch_strictly_public"
-GUEST_JSON_PATHS = ("/release.json", "/_worker.js", "/api/bridgesquad/session")
+GUEST_JSON_PATHS = ("/release.json", "/_worker.js", "/api/bridgesquad/session",
+                    "/release-notes.json", "/player-release-notice.js")
 WORKER_MARKERS = (
     "export const HOST='" + HOST + "'",
     "export const ISSUER='" + ISSUER + "'",
@@ -215,7 +217,7 @@ def trusted_worker() -> bytes:
     return data
 
 
-def package(sha: str, destination: Path, *, reader=None, fetch=snapshot.download) -> dict:
+def package(sha: str, destination: Path, *, reader=None, fetch=snapshot.download, fetch_notes=None) -> dict:
     """Admit the exact green game main SHA and seal index.html + staging Worker."""
     if not isinstance(sha, str) or not source.SHA.fullmatch(sha):
         raise StagingError("Exact game SHA required")
@@ -226,6 +228,14 @@ def package(sha: str, destination: Path, *, reader=None, fetch=snapshot.download
     html = fetch(sha)
     snapshot.validate_html(sha, html)
     worker = trusted_worker()
+    original = html
+    # The actual CLI enables the pinned optional journal; legacy packages remain byte-identical.
+    raw_notes = fetch_notes(sha) if fetch_notes is not None else None
+    notes = script = None
+    if raw_notes is not None:
+        notes = player_notes.stamp(raw_notes, sha)
+        script = player_notes.trusted_script()
+        html = player_notes.inject(original, notes, sha)
     manifest = {
         "game": "matthias-bridge-squad", "source_commit": sha, "environment": "staging",
         "host": HOST, "issuer": ISSUER,
@@ -233,7 +243,14 @@ def package(sha: str, destination: Path, *, reader=None, fetch=snapshot.download
         "index_sha256": hashlib.sha256(html).hexdigest(),
         "worker_sha256": hashlib.sha256(worker).hexdigest(),
     }
+    if notes is not None:
+        manifest.update(source_index_sha256=player_notes.digest(original),
+                        player_notes=player_notes.receipt(notes),
+                        player_notice=player_notes.receipt(script))
     destination.mkdir(parents=True)
+    if notes is not None:
+        (destination / "release-notes.json").write_bytes(notes)
+        (destination / player_notes.SCRIPT).write_bytes(script)
     (destination / "index.html").write_bytes(html)
     (destination / "_worker.js").write_bytes(worker)
     (destination / "release.json").write_text(json.dumps(manifest, sort_keys=True, indent=1) + "\n")
@@ -241,9 +258,10 @@ def package(sha: str, destination: Path, *, reader=None, fetch=snapshot.download
 
 
 def verify_package(destination: Path, sha: str) -> dict:
-    names = sorted(p.name for p in destination.iterdir())
-    if names != ["_worker.js", "index.html", "release.json"] or any(p.is_symlink() for p in destination.iterdir()):
-        raise StagingError("Package must hold exactly index.html, _worker.js and release.json")
+    names = {p.name for p in destination.iterdir()}
+    legacy = {"_worker.js", "index.html", "release.json"}
+    if names not in (legacy, legacy | player_notes.EXTRA_FILES) or any(p.is_symlink() or not p.is_file() for p in destination.iterdir()):
+        raise StagingError("Unexpected staging package files")
     manifest = json.loads((destination / "release.json").read_text())
     html, worker = (destination / "index.html").read_bytes(), (destination / "_worker.js").read_bytes()
     if (manifest.get("source_commit") != sha or manifest.get("host") != HOST
@@ -251,8 +269,29 @@ def verify_package(destination: Path, sha: str) -> dict:
             or manifest.get("worker_sha256") != hashlib.sha256(worker).hexdigest()
             or worker != trusted_worker()):
         raise StagingError("Sealed staging package does not verify")
-    return {"source_sha": sha, "index_sha256": manifest["index_sha256"],
-            "worker_sha256": manifest["worker_sha256"]}
+    optional = {"source_index_sha256", "player_notes", "player_notice"}
+    if names == legacy:
+        if optional.intersection(manifest):
+            raise StagingError("Unexpected optional receipt")
+    else:
+        try:
+            notes = (destination / "release-notes.json").read_bytes()
+            script = (destination / player_notes.SCRIPT).read_bytes()
+            original = player_notes.recover(html, notes, sha)
+            snapshot.validate_html(sha, original)
+            if (not optional.issubset(manifest) or manifest["player_notes"] != player_notes.receipt(notes)
+                    or manifest["player_notice"] != player_notes.receipt(script)
+                    or script != player_notes.trusted_script()
+                    or manifest["source_index_sha256"] != player_notes.digest(original)):
+                raise ValueError("Invalid notes receipt")
+        except (ValueError, KeyError, OSError):
+            raise StagingError("Staging notes package does not verify") from None
+    proof = {"source_sha": sha, "index_sha256": manifest["index_sha256"],
+             "worker_sha256": manifest["worker_sha256"]}
+    if names != legacy:
+        proof.update(player_notes_sha256=manifest["player_notes"]["sha256"],
+                     player_notes_bytes=str(manifest["player_notes"]["bytes"]))
+    return proof
 
 
 # ---------------------------------------------------------------- deploy checks
@@ -262,7 +301,7 @@ def prove_aliases(project: dict, guest=guest_status) -> int:
     except Exception:
         raise StagingError("Pages alias metadata could not be verified") from None
     for host in hosts:
-        for path in ("/", "/index.html", "/release.json", "/api/bridgesquad/session"):
+        for path in ("/", "/index.html", "/release.json", "/api/bridgesquad/session", "/release-notes.json", "/player-release-notice.js"):
             for method in ("GET", "HEAD"):
                 for attempt, delay in enumerate((5, 10, 15, 20, 0), 1):
                     try:
@@ -442,7 +481,7 @@ def audit(client, *, web=https_probe, guest=guest_status, resolve=socket.getaddr
         status, headers, body = web(path)
         if status != 401 or body != b'{"error":"authentication_required"}':
             raise StagingError("Guest can reach a protected staging asset")
-    for path in ("/", "/index.html", "/release.json"):
+    for path in ("/", "/index.html", "/release.json", "/release-notes.json", "/player-release-notice.js"):
         if web(path, "HEAD")[0] != 401:
             raise StagingError("Guest HEAD must be blocked")
     return {"host": HOST, "guest": "401-login-shell", "assets": "denied",
@@ -482,7 +521,7 @@ def main(argv: list[str]) -> int:
             return 0
         if len(argv) == 3 and argv[0] == "package":
             reader = source.GithubReader(os.environ.get("GH_TOKEN", ""))
-            emit("BRIDGESQUAD_STAGING_PACKAGED", package(argv[1], Path(argv[2]), reader=reader))
+            emit("BRIDGESQUAD_STAGING_PACKAGED", package(argv[1], Path(argv[2]), reader=reader, fetch_notes=player_notes.fetch_journal))
             return 0
         if argv == ["current-sha"]:
             print(source.current_sha(source.GithubReader(os.environ.get("GH_TOKEN", ""))))

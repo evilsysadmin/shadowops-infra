@@ -131,3 +131,13 @@ tabla `files` del manifiesto protegido. El Worker no cambia; las comprobaciones
 anónimas incluyen el nuevo fichero también en aliases. El navegador usa la
 misma recuperación de sesión para el manifiesto, nunca una nueva autenticación
 para las notas opcionales, y mantiene el aviso oculto durante cualquier tiro.
+
+## Bridge Squad
+
+El adaptador de staging obtiene el diario opcional del SHA exacto ya admitido,
+lo valida y añade un aviso independiente al HTML sellado. El original se
+reconstruye y compara por hash; los recursos adicionales solo se sirven tras
+la sesión ShadowOps ID existente y también se comprueban en aliases. Los
+paquetes antiguos siguen conservando sus tres archivos originales. El aviso
+no fuerza la recarga ni la autenticación, y advierte de una partida en curso.
+El paquete y el flujo de producción siguen intactos.
