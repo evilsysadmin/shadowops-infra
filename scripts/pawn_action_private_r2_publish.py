@@ -36,7 +36,7 @@ S3_KEYS = ("PAWN_ACTION_PRIVATE_R2_ACCESS_KEY_ID",
 SUPPORTED = frozenset({
     "index.html", "index.js", "index.wasm", "index.pck",
     "index.png", "index.icon.png", "index.apple-touch-icon.png",
-    "index.audio.worklet.js", "index.audio.position.worklet.js",
+    "index.audio.worklet.js", "index.audio.position.worklet.js", "release-notes.json",
 })
 REQUIRED = frozenset({"index.html", "index.js", "index.wasm", "index.pck"})
 DIGEST = re.compile(r"[a-f0-9]{64}\Z")

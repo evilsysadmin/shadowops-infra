@@ -81,7 +81,7 @@ class ReleaseAlignmentBlocked(ProvisionError):
 class GuestDenialBlocked(ProvisionError):
     """Only public HTTP status and a fixed path category may leave CI."""
     STAGES = frozenset({
-        "alias-root", "alias-release", "custom-root", "custom-asset", "custom-release"
+        "alias-root", "alias-release", "alias-notes", "custom-root", "custom-asset", "custom-release", "custom-notes"
     })
 
     def __init__(self, stage, observed):
@@ -367,10 +367,12 @@ def smoke_guest(read_status=probe, aliases=None):
         raise ProvisionError("Explicit real Pages alias inventory required")
     checks = [(f"https://{alias}/", 404, "alias-root") for alias in aliases]
     checks += [(f"https://{alias}/release.json", 404, "alias-release") for alias in aliases]
+    checks += [(f"https://{alias}/release-notes.json", 404, "alias-notes") for alias in aliases]
     checks += [
         ("https://" + HOST + "/", 401, "custom-root"),
         ("https://" + HOST + "/assets/guest.js", 401, "custom-asset"),
         ("https://" + HOST + "/release.json", 401, "custom-release"),
+        ("https://" + HOST + "/release-notes.json", 401, "custom-notes"),
     ]
     for address, expected, stage in checks:
         try:

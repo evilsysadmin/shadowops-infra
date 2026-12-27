@@ -52,7 +52,7 @@ class SurfaceTests(unittest.TestCase):
         self.assertGreaterEqual(len(files), 9)
         self.assertEqual(files, {
             item.removeprefix("/") for item in surface.DENIED
-            if item.startswith("/index.") and item not in ("/index.html",)
+            if (item.startswith("/index.") and item not in ("/index.html",)) or item == "/release-notes.json"
         } | {"index.html"})
 
     def test_absent_or_wrong_identity_status_fails(self):

@@ -16,6 +16,7 @@ on:
       - 'scripts/chronicles_api_provision.py'
       - 'scripts/oci_control_plane.py'
       - 'scripts/pages_access_readiness.py'
+      - 'scripts/project_player_release_notes.py'
       - 'docs/staradvs-protected-candidate.md'
   push:
     branches: [main]
@@ -35,6 +36,7 @@ on:
       - 'scripts/chronicles_api_provision.py'
       - 'scripts/oci_control_plane.py'
       - 'scripts/pages_access_readiness.py'
+      - 'scripts/project_player_release_notes.py'
   workflow_dispatch:
   # Source CI notification or explicit operator dispatch replaces timer recovery.
 
@@ -142,7 +144,23 @@ jobs:
           [[ "$(git -C staradvs-source rev-parse HEAD)" == "$SOURCE_SHA" ]]
           python3 scripts/staradvs_protected_bundle.py verify --sha "$SOURCE_SHA" --dist staradvs-source/frontend/dist
           echo "STARADVS_PROTECTED_CANDIDATE_VERIFIED source_sha=$SOURCE_SHA deployment=not-attempted"
+      - name: Decide whether this exact candidate is a reviewed contract-only transition
+        id: intent
+        env:
+          SOURCE_SHA: ${{ needs.admit.outputs.sha }}
+          CANDIDATE_EVENT: ${{ github.event_name }}
+          PREVIOUS_INFRA_SHA: ${{ github.event.before }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          intent="$(python3 scripts/staradvs_protected_bundle.py intent --sha "$SOURCE_SHA" --dist staradvs-source/frontend/dist --event "$CANDIDATE_EVENT" --before "$PREVIOUS_INFRA_SHA")"
+          [[ "$intent" == 'publish=true' || "$intent" == 'publish=false' ]]
+          echo "$intent" >> "$GITHUB_OUTPUT"
+          if [[ "$intent" == 'publish=false' ]]; then
+            echo "STARADVS_CONTRACT_ONLY_VERIFIED source_sha=$SOURCE_SHA no publication artifact; existing verified deployment untouched"
+          fi
       - name: Retain exact protected candidate for separately approved cutover
+        if: steps.intent.outputs.publish == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: staradvs-protected-candidate-${{ needs.admit.outputs.sha }}

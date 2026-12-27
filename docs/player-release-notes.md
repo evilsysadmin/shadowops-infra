@@ -77,3 +77,95 @@ el fichero participa en el identificador de contenido y el recibo privado de
 La descarga pasa por el mismo control de sesión, sin caché ni acceso anónimo.
 Los candidatos y Workers anteriores sin notas conservan sus bytes y recibos.
 El cliente debe tolerar ausencia o fallo de notas sin impedir Actualizar.
+
+## Pawn Action (private R2, navigation-bound release)
+
+El export incluye `release-notes.json` opcional y el SHA de fuente exacto.
+Infra valida el esquema común y el límite de tamaño antes de publicar; el hash
+de contenido de la versión incluye las notas. El Worker compila desde el
+candidato revalidado sólo el ID de release, SHA, hash y longitud de las notas.
+`/release-notes.json` se sirve únicamente si esa prueba coincide con el
+release que tiene enlazado el Worker, después de comprobar la sesión viva.
+La cabecera de release debe coincidir con la observada en el HEAD de la
+navegación actual; el navegador comprueba hash, longitud y SHA. Los campos
+son informativos y no autorizan la publicación ni la recarga.
+El antiguo release sin notas mantiene la ruta cerrada; no cambia
+`/release.json`, la renovación de sesión ni la protección contra aliases.
+
+## Star Adventures (existing protected Pages)
+
+El empaquetador de Infra vuelve a calcular `player_notes` (SHA-256 y bytes)
+para el manifiesto `release.json` sólo si hay un `release-notes.json` válido.
+La preparación y revalidación del candidato verifican ambos contra el SHA de
+fuente exacto. Los paquetes antiguos sin fichero ni recibo siguen siendo
+admisibles. El Worker existente, sin nuevos permisos ni cambios de identidad,
+protege el mismo origen; la publicación comprueba GET y HEAD de las notas
+sin sesión tanto en el dominio canónico como en los aliases. El navegador
+muestra primero el aviso habitual y compara los IDs conocidos al recibir las
+notas; conserva el guardado y la recarga manual. No cambia el transporte ni
+la política de publicación existente.
+
+La transición inicial de Infra tiene una sola excepción de publicación, registrada
+con SHA de padre exacto, SHA de juego ya publicado y ejecución verificada.
+Esa ejecución sigue compilando y verificando el candidato anterior sin notas,
+pero no entrega un artefacto al publicador; no reemplaza ni retira la versión
+existente. Cualquier otro push o dispatch de juego usa la entrega normal.
+
+## Football of Matthias
+
+El manifiesto público de versión incluye un recibo informativo opcional de
+SHA-256 y bytes. No cambia la tabla `files` del runtime Godot. El paquete
+de entrega valida el fichero de notas, su SHA de fuente y su recibo antes
+de publicar; la comprobación de release pública verifica el mismo recibo.
+Las notas siguen en el origen de Pages protegido por el Worker existente,
+y el navegador las obtiene con la sesión vigente. El aviso compacto y la
+recarga manual solo en el vestuario se conservan; el partido Godot no se
+reinicia desde el mánager.
+
+## Snooker / Billiards
+
+El ZIP de Vite permite únicamente el fichero opcional exacto de novedades
+además de los recursos ya admitidos. Infra comprueba esquema, SHA de fuente
+y límite antes de extraerlo, y después el recibo de hash y longitud de la
+tabla `files` del manifiesto protegido. El Worker no cambia; las comprobaciones
+anónimas incluyen el nuevo fichero también en aliases. El navegador usa la
+misma recuperación de sesión para el manifiesto, nunca una nueva autenticación
+para las notas opcionales, y mantiene el aviso oculto durante cualquier tiro.
+
+## Chronicles of Matthias
+
+La compilación de staging activa explícitamente el fichero opcional de notas
+con un recibo de hash y longitud. El contrato de Infra valida esquema, SHA
+inmutable y bytes del fichero, después compara ese recibo con el manifiesto
+HTTPS realmente publicado antes de emitir la evidencia de staging. Los
+paquetes antiguos siguen siendo válidos sin fichero ni recibo; el build de
+producción continúa sin este fichero. Las notas son texto público revisado
+(sin datos de cuenta), y conservan la recarga confirmada y el guardado
+existentes. No cambia el nivel de protección del transporte Pages ni de sus
+aliases históricos.
+
+## Bridge Squad
+
+El adaptador de staging obtiene el diario opcional del SHA exacto ya admitido,
+lo valida y añade un aviso independiente al HTML sellado. El original se
+reconstruye y compara por hash; los recursos adicionales solo se sirven tras
+la sesión ShadowOps ID existente y también se comprueban en aliases. Los
+paquetes antiguos siguen conservando sus tres archivos originales. El aviso
+no fuerza la recarga ni la autenticación, y advierte de una partida en curso.
+El paquete y el flujo de producción siguen intactos.
+
+La entrega rutinaria de Bridge puede solicitarse mediante el dispatcher owner:
+`/shadowops staging bridge-release <infra-main-sha> <bridge-main-sha>`.
+El nuevo modo exige un proyecto ya provisionado, proof vinculado y denegación
+anónima observada, vuelve a comprobar ambas revisiones antes de publicar y
+no provisiona, no modifica DNS, no toca Vault ni actualiza credenciales. Si el
+SHA ya coincide, no escribe; esa observación no sustituye una comprobación
+independiente del contenido autenticado. El modo `activate` original queda
+separado para el onboarding explícito. No se toca producción.
+
+Para volver a verificar una publicación ya realizada sin desplegar otra vez:
+`/shadowops staging bridge-release-audit <infra-main-sha> <bridge-main-sha>`.
+El workflow solo consulta el estado y exige SHA exacto y denegación del Worker
+(404 con cuerpo exacto en aliases, 401 canónico). Una respuesta transitoria de
+transporte/proveedor se reintenta de forma acotada; cualquier respuesta de acceso
+inesperada falla con host, ruta, método y estado, sin mostrar cuerpos ni tokens.

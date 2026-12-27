@@ -23,6 +23,8 @@ from pawn_action_pages_shell import FALLBACK, HEADERS
 from pawn_action_domain_reconcile import inventory, safe_write_error
 from pawn_action_locked_pages_deploy import NoRedirect
 from pawn_action_private_r2_publish import private
+import pawn_action_web_package as pkg
+import project_player_release_notes as notes
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULES = ROOT / "workers/pawn-action-staging"
@@ -43,7 +45,7 @@ class ActivationError(ValueError):
     pass
 
 
-def package(destination):
+def package(destination, candidate=None, source_sha=None):
     """Prepare a Wrangler advanced-mode module directory, with no game assets."""
     if destination.exists() or destination.is_symlink() or not destination.parent.is_dir():
         raise ActivationError("Pages package must be a new directory")
@@ -57,6 +59,20 @@ def package(destination):
                 rb"soc1_[A-Za-z0-9_-]{43}", data):
             raise ActivationError("Unexpected literal credential or empty Worker module")
         sources[name] = data
+    if (candidate is None) != (source_sha is None):
+        raise ActivationError("Exact candidate and source SHA required together")
+    if candidate is not None:
+        manifest = pkg.validate(candidate, source_sha)
+        if notes.PATH in manifest["files"]:
+            item = manifest["files"][notes.PATH]
+            receipt = {"release": manifest["release"], "source_sha": source_sha,
+                       "bytes": item["bytes"], "sha256": item["sha256"]}
+            marker = b"const PLAYER_NOTES = null;"
+            if sources["private-delivery.mjs"].count(marker) != 1:
+                raise ActivationError("Unexpected player notes Worker contract")
+            sources["private-delivery.mjs"] = sources["private-delivery.mjs"].replace(
+                marker, b"const PLAYER_NOTES = Object.freeze(" +
+                json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode() + b");")
     destination.mkdir()
     worker = destination / "_worker.js"
     worker.mkdir()
@@ -242,12 +258,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("package", "identity"))
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--candidate", type=Path)
+    parser.add_argument("--source-sha")
     args = parser.parse_args()
     try:
         if args.action == "package":
             if args.out is None:
                 raise ActivationError("Package path required")
-            result = package(args.out)
+            result = package(args.out, args.candidate, args.source_sha)
         else:
             identity_login()
             result = {"identity": "login_callback_verified", "gameReady": False}

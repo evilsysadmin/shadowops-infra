@@ -60,6 +60,14 @@ class WorkerTests(unittest.TestCase):
         self.assertNotRegex(text, r"env\.[A-Z_]*RELEASE")
         self.assertEqual(worker.render(PROJECT, self.candidate), (release, output))
 
+    def test_only_engine_and_package_may_be_kept_and_tagged_by_content(self):
+        _, output = worker.render(PROJECT, self.candidate)
+        text = output.decode("utf-8")
+        tags = json.loads(re.search(r"const TAGS=Object\.freeze\((\{.*?\})\);", text).group(1))
+        self.assertEqual(tags, {name: '"' + hashlib.sha256(EXPORT[name]).hexdigest() + '"'
+                                for name in ("index.wasm", "index.pck")})
+        self.assertEqual(set(worker.REVALIDATED), {PROJECT})
+
     def test_only_the_delivery_step_differs_from_the_protected_web_gate(self):
         _, output = worker.render(PROJECT, self.candidate)
         descriptor = onboarding.catalog(onboarding.ROOT)[PROJECT]

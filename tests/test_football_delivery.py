@@ -107,6 +107,25 @@ class FootballDelivery(unittest.TestCase):
    with self.assertRaises(delivery.DeliveryError):
     delivery.r2_request('GET',uri,cache_control=delivery.RUNTIME_CACHE_CONTROL)
    self.assertEqual(len(seen),1)
+ def test_optional_notes_are_bound_to_admitted_source_and_receipt(self):
+  for mutation in (None,'sha','hash','missing','oversize','extra-receipt','missing-receipt'):
+   with self.subTest(mutation=mutation),tempfile.TemporaryDirectory() as directory:
+    root=Path(directory);release=fixture(root)
+    raw=json.dumps({'schema':1,'source_sha':SHA,'entries':[{'id':'one','kind':'new','text':'Nueva jornada'}]}).encode()
+    if mutation=='sha':raw=raw.replace(SHA.encode(),b'b'*40)
+    if mutation=='oversize':raw=b'x'*4097
+    release['player_notes']={'sha256':hashlib.sha256(raw).hexdigest(),'bytes':len(raw)}
+    if mutation=='hash':release['player_notes']['sha256']='f'*64
+    if mutation=='missing-receipt':del release['player_notes']
+    if mutation!='missing' and mutation!='extra-receipt':(root/'web/release-notes.json').write_bytes(raw)
+    (root/'web/release.json').write_text(json.dumps(release))
+    manifest=json.loads((root/'delivery.json').read_text())
+    manifest['files']={p.relative_to(root).as_posix():{'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'bytes':p.stat().st_size} for p in root.rglob('*') if p.is_file() and p.name!='delivery.json'}
+    (root/'delivery.json').write_text(json.dumps(manifest))
+    if mutation is None:self.assertEqual(delivery.validate(root,SHA),release)
+    else:
+     with self.assertRaises(delivery.DeliveryError):delivery.validate(root,SHA)
+
  def test_exact_artifact_and_immutable_runtime_hash(self):
   with tempfile.TemporaryDirectory() as directory:
    root=Path(directory);release=fixture(root)
