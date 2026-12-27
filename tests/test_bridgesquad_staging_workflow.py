@@ -38,6 +38,23 @@ class StagingWorkflowTests(unittest.TestCase):
         self.assertIn("--project-name bridgesquad-staging", deploy)
         self.assertNotIn("bridgesquad-production", TEXT)
 
+    def test_routine_release_only_owner_dispatch_and_no_provision(self):
+        job=FLOW["jobs"]["release"]
+        self.assertIn("inputs.action == 'release'",job["if"])
+        self.assertIn("github.actor == 'github-actions[bot]'",job["if"])
+        self.assertIn("github.triggering_actor == 'github-actions[bot]'",job["if"])
+        self.assertIn("inputs.infra_sha == github.sha",job["if"])
+        self.assertEqual(job["environment"],"staging")
+        self.assertEqual(job["permissions"],{"contents":"read","actions":"read","issues":"read"})
+        steps="\n".join(step.get("run","") for step in job["steps"])
+        for forbidden in ("staging.py provision","staging.py bind","staging.py attach","OCI_PRIVATE_KEY","bridgesquad-production"):
+            self.assertNotIn(forbidden,steps)
+        self.assertGreaterEqual(steps.count("bridge-release-admission"),3)
+        self.assertGreaterEqual(steps.count("release-preflight"),2)
+        self.assertIn("--project-name bridgesquad-staging",steps)
+        self.assertIn("BRIDGESQUAD_ROUTINE_ALREADY_CURRENT_NO_WRITE",steps)
+        self.assertIn("release-audit",steps)
+
     def test_no_untrusted_input_is_interpolated_into_shell(self):
         for job in FLOW["jobs"].values():
             for step in job.get("steps", []):

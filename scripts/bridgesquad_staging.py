@@ -493,6 +493,27 @@ def audit(client, *, web=https_probe, guest=guest_status, resolve=socket.getaddr
                             .get("deployment_trigger") or {}).get("metadata") or {}).get("commit_hash", "")}
 
 
+def routine_release_preflight(client, sha, *, web=https_probe, guest=guest_status, resolve=socket.getaddrinfo, previous=None):
+    """Read-only plan on the already provisioned exact staging destination."""
+    if not source.SHA.fullmatch(sha) or (previous is not None and not source.SHA.fullmatch(previous)):
+        raise StagingError("Exact source revisions required")
+    audited = audit(client, web=web, guest=guest, resolve=resolve)
+    old = audited.get("source_sha", "")
+    if audited["proof"] != "bound" or not source.SHA.fullmatch(old):
+        raise StagingError("Routine delivery requires a bound Identity proof and existing exact deployment")
+    if previous is not None and old != previous:
+        raise StagingError("Canonical deployment moved before publication")
+    project = client.get(project_path(client.account))
+    verify_posture(project)
+    try:
+        _canonical(project, old)
+    except BootstrapBlocked:
+        raise StagingError("Existing canonical deployment is not exact") from None
+    if verify_posture(project)["proof"] != "bound":
+        raise StagingError("Identity proof binding moved before publication")
+    return {"previous": old, "publish": old != sha}
+
+
 def identity_ready(read=None) -> bool:
     """Public check only: is the bridgesquad login callback live on id-staging?"""
     url = ISSUER + "/login?app=bridgesquad"
@@ -528,6 +549,16 @@ def main(argv: list[str]) -> int:
             return 0
         if argv == ["current-sha"]:
             print(source.current_sha(source.GithubReader(os.environ.get("GH_TOKEN", ""))))
+            return 0
+        if len(argv) in (2, 3) and argv[0] == "release-preflight":
+            plan = routine_release_preflight(Client(os.environ), argv[1], previous=argv[2] if len(argv) == 3 else None)
+            print(json.dumps(plan, sort_keys=True))
+            return 0
+        if len(argv) == 2 and argv[0] == "release-audit":
+            actual = audit(Client(os.environ))
+            if actual["source_sha"] != argv[1] or actual["proof"] != "bound":
+                raise StagingError("Post-release canonical SHA or proof differs")
+            emit("BRIDGESQUAD_ROUTINE_STAGING_VERIFIED", actual)
             return 0
         known = (["inspect"], ["provision"], ["bind"], ["attach"], ["audit"])
         if argv not in known and not (len(argv) == 2 and argv[0] == "postdeploy"):
