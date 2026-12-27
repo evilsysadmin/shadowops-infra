@@ -28,9 +28,22 @@ class LiveProbeAdmission(unittest.TestCase):
         self.assertNotIn("pull_request_target", body)
         self.assertNotIn("|| github.event_name == 'push'", body)
 
+    def test_staging_runtime_observation_is_bounded_owner_admitted_and_redacted(self):
+        body=(ROOT / ".github/workflows/oci-host-probe.yml").read_text()
+        step=body.split("- name: Observe the fixed staging Tactics API locally without host mutation",1)[1]
+        self.assertIn("if: inputs.probe == 'staging-runtime-observe'",step)
+        self.assertEqual(step.count("scripts/staging_dispatch.py runtime-observe-admission"),2)
+        before, command, after = step.index("scripts/staging_dispatch.py runtime-observe-admission"),step.index("scripts/oci_host_probe.py runtime-observe"),step.rindex("scripts/staging_dispatch.py runtime-observe-admission")
+        self.assertLess(before,command);self.assertLess(command,after)
+        self.assertIn("SHADOWOPS_A1_STAGING_RUNTIME_RECEIPT",step)
+        self.assertNotIn("sudo",step)
+        self.assertIn("issues: read",body)
+        dispatcher=(ROOT / ".github/workflows/staging-dispatcher.yml").read_text()
+        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging a1-staging-runtime-observe ')",dispatcher)
+
     def test_chronicles_wrapper_probe_requires_manual_protected_main_and_fresh_sha(self):
         body = (ROOT / ".github/workflows/oci-host-probe.yml").read_text()
-        self.assertIn("options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load]", body)
+        self.assertIn("options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe]", body)
         self.assertIn("default: host", body)
         self.assertIn("if: inputs.probe == 'host'", body)
         self.assertIn("if: inputs.probe == 'chronicles-wrapper'", body)

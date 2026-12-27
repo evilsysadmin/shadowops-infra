@@ -13,6 +13,8 @@ on:
       - 'scripts/oci_control_plane.py'
       - 'tests/test_oci_host_probe.py'
       - 'tests/test_oci_probe_admission.py'
+      - 'scripts/staging_dispatch.py'
+      - 'tests/test_staging_dispatch.py'
       - 'host/chronicles-api-deploy.py'
   push:
     branches: [main]
@@ -28,20 +30,22 @@ on:
       - 'scripts/oci_control_plane.py'
       - 'tests/test_oci_host_probe.py'
       - 'tests/test_oci_probe_admission.py'
+      - 'scripts/staging_dispatch.py'
+      - 'tests/test_staging_dispatch.py'
   workflow_dispatch:
     inputs:
       probe:
         description: Fixed, non-privileged A1 observation (never installs anything)
         type: choice
-        options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load]
+        options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe]
         default: host
         required: true
       request_id:
-        description: Correlation ID for production planning probes
+        description: Correlation ID for owner-admitted probes
         type: string
         required: false
       infra_sha:
-        description: Exact protected main SHA for production planning probes
+        description: Exact protected main SHA for owner-admitted probes
         type: string
         required: false
 
@@ -58,6 +62,7 @@ jobs:
         run: |
           python3 -m unittest discover -s tests -p 'test_oci_host_probe.py' -v
           python3 -m unittest discover -s tests -p 'test_oci_probe_admission.py' -v
+          python3 -m unittest discover -s tests -p 'test_staging_dispatch.py' -v
           python3 -m unittest discover -s tests -p 'test_oci_production_host_candidate.py' -v
           python3 -m unittest discover -s tests -p 'test_oci_production_host_load.py' -v
       - run: python3 scripts/oci_host_probe.py self-test
@@ -71,6 +76,9 @@ jobs:
     concurrency:
       group: shadowops-oci-host-operations
       cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: read
     env:
       OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
       OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
@@ -190,3 +198,18 @@ jobs:
             exit 65
           }
           printf 'SHADOWOPS_A1_LOAD_RECEIPT request_id=%s infra_sha=%s production_admission=not-verified\n' "$REQUEST_ID" "$INFRA_SHA"
+
+      - name: Observe the fixed staging Tactics API locally without host mutation
+        if: inputs.probe == 'staging-runtime-observe'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/staging_dispatch.py runtime-observe-admission
+          python3 -B scripts/oci_host_probe.py runtime-observe
+          python3 -B scripts/staging_dispatch.py runtime-observe-admission
+          printf 'SHADOWOPS_A1_STAGING_RUNTIME_RECEIPT request_id=%s infra_sha=%s host_mutations=none\n' "$REQUEST_ID" "$INFRA_SHA"
