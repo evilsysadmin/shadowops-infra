@@ -26,7 +26,7 @@ try{
   assert.equal(await page.locator('.chess-football-entry,iframe').count(),0);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.screenshot({path:out+'/'+viewport.width+'-login.png'});
-  for(const path of ['/api/football/session','/runtime.json']){
+  for(const path of ['/api/football/session','/runtime.json','/release-notes.json']){
    const denied=await page.request.get(origin+path);assert.ok([401,503].includes(denied.status()));
   }
   captures.push({viewport,anonymous_denied:true});await page.close();

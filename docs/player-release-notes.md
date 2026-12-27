@@ -111,6 +111,17 @@ Esa ejecución sigue compilando y verificando el candidato anterior sin notas,
 pero no entrega un artefacto al publicador; no reemplaza ni retira la versión
 existente. Cualquier otro push o dispatch de juego usa la entrega normal.
 
+## Football of Matthias
+
+El manifiesto público de versión incluye un recibo informativo opcional de
+SHA-256 y bytes. No cambia la tabla `files` del runtime Godot. El paquete
+de entrega valida el fichero de notas, su SHA de fuente y su recibo antes
+de publicar; la comprobación de release pública verifica el mismo recibo.
+Las notas siguen en el origen de Pages protegido por el Worker existente,
+y el navegador las obtiene con la sesión vigente. El aviso compacto y la
+recarga manual solo en el vestuario se conservan; el partido Godot no se
+reinicia desde el mánager.
+
 ## Snooker / Billiards
 
 El ZIP de Vite permite únicamente el fichero opcional exacto de novedades
