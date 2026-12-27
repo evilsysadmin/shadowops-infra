@@ -157,6 +157,23 @@ class StagingTests(unittest.TestCase):
             sleep.assert_not_called()
         self.assertIsNone(cf.domain)
 
+    def test_alias_transient_status_retries_but_missing_worker_proof_never_passes(self):
+        cf=FakeCloudflare(); st.provision(cf); cf.deploy()
+        for transient in (429,502,503,504,599):
+            calls=[]
+            def status(url,method="GET"):
+                calls.append((url,method)); return transient if len(calls)==1 else 404
+            with patch.object(st.time,"sleep") as sleep:
+                st.prove_aliases(cf.project,status); sleep.assert_called_once_with(5)
+            self.assertEqual(calls[0],calls[1])
+        with patch.object(st.time,"sleep") as sleep:
+            with self.assertRaisesRegex(st.StagingError,"status=599"): st.prove_aliases(cf.project,lambda *a:599)
+            self.assertEqual(sleep.call_count,4)
+        for code in (200,302,401,403):
+            with patch.object(st.time,"sleep") as sleep:
+                with self.assertRaisesRegex(st.StagingError,f"status={code}"): st.prove_aliases(cf.project,lambda *a:code)
+                sleep.assert_not_called()
+
     def test_attach_reuses_automatic_pages_cname(self):
         class AutomaticDNS(FakeCloudflare):
             def write(self, method, path, value, *, zone=None):
@@ -282,6 +299,9 @@ class StagingTests(unittest.TestCase):
         before=len(cf.writes); target="a"*40
         self.assertEqual(plan(target),{"previous":SHA,"publish":True})
         self.assertEqual(plan(SHA),{"previous":SHA,"publish":False})
+        checked=st.routine_release_audit(cf,SHA,web=web,guest=deny,resolve=lambda *a,**k:[1])
+        self.assertEqual(checked["source_sha"],SHA)
+        with self.assertRaises(st.StagingError): st.routine_release_audit(cf,target,web=web,guest=deny,resolve=lambda *a,**k:[1])
         self.assertEqual(plan(target,SHA),{"previous":SHA,"publish":True})
         with self.assertRaises(st.StagingError): plan(target,"b"*40)
         project["deployment_configs"]["production"]["env_vars"]={}

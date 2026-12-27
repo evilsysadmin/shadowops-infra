@@ -162,3 +162,10 @@ no provisiona, no modifica DNS, no toca Vault ni actualiza credenciales. Si el
 SHA ya coincide, no escribe; esa observación no sustituye una comprobación
 independiente del contenido autenticado. El modo `activate` original queda
 separado para el onboarding explícito. No se toca producción.
+
+Para volver a verificar una publicación ya realizada sin desplegar otra vez:
+`/shadowops staging bridge-release-audit <infra-main-sha> <bridge-main-sha>`.
+El workflow solo consulta el estado y exige SHA exacto y denegación del Worker
+(404 con cuerpo exacto en aliases, 401 canónico). Una respuesta transitoria de
+transporte/proveedor se reintenta de forma acotada; cualquier respuesta de acceso
+inesperada falla con host, ruta, método y estado, sin mostrar cuerpos ni tokens.
