@@ -2,10 +2,10 @@ name: Football · independent staging Pages
 run-name: ${{ inputs.request_id && format('Football {0} {1}', inputs.verify_only && 'verify' || 'reconcile', inputs.request_id) || github.workflow }}
 on:
   pull_request:
-    paths: ['.github/workflows/football-pages-staging.yml', 'scripts/football_*', 'tests/test_football*.py', 'docs/football-staging.md']
+    paths: ['.github/workflows/football-pages-staging.yml', 'scripts/football_*', 'scripts/project_player_release_notes.py', 'tests/test_football*.py', 'docs/football-staging.md']
   push:
     branches: [main]
-    paths: ['.github/workflows/football-pages-staging.yml', 'scripts/football_*', 'tests/test_football*.py', 'docs/football-staging.md']
+    paths: ['.github/workflows/football-pages-staging.yml', 'scripts/football_*', 'scripts/project_player_release_notes.py', 'tests/test_football*.py', 'docs/football-staging.md']
   # Source CI completion signals delivery; explicit dispatch is recovery.
   workflow_dispatch:
     inputs:
@@ -149,7 +149,7 @@ jobs:
               raise SystemExit('FOOTBALL_PREPUBLISH_SOURCE_GATES_BLOCKED')
           print('FOOTBALL_PREPUBLISH_ALL_SOURCE_GATES_VERIFIED sha='+expected['source_sha'])
           PY
-          for path in scripts/football_delivery.py scripts/football_pages.py scripts/football_identity.py scripts/football_r2_auto_gc.py scripts/football_r2_gc.py .github/workflows/football-pages-staging.yml; do
+          for path in scripts/football_delivery.py scripts/project_player_release_notes.py scripts/football_pages.py scripts/football_identity.py scripts/football_r2_auto_gc.py scripts/football_r2_gc.py .github/workflows/football-pages-staging.yml; do
             test "$(gh api "repos/evilsysadmin/shadowops-infra/contents/$path?ref=main" --jq .sha)" = "$(git rev-parse "HEAD:$path")"
           done
           python3 scripts/football_pages.py preflight
