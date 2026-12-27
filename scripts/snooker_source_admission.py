@@ -14,6 +14,8 @@ import urllib.parse
 import urllib.request
 import zipfile
 
+import project_player_release_notes as notes
+
 SOURCE = "evilsysadmin/snooker-of-matthias"
 WORKFLOW = "ci.yml"
 JOB = "verify"
@@ -163,8 +165,10 @@ def verify_archive(path: Path, digest: str) -> dict:
                         item.file_size > 25 * 1024 * 1024):
                     raise AdmissionError("Unsafe Snooker distribution entry")
                 name = p.as_posix()
+                if name == notes.PATH and (item.filename != notes.PATH or not 1 <= item.file_size <= notes.MAX_BYTES):
+                    raise AdmissionError("Invalid player release notes size")
                 if name in names or not (
-                    name == "index.html"
+                    name == "index.html" or name == notes.PATH
                     or (len(p.parts) == 2 and p.parts[0] == "assets"
                         and p.suffix in {".js", ".css", ".svg", ".png", ".woff2"})
                 ):

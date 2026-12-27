@@ -110,3 +110,13 @@ con SHA de padre exacto, SHA de juego ya publicado y ejecución verificada.
 Esa ejecución sigue compilando y verificando el candidato anterior sin notas,
 pero no entrega un artefacto al publicador; no reemplaza ni retira la versión
 existente. Cualquier otro push o dispatch de juego usa la entrega normal.
+
+## Snooker / Billiards
+
+El ZIP de Vite permite únicamente el fichero opcional exacto de novedades
+además de los recursos ya admitidos. Infra comprueba esquema, SHA de fuente
+y límite antes de extraerlo, y después el recibo de hash y longitud de la
+tabla `files` del manifiesto protegido. El Worker no cambia; las comprobaciones
+anónimas incluyen el nuevo fichero también en aliases. El navegador usa la
+misma recuperación de sesión para el manifiesto, nunca una nueva autenticación
+para las notas opcionales, y mantiene el aviso oculto durante cualquier tiro.
