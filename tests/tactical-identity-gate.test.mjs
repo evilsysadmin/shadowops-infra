@@ -325,3 +325,34 @@ test('form POST navigation: authenticated same-origin forms get a 303 back to a 
  assert.equal((await handle(form('/','a=1'),appEnv,f.options)).status,303,'revoked sessions get no handoff');
  assert.equal((await handle(form('/','a=1'),appEnv,f.options)).headers.get('Set-Cookie'),null);
 });
+const SAVE_PROOF='tsc1_'+'S'.repeat(43),SAVE='/api/tactical/save';
+async function saves(answer=()=>Response.json({status:'empty',revision:0})){
+ const f=await signed(),seen=[],identity=f.options.request;
+ const request=async(target,init)=>{if(String(target)==='https://tactical-save-staging.shadowops.dpdns.org/api/save'){seen.push(init);return answer(init);}return identity(target,init);};
+ const call=(init={},appEnv={...env(),TACTICAL_SAVE_SERVICE_CREDENTIAL:SAVE_PROOF},path=SAVE)=>handle(url(path,{...init,headers:{Cookie:COOKIE+'='+f.jwt,'X-Tactical-Expected-Subject':SUBJECT,...init.headers}}),appEnv,{...f.options,request});
+ return {f,seen,call};
+}
+const put=(body,headers={})=>({method:'PUT',body,headers:{Origin:base,'Content-Type':'application/json',...headers}});
+test('saves stay off and unadvertised until their own credential exists',async()=>{
+ const {call,seen}=await saves(),off=env();
+ assert.equal((await call({},off)).status,404);assert.equal((await call({},{...off,TACTICAL_SAVE_SERVICE_CREDENTIAL:'wrong'})).status,404);assert.equal(seen.length,0);
+ assert.equal('cloud_save' in await (await call({},off,'/api/tactical/session')).json(),false);
+ assert.equal((await (await call({},undefined,'/api/tactical/session')).json()).cloud_save,true);
+});
+test('a save travels with the verified subject and service proof only',async()=>{
+ const body=JSON.stringify({revision:0,snapshot:{version:1,slots:{}}}),{call,seen}=await saves(()=>Response.json({status:'saved',revision:1}));
+ const res=await call(put(body,{Authorization:'Bearer spoof','X-Tactical-Subject':'someone-else'}));
+ assert.equal(res.status,200);assert.deepEqual(await res.json(),{status:'saved',revision:1});assert.equal(res.headers.get('X-Tactical-Save-Subject'),SUBJECT);assert.equal(res.headers.get('Cache-Control'),'no-store');
+ const sent=seen[0];assert.equal(sent.body,body);assert.equal(sent.redirect,'manual');assert.equal(sent.headers.Authorization,'Bearer '+SAVE_PROOF);assert.equal(sent.headers['X-Tactical-Subject'],SUBJECT);assert.equal('Cookie' in sent.headers,false);
+});
+test('foreign origins, other accounts, wrong types and oversized saves never reach the origin',async()=>{
+ const {f,call,seen}=await saves();
+ assert.equal((await call(put('{}',{Origin:'https://evil.test'}))).status,403);assert.equal((await call({headers:{'X-Tactical-Expected-Subject':'123e4567-e89b-42d3-a456-426614174999'}})).status,403);
+ assert.equal((await call(put('{}',{'Content-Type':'text/plain'}))).status,415);assert.equal((await call(put('x'.repeat(512*1024+1)))).status,413);
+ assert.equal((await call({method:'DELETE'})).status,405);assert.equal((await call({},undefined,SAVE+'?a=1')).status,400);assert.equal((await call({headers:{Cookie:''}})).status,401);
+ f.revoke();assert.equal((await call()).status,401);assert.equal(seen.length,0);
+});
+test('origin refusals keep their meaning and its failures are never a logout',async()=>{
+ for(const [origin,seen] of [[409,409],[413,413],[422,422],[401,503],[404,503],[302,503],[500,503]])assert.equal((await (await saves(()=>new Response('{}',{status:origin}))).call()).status,seen,String(origin));
+ assert.equal((await (await saves(()=>{throw Error('down');})).call()).status,503);assert.equal((await (await saves(()=>new Response('not json'))).call()).status,503);
+});

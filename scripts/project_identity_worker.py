@@ -9,12 +9,27 @@ import project_onboarding as onboarding
 
 ROOT = onboarding.ROOT
 TEMPLATE = ROOT / "edge/protected-web-identity-gate.template.mjs"
+SAVE_RELAY = ROOT / "edge/tactical-save-relay.fragment.mjs"
 TOKEN = re.compile(r"__CFG_([A-Z_]+)__")
 COUNTS = {'HOST':1,'COOKIE':1,'BINDING':1,'AGENT':2,'API_PREFIX':5,'LOGIN_QUERY':1,'AUDIENCE_LITERAL':3,'ERROR_HEADER':1,'TITLE':1,'LABEL':1,'ACCESS_COPY':1,'FOOTER':1,'HOST_COMMENT':1}
 
 
 def render(descriptor, identity):
-    return render_template(template_values(descriptor, identity))
+    output = render_template(template_values(descriptor, identity))
+    return with_tactical_saves(output) if descriptor["project"] == "tactical-shadowops" else output
+
+
+def with_tactical_saves(output):
+    """Add the private save relay to Tactical only; every other game is unchanged."""
+    fragment = SAVE_RELAY.read_bytes()
+    session = b"return json({subject:claims.sub,expires_at:claims.exp,identity:'tactical'}"
+    entry = b"export async function handle(request,env,options={}){"
+    route = b"  if(request.method==='POST'&&formPath(url.pathname)){\n   if(url.search||"
+    if output.count(session) != 2 or output.count(entry) != 1 or output.count(route) != 1:
+        raise onboarding.OnboardingError("Unexpected Tactical save relay contract")
+    output = output.replace(session, b"return json(sessionBody(claims,env)")
+    output = output.replace(entry, fragment + entry)
+    return output.replace(route, b"  if(url.pathname===SAVE_PATH)return await relaySave(request,url,env,options);\n" + route)
 
 
 def template_values(descriptor, identity, profile="protected-web-v1"):
