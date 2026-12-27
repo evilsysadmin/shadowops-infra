@@ -4,6 +4,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
 import tactical_source_admission as src
 import tactical_release_package as pkg
 import tactical_staging_publish as pub
+import project_player_release_notes as notes
 from unittest.mock import patch
 
 SHA='a'*40
@@ -66,6 +67,43 @@ class DeliveryTests(unittest.TestCase):
    for i,(sha,extra) in enumerate([('b'*40,None),(SHA,{'_worker.js':'evil'}),(SHA,{'../evil':'evil'})]):
     receipt=archive(z,sha,extra)
     with self.assertRaises(pkg.PackageError):pkg.prepare(z,receipt,SHA,root/str(i))
+ def test_optional_player_notes_preserved_and_bound_to_source_manifest(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp);z=root/'source.zip'
+   value={"schema":1,"source_sha":SHA,"entries":[{"id":"inventory-overlay","kind":"improvement","text":"Abrir almacén sin salir."}]}
+   data=json.dumps(value,ensure_ascii=False).encode()
+   receipt=archive(z,extra={notes.PATH:data})
+   result=pkg.prepare(z,receipt,SHA,root/'out')
+   self.assertEqual((root/'out'/notes.PATH).read_bytes(),data)
+   self.assertEqual(result["files"][notes.PATH],pkg.manifests.file_receipt(data))
+   self.assertEqual(result,pkg.verify(root/'out',SHA,receipt))
+   (root/'out'/notes.PATH).write_bytes(data+b" ")
+   with self.assertRaises(pkg.PackageError):pkg.verify(root/'out',SHA,receipt)
+   # Legacy candidate still publishes byte-for-byte without the optional file.
+   receipt=archive(z)
+   result=pkg.prepare(z,receipt,SHA,root/'legacy')
+   self.assertNotIn(notes.PATH,result["files"])
+   self.assertEqual(result,pkg.verify(root/'legacy',SHA,receipt))
+ def test_player_notes_reject_stale_malformed_or_oversized_data_before_extract(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   root=Path(tmp);z=root/'source.zip'
+   row={"id":"inventory-overlay","kind":"fix","text":"El botón Cerrar vuelve."}
+   valid={"schema":1,"source_sha":SHA,"entries":[row]}
+   invalid=[{"source_sha":"b"*40},{"schema":True},{"entries":[row,row]},
+            {"entries":[{**row,"text":"<script>"}]},{"entries":[{**row,"text":"http://example.invalid"}]},
+            {"entries":[{**row,"text":"bad\ntext"}]},{"entries":[{**row,"text":"x"*161}]},
+            {"entries":[{**row,"kind":"other"}]},{"entries":[{**row,"id":"Bad ID"}]},
+            {"entries":[{**row,"extra":"x"}]},{"entries":[{**row,"id":str(i)} for i in range(13)]},
+            {"unexpected":"x"}]
+   payloads=[json.dumps({**valid,**change}) for change in invalid]+['{"schema":1,"schema":1}', 'x'*4097]
+   for i,data in enumerate(payloads):
+    receipt=archive(z,extra={notes.PATH:data})
+    target=root/f'blocked-{i}'
+    with self.assertRaises(pkg.PackageError):pkg.prepare(z,receipt,SHA,target)
+    self.assertFalse(target.exists())
+   # No arbitrary new JSON locations: only the reviewed optional filename.
+   receipt=archive(z,extra={'assets/arbitrary.json':'{}'})
+   with self.assertRaises(pkg.PackageError):pkg.prepare(z,receipt,SHA,root/'unreviewed')
  def test_tactical_delegates_to_shared_protected_web_profile(self):
   with tempfile.TemporaryDirectory() as tmp:
    root=Path(tmp);z=root/'source.zip';receipt=archive(z)

@@ -18,6 +18,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import project_player_release_notes as notes
+
 API = "https://api.cloudflare.com/client/v4"
 ZONE = "shadowops.dpdns.org"
 HOST = "staging.staradvs.shadowops.dpdns.org"
@@ -192,6 +194,18 @@ def set_header_rule(dist: Path, path: str, lines: list[str]) -> None:
     headers_file.write_text("\n\n".join(blocks) + "\n", encoding="utf-8")
 
 
+def note_receipt(dist: Path, source_sha: str) -> dict:
+    path = dist / notes.PATH
+    try:
+        if path.is_symlink() or not path.is_file() or not 1 <= path.stat().st_size <= notes.MAX_BYTES:
+            raise ValueError()
+        raw = path.read_bytes()
+        notes.validate(raw, source_sha)
+        return {"sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)}
+    except (OSError, ValueError):
+        raise AdmissionError("Invalid Star Adventures player release notes") from None
+
+
 def write_manifest(dist: Path, expected_sha: str) -> None:
     """Describe the actual built JS bytes, not a guessed asset name or mutable ref."""
     if not SHA_PATTERN.fullmatch(expected_sha):
@@ -211,6 +225,13 @@ def write_manifest(dist: Path, expected_sha: str) -> None:
         "environment": "staging",
         "entry_js": {"path": entry, "sha256": hashlib.sha256(js).hexdigest()},
     }
+    note_path = dist / notes.PATH
+    if note_path.exists() or note_path.is_symlink():
+        manifest["player_notes"] = note_receipt(dist, expected_sha)
+        set_header_rule(dist, "/" + notes.PATH, [
+            "Cache-Control: no-store, max-age=0",
+            "Cloudflare-CDN-Cache-Control: no-store",
+        ])
     (dist / "release.json").write_text(
         json.dumps(manifest, sort_keys=True) + "\n", encoding="utf-8"
     )

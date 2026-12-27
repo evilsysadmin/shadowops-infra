@@ -21,6 +21,7 @@ import project_identity_worker as workers
 import project_onboarding as onboarding
 import project_private_r2 as private_r2
 import project_private_r2_package as package
+import project_player_release_notes as notes
 
 BINDING = "PRIVATE_R2"
 RELEASE = re.compile(r"[a-f0-9]{16}\Z")
@@ -196,6 +197,15 @@ def render(project, candidate, *, root=onboarding.ROOT):
                     .replace("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'", "script-src 'self'")
                     .replace("worker-src 'self' blob:", "worker-src 'self'")
                     .replace("style-src 'self' 'unsafe-inline'", "style-src 'self'"))
+    if notes.PATH in value["files"]:
+        item = value["files"][notes.PATH]
+        # Only the optional exact digest and length are visible; no storage key.
+        receipt = json.dumps({notes.PATH: {"sha256": item["sha256"], "bytes": item["bytes"]}},
+                             sort_keys=True, separators=(",", ":"))
+        marker = "authentication:{provider:'shadowops-id',audience:AUDIENCE,required:true}};"
+        if template.count(marker) != 1:
+            raise WorkerError("Unexpected release receipt contract")
+        template = template.replace(marker, marker[:-2] + ",files:" + receipt + "};")
     delivery = (template.replace("__RELEASE__", release)
                 .replace("__SOURCE_SHA__", value["sourceSha"])
                 .replace("__FILES__", json.dumps(pinned, sort_keys=True, separators=(",", ":")))

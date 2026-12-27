@@ -13,6 +13,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import football_pages as pages
+import project_player_release_notes as notes
 
 REPO='evilsysadmin/football-of-matthias'
 WORKFLOW='chess-football-godot-poc.yml'
@@ -123,6 +124,7 @@ def validate(root,sha):
   path=PurePosixPath(name)
   if path.is_absolute() or '..' in path.parts or path.parts[0] not in {'web','runtime'} or not re.fullmatch(r'[A-Za-z0-9_./-]+',name):raise DeliveryError('Unsafe artifact path')
   file=root/name
+  if name=='web/'+notes.PATH and not 1<=file.stat().st_size<=notes.MAX_BYTES:raise DeliveryError('Invalid player release notes size')
   if type(item) is not dict or type(item.get('bytes')) is not int or not 0<=item['bytes']<=100_000_000 or file.stat().st_size!=item['bytes'] or digest_file(file)!=item.get('sha256'):
    raise DeliveryError('Artifact bytes differ from source evidence')
   total+=item['bytes']
@@ -141,6 +143,14 @@ def validate(root,sha):
   runtime_entries[name]={'sha256':hashlib.sha256(raw).hexdigest(),'bytes':len(raw)}
  if hashes.hexdigest()[:16]!=runtime['release'] or runtime_entries!=release.get('files'):
   raise DeliveryError('Runtime hash does not match immutable pointer')
+ note_file=root/'web'/notes.PATH
+ if note_file.exists():
+  try:
+   raw=note_file.read_bytes();notes.validate(raw,sha)
+   receipt={'sha256':hashlib.sha256(raw).hexdigest(),'bytes':len(raw)}
+   if release.get('player_notes')!=receipt:raise ValueError()
+  except (OSError,ValueError):raise DeliveryError('Invalid player release notes receipt') from None
+ elif 'player_notes' in release:raise DeliveryError('Player release notes receipt lacks its file')
  if not {'index.html','index.js','index.wasm','index.pck'}<=set(runtime_entries):raise DeliveryError('Incomplete Godot runtime')
  if any(p.stat().st_size>25*1024**2 for p in (root/'web').rglob('*') if p.is_file()):raise DeliveryError('Pages static-file budget exceeded')
  return release
@@ -264,7 +274,7 @@ def verify_public(sha,root):
   if current and current.get('application')=='football-of-matthias' and current.get('environment')=='staging' and current.get('source_sha')==sha and current.get('authentication')==AUTHENTICATION:
    runtime=current.get('runtime',{});uri=runtime.get('index','')
    if uri!=f'{CDN}/{PREFIX}/releases/{runtime.get("release")}/index.html' or runtime.get('sourceSha')!=sha:raise DeliveryError('Public runtime identity mismatch')
-   if runtime!=expected['runtime'] or current.get('files')!=expected['files']:
+   if runtime!=expected['runtime'] or current.get('files')!=expected['files'] or ('player_notes' in current)!=('player_notes' in expected) or current.get('player_notes')!=expected.get('player_notes'):
     raise DeliveryError('Public release manifest differs from admitted artifact')
    verify_runtime_bytes(expected)
    print('FOOTBALL_STAGING_PUBLIC_VERIFIED source_sha='+sha+' host='+HOST);return

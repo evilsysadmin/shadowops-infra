@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import staradvs_protected_bundle as protected
+import staradvs_pages as pages
 
 SHA = "a" * 40
 JS = b"console.log('pinned-staradvs-js')"
@@ -107,6 +108,64 @@ class ProtectedBundleTests(unittest.TestCase):
                     (dist / "_routes.json").write_text("{}")
                 with self.assertRaises(protected.ProtectionError):
                     protected.prepare(dist, SHA)
+
+    def test_optional_notes_are_sha_bound_and_receipt_verified(self):
+        for mutation in (None,"tamper","missing","bad-sha","oversize","symlink","receipt"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as tmp:
+                dist = fixture(tmp)
+                notes = dist / "release-notes.json"
+                notes.write_text(json.dumps({"schema":1,"source_sha":SHA,"entries":[{"id":"example","kind":"new","text":"Novedad"}]}))
+                pages.write_manifest(dist,SHA)
+                protected.prepare(dist,SHA)
+                protected.verify(dist,SHA)
+                if mutation is None:
+                    continue
+                if mutation == "tamper":
+                    notes.write_text(notes.read_text().replace("Novedad","Otra nota"))
+                elif mutation == "missing":
+                    notes.unlink()
+                elif mutation == "bad-sha":
+                    notes.write_text(notes.read_text().replace(SHA,"b"*40))
+                elif mutation == "oversize":
+                    notes.write_bytes(b"x"*4097)
+                elif mutation == "symlink":
+                    notes.unlink(); notes.symlink_to(dist / "index.html")
+                elif mutation == "receipt":
+                    manifest = dist / "release.json"
+                    data = json.loads(manifest.read_text()); data["player_notes"]["bytes"] += 1
+                    manifest.write_text(json.dumps(data))
+                with self.assertRaises(protected.ProtectionError):
+                    protected.verify(dist,SHA)
+
+    def test_contract_only_is_bound_to_one_exact_legacy_source_and_push(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = fixture(tmp)
+            protected.prepare(dist, SHA)
+            record = Path(tmp) / "rollout.json"
+            record.write_text(json.dumps({"infra_before_sha":"b"*40,
+                "already_published_source_sha":SHA,"verified_publish_run":123}))
+            self.assertFalse(protected.publish_intent(dist,SHA,"push","b"*40,record))
+            self.assertTrue(protected.publish_intent(dist,SHA,"push","c"*40,record))
+            self.assertTrue(protected.publish_intent(dist,SHA,"workflow_dispatch","",record))
+            value = json.loads(record.read_text());value["already_published_source_sha"] = "c"*40
+            record.write_text(json.dumps(value))
+            self.assertTrue(protected.publish_intent(dist,SHA,"push","b"*40,record))
+            record.write_text('{"broken":true}')
+            with self.assertRaises(protected.ProtectionError):
+                protected.publish_intent(dist,SHA,"push","b"*40,record)
+            record.unlink()
+            self.assertTrue(protected.publish_intent(dist,SHA,"push","b"*40,record))
+
+    def test_contract_only_cannot_skip_a_source_with_notes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = fixture(tmp)
+            (dist / "release-notes.json").write_text(json.dumps({"schema":1,"source_sha":SHA,"entries":[]}))
+            pages.write_manifest(dist,SHA)
+            protected.prepare(dist,SHA)
+            record=Path(tmp)/"rollout.json"
+            record.write_text(json.dumps({"infra_before_sha":"b"*40,"already_published_source_sha":SHA,"verified_publish_run":123}))
+            with self.assertRaises(protected.ProtectionError):
+                protected.publish_intent(dist,SHA,"push","b"*40,record)
 
     def test_existing_publisher_has_no_static_only_deploy_path(self):
         flow = (ROOT / ".github/workflows/staradvs-pages-staging.yml").read_text()

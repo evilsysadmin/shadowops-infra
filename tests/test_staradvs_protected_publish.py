@@ -302,7 +302,9 @@ class Tests(unittest.TestCase):
             calls.append((url, method))
             return (401 if url.startswith("https://" + p.pages.HOST + "/") else 404, b"")
         p.require_denial("new.staradvs-staging.pages.dev", ["old.staradvs-staging.pages.dev"], probe)
-        self.assertEqual(len(calls), 32)
+        self.assertEqual(len(calls), 40)
+        self.assertIn(("https://" + p.pages.HOST + "/release-notes.json", "GET"), calls)
+        self.assertIn(("https://old.staradvs-staging.pages.dev/release-notes.json", "HEAD"), calls)
         with self.assertRaises(p.ReleaseBlocked):
             p.require_denial("new.staradvs-staging.pages.dev", [], lambda *_: (200, b""))
 

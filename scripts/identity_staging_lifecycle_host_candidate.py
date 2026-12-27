@@ -43,6 +43,31 @@ def derive(active,bundle,reader_sha,readers_sha256):
     return service,backup
 
 
+def derive_active_backup(active,bundle,reader_sha,readers_sha256):
+    """Rebind only the existing backup reader after one-way lifecycle exposure."""
+    require(isinstance(active,dict) and active.get("environment")=="staging"
+            and active.get("mongo_ca_pem")=="" and active.get("mongo_privilege_mode","")==""
+            and active.get("admin_inventory_access_history") is True
+            and active.get("admin_lifecycle_enabled") is True)
+    host,app_user=_connection(active.get("mongo_uri"))
+    inv_host,inv_user=_connection(active.get("admin_inventory_mongo_uri"))
+    writer_host,writer_user=_connection(active.get("admin_lifecycle_mongo_uri"))
+    require(host==inv_host==writer_host and len({app_user,inv_user,writer_user})==3
+            and isinstance(bundle,dict))
+    target={"project_id":bundle.get("project_id"),"host":host,"cluster":bundle.get("cluster")}
+    # The current runtime and inventory are already the scoped candidate
+    # principals. They must match the same approved Vault bundle exactly.
+    validate_bundle(bundle,target,{writer_user})
+    require(active["mongo_uri"]==private_uri(bundle,"runtime")
+            and active["admin_inventory_mongo_uri"]==private_uri(bundle,"inventory"))
+    row=bundle["credentials"]["backup_v3"]
+    backup={"environment":"staging","host":host,"username":row["username"],"password":row["password"],
+            "backup_key":bundle["backup_key"],"snapshot_schema":3,"reader_sha":reader_sha,
+            "readers_sha256":readers_sha256}
+    validate_v3_config(backup)
+    return backup
+
+
 def schema_script(bundle):
     row=bundle["credentials"]["schema"]
     # Password is strictly validated in derive, sent exclusively on stdin.

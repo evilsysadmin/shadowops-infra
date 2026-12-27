@@ -179,7 +179,7 @@ def audit(reader, sha, revision, *, request=probe):
         return body
 
     for host in sorted(hosts):
-        for path in ("/", STATUS, *ASSETS, "/release.json", "/_worker.js"):
+        for path in ("/", STATUS, *ASSETS, "/release.json", "/release-notes.json", "/_worker.js"):
             for method in ("GET", "HEAD"):
                 check(host, path, method, (404,))
     body = check(HOST, STATUS, "GET", (200,))
@@ -192,6 +192,8 @@ def audit(reader, sha, revision, *, request=probe):
     for path in ASSETS:
         for method in ("GET", "HEAD"):
             check(HOST, path, method, (401,))
+    for method in ("GET", "HEAD"):
+        check(HOST, "/release-notes.json", method, (401, 404))
     for path in ("/release.json", "/_worker.js", "/pawn-action/current.json", "/pawn-slug-godot/current.json"):
         check(HOST, path, "GET", (404,))
     return {"host": HOST, "release": revision, "sourceSha": sha,

@@ -220,6 +220,10 @@ class PublishTests(unittest.TestCase):
         aliases = pub.actual_alias_hosts(Fake().project)
         self.assertEqual(set(aliases), {"snooker-staging.pages.dev", "release.snooker-staging.pages.dev"})
         pub.smoke_guest(lambda u:404 if "pages.dev" in u else 401, aliases=aliases)
+        for stage,location in [("alias-notes","pages.dev"),("custom-notes",readiness.HOST)]:
+            def status(u):return 200 if location in u and u.endswith("/release-notes.json") else (404 if "pages.dev" in u else 401)
+            with self.assertRaises(pub.GuestDenialBlocked) as err:pub.smoke_guest(status,aliases=aliases)
+            self.assertEqual(err.exception.stage,stage)
         with self.assertRaises(ProvisionError):
             pub.smoke_guest(lambda u:200, aliases=aliases)
         with self.assertRaises(ProvisionError):
