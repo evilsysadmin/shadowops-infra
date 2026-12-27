@@ -22,7 +22,7 @@ on:
       project:
         required: true
         type: choice
-        options: [tactics-of-matthias]
+        options: [tactics-of-matthias, tactical-shadowops]
       source_sha:
         required: true
         type: string
@@ -53,7 +53,7 @@ jobs:
       github.triggering_actor == 'github-actions[bot]' &&
       github.run_attempt == '1' &&
       inputs.infra_sha == github.sha &&
-      inputs.project == 'tactics-of-matthias' &&
+      (inputs.project == 'tactics-of-matthias' || inputs.project == 'tactical-shadowops') &&
       inputs.confirm == 'PUBLISH_REGISTERED_STAGING_BACKEND_DNS' &&
       vars.SHADOWOPS_LOCKED_ONBOARDING_ENABLED == 'enabled'
     runs-on: ubuntu-24.04

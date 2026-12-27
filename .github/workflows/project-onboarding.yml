@@ -310,7 +310,7 @@ jobs:
       github.triggering_actor == 'github-actions[bot]' &&
       github.run_attempt == '1' &&
       inputs.mode == 'backend-plan' &&
-      inputs.project == 'tactics-of-matthias' &&
+      (inputs.project == 'tactics-of-matthias' || inputs.project == 'tactical-shadowops') &&
       inputs.infra_sha == github.sha &&
       inputs.confirm == 'OBSERVE_REGISTERED_STAGING_BACKEND'
     runs-on: ubuntu-24.04
