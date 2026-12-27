@@ -59,6 +59,20 @@ class TestFixedHostProbe(unittest.TestCase):
         self.assertNotIn("sudo", source)
         self.assertNotIn("docker compose up", source)
 
+    def test_runtime_pilot_fixed_nonroot_payload_and_explicit_integer_zero(self):
+        marker=f"SHADOWOPS_A1_RUNTIME_PILOT_OK revision={hp.PILOT_REVISION} tests=26 nonroot=true temp_cleanup=true"
+        sdk=HostSDK(output=marker)
+        captured=io.StringIO()
+        with redirect_stdout(captured):
+            hp.execute(sdk,cp.config_from_env(sdk,ENV),probe="runtime-pilot")
+        self.assertIn("host_mutations=temporary-fixture-only",captured.getvalue())
+        obj=sdk.invocations[0][1]["create_instance_agent_command_details"]
+        self.assertEqual(obj.kwargs["content"].kwargs["source"].kwargs["text"],hp.PILOT_COMMAND)
+        for code in (None,False,"0",1):
+            bad=HostSDK(output=marker,code=code)
+            with redirect_stdout(io.StringIO()),self.assertRaises(cp.InventoryError):
+                hp.execute(bad,cp.config_from_env(bad,ENV),probe="runtime-pilot")
+
     def test_runtime_observe_fixed_oci_command_and_attested_exit(self):
         marker = "SHADOWOPS_A1_STAGING_RUNTIME_OBSERVED service=tactics-api source_sha=" + "a"*40 + " ready=true"
         hp.assert_command_safe(hp.RUNTIME_OBSERVE_COMMAND)

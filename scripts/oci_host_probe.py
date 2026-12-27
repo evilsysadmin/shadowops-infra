@@ -16,6 +16,7 @@ import time
 from typing import Any
 
 from oci_control_plane import InventoryError, config_from_env, verified_run_command_host
+from a1_runtime_pilot_command import PILOT_COMMAND, PILOT_REVISION
 
 HOST_READY = "SHADOWOPS_EXISTING_A1_HOST_PROBE_OK"
 HOST_COMMAND = """set -eu
@@ -183,11 +184,18 @@ def runtime_observation(output: str) -> str:
             "authenticated_gameplay=not-verified host_mutations=none")
 
 
+def runtime_pilot_verdict(output: str) -> str:
+    expected = f"SHADOWOPS_A1_RUNTIME_PILOT_OK revision={PILOT_REVISION} tests=26 nonroot=true temp_cleanup=true"
+    if output.splitlines() != [expected]:
+        raise InventoryError("Untrusted disposable runtime pilot result")
+    return expected + " existing_services=not-modified host_mutations=temporary-fixture-only"
+
+
 TERMINAL = {"SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELED"}
 
 
 def assert_command_safe(command: str) -> None:
-    if command not in (HOST_COMMAND, WRAPPER_COMMAND, CAPACITY_COMMAND, RUNTIME_OBSERVE_COMMAND) or len(command.encode()) > 4096:
+    if command not in (HOST_COMMAND, WRAPPER_COMMAND, CAPACITY_COMMAND, RUNTIME_OBSERVE_COMMAND, PILOT_COMMAND) or len(command.encode()) > 4096:
         raise InventoryError("Only the fixed host observation command is permitted")
     for forbidden in ("sudo ", "docker run", "docker compose up", "docker compose down",
                       "docker rm", "systemctl restart", "terraform", "ssh ", "git fetch",
@@ -198,13 +206,13 @@ def assert_command_safe(command: str) -> None:
 
 def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
             clock=time.monotonic, probe: str = "host", expected_digest: str = "") -> None:
-    if probe not in ("host", "wrapper", "capacity", "runtime-observe"):
+    if probe not in ("host", "wrapper", "capacity", "runtime-observe", "runtime-pilot"):
         raise InventoryError("Unknown host probe")
     if probe == "wrapper" and not re.fullmatch(r"[0-9a-f]{64}", expected_digest):
         raise InventoryError("Missing trusted wrapper digest")
     if probe != "wrapper" and expected_digest:
         raise InventoryError("Host readiness probe does not accept a digest")
-    fixed = {"host": HOST_COMMAND, "wrapper": WRAPPER_COMMAND, "capacity": CAPACITY_COMMAND, "runtime-observe": RUNTIME_OBSERVE_COMMAND}[probe]
+    fixed = {"host": HOST_COMMAND, "wrapper": WRAPPER_COMMAND, "capacity": CAPACITY_COMMAND, "runtime-observe": RUNTIME_OBSERVE_COMMAND, "runtime-pilot": PILOT_COMMAND}[probe]
     assert_command_safe(fixed)
     # Fixed host identity, shape and plugin health validated before any command.
     compartment_id, instance_id = verified_run_command_host(sdk, config)
@@ -221,7 +229,8 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
         display_name={"host": "shadowops-existing-a1-read-only-probe",
                       "wrapper": "shadowops-chronicles-wrapper-read-only-probe",
                       "capacity": "shadowops-a1-capacity-read-only-probe",
-                      "runtime-observe": "shadowops-a1-staging-runtime-read-only-probe"}[probe],
+                      "runtime-observe": "shadowops-a1-staging-runtime-read-only-probe",
+                      "runtime-pilot": "shadowops-a1-staging-disposable-runtime-pilot"}[probe],
     )
     client = sdk.compute_instance_agent.ComputeInstanceAgentClient(config)
     created = client.create_instance_agent_command(create_instance_agent_command_details=details).data
@@ -243,7 +252,7 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
             # missing exit_code. A wrapper CURRENT verdict is a stronger claim:
             # require OCI to attest an actual integer zero, not None, False,
             # a string or a partial/malformed execution response.
-            valid_exit = (type(code) is int and code == 0) if probe in ("wrapper", "capacity", "runtime-observe") else code in (0, None)
+            valid_exit = (type(code) is int and code == 0) if probe in ("wrapper", "capacity", "runtime-observe", "runtime-pilot") else code in (0, None)
             if state != "SUCCEEDED" or not valid_exit:
                 raise InventoryError("OCI host probe execution failed")
             if probe == "wrapper":
@@ -255,6 +264,8 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
                 print(capacity_verdict(output), flush=True)
             elif probe == "runtime-observe":
                 print(runtime_observation(output), flush=True)
+            elif probe == "runtime-pilot":
+                print(runtime_pilot_verdict(output), flush=True)
             else:
                 if HOST_READY not in {line.strip() for line in output.splitlines()}:
                     raise InventoryError("OCI host probe success marker missing")
@@ -276,6 +287,7 @@ def self_test() -> None:
     assert_command_safe(WRAPPER_COMMAND)
     assert_command_safe(CAPACITY_COMMAND)
     assert_command_safe(RUNTIME_OBSERVE_COMMAND)
+    assert_command_safe(PILOT_COMMAND)
     digest = "a" * 64
     assert wrapper_verdict("CHRONICLES_API_WRAPPER_SHA256 " + digest, digest) == "CHRONICLES_API_WRAPPER_CURRENT"
     print("SHADOWOPS_OCI_HOST_PROBE_SELF_TEST_OK")
@@ -283,7 +295,7 @@ def self_test() -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=("run", "self-test", "wrapper", "capacity", "runtime-observe"))
+    parser.add_argument("operation", choices=("run", "self-test", "wrapper", "capacity", "runtime-observe", "runtime-pilot"))
     args = parser.parse_args()
     if args.operation == "self-test":
         self_test()
@@ -293,7 +305,7 @@ def main() -> int:
         import os
         digest = local_wrapper_digest() if args.operation == "wrapper" else ""
         execute(oci, config_from_env(oci, os.environ),
-                probe={"wrapper": "wrapper", "capacity": "capacity", "runtime-observe": "runtime-observe", "run": "host"}[args.operation],
+                probe={"wrapper": "wrapper", "capacity": "capacity", "runtime-observe": "runtime-observe", "runtime-pilot": "runtime-pilot", "run": "host"}[args.operation],
                 expected_digest=digest)
     except (InventoryError, Exception) as exc:
         # Fail closed without logging SDK exception details or remote output.

@@ -28,6 +28,17 @@ class LiveProbeAdmission(unittest.TestCase):
         self.assertNotIn("pull_request_target", body)
         self.assertNotIn("|| github.event_name == 'push'", body)
 
+    def test_staging_runtime_pilot_is_owner_admitted_before_and_after(self):
+        body=(ROOT / ".github/workflows/oci-host-probe.yml").read_text()
+        step=body.split("- name: Run the pinned disposable non-root runtime rehearsal on A1",1)[1]
+        self.assertIn("if: inputs.probe == 'staging-runtime-pilot'",step)
+        self.assertEqual(step.count("scripts/staging_dispatch.py runtime-pilot-admission"),2)
+        before,command,after=step.index("scripts/staging_dispatch.py runtime-pilot-admission"),step.index("scripts/oci_host_probe.py runtime-pilot"),step.rindex("scripts/staging_dispatch.py runtime-pilot-admission")
+        self.assertLess(before,command);self.assertLess(command,after)
+        self.assertIn("SHADOWOPS_A1_STAGING_RUNTIME_PILOT_RECEIPT",step)
+        dispatcher=(ROOT / ".github/workflows/staging-dispatcher.yml").read_text()
+        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging a1-staging-runtime-pilot ')",dispatcher)
+
     def test_staging_runtime_observation_is_bounded_owner_admitted_and_redacted(self):
         body=(ROOT / ".github/workflows/oci-host-probe.yml").read_text()
         step=body.split("- name: Observe the fixed staging Tactics API locally without host mutation",1)[1]
@@ -43,7 +54,7 @@ class LiveProbeAdmission(unittest.TestCase):
 
     def test_chronicles_wrapper_probe_requires_manual_protected_main_and_fresh_sha(self):
         body = (ROOT / ".github/workflows/oci-host-probe.yml").read_text()
-        self.assertIn("options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe]", body)
+        self.assertIn("options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe, staging-runtime-pilot]", body)
         self.assertIn("default: host", body)
         self.assertIn("if: inputs.probe == 'host'", body)
         self.assertIn("if: inputs.probe == 'chronicles-wrapper'", body)
