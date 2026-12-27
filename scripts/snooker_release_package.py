@@ -13,6 +13,7 @@ import sys
 import zipfile
 
 import snooker_source_admission as source
+import project_player_release_notes as notes
 
 ROOT = Path(__file__).resolve().parents[1]
 EDGE = ROOT / "edge" / "snooker-identity-gate.mjs"
@@ -41,6 +42,11 @@ def prepare(zip_path: Path, zip_digest: str, sha: str, dest: Path) -> dict:
                    if item.filename.startswith("assets/") and item.filename.endswith(".js")]
         if not scripts or not any(sha.encode("ascii") in candidate.read(item) for item in scripts):
             raise PackageError("Published JS bundle does not embed the admitted source SHA")
+        if notes.PATH in candidate.namelist():
+            try:
+                notes.validate(candidate.read(notes.PATH), sha)
+            except ValueError:
+                raise PackageError("Invalid player release notes") from None
     if dest.exists() or dest.is_symlink():
         raise PackageError("Output directory already exists; cannot reuse stale release")
     edge = EDGE.read_bytes()
@@ -108,7 +114,14 @@ def verify(root: Path, sha: str, zip_digest: str) -> dict:
         p = Path(name)
         if p.is_absolute() or ".." in p.parts or not isinstance(row, dict):
             raise PackageError("Invalid manifest path")
+        if name == notes.PATH and not 1 <= (root / p).stat().st_size <= notes.MAX_BYTES:
+            raise PackageError("Invalid player release notes size")
         data = (root / p).read_bytes()
+        if name == notes.PATH:
+            try:
+                notes.validate(data, sha)
+            except ValueError:
+                raise PackageError("Invalid player release notes") from None
         total += len(data)
         if row != {"sha256": digest(data), "bytes": len(data)} or len(data) > 25 * 1024 * 1024:
             raise PackageError("Release bytes differ from manifest")

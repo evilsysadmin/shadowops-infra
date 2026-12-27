@@ -122,6 +122,16 @@ y el navegador las obtiene con la sesión vigente. El aviso compacto y la
 recarga manual solo en el vestuario se conservan; el partido Godot no se
 reinicia desde el mánager.
 
+## Snooker / Billiards
+
+El ZIP de Vite permite únicamente el fichero opcional exacto de novedades
+además de los recursos ya admitidos. Infra comprueba esquema, SHA de fuente
+y límite antes de extraerlo, y después el recibo de hash y longitud de la
+tabla `files` del manifiesto protegido. El Worker no cambia; las comprobaciones
+anónimas incluyen el nuevo fichero también en aliases. El navegador usa la
+misma recuperación de sesión para el manifiesto, nunca una nueva autenticación
+para las notas opcionales, y mantiene el aviso oculto durante cualquier tiro.
+
 ## Chronicles of Matthias
 
 La compilación de staging activa explícitamente el fichero opcional de notas
