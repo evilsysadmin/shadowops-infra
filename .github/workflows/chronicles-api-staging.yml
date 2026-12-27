@@ -9,6 +9,7 @@ on:
       - 'compose.api.production.yaml'
       - 'host/chronicles-api*'
       - 'host/install-chronicles-api.sh'
+      - 'host/install-chronicles-api-backup-reader.sh'
       - 'host/bootstrap-chronicles-api-over-ssh.sh'
       - 'scripts/chronicles_api_provision.py'
       - 'scripts/shadowops_tls_policy.py'
@@ -110,7 +111,7 @@ jobs:
       - run: python3 scripts/chronicles_api_provision.py --self-test
       - run: python3 scripts/oci_chronicles_api_release.py --self-test
       - run: python3 scripts/chronicles_staging_smoke.py --self-test
-      - run: bash -n host/install-chronicles-api.sh && bash -n host/bootstrap-chronicles-api-over-ssh.sh
+      - run: bash -n host/install-chronicles-api.sh && bash -n host/bootstrap-chronicles-api-over-ssh.sh && bash -n host/install-chronicles-api-backup-reader.sh
       - name: Compose file parses and names only the API project
         run: |
           python3 -c "import yaml;c=yaml.safe_load(open('compose.api.staging.yaml'));assert c['name']=='shadowops-chronicles-staging';assert set(c['services'])=={'chronicles-api','chronicles-tunnel'}"
