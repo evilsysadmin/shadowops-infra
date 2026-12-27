@@ -1,0 +1,201 @@
+# A1 as a staging runtime, not a collection of release operators
+
+**Status: offline proof of the release state machine.** No new service, host
+privilege, sudo rule, Docker access, Vault access, network call, or production
+change is provided by this slice. No existing game is enrolled. Do not equate
+planning or passing simulated tests with a migrated or deployed runtime.
+
+## Why change the architecture?
+
+We have a good building block in the existing registered backend admission,
+shared A1 collision guard, Identity backup/restore and serialized game delivery
+contract. The problem is the operational coupling between these components:
+
+- On 27 Dec, the signed Identity upgrade through the owner dispatcher succeeded
+  ([52136576728](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52136576728)).
+  An independent v3 backup verification succeeded, yet Chronicles deployment
+  [52164455833](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52164455833)
+  was blocked by the old installed backup consumer. Git main had the correct
+  reader, but the root-owned A1 executable did not. The safety gate is correct;
+  the deployment protocol is fragmented.
+- `host/registered-backend-staging.py` verifies a root-installed module manifest
+  and only admits `inspect` and reviewed first deployment capabilities. The
+  older Chronicles and Identity operators have their own entrypoints, policies
+  and upgrade steps. A new arbitrary remote root command would solve neither
+  lifecycle coupling nor reliable recovery.
+- A1 is a shared, small host, with staging and production resources already
+  present. The previously observed allocation was 1 OCPU / 6 GiB; that is not
+  evidence of spare CPU, RAM or storage now. Installing Kubernetes would add
+  surface area and overhead, not remove the need for a release contract.
+
+The target is one product-neutral **staging runtime protocol**, not one process
+with unlimited authority and not a rewrite of every gameplay server. Keep the
+existing publisher, identity, persistence and guest-denial contracts until each
+replacement is proven. See [A1 Atlas standardization](a1-atlas-standardization.md)
+for current read-only evidence and [serialized delivery](game-deployment-queue.md)
+for the normative queue rules.
+
+## Target boundaries
+
+```text
+Game repo: CI + exact source/artifact attestation, no provider writer
+               |
+Infra: reviewed static service catalog + exact ordered release admission
+               |  bounded signed release envelope (no arbitrary script/args)
+               v
+A1: unprivileged reconciler -> read-only evidence -> persistent transaction journal
+                             -> fixed privileged executor, separately installed/reviewed
+                             -> Compose service with loopback-only runtime
+               |  exact candidate, guest/Identity/backup/save continuity receipts
+               v
+Infra release receipt / observability / existing edge publishing gate
+```
+
+- **Desired state:** versioned Git catalog describes service identity, resource
+  budget, isolated network/ports and custody roles. A release queue item
+  references an immutable signed image, exact source SHA and digest of the
+  reviewed, non-secret runtime contract. No caller-supplied command, file path,
+  env contents, host port, arbitrary Compose YAML, volume mount or Docker flags
+  enter the privileged executor. Actual catalog management uses the existing
+  registered backend descriptors rather than creating duplicate per-game
+  config. The pilot below is deliberately not a real service catalog entry.
+- **Admission:** preserve exact source lineage and explicit known predecessor
+  before any host mutation. A newer Git main must not invalidate an admitted
+  transaction for unrelated changes, nor silently replace it with a new one.
+  Freeze relevant policy, verify signatures against a separately provisioned
+  trusted key/issuer and validate the digest locally. Git write access alone
+  must not confer root execution. A genuine shared/security policy change
+  fails closed at the next mutation boundary. Do not admit a release based on
+  latest-main polling or the simulation's input flags.
+- **Reconciler:** unprivileged process, no Docker socket (Docker control is
+  effectively root), no broad cloud token, no arbitrary SSH, no cloning and
+  executing Git source. Event-driven wake from the existing owner/admission
+  channel; at process restart reconcile any incomplete durable transaction
+  from observation. This is not a new periodic deployment-polling mechanism;
+  preserve the queue contract. An optional later watchdog can observe only,
+  never admit or deploy. The planner is a pure function. A separately reviewed
+  typed journal/receipt adapter is the next code slice.
+- **Executor:** narrow fixed verbs (observe, start exact admitted candidate,
+  observe health, restore exact known predecessor) after checking the common
+  host lock, owned service target, immutable runtime contract and expected
+  journal phase. No generic `sudo`, shell, OCI Run Command contents, Docker
+  API, provider operations, or self-updating root interpreter. Keep production
+  resources outside the executor's service allowlist, networks, paths and
+  credentials. The executor and trusted policy update require a distinct
+  reviewed signed bootstrap/upgrade mechanism; no root installation is assumed
+  here. Use separate read-only observer APIs, not `docker inspect` environment
+  dumps. Reuse existing shared A1 collision and capacity guards, not a parallel
+  unchecked lock.
+- **Data and edge:** OCI Vault/host custody remains external to Git and scoped
+  per service; no credentials in desired-state objects, releases, logs or
+  public GitHub artifacts. Cloudflare provisioning stays a separate privileged
+  Infra operation. Runtime publication requires exact live identity plus
+  existing guest denial/Identity proof; it is not done by the host agent. Keep
+  DB migrations separately admitted, backwards-compatible with the previous
+  image; never auto-restore a shared or production database. Actual rollback
+  must verify the right player's persistent state and continued session, not
+  merely a process health check.
+
+## Phase 0: a disposable state machine (implemented)
+
+Run without host or credentials:
+
+```sh
+python3 -B -m unittest discover -s tests -p test_a1_runtime_reconcile.py -v
+python3 -B scripts/a1_runtime_reconcile.py tests/fixtures/a1-runtime/prepare.json
+```
+
+This produces an inert `prepare-journal` recommendation with `writes: 0` and
+`mutation_authorized: false`. All data is synthetic, fixed to
+`disposable-runtime-pilot`, `environment: staging`, `mode: simulation`.
+No external issue, workflow output, supplied JSON receipt or code path can turn
+this into live authorization. Production and any real project name are refused.
+The CLI has a bounded JSON input, rejects duplicate keys, and emits only fixed
+status/reason, generation and transaction identity, never raw input or errors.
+
+The identity of a release is `(generation, source SHA, image digest,
+non-secret runtime contract digest)`. Generations are monotonic within the
+future already-admitted project queue. The transaction hash binds project,
+environment, exact candidate and exact predecessor. Evidence attaches to the
+candidate or predecessor, not to an unscoped boolean or mutable tag. Simulation
+receipts are fake; real evidence will additionally need trusted signature or
+local observation origin, freshness and exact runtime/nonce binding before it
+can become authoritative.
+
+| State confirmed in journal / live observation | Next model action |
+|---|---|
+| Exact live predecessor, candidate admission, backup, rollback image and capacity | Persist prepared intent |
+| Prepared + same verified predecessor | Record applying phase **before** one mutation |
+| Applying + exact candidate observed after restart | Verify candidate, do not replay start |
+| Applying + unknown outcome / predecessor still observed | Observe and hold, do not blindly retry |
+| Candidate process healthy + exact authenticated journey | Record commit, future same verified candidate noop |
+| Candidate unhealthy or authenticated journey fails + exact rollback evidence | Persist rollback intent **before** restoring prior image |
+| Rolling back + exact predecessor and journey verified | Record rollback; retain failed generation, never silently retry it |
+| Out-of-order generation, equivocal digest, unknown live identity, receipt mismatch or stale predecessor | Hold, diagnose; no mutation |
+
+Tests exercise successful release and repeated noop, two queued generations
+without cancellation, crash/unknown outcome, candidate appearing before the
+applying journal, green health with failed journey, missing rollback proof,
+terminal drift, refusal of production and arbitrary command fields, bad JSON,
+and duplicate keys. Result is a model of failure semantics, not an actual
+shared lock, persistent host journal, image verification, or authenticated
+rollback proof. A failed operation is not a release receipt.
+
+## Expand/contract plan with gates
+
+1. **Offline (this change):** state machine and tests only. Preserve existing
+   host operators and live CI/fleet selectors. No new environment secret or
+   workflow dispatch path.
+2. **Shadow observer:** reuse the existing fixed `inspect` and shared guard
+   contracts to generate *local* minimal exact observations. Compare against
+   the current operators' receipts for one existing staging backend (read-only;
+   don't adopt or start anything). Detect stopped/duplicate containers, mount
+   drift, invalid signature, missing fresh backup, overbudget and collision;
+   no logs with secrets. Do not grant the new service Docker group/root.
+3. **Local disposable journal rehearsal (initial slice implemented):**
+   `scripts/a1_runtime_rehearsal.py` uses a private, exclusively created temporary
+   fixture directory; it cannot adopt caller-selected service directories.
+   Atomic journal and fixture writes use file fsync, rename and directory fsync,
+   alongside a nonblocking file lock. The 7 additional tests use actual child
+   process SIGKILL before journal rename, after durable apply intent, after the
+   fixture apply, after rollback intent and after the fixture rollback. A second
+   process contending for the fixture lock is refused. Reopening durable state
+   after death proves no blind fixture mutation replay, exact rollback journal
+   outcome, and byte-identical synthetic save record. The process kill is only
+   in test code; the script has no service-control entrypoint or live adapter.
+   Run `python3 -B -m unittest discover -s tests -p 'test_a1_runtime_*.py' -v`.
+   The journal rehearsal runtime image, health and save are JSON fixtures, not
+   the live shared A1 lock. A further two tests exercise an **actual localhost
+   HTTP process** and SQLite persistence (separate disposable app fixture,
+   synthetic release identities and session token). A real authenticated HTTP
+   request writes a checkpoint on A, verifies same cookie/subject/save on B,
+   and confirms a separate subject sees only its own state and unauthenticated
+   requests are denied. In a separate case B has green health but returns 503
+   on authenticated journey; the journal requests exact predecessor A and the
+   harness terminates B, starts A, verifies cookie and checkpoint continuity,
+   then allows another persisted write. Journal no-op/hold retains exact live
+   observation. This is actual local process/database behavior, but **not**
+   ShadowOps ID, a real game save, an OCI image or live A1 rollback. No actual
+   Docker or root access. Next reuse the existing shared host lock and capacity
+   evidence contract, observing one real staging backend without mutation,
+   before the separately reviewed executor. Test wrong-image,
+   changed policy, missing backup and unexpected runtime without touching A1.
+   Only an explicit approved bootstrap can install a privileged executor.
+4. **Staging disposable pilot:** only after actual measured ARM64 capacity and
+   shared-lock/port admission, explicit scope and approved bootstrap. Use a
+   non-production disposable service and a test identity/Vault role, never
+   production or existing player accounts. Demonstrate two close queued releases,
+   host/process restart, same-runtime noop, real authenticated session and
+   persisted-state rollback. Check guest denial and exact SHA/digest; preserve
+   the prior working services, cap resource use and abort if capacity is low.
+5. **Per-game adoption:** requires the existing staging audit GO decision with
+   actual stability/scalability/idempotency/recovery/concurrency/manual-toil and
+   rollback evidence. Expand one reviewed service; both protocols remain
+   available until observed successfully. Contract only after a measured
+   rollout and reproducible rollback, with explicit removal of obsolete root
+   capabilities and credential consumers. No fleet-wide replacement, no
+   production rollout in this effort.
+
+The current Chronicles repair stays its own controlled recovery; this design
+is not an excuse to bypass its authenticated backup requirement. No additional
+per-game root installer is introduced by this proof.

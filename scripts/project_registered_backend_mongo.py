@@ -26,7 +26,12 @@ from identity_staging_lifecycle_candidate_bundle import canonical, NONCE, PASSWO
 from identity_staging_lifecycle_principals import CandidateVault
 from identity_staging_lifecycle_role_plan import URI_KEYS
 
-PROJECT="tactics-of-matthias"
+PROJECT=backend.controlled_project(os.environ)
+# Fixed reviewed database, principal prefix and Vault label for each project.
+TARGETS={"tactics-of-matthias":("shadowops_tactics_staging","tactics","shadowops_tactics_stg_"),
+         "tactical-shadowops":("shadowops_tactical_staging","tactical","shadowops_tactical_stg_")}
+DATABASE,AUDIENCE,PRINCIPAL=TARGETS[PROJECT]
+SAVE=backend.PROFILES[PROJECT]==backend.SAVE_PROFILE
 ACTION="backend-mongo-prepare"
 CONFIRM="CREATE_REGISTERED_STAGING_MONGO_CANDIDATE"
 
@@ -51,9 +56,9 @@ def review(project,root=onboarding.ROOT):
     require(project==PROJECT)
     spec=backend.target(project,root)
     require(spec["environment"]=="staging"
-            and spec["database"]=="shadowops_tactics_staging"
-            and spec["source_repository"]=="evilsysadmin/tactics-of-matthias"
-            and spec["audience"]=="tactics")
+            and spec["database"]==DATABASE
+            and spec["source_repository"]=="evilsysadmin/"+PROJECT
+            and spec["audience"]==AUDIENCE)
     return spec
 
 
@@ -97,13 +102,17 @@ def validate(bundle,target,spec,old_names):
             and isinstance(target["host"],str) and re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,253}\.mongodb\.net",target["host"])
             and ".." not in target["host"] and isinstance(target["cluster"],str) and CLUSTER.fullmatch(target["cluster"]))
     require(isinstance(bundle,dict) and set(bundle)=={"schema","environment","project","database","project_id",
-            "host","cluster","nonce","credential"} and type(bundle["schema"]) is int and bundle["schema"]==1
+            "host","cluster","nonce","credential"}|({"save_service_credential"} if SAVE else set()) and type(bundle["schema"]) is int and bundle["schema"]==1
             and bundle["environment"]=="staging" and bundle["project"]==spec["project"]
             and bundle["database"]==spec["database"] and all(bundle.get(k)==v for k,v in target.items())
             and isinstance(bundle["nonce"],str) and NONCE.fullmatch(bundle["nonce"]))
+    if SAVE:
+        # Shared only by the edge Worker and the private save service.
+        require(isinstance(bundle["save_service_credential"],str)
+                and backend.SAVE_CREDENTIAL.fullmatch(bundle["save_service_credential"]))
     row=bundle["credential"]
     require(isinstance(row,dict) and set(row)=={"username","password"}
-            and row["username"]=="shadowops_tactics_stg_"+bundle["nonce"]
+            and row["username"]==PRINCIPAL+bundle["nonce"]
             and row["username"] not in old_names
             and isinstance(row["password"],str) and PASSWORD.fullmatch(row["password"]))
     require(backend.valid_mongo_uri(private_uri(bundle),spec["database"]))
@@ -113,8 +122,9 @@ def validate(bundle,target,spec,old_names):
 def make_bundle(target,spec,old_names):
     nonce=secrets.token_hex(12)
     return validate({"schema":1,"environment":"staging","project":spec["project"],"database":spec["database"],
-        **target,"nonce":nonce,"credential":{"username":"shadowops_tactics_stg_"+nonce,
-        "password":secrets.token_urlsafe(32)}},target,spec,old_names)
+        **target,"nonce":nonce,"credential":{"username":PRINCIPAL+nonce,
+        "password":secrets.token_urlsafe(32)},
+        **({"save_service_credential":"tsc1_"+secrets.token_urlsafe(32)} if SAVE else {})},target,spec,old_names)
 
 
 def private_uri(bundle):
@@ -147,10 +157,10 @@ def exact_user(row,bundle):
 
 class GameMongoVault(CandidateVault):
     """Fixed create-only game custody using the existing adopted A1 Vault."""
-    name="shadowops-tactics-staging-mongo-candidate"
-    tags={"application":"shadowops-tactics","environment":"staging","managed-by":"shadowops-infra","purpose":"mongo-candidate"}
-    description="ShadowOps Tactics staging dedicated Mongo principal candidate"
-    retry_prefix="shadowops-tactics-staging-mongo-candidate:"
+    name="shadowops-"+AUDIENCE+"-staging-mongo-candidate"
+    tags={"application":"shadowops-"+AUDIENCE,"environment":"staging","managed-by":"shadowops-infra","purpose":"mongo-candidate"}
+    description="ShadowOps "+AUDIENCE.capitalize()+" staging dedicated Mongo principal candidate"
+    retry_prefix="shadowops-"+AUDIENCE+"-staging-mongo-candidate:"
 
 
 def read_verified_candidate(client,project_id,anchors,store,*,fence,project=PROJECT,root=onboarding.ROOT):

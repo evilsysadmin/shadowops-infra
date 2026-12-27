@@ -109,7 +109,7 @@ function seeOther(pathname,cookie){
 }
 // Private saves. Off until the origin exists: without its credential the route
 // answers 404 and the session never advertises the capability.
-export const SAVE_ORIGIN='https://tactical-save-staging.shadowops.dpdns.org';
+export const SAVE_ORIGIN='https://tactical-api-staging.shadowops.dpdns.org';
 const SAVE_PATH='/api/tactical/save',SAVE_LIMIT=512*1024,SAVE_PROOF=/^tsc1_[A-Za-z0-9_-]{43}$/;
 const saveReady=env=>typeof env.TACTICAL_SAVE_SERVICE_CREDENTIAL==='string'&&SAVE_PROOF.test(env.TACTICAL_SAVE_SERVICE_CREDENTIAL);
 const sessionBody=(claims,env)=>({subject:claims.sub,expires_at:claims.exp,identity:'tactical',...(saveReady(env)?{cloud_save:true}:{})});

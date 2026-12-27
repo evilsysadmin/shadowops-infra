@@ -14,11 +14,12 @@ import project_onboarding as onboarding
 import project_registered_backend as backend
 import staging_dispatch as dispatch
 
-PROJECT = "tactics-of-matthias"
+PROJECT = backend.controlled_project(os.environ)
+AUDIENCE = {"tactics-of-matthias": "tactics", "tactical-shadowops": "tactical"}[PROJECT]
 ACTION = "backend-plan"
 CONFIRM = "OBSERVE_REGISTERED_STAGING_BACKEND"
-IMAGE = "ghcr.io/evilsysadmin/tactics-api"
-DATABASE = "shadowops_tactics_staging"
+IMAGE = "ghcr.io/evilsysadmin/" + AUDIENCE + "-api"
+DATABASE = "shadowops_" + AUDIENCE + "_staging"
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
 PRIVATE_REQUIRED = ("IDENTITY_ATLAS_PROJECT_ID", "ATLAS_API_PUBLIC_KEY", "ATLAS_API_PRIVATE_KEY",
                     "IDENTITY_ATLAS_STAGING_RUNTIME_URI", "IDENTITY_ATLAS_STAGING_INVENTORY_URI",
@@ -171,6 +172,8 @@ def custody_observation(env, request, fence, *, sdk=None, root=onboarding.ROOT,
     except Exception:
         raise PlanBlocked("mongo-custody") from None
     fence()
+    if backend.PROFILES[PROJECT]==backend.SAVE_PROFILE:
+        return {"mongo_custody":"absent" if bundle is None else "metadata-exact","identity_custody":"not-used"}
     identity=identity_read(lambda:identity_observe(sdk,config,store.vault,store.compartment,PROJECT,root=root), sdk)
     if (identity.get("project")!=PROJECT or identity.get("status") not in ("absent","present")
             or type(identity.get("version")) is not int or identity["version"]<1
@@ -188,7 +191,7 @@ def observe(env, *, admit=admitted, image=image_observation, custody=custody_obs
             or descriptor["backend"].get("rollout") != "deferred"
             or descriptor["persistence"].get("database") != DATABASE
             or descriptor["environment"] != "staging"
-            or descriptor["identity"]["audience"] != "tactics"):
+            or descriptor["identity"]["audience"] != AUDIENCE):
         raise PlanBlocked("descriptor")
     missing=[key for key in PRIVATE_REQUIRED if not env.get(key)]
     missing.extend(key for key in PRESENCE_REQUIRED if env.get(key+"_PRESENT")!="true")
@@ -206,7 +209,7 @@ def observe(env, *, admit=admitted, image=image_observation, custody=custody_obs
         metadata=phase("custody-observation",lambda:custody(env,request,fence,root=root))
         if (set(metadata)!={"mongo_custody","identity_custody"}
                 or metadata["mongo_custody"] not in ("absent","metadata-exact")
-                or metadata["identity_custody"] not in ("absent","present")):
+                or metadata["identity_custody"] not in (("not-used",) if backend.PROFILES[PROJECT]==backend.SAVE_PROFILE else ("absent","present"))):
             raise PlanBlocked("custody-receipt")
     fence()
     return {"request_id": request, "infra_sha": infra, "source_sha": source, "project": PROJECT,

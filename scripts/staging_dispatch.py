@@ -18,6 +18,7 @@ PRESENCE_WORKFLOW = "pawn-staging-presence-verify.yml"
 PRESENCE_COMMAND = re.compile(r"/shadowops staging pawn-presence-verify ([0-9a-f]{40}) ([0-9a-f]{40}) ([0-9a-f]{16})")
 CAPACITY_WORKFLOW = "oci-host-probe.yml"
 CAPACITY_COMMAND = re.compile(r"/shadowops staging a1-production-(capacity|candidate|load) ([0-9a-f]{40})")
+RUNTIME_OBSERVE_COMMAND = re.compile(r"/shadowops staging a1-staging-runtime-observe ([0-9a-f]{40})")
 CONSUMER_WORKFLOW = "project-registered-consumer-onboard.yml"
 CONSUMER_COMMAND = re.compile(r"/shadowops staging identity-consumer-(inspect|reconcile) (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40}) ([0-9a-f]{40}) (sha256:[0-9a-f]{64})")
 REGISTERED_R2_RELEASE_WORKFLOW = "project-private-r2-release.yml"
@@ -25,21 +26,21 @@ REGISTERED_R2_RELEASE_COMMAND = re.compile(r"/shadowops staging backend-r2-relea
 REGISTERED_R2_BUCKET_WORKFLOW = "project-private-r2-bucket.yml"
 REGISTERED_R2_BUCKET_COMMAND = re.compile(r"/shadowops staging backend-r2-bucket (inventory|create) (tactics-of-matthias) ([0-9a-f]{40})")
 BACKEND_DNS_WORKFLOW = "project-registered-backend-dns.yml"
-BACKEND_DNS_COMMAND = re.compile(r"/shadowops staging backend-dns (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40}) ([1-9][0-9]{0,18})")
+BACKEND_DNS_COMMAND = re.compile(r"/shadowops staging backend-dns (tactics-of-matthias|tactical-shadowops) ([0-9a-f]{40}) ([0-9a-f]{40}) ([1-9][0-9]{0,18})")
 BACKEND_FIRST_WORKFLOW = "project-registered-backend-first.yml"
 BRIDGE_RELEASE_WORKFLOW = "bridgesquad-staging.yml"
 BRIDGE_SOURCE = "evilsysadmin/matthias-bridge-squad"
 BRIDGE_SOURCE_ID = 1461829973
 BRIDGE_RELEASE_COMMAND = re.compile(r"/shadowops staging (bridge-release|bridge-release-audit) ([0-9a-f]{40}) ([0-9a-f]{40})")
-BACKEND_FIRST_COMMAND = re.compile(r"/shadowops staging backend-first (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40}) ([1-9][0-9]{0,18})")
+BACKEND_FIRST_COMMAND = re.compile(r"/shadowops staging backend-first (tactics-of-matthias|tactical-shadowops) ([0-9a-f]{40}) ([0-9a-f]{40}) ([1-9][0-9]{0,18})")
 BACKEND_TUNNEL_INSPECT_WORKFLOW = "project-registered-backend-tunnel-inspect.yml"
-BACKEND_TUNNEL_INSPECT_COMMAND = re.compile(r"/shadowops staging backend-tunnel-inspect (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40})")
+BACKEND_TUNNEL_INSPECT_COMMAND = re.compile(r"/shadowops staging backend-tunnel-inspect (tactics-of-matthias|tactical-shadowops) ([0-9a-f]{40}) ([0-9a-f]{40})")
 BACKEND_PREPARE_WORKFLOW = "project-registered-backend-prepare.yml"
-BACKEND_PREPARE_COMMAND = re.compile(r"/shadowops staging backend-prepare (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40})")
+BACKEND_PREPARE_COMMAND = re.compile(r"/shadowops staging backend-prepare (tactics-of-matthias|tactical-shadowops) ([0-9a-f]{40}) ([0-9a-f]{40})")
 BACKEND_MONGO_WORKFLOW = "project-registered-backend-mongo.yml"
-BACKEND_MONGO_COMMAND = re.compile(r"/shadowops staging backend-mongo-prepare (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40})")
+BACKEND_MONGO_COMMAND = re.compile(r"/shadowops staging backend-mongo-prepare (tactics-of-matthias|tactical-shadowops) ([0-9a-f]{40}) ([0-9a-f]{40})")
 BACKEND_PLAN_WORKFLOW = "project-onboarding.yml"
-BACKEND_PLAN_COMMAND = re.compile(r"/shadowops staging backend-plan (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40})")
+BACKEND_PLAN_COMMAND = re.compile(r"/shadowops staging backend-plan (tactics-of-matthias|tactical-shadowops) ([0-9a-f]{40}) ([0-9a-f]{40})")
 LIFECYCLE_WRITER_COMMAND = re.compile(r"/shadowops staging identity-lifecycle-role-writer ([0-9a-f]{40}) ([0-9a-f]{40}) ([1-9][0-9]{0,18}) ([0-9a-f]{64})")
 LIFECYCLE_PLAN_WORKFLOW = "identity-staging-lifecycle-role-plan.yml"
 LIFECYCLE_PLAN_COMMAND = re.compile(r"/shadowops staging identity-lifecycle-role-(plan|prepare|principals) ([0-9a-f]{40})")
@@ -107,6 +108,11 @@ def authorize(event, env, now):
         infra, identity, release = presence.groups()
         require(infra == env["GITHUB_SHA"])
         return issue_number, str(comment["id"]), "pawn-presence-verify", infra, (identity, release)
+    runtime_observe = RUNTIME_OBSERVE_COMMAND.fullmatch(comment["body"])
+    if runtime_observe is not None:
+        infra = runtime_observe.group(1)
+        require(infra == env["GITHUB_SHA"])
+        return issue_number, str(comment["id"]), "a1-staging-runtime-observe", infra, None
     capacity = CAPACITY_COMMAND.fullmatch(comment["body"])
     if capacity is not None:
         mode, infra = capacity.groups()
@@ -204,7 +210,7 @@ def dispatch(event, env, now, call=gh):
     # never a blind POST retry. The child verifies its own exact main SHA.
     fields = ["-f", "ref=main", "-f", f"inputs[request_id]={request_id}",
               "-f", f"inputs[infra_sha]={infra}"]
-    if operation not in ("identity-image-build", "identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan", "backend-mongo-prepare", "identity-consumer-inspect", "identity-consumer-reconcile", "backend-prepare", "backend-first", "backend-tunnel-inspect", "backend-dns", "backend-r2-bucket", "backend-r2-release", "bridge-release", "bridge-release-audit"):
+    if operation not in ("identity-image-build", "identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "a1-staging-runtime-observe", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan", "backend-mongo-prepare", "identity-consumer-inspect", "identity-consumer-reconcile", "backend-prepare", "backend-first", "backend-tunnel-inspect", "backend-dns", "backend-r2-bucket", "backend-r2-release", "bridge-release", "bridge-release-audit"):
         fields.extend(["-f", f"inputs[identity_sha]={identity}"])
     if operation == "identity-probe":
         target = WORKFLOW
@@ -218,6 +224,9 @@ def dispatch(event, env, now, call=gh):
         fields.extend(["-f", f"inputs[identity_sha]={identity[0]}",
                        "-f", f"inputs[pawn_release]={identity[1]}",
                        "-f", "inputs[confirm]=VERIFY_PAWN_STAGING_PRESENCE"])
+    elif operation == "a1-staging-runtime-observe":
+        target = CAPACITY_WORKFLOW
+        fields.extend(["-f", "inputs[probe]=staging-runtime-observe"])
     elif operation in ("a1-production-capacity", "a1-production-candidate", "a1-production-load"):
         target = CAPACITY_WORKFLOW
         fields.extend(["-f", f"inputs[probe]={operation.removeprefix('a1-')}"])
@@ -299,8 +308,9 @@ def dispatch(event, env, now, call=gh):
     return f"STAGING_DISPATCH_ACCEPTED request_id={request_id} infra_sha={infra}"
 
 
-def admit_image_build(env, now, call=gh):
-    """Build only the exact, still-current main from the original owner request."""
+def admit_exact_main_owner_request(env, now, call=gh, *, operation):
+    """Only a reviewed, fixed, exact-main owner request; no arbitrary operation."""
+    require(operation in ("identity-image-build", "a1-staging-runtime-observe"))
     check_context(env, "workflow_dispatch")
     request, issue, infra = (env.get(key, "") for key in ("REQUEST_ID", "DISPATCH_ISSUE", "INFRA_SHA"))
     require(NUMBER.fullmatch(request) and NUMBER.fullmatch(issue) and infra == env["GITHUB_SHA"])
@@ -316,11 +326,21 @@ def admit_image_build(env, now, call=gh):
             and comment["author_association"] == "OWNER"
             and comment["issue_url"] == f"https://api.github.com/{prefix}/issues/{issue}"
             and comment["created_at"] == comment["updated_at"])
-    require(comment["body"] == f"/shadowops staging identity-image-build {infra}")
+    require(comment["body"] == f"/shadowops staging {operation} {infra}")
     created = dt.datetime.fromisoformat(comment["created_at"].replace("Z", "+00:00"))
     require(dt.timedelta(0) <= now-created <= dt.timedelta(hours=2))
     require(call(f"{prefix}/git/ref/heads/main")["object"]["sha"] == infra)
+    return request, infra
+
+
+def admit_image_build(env, now, call=gh):
+    request, infra = admit_exact_main_owner_request(env, now, call, operation="identity-image-build")
     return f"STAGING_DISPATCH_IDENTITY_BUILD_ADMITTED request_id={request} infra_sha={infra}"
+
+
+def admit_runtime_observe(env, now, call=gh):
+    request, infra = admit_exact_main_owner_request(env, now, call, operation="a1-staging-runtime-observe")
+    return f"STAGING_DISPATCH_A1_RUNTIME_OBSERVE_ADMITTED request_id={request} infra_sha={infra}"
 
 
 def admit_registered_r2_bucket(env, now, call=gh):
@@ -441,6 +461,8 @@ def main():
         elif sys.argv[1:] == ["registered-r2-bucket-admission"]:
             require(admit_registered_r2_bucket(os.environ,dt.datetime.now(dt.timezone.utc)))
             print("REGISTERED_R2_BUCKET_OWNER_ADMITTED")
+        elif sys.argv[1:] == ["runtime-observe-admission"]:
+            print(admit_runtime_observe(os.environ, dt.datetime.now(dt.timezone.utc)))
         elif sys.argv[1:] == ["image-build-admission"]:
             print(admit_image_build(os.environ, dt.datetime.now(dt.timezone.utc)))
         elif sys.argv[1:] == ["probe"]:

@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "project": "tactical-shadowops",
+  "source_repository_id": 1470036027,
+  "profile": "save-atlas-tunnel-v1",
+  "environment": "staging",
+  "loopback_port": 18084,
+  "api_cpu_millis": 250,
+  "api_memory_mib": 192,
+  "tunnel_cpu_millis": 150,
+  "tunnel_memory_mib": 128
+}

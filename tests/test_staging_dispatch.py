@@ -249,6 +249,28 @@ class DispatchTests(unittest.TestCase):
                 d.dispatch(bad,self.env,NOW,call)
             call.assert_not_called()
 
+    def test_a1_staging_runtime_observe_fixed_owner_and_child(self):
+        body=f"/shadowops staging a1-staging-runtime-observe {INFRA}"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.CAPACITY_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[probe]=staging-runtime-observe")
+        for invalid in (body+" 18091",body+";id",body.replace("staging","production"),body.replace(INFRA,IDENTITY)):
+            self.event["comment"]["body"]=invalid;call=Mock()
+            with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+        env={**self.env,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_ACTOR":"github-actions[bot]",
+             "GITHUB_TRIGGERING_ACTOR":"github-actions[bot]","REQUEST_ID":"456","INFRA_SHA":INFRA}
+        def child(comment=None,main=INFRA,context=env):
+            return d.admit_runtime_observe(context,NOW,Mock(side_effect=[self.event["issue"],comment or self.current_comment,{"object":{"sha":main}}]))
+        self.assertIn("STAGING_DISPATCH_A1_RUNTIME_OBSERVE_ADMITTED",child())
+        for bad in ({**self.current_comment,"body":body+" extra"},{**self.current_comment,"user":{**USER,"id":1}},
+                    {**self.current_comment,"updated_at":"2026-12-23T21:24:01Z"}):
+            with self.assertRaises(d.Blocked):child(bad)
+        with self.assertRaises(d.Blocked):child(main=IDENTITY)
+        with self.assertRaises(d.Blocked):child(context={**env,"GITHUB_RUN_ATTEMPT":"2"})
+
     def test_a1_capacity_dispatch_has_only_fixed_mode_and_exact_sha(self):
         self.event["comment"]["body"] = f"/shadowops staging a1-production-capacity {INFRA}"
         self.current_comment["body"] = self.event["comment"]["body"]

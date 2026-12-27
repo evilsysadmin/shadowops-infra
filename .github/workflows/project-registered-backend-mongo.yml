@@ -23,7 +23,7 @@ on:
       project:
         required: true
         type: choice
-        options: [tactics-of-matthias]
+        options: [tactics-of-matthias, tactical-shadowops]
       confirm:
         required: true
         type: choice
@@ -51,7 +51,7 @@ jobs:
       github.triggering_actor == 'github-actions[bot]' &&
       github.run_attempt == '1' &&
       inputs.infra_sha == github.sha &&
-      inputs.project == 'tactics-of-matthias' &&
+      (inputs.project == 'tactics-of-matthias' || inputs.project == 'tactical-shadowops') &&
       inputs.confirm == 'CREATE_REGISTERED_STAGING_MONGO_CANDIDATE'
     runs-on: ubuntu-24.04
     environment: staging

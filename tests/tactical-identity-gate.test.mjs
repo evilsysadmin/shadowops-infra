@@ -328,7 +328,7 @@ test('form POST navigation: authenticated same-origin forms get a 303 back to a 
 const SAVE_PROOF='tsc1_'+'S'.repeat(43),SAVE='/api/tactical/save';
 async function saves(answer=()=>Response.json({status:'empty',revision:0})){
  const f=await signed(),seen=[],identity=f.options.request;
- const request=async(target,init)=>{if(String(target)==='https://tactical-save-staging.shadowops.dpdns.org/api/save'){seen.push(init);return answer(init);}return identity(target,init);};
+ const request=async(target,init)=>{if(String(target)==='https://tactical-api-staging.shadowops.dpdns.org/api/save'){seen.push(init);return answer(init);}return identity(target,init);};
  const call=(init={},appEnv={...env(),TACTICAL_SAVE_SERVICE_CREDENTIAL:SAVE_PROOF},path=SAVE)=>handle(url(path,{...init,headers:{Cookie:COOKIE+'='+f.jwt,'X-Tactical-Expected-Subject':SUBJECT,...init.headers}}),appEnv,{...f.options,request});
  return {f,seen,call};
 }
