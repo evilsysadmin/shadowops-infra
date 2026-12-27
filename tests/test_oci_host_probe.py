@@ -59,6 +59,65 @@ class TestFixedHostProbe(unittest.TestCase):
         self.assertNotIn("sudo", source)
         self.assertNotIn("docker compose up", source)
 
+    def test_runtime_observe_fixed_oci_command_and_attested_exit(self):
+        marker = "SHADOWOPS_A1_STAGING_RUNTIME_OBSERVED service=tactics-api source_sha=" + "a"*40 + " ready=true"
+        hp.assert_command_safe(hp.RUNTIME_OBSERVE_COMMAND)
+        for bad in (hp.RUNTIME_OBSERVE_COMMAND.replace("18083", "18081"), hp.RUNTIME_OBSERVE_COMMAND + "\necho any"):
+            with self.assertRaises(cp.InventoryError): hp.assert_command_safe(bad)
+        sdk=HostSDK(output=marker)
+        captured=io.StringIO()
+        with redirect_stdout(captured):
+            hp.execute(sdk,cp.config_from_env(sdk,ENV),probe="runtime-observe")
+        self.assertIn("image_attestation=not-verified authenticated_gameplay=not-verified host_mutations=none",captured.getvalue())
+        obj=sdk.invocations[0][1]["create_instance_agent_command_details"]
+        self.assertEqual(obj.kwargs["content"].kwargs["source"].kwargs["text"],hp.RUNTIME_OBSERVE_COMMAND)
+        for changes in ({"output": marker+"\nUNTRUSTED"},{"code":None},{"code":False},{"output":marker.replace("tactics-api","other-api")}):
+            with self.subTest(changes=changes):
+                bad=HostSDK(output=changes.get("output",marker),code=changes.get("code",0))
+                out=io.StringIO()
+                with redirect_stdout(out),self.assertRaises(cp.InventoryError):
+                    hp.execute(bad,cp.config_from_env(bad,ENV),probe="runtime-observe")
+                self.assertEqual(out.getvalue(),"")
+
+    def test_runtime_observe_real_loopback_fixture_and_fails_closed_on_drift(self):
+        import json
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        import threading
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_): pass
+            def do_GET(self):
+                server=self.server
+                if self.path=="/api/ready":
+                    raw=b'{"ok":true}' if server.mode!="numeric" else b'{"ok":1}'
+                elif self.path=="/api/release":
+                    server.count+=1
+                    sha=("b" if server.mode=="drift" and server.count>1 else "a")*40
+                    raw=json.dumps({"service":"tactics-api","environment":"staging","source_sha":sha}).encode()
+                    if server.mode=="extra":raw=b'{"secret":"DO_NOT_PRINT"}'
+                    if server.mode=="duplicate":raw=b'{"service":"tactics-api","service":"tactics-api","environment":"staging","source_sha":"'+b'a'*40+b'"}'
+                    if server.mode=="redirect":
+                        self.send_response(302);self.send_header("Location","/api/ready");self.end_headers();return
+                else:
+                    self.send_error(404);return
+                self.send_response(200);self.send_header("Content-Length",str(len(raw)));self.end_headers();self.wfile.write(raw)
+        with HTTPServer(("127.0.0.1",0),Handler) as server:
+            thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            try:
+                command=hp.RUNTIME_OBSERVE_COMMAND.replace("18083",str(server.server_address[1]))
+                for mode in ("ok","drift","numeric","extra","duplicate","redirect"):
+                    server.count=0;server.mode=mode
+                    p=subprocess.run(["sh","-c",command],capture_output=True,text=True,timeout=10)
+                    if mode=="ok":
+                        self.assertEqual(p.returncode,0,p.stderr)
+                        self.assertIn("source_sha="+"a"*40,p.stdout)
+                        self.assertEqual(server.count,2)
+                    else:
+                        self.assertNotEqual(p.returncode,0,mode)
+                        self.assertEqual(p.stdout,"")
+                        self.assertNotIn("DO_NOT_PRINT",p.stderr)
+            finally:
+                server.shutdown();thread.join(timeout=5)
+
     def test_refuse_failed_or_missing_result(self):
         for change in ({"lifecycle": "FAILED"}, {"code": 1},
                        {"output": "untrusted output\\n"},
