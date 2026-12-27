@@ -1,0 +1,35 @@
+name: A1 runtime container lifecycle lab
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/a1-runtime-container-lab.yml'
+      - 'scripts/a1_runtime_container_lab.py'
+      - 'scripts/a1_runtime_reconcile.py'
+      - 'scripts/a1_runtime_rehearsal.py'
+      - 'tests/test_a1_runtime_container_lab.py'
+      - 'tests/fixtures/a1-runtime/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/a1-runtime-container-lab.yml'
+      - 'scripts/a1_runtime_container_lab.py'
+      - 'scripts/a1_runtime_reconcile.py'
+      - 'scripts/a1_runtime_rehearsal.py'
+      - 'tests/test_a1_runtime_container_lab.py'
+      - 'tests/fixtures/a1-runtime/**'
+permissions:
+  contents: read
+concurrency:
+  group: a1-runtime-container-lab-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  lifecycle:
+    name: Disposable real Docker apply and rollback
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s tests -p test_a1_runtime_container_lab.py -v
+      - run: python3 -B scripts/a1_runtime_container_lab.py
