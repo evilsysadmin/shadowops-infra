@@ -341,3 +341,54 @@ test('presence forwards only exact signed identity claims and a bounded phase',a
  const alias=await fetchPrivate(new Request('https://pawn-action-staging.pages.dev/api/pawn-action/presence',{method:'POST',headers:{Origin:HOST,'Content-Type':'application/json'},body:'{"phase":"playing"}'}),env(f),opt);
  assert.equal(alias.status,404);
 });
+
+test('optional notes are pinned to the exact compiled release and require fresh authorization',async()=>{
+ const {execFileSync}=await import('node:child_process');
+ const {mkdtempSync,readFileSync,rmSync}=await import('node:fs');
+ const {tmpdir}=await import('node:os');
+ const {join,resolve}=await import('node:path');
+ const {fileURLToPath,pathToFileURL}=await import('node:url');
+ const {createHash}=await import('node:crypto');
+ const root=resolve(fileURLToPath(new URL('..',import.meta.url)));
+ const dir=mkdtempSync(join(tmpdir(),'pawn-notes-'));
+ try{
+  const revision=execFileSync('python3',['-c',`import sys,json,zipfile
+sys.path[:0]=["scripts","tests"]
+from pathlib import Path
+import test_pawn_action_web_package as t
+import pawn_action_web_package as p
+import pawn_action_protected_pages as w
+root=Path(sys.argv[1]);archive=root/"source.zip";archive.write_bytes(t.archive_bytes())
+with zipfile.ZipFile(archive,"a") as out:
+ out.writestr("release-notes.json",json.dumps({"schema":1,"source_sha":t.SHA,"entries":[{"id":"menu","kind":"fix","text":"Mejora del menú."}]}))
+candidate=root/"candidate";value=p.prepare(archive,t.digest(archive.read_bytes()),t.SHA,1,2,candidate)
+w.package(root/"edge",candidate,t.SHA)
+print(value["release"])`,dir],{cwd:root}).toString().trim();
+  const worker=(await import(pathToFileURL(join(dir,'edge','_worker.js','private-delivery.mjs')))).default;
+  const bytes=readFileSync(join(dir,'candidate','runtime','release-notes.json'));
+  const f=await fixture(),token=await f.sign();
+  const config={...env(f),PAWN_ACTION_PRIVATE_RELEASE:revision};
+  const key='pawn-action/releases/'+revision+'/release-notes.json';
+  f.objects.set(key,bytes);
+  const target=HOST+'/release-notes.json';
+  assert.equal((await protectedWorker.fetch(req(target,token),env(f),options(f))).status,404);
+  assert.equal((await worker.fetch(req(target),config,options(f))).status,401);
+  assert.equal((await worker.fetch(req(target+'?v=1',token),config,options(f))).status,404);
+  assert.equal((await worker.fetch(req('https://pawn-action-staging.pages.dev/release-notes.json',token),config,options(f))).status,404);
+  assert.equal((await worker.fetch(req(target,token,'GET',{Range:'bytes=0-4'}),config,options(f))).status,416);
+  assert.equal((await worker.fetch(req(target,token),env(f),options(f))).status,503);
+  assert.deepEqual(f.hits,[]);
+  const yes=await worker.fetch(req(target,token),config,options(f));
+  assert.equal(yes.status,200);
+  assert.equal(yes.headers.get('X-Pawn-Action-Release'),revision);
+  assert.equal(yes.headers.get('X-ShadowOps-Source-Sha'),'a'.repeat(40));
+  assert.equal(yes.headers.get('X-ShadowOps-Notes-Sha256'),createHash('sha256').update(bytes).digest('hex'));
+  assert.equal(yes.headers.get('X-ShadowOps-Notes-Bytes'),String(bytes.length));
+  assert.deepEqual(Buffer.from(await yes.arrayBuffer()),bytes);
+  assert.equal(yes.headers.get('cache-control'),'private, no-store, max-age=0, no-transform');
+  f.objects.set(key,Buffer.from('x'));
+  assert.equal((await worker.fetch(req(target,token),config,options(f))).status,503);
+  f.revoke();
+  assert.equal((await worker.fetch(req(target,token),config,options(f))).status,401);
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});

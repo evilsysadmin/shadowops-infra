@@ -53,11 +53,33 @@ class PackagerTests(unittest.TestCase):
             with self.assertRaises(package.PackageError):
                 package.verify(dest, "b" * 40, receipt)
 
+    def test_optional_notes_are_validated_before_extraction_and_revalidation(self):
+        for fault in (None,"wrong-sha","oversize","tamper","malformed"):
+            raw=json.dumps({"schema":1,"source_sha":SHA,"entries":[{"id":"one","kind":"new","text":"Novedad"}]}).encode()
+            if fault=="wrong-sha":raw=raw.replace(SHA.encode(),b"b"*40)
+            if fault=="oversize":raw=b"x"*4097
+            if fault=="malformed":raw=b"not-json"
+            data=make_zip({"index.html":b"a","assets/app.js":SHA.encode(),"release-notes.json":raw})
+            receipt="sha256:"+hashlib.sha256(data).hexdigest()
+            with self.subTest(fault=fault),tempfile.TemporaryDirectory() as tmp:
+                archive=Path(tmp)/"source.zip";archive.write_bytes(data);dest=Path(tmp)/"release"
+                if fault in ("wrong-sha","oversize","malformed"):
+                    with self.assertRaises(package.PackageError):package.prepare(archive,receipt,SHA,dest)
+                    self.assertFalse(dest.exists())
+                else:
+                    result=package.prepare(archive,receipt,SHA,dest)
+                    self.assertEqual(result["files"]["release-notes.json"],{"sha256":hashlib.sha256(raw).hexdigest(),"bytes":len(raw)})
+                    if fault=="tamper":
+                        (dest/"release-notes.json").write_bytes(raw.replace(b"Novedad",b"Otra cosa"))
+                        with self.assertRaises(package.PackageError):package.verify(dest,SHA,receipt)
+                    else:self.assertEqual(package.verify(dest,SHA,receipt),result)
+
     def test_wrong_source_digest_or_source_supplied_worker_is_rejected(self):
         for files in (
             {"index.html": b"a", "assets/app.js": b"b", "_worker.js": b"guest"},
             {"index.html": b"a", "assets/app.js": b"b", "../escape": b"evil"},
             {"index.html": b"a", "assets/app.js": b"b", "release.json": b"fake"},
+            {"index.html": b"a", "assets/app.js": SHA.encode(), "./release-notes.json": b"{}"},
         ):
             data = make_zip(files)
             with tempfile.TemporaryDirectory() as tmp:

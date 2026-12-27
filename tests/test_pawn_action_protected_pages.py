@@ -37,6 +37,32 @@ class ProtectedPagesTests(unittest.TestCase):
             with self.assertRaises(p.ActivationError):
                 p.package(target)
 
+    def test_embeds_only_exact_notes_receipt_in_reviewed_worker(self):
+        from test_pawn_action_web_package import archive_bytes, digest, SHA
+        import pawn_action_web_package as pkg
+        import zipfile
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            path = root / "source.zip"
+            path.write_bytes(archive_bytes())
+            notes = json.dumps({"schema": 1, "source_sha": SHA, "entries": []}).encode()
+            with zipfile.ZipFile(path, "a") as out:
+                out.writestr("release-notes.json", notes)
+            candidate = root / "candidate"
+            manifest = pkg.prepare(path, digest(path.read_bytes()), SHA, 1, 2, candidate)
+            out = root / "edge"
+            self.assertEqual(p.package(out, candidate, SHA)["gameFiles"], 0)
+            code = (out / "_worker.js/private-delivery.mjs").read_text()
+            metadata = json.loads(code.split("const PLAYER_NOTES = Object.freeze(")[1].split(");", 1)[0])
+            self.assertEqual(metadata, {"release": manifest["release"], "source_sha": SHA,
+                "bytes": len(notes), "sha256": manifest["files"]["release-notes.json"]["sha256"]})
+            self.assertNotIn("key", metadata)
+            self.assertFalse((out / "release-notes.json").exists())
+            with self.assertRaises(p.ActivationError):
+                p.package(root / "bad", candidate)
+            with self.assertRaises(ValueError):
+                p.package(root / "wrong", candidate, "b"*40)
+
     def test_publisher_reads_only_existing_pawn_consumer_through_shared_reader(self):
         sdk, env = Mock(), {}
         with patch("identity_staging_provision.read_consumer_proof", return_value=PROOF) as read:

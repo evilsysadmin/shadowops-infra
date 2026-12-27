@@ -67,6 +67,29 @@ class PawnActionPackageTests(unittest.TestCase):
             self.assertEqual(result["sha256"], hashing.hexdigest())
             self.assertEqual(result["release"], hashing.hexdigest()[:16])
 
+    def test_optional_notes_are_bounded_and_exact_source(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            data = json.dumps({"schema": 1, "source_sha": SHA,
+                "entries": [{"id": "menu", "kind": "fix", "text": "Mejora del menú."}]}).encode()
+            def make(name, notes):
+                path = root / name
+                path.write_bytes(archive_bytes())
+                with zipfile.ZipFile(path, "a") as out:
+                    out.writestr("release-notes.json", notes)
+                return path, digest(path.read_bytes())
+            path, sha = make("notes.zip", data)
+            value = pkg.prepare(path, sha, SHA, 1, 2, root / "notes")
+            self.assertEqual(value["files"]["release-notes.json"]["sha256"], hashlib.sha256(data).hexdigest())
+            self.assertEqual(pkg.validate(root / "notes", SHA), value)
+            for i, bad in enumerate((b"{}", data.replace(SHA.encode(), b"b"*40), b"x"*4097)):
+                path, sha = make(f"bad{i}.zip", bad)
+                with self.assertRaises(AdmissionError):
+                    pkg.prepare(path, sha, SHA, 1, 2, root / f"bad{i}")
+            (root/"notes/runtime/release-notes.json").write_bytes(data+b"x")
+            with self.assertRaises(AdmissionError):
+                pkg.validate(root / "notes", SHA)
+
     def test_deterministic_files_even_if_zip_order_differs(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

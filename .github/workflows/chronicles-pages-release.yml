@@ -26,6 +26,9 @@ on:
       - 'tests/test_chronicles_pages_verify.py'
       - 'tests/test_chronicles_react_pages.py'
       - 'scripts/chronicles_frontend_artifacts.sh'
+      - 'scripts/chronicles_player_notes.py'
+      - 'scripts/project_player_release_notes.py'
+      - 'tests/test_chronicles_player_notes.py'
       - 'tests/test_chronicles_frontend_artifacts.py'
       - 'tests/test_chronicles_public_browser_workflow.py'
       - 'scripts/chronicles_pages_source_freshness.sh'
@@ -112,6 +115,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -p 'test_chronicles_pages_target.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_chronicles_pages_verify.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_chronicles_react_pages.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_chronicles_player_notes.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_chronicles_frontend_artifacts.py' -v
       - run: bash -n scripts/chronicles_frontend_artifacts.sh
       - run: python3 -m unittest discover -s tests -p 'test_chronicles_public_browser_workflow.py' -v
@@ -298,12 +302,14 @@ jobs:
           VITE_API_URL: https://chronicles-api-staging.shadowops.dpdns.org/api
           VITE_SHADOWOPS_IDENTITY: ${{ vars.CHRONICLES_CENTRAL_IDENTITY_STAGING == 'enabled' && 'central-staging' || '' }}
           VITE_BUILD_SHA: ${{ steps.source.outputs.sha }}
+          CHRONICLES_PLAYER_NOTES: '1'
           CHRONICLES_DEPLOY_BASE: /
         run: |
           set -euo pipefail
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
           bash ../../scripts/chronicles_frontend_artifacts.sh staging
+          python3 ../../scripts/chronicles_player_notes.py dist "$VITE_BUILD_SHA"
 
       - name: Assemble static root
         if: steps.entry_freshness.outputs.fresh == 'true' && (steps.live.outputs.already_published != 'true')
@@ -379,6 +385,7 @@ jobs:
           # Pages deploy completion can precede custom-domain edge convergence.
           # The helper preserves strict public HTTPS/JSON/exact-SHA checks.
           python3 scripts/chronicles_pages_manifest_wait.py
+          python3 scripts/chronicles_player_notes.py chronicles-source/frontend/dist "$EXPECTED_SHA" "$RUNNER_TEMP/chronicles-published-release.json"
       - name: Verify lockfile-pinned Playwright browser harness
         if: steps.entry_freshness.outputs.fresh == 'true' && (steps.live.outputs.already_published == 'true' || steps.deploy.outputs.published == 'true')
         id: playwright

@@ -14,6 +14,8 @@ import urllib.parse
 import urllib.request
 import zipfile
 
+import project_player_release_notes as notes
+
 REPO = "evilsysadmin/pawn-action"
 WORKFLOW = "godot-web.yml"
 JOB = "Godot · gates, gameplay, 4 stages and Web export"
@@ -177,7 +179,8 @@ def verify_archive(path: Path, digest: str):
                 if (entry.is_dir() or not pure.parts or name.startswith("/")
                         or "\\" in name or any(p in ("", ".", "..") for p in name.split("/"))
                         or stat.S_ISLNK(entry.external_attr >> 16)
-                        or name in names or not 0 < entry.file_size <= MAX_EXPANDED):
+                        or name in names or not 0 < entry.file_size <= MAX_EXPANDED
+                        or (name == notes.PATH and entry.file_size > notes.MAX_BYTES)):
                     raise AdmissionError("Unsafe/duplicate/empty Web archive path")
                 names.add(name)
                 total += entry.file_size

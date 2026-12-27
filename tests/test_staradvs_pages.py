@@ -3,12 +3,14 @@ import importlib.util
 import io
 import json
 import pathlib
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 import urllib.error
 
 MODULE = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "staradvs_pages.py"
+sys.path.insert(0, str(MODULE.parent))
 spec = importlib.util.spec_from_file_location("staradvs_pages", MODULE)
 s = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(s)

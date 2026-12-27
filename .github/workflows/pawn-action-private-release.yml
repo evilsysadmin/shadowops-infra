@@ -205,7 +205,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/pawn_action_protected_pages.py identity
-          python3 scripts/pawn_action_protected_pages.py package --out "$RUNNER_TEMP/pawn-action-protected"
+          python3 scripts/pawn_action_protected_pages.py package --out "$RUNNER_TEMP/pawn-action-protected" --candidate "$RUNNER_TEMP/pawn-action-release/candidate" --source-sha "$SOURCE_SHA"
       - name: Install pinned S3 client
         if: inputs.operation == 'cleanup-plan' || inputs.operation == 'cleanup-apply' || inputs.operation == 'retention-plan' || inputs.operation == 'retention-apply' || inputs.operation == 'capacity' || inputs.operation == 'receipt-preview' || inputs.operation == 'receipt-cleanup-preview' || inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
         run: python3 -m pip install --disable-pip-version-check 'boto3==1.40.45'
@@ -486,7 +486,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/pawn_action_protected_pages.py identity
-          python3 scripts/pawn_action_protected_pages.py package --out "$RUNNER_TEMP/pawn-action-protected"
+          python3 scripts/pawn_action_protected_pages.py package --out "$RUNNER_TEMP/pawn-action-protected" --candidate "$RUNNER_TEMP/pawn-action-refresh/candidate" --source-sha "$SOURCE_SHA"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
