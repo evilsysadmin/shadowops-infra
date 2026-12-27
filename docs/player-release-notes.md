@@ -131,3 +131,15 @@ tabla `files` del manifiesto protegido. El Worker no cambia; las comprobaciones
 anónimas incluyen el nuevo fichero también en aliases. El navegador usa la
 misma recuperación de sesión para el manifiesto, nunca una nueva autenticación
 para las notas opcionales, y mantiene el aviso oculto durante cualquier tiro.
+
+## Chronicles of Matthias
+
+La compilación de staging activa explícitamente el fichero opcional de notas
+con un recibo de hash y longitud. El contrato de Infra valida esquema, SHA
+inmutable y bytes del fichero, después compara ese recibo con el manifiesto
+HTTPS realmente publicado antes de emitir la evidencia de staging. Los
+paquetes antiguos siguen siendo válidos sin fichero ni recibo; el build de
+producción continúa sin este fichero. Las notas son texto público revisado
+(sin datos de cuenta), y conservan la recarga confirmada y el guardado
+existentes. No cambia el nivel de protección del transporte Pages ni de sus
+aliases históricos.
