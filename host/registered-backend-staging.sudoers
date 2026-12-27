@@ -6,3 +6,7 @@ ocarun ALL=(root) NOPASSWD: SHADOWOPS_REGISTERED_BACKEND_PLAN
 # installed root wrapper independently checks all policy bytes and custody.
 Cmnd_Alias SHADOWOPS_REGISTERED_BACKEND_FIRST_TACTICS = /usr/local/sbin/shadowops-registered-backend first tactics-of-matthias *
 ocarun ALL=(root) NOPASSWD: SHADOWOPS_REGISTERED_BACKEND_FIRST_TACTICS
+
+# Private Tactical save store: same single first transaction and checks.
+Cmnd_Alias SHADOWOPS_REGISTERED_BACKEND_FIRST_TACTICAL = /usr/local/sbin/shadowops-registered-backend first tactical-shadowops *
+ocarun ALL=(root) NOPASSWD: SHADOWOPS_REGISTERED_BACKEND_FIRST_TACTICAL

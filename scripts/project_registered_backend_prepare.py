@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Owner-controlled *prepare only*: exact Tactics tunnel and runtime Vault.
+"""Owner-controlled *prepare only*: exact registered tunnel and runtime Vault.
 
 Read-only host admission/Identity proof precede the first provider mutation.
 Existing resources require immutable hash-only custody evidence. Never start a
@@ -28,7 +28,9 @@ from identity_staging_atlas_role_manager import Client as AtlasClient
 from oci_control_plane import config_from_env, verified_run_command_host, DEFAULT_REGION
 
 ROOT=Path(__file__).resolve().parents[1]
-PROJECT='tactics-of-matthias'
+PROJECT=backend.controlled_project(os.environ)
+SAVE=backend.PROFILES[PROJECT]==backend.SAVE_PROFILE
+IDENTITY_RECEIPT='not-used' if SAVE else 'active-proof-exact'
 ACTION='backend-prepare'
 CONFIRM='PREPARE_REGISTERED_STAGING_BACKEND'
 WRAPPER='/usr/local/sbin/shadowops-registered-backend'
@@ -189,11 +191,12 @@ def operate(env,*,sdk=None,root=ROOT,admit=admitted,image=plan.image_observation
     wrapper_hash=hashlib.sha256((root/'host/registered-backend-staging.py').read_bytes()).hexdigest()
     capacity=phase('host-admission',lambda:inspect_host(sdk,config,request,host,infra,source,digest,wrapper_hash))
     reader=capacity.get('reader_sha','');require(dispatch.SHA.fullmatch(reader),'host-admission')
-    identity_hash=hashlib.sha256((root/consumer.SOURCE).read_bytes()).hexdigest()
-    live=phase('identity-active-admission',lambda:inspect_identity(sdk,config,request,host,'inspect-consumer',infra,None,identity_source,identity_digest,identity_hash))
-    identity_reader=live.get('reader_sha','')
-    require(live=={'present':True,'active':True,'reader_sha':identity_reader} and dispatch.SHA.fullmatch(identity_reader),'identity-not-active')
-    phase('identity-reader-source-admission',lambda:admit_identity_reader(identity_reader,infra,root=root))
+    if not SAVE:
+     identity_hash=hashlib.sha256((root/consumer.SOURCE).read_bytes()).hexdigest()
+     live=phase('identity-active-admission',lambda:inspect_identity(sdk,config,request,host,'inspect-consumer',infra,None,identity_source,identity_digest,identity_hash))
+     identity_reader=live.get('reader_sha','')
+     require(live=={'present':True,'active':True,'reader_sha':identity_reader} and dispatch.SHA.fullmatch(identity_reader),'identity-not-active')
+     phase('identity-reader-source-admission',lambda:admit_identity_reader(identity_reader,infra,root=root))
     source_fence()
     store=phase('mongo-vault-binding',lambda:mongo_factory(sdk,config,request))
     runtime=phase('runtime-vault-binding',lambda:vault_factory(PROJECT,sdk,config,root=root))
@@ -204,6 +207,11 @@ def operate(env,*,sdk=None,root=ROOT,admit=admitted,image=plan.image_observation
     require(isinstance(mongo,dict),'mongo-custody-absent');uri=private_uri(mongo)
     require(backend.valid_mongo_uri(uri,backend.target(PROJECT,root)['database']),'mongo-uri-invalid')
     def identity_proof():
+        # The save store holds its own credential beside its Mongo principal.
+        if SAVE:
+            credential=mongo.get('save_service_credential','')
+            require(isinstance(credential,str) and backend.SAVE_CREDENTIAL.fullmatch(credential),'save-credential-absent')
+            return credential,None,None
         _,_,_,bundle,version,etag=phase('identity-custody-read',lambda:identity_read(sdk,config,store.vault,store.compartment,root=root))
         proof=bundle.get('consumers',{}).get('tactics','')
         require(isinstance(proof,str) and backend.SERVICE_PROOF.fullmatch(proof),'identity-proof-absent')
@@ -232,7 +240,7 @@ def operate(env,*,sdk=None,root=ROOT,admit=admitted,image=plan.image_observation
         tunnel_id,token=phase('tunnel-prepare-unverified-inspect',lambda:tunnel.prepare(owned_tunnel,fence=fence,
             record=lambda value:ledger.record('tunnel',value,fence=fence)))
     bundle={'schema_version':1,'project':PROJECT,'environment':'staging','mongo_uri':uri,
-        'identity_service_proof':identity_bound[0],'tunnel_token':token}
+        ('save_service_credential' if SAVE else 'identity_service_proof'):identity_bound[0],'tunnel_token':token}
     backend.runtime_env(PROJECT,bundle,root=root)
     if mode=='first':
         vault_id=owned_vault
@@ -257,7 +265,7 @@ def operate(env,*,sdk=None,root=ROOT,admit=admitted,image=plan.image_observation
         started=True;fence()
     return {'request_id':request,'infra_sha':infra,'source_sha':source,'image_digest':digest,'reader_sha':reader,
             'project':PROJECT,'environment':'staging','tunnel':'configured','runtime_custody':'exact',
-            'mongo':'metadata-exact','identity':'active-proof-exact','dns':'absent','runtime_started':started,
+            'mongo':'metadata-exact','identity':IDENTITY_RECEIPT,'dns':'absent','runtime_started':started,
             'publication_authorized':False}
 
 # The public receipt is constructed *before* opening any private provider
@@ -271,7 +279,7 @@ def public_receipt(request,infra,source,digest):
         and dispatch.SHA.fullmatch(source) and dispatch.DIGEST.fullmatch(digest),'receipt-admission')
     return {'request_id':request,'infra_sha':infra,'source_sha':source,'image_digest':digest,
             'project':PROJECT,'environment':'staging','tunnel':'configured','runtime_custody':'exact',
-            'mongo':'metadata-exact','identity':'active-proof-exact','dns':'absent','runtime_started':False,
+            'mongo':'metadata-exact','identity':IDENTITY_RECEIPT,'dns':'absent','runtime_started':False,
             'publication_authorized':False}
 
 def main():
@@ -292,9 +300,9 @@ def main():
         # Exact SHAs and request IDs already appear in the independently
         # admitted GitHub run/owner comment and hash-only ledger. The public
         # log is a literal closed receipt, with no environment-derived data.
-        print('REGISTERED_BACKEND_PREPARED {"project":"tactics-of-matthias","environment":"staging",'
+        print('REGISTERED_BACKEND_PREPARED {"project":"'+PROJECT+'","environment":"staging",'
               '"tunnel":"configured","runtime_custody":"exact","mongo":"metadata-exact",'
-              '"identity":"active-proof-exact","dns":"absent","runtime_started":false,"publication_authorized":false}');return 0
+              '"identity":"'+IDENTITY_RECEIPT+'","dns":"absent","runtime_started":false,"publication_authorized":false}');return 0
     except Blocked as exc:print('REGISTERED_BACKEND_PREPARE_BLOCKED phase='+str(exc),file=sys.stderr)
     except Exception:print('REGISTERED_BACKEND_PREPARE_BLOCKED phase=unverified',file=sys.stderr)
     return 1

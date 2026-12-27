@@ -47,7 +47,7 @@ def admitted(env,*,now=None,call=dispatch.gh,ancestry=None):
         and repo.get('private') is False and repo.get('default_branch')=='main'
         and call('repos/evilsysadmin/'+PROJECT+'/git/ref/heads/main')['object']['sha']==source,'game-source-superseded')
     run=call(prefix+'/actions/runs/'+prepared)
-    match=re.fullmatch(r'Registered backend prepare tactics-of-matthias ([1-9][0-9]{0,18})',run.get('display_title',''))
+    match=re.fullmatch('Registered backend prepare '+re.escape(PROJECT)+' ([1-9][0-9]{0,18})',run.get('display_title',''))
     require(match is not None and run.get('id')==int(prepared) and run.get('event')=='workflow_dispatch'
         and run.get('path')==journal.WORKFLOW and type(run.get('run_attempt')) is int and run['run_attempt']==1
         and run.get('head_branch')=='main' and dispatch.SHA.fullmatch(run.get('head_sha',''))
@@ -127,9 +127,9 @@ def main():
                 and all(type(result[key]) is type(value) and result[key]==value for key,value in receipt.items()),'receipt-mismatch-inspect')
         # Exact source, image and Infra belong to the independently bound
         # run/request evidence. Never serialize secret-bearing controller data.
-        print('REGISTERED_BACKEND_FIRST_OK {"project":"tactics-of-matthias","environment":"staging",'
+        print('REGISTERED_BACKEND_FIRST_OK {"project":"'+PROJECT+'","environment":"staging",'
               '"tunnel":"configured","runtime_custody":"exact","mongo":"metadata-exact",'
-              '"identity":"active-proof-exact","dns":"absent","runtime_started":true,"publication_authorized":false}');return 0
+              '"identity":"'+prepare.IDENTITY_RECEIPT+'","dns":"absent","runtime_started":true,"publication_authorized":false}');return 0
     except prepare.Blocked as exc:print('REGISTERED_BACKEND_FIRST_BLOCKED phase='+str(exc),file=sys.stderr)
     except Exception:print('REGISTERED_BACKEND_FIRST_BLOCKED phase=unverified',file=sys.stderr)
     return 1
