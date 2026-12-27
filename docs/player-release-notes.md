@@ -121,3 +121,15 @@ Las notas siguen en el origen de Pages protegido por el Worker existente,
 y el navegador las obtiene con la sesión vigente. El aviso compacto y la
 recarga manual solo en el vestuario se conservan; el partido Godot no se
 reinicia desde el mánager.
+
+## Chronicles of Matthias
+
+La compilación de staging activa explícitamente el fichero opcional de notas
+con un recibo de hash y longitud. El contrato de Infra valida esquema, SHA
+inmutable y bytes del fichero, después compara ese recibo con el manifiesto
+HTTPS realmente publicado antes de emitir la evidencia de staging. Los
+paquetes antiguos siguen siendo válidos sin fichero ni recibo; el build de
+producción continúa sin este fichero. Las notas son texto público revisado
+(sin datos de cuenta), y conservan la recarga confirmada y el guardado
+existentes. No cambia el nivel de protección del transporte Pages ni de sus
+aliases históricos.
