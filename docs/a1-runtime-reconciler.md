@@ -152,13 +152,25 @@ rollback proof. A failed operation is not a release receipt.
    don't adopt or start anything). Detect stopped/duplicate containers, mount
    drift, invalid signature, missing fresh backup, overbudget and collision;
    no logs with secrets. Do not grant the new service Docker group/root.
-3. **Local disposable rehearsal:** persist intent/journal atomically using the
-   exact existing shared lock model, kill the worker after each boundary,
-   demonstrate resumable observation and no repeated mutations. Run two
-   locally isolated services/releases with a synthetic persistent record and
-   compare previous/new state after rollback. Test wrong-image, changed policy,
-   missing backup and unexpected runtime without touching A1. Build the fixed
-   executor independently; only an explicit approved bootstrap can install it.
+3. **Local disposable journal rehearsal (initial slice implemented):**
+   `scripts/a1_runtime_rehearsal.py` uses a private, exclusively created temporary
+   fixture directory; it cannot adopt caller-selected service directories.
+   Atomic journal and fixture writes use file fsync, rename and directory fsync,
+   alongside a nonblocking file lock. The 7 additional tests use actual child
+   process SIGKILL before journal rename, after durable apply intent, after the
+   fixture apply, after rollback intent and after the fixture rollback. A second
+   process contending for the fixture lock is refused. Reopening durable state
+   after death proves no blind fixture mutation replay, exact rollback journal
+   outcome, and byte-identical synthetic save record. The process kill is only
+   in test code; the script has no service-control entrypoint or live adapter.
+   Run `python3 -B -m unittest discover -s tests -p 'test_a1_runtime_*.py' -v`.
+   This is a real filesystem/process-failure rehearsal but the runtime image,
+   health and save are still JSON fixtures, not a Docker/application test or
+   the live shared A1 lock. Next use an isolated disposable application process
+   and real test persistence, then re-use the existing shared host lock and
+   capacity contract only in a separately reviewed executor. Test wrong-image,
+   changed policy, missing backup and unexpected runtime without touching A1.
+   Only an explicit approved bootstrap can install a privileged executor.
 4. **Staging disposable pilot:** only after actual measured ARM64 capacity and
    shared-lock/port admission, explicit scope and approved bootstrap. Use a
    non-production disposable service and a test identity/Vault role, never
