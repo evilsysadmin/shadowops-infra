@@ -9,14 +9,13 @@ approved runtime-control path invokes only its installed root observer.
 from __future__ import annotations
 
 import argparse
-import hashlib
-from pathlib import Path
 import re
 import sys
 import time
 from typing import Any
 
 from oci_control_plane import InventoryError, config_from_env, verified_run_command_host
+from a1_chronicles_wrapper import WRAPPER_COMMAND, local_wrapper_digest, wrapper_verdict
 from a1_runtime_pilot_command import PILOT_COMMAND, PILOT_REVISION
 from a1_runtime_rootless_command import ROOTLESS_COMMAND, DEDICATED_COMMAND, classify as classify_rootless, classify_dedicated
 from a1_runtime_control_command import CONTROL_COMMAND, classify as classify_control
@@ -32,34 +31,6 @@ systemctl is-active --quiet docker
 curl --fail --silent --show-error --max-time 8 http://127.0.0.1:4000/api/ready >/dev/null
 printf '%s\\n' 'SHADOWOPS_EXISTING_A1_HOST_PROBE_OK'
 """
-
-# A second *fixed*, non-privileged host read: one installed root-owned file.
-# Never send a caller-controlled path, command, or trusted expected SHA to A1.
-WRAPPER_COMMAND = """set -eu
-helper=/usr/local/sbin/shadowops-chronicles-api
-if [ ! -e "$helper" ] && [ ! -L "$helper" ]; then
-  printf '%s\n' 'CHRONICLES_API_WRAPPER_MISSING'
-  exit 0
-fi
-if [ ! -f "$helper" ] || [ -L "$helper" ] || [ ! -x "$helper" ] ||
-   [ "$(stat -c %u -- "$helper")" != 0 ]; then
-  printf '%s\n' 'CHRONICLES_API_WRAPPER_UNSAFE'
-  exit 0
-fi
-mode="$(stat -c %a -- "$helper")"
-case "$mode" in
-  [0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) ;;
-  *) printf '%s\n' 'CHRONICLES_API_WRAPPER_UNSAFE'; exit 0 ;;
-esac
-if [ "$((0$mode & 022))" -ne 0 ]; then
-  printf '%s\n' 'CHRONICLES_API_WRAPPER_UNSAFE'
-  exit 0
-fi
-hash="$(sha256sum -- "$helper")"
-printf 'CHRONICLES_API_WRAPPER_SHA256 %s\n' "${hash%% *}"
-"""
-WRAPPER_HASH = re.compile(r"CHRONICLES_API_WRAPPER_SHA256 ([0-9a-f]{64})")
-WRAPPER_ABSENT = {"CHRONICLES_API_WRAPPER_MISSING", "CHRONICLES_API_WRAPPER_UNSAFE"}
 
 # Fixed read-only shared A1 capacity observation, not production admission.
 # No Docker socket, identity material, caller-controlled path or raw command
@@ -107,30 +78,6 @@ def capacity_verdict(output: str) -> str:
             f"root_free_mib={root} docker_free_mib={docker} memory={memory} storage={disk} "
             "production_admission=not-verified host_mutations=none")
 
-
-
-def local_wrapper_digest() -> str:
-    """Hash trusted checkout bytes, not a remote-supplied path."""
-    source = Path(__file__).resolve().parents[1] / "host/chronicles-api-deploy.py"
-    if not source.is_file() or source.is_symlink():
-        raise InventoryError("Trusted Chronicles wrapper source missing or unsafe")
-    return hashlib.sha256(source.read_bytes()).hexdigest()
-
-
-def wrapper_verdict(output: str, expected_digest: str) -> str:
-    """Convert an exact one-line host observation to a safe finite verdict."""
-    if not re.fullmatch(r"[0-9a-f]{64}", expected_digest):
-        raise InventoryError("Invalid expected wrapper digest")
-    lines = output.splitlines()
-    if len(lines) != 1:
-        raise InventoryError("Untrusted wrapper observation")
-    if lines[0] in WRAPPER_ABSENT:
-        return lines[0]
-    match = WRAPPER_HASH.fullmatch(lines[0])
-    if match is None:
-        raise InventoryError("Untrusted wrapper observation")
-    return ("CHRONICLES_API_WRAPPER_CURRENT" if match.group(1) == expected_digest
-            else "CHRONICLES_API_WRAPPER_OUTDATED")
 
 
 # Fixed non-privileged shadow observation for the first reviewed staging
