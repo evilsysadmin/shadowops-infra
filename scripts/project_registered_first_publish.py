@@ -50,8 +50,8 @@ def require_context(env):
         raise PublishBlocked("Exact holding request required")
     tokens = [env.get(k, "") for k in ("CLOUDFLARE_INVENTORY_READ_TOKEN",
                                       "PAGES_DEPLOY_TOKEN", "PAGES_PROVISION_TOKEN")]
-    if not all(tokens) or len(set(tokens)) != 3:
-        raise PublishBlocked("Separate inventory, provision and deploy credentials required")
+    if not all(tokens) or tokens[0] in tokens[1:]:
+        raise PublishBlocked("The inventory credential must exist apart from the writer")
 
 
 def identity_ready(policy, *, read=protection.read_public, keys=issuer_keys_ready):

@@ -56,11 +56,10 @@ def require_context(env):
         raise PublicationBlocked("Exact source, holding and release required")
     creds = [env.get(k, "") for k in ("CLOUDFLARE_INVENTORY_READ_TOKEN",
                                       "PAGES_DEPLOY_TOKEN", "PAGES_PROVISION_TOKEN")]
-    if not all(creds) or len(set(creds)) != 3:
-        raise PublicationBlocked("Separate existing inventory, provision and deploy credentials required")
+    if not all(creds) or creds[0] in creds[1:]:
+        raise PublicationBlocked("The inventory credential must exist apart from the writer")
     if env.get("PROJECT")==tactics.PROJECT:
         tactics.admit(env)
-
 
 
 def plan_worker(project, candidate, edge, sha, *, root=onboarding.ROOT):

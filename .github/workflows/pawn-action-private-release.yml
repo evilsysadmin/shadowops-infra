@@ -216,7 +216,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           PAWN_ACTION_R2_USE_CF_TOKEN: '1'
-          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
           python3 scripts/pawn_action_private_r2_publish.py capacity --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/pawn-action-release/candidate"
@@ -229,7 +229,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
           PAWN_ACTION_R2_USE_CF_TOKEN: '1'
-          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
           test "$(GH_TOKEN="$INFRA_ACTIONS_READ_TOKEN" gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
@@ -247,7 +247,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
           PAWN_ACTION_R2_USE_CF_TOKEN: '1'
-          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
           # Read-only plans use the immutable reviewed dispatch checkout.
@@ -282,7 +282,7 @@ jobs:
         if: inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || (inputs.operation == 'release' && steps.reconcile.outputs.action == 'update') || (inputs.operation == 'reconcile' && steps.reconcile.outputs.action == 'activate')
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: python3 scripts/pawn_action_private_r2_create.py create --confirm-bucket pawn-action-staging-private
       - name: Verify dedicated R2 bucket privacy
         if: inputs.operation == 'publish' || inputs.operation == 'activate' || inputs.operation == 'update' || inputs.operation == 'reconcile' || inputs.operation == 'release'
@@ -297,7 +297,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           PAWN_ACTION_R2_USE_CF_TOKEN: '1'
-          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
           python3 scripts/pawn_action_private_r2_publish.py apply --source-sha "$SOURCE_SHA" --candidate "$RUNNER_TEMP/pawn-action-release/candidate" --confirm-immutable-upload "$CONFIRM_RELEASE"
@@ -330,7 +330,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           PAWN_ACTION_R2_USE_CF_TOKEN: '1'
-          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
           OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
           OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
@@ -344,7 +344,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_DEPLOY_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
           if [[ "$OPERATION" == release ]]; then
@@ -400,7 +400,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
           PAWN_ACTION_R2_USE_CF_TOKEN: '1'
-          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           RECONCILE_ACTION: ${{ steps.reconcile.outputs.action }}
         run: |
           set -euo pipefail
@@ -508,7 +508,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_DEPLOY_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
           test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"

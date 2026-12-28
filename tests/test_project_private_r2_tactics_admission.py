@@ -49,16 +49,19 @@ class Admission(unittest.TestCase):
         opener.open.side_effect=urllib.error.HTTPError(request.full_url,403,'denied',{},None)
         self.assertFalse(t.guest_frontend_api(opener=opener))
 
-    def test_tactics_context_requires_exact_bot_admission_and_distinct_tokens(self):
+    def test_tactics_context_requires_exact_bot_admission_and_separate_reader(self):
         env={'GITHUB_EVENT_NAME':'workflow_dispatch','GITHUB_REPOSITORY':first.evidence.REPO,
              'GITHUB_REF':'refs/heads/main','GITHUB_ACTOR':t.journal.BOT,'GITHUB_RUN_ATTEMPT':'1',
              'GITHUB_SHA':'a'*40,'REVIEWED_INFRA_SHA':'a'*40,'PRIVATE_R2_FIRST_CONFIRM':first.CONFIRM,
              'REGISTERED_PAGES_APPLY_ENABLED':'enabled','PROJECT':t.PROJECT,'SOURCE_SHA':'b'*40,
              'HOLDING_SHA':'c'*40,'HOLDING_REQUEST_ID':'d'*32,'CONFIRM_RELEASE':'releases/'+'f'*16,
-             'PAGES_PROVISION_TOKEN':'one','PAGES_DEPLOY_TOKEN':'two','CLOUDFLARE_INVENTORY_READ_TOKEN':'three'}
+             'PAGES_PROVISION_TOKEN':'one','PAGES_DEPLOY_TOKEN':'one','CLOUDFLARE_INVENTORY_READ_TOKEN':'three'}
         with patch.object(t,'admit',return_value=('synthetic',)) as verify:
             first.require_context(env);verify.assert_called_once_with(env)
             with self.assertRaises(first.PublicationBlocked):first.require_context(dict(env,GITHUB_ACTOR='evilsysadmin'))
-            with self.assertRaises(first.PublicationBlocked):first.require_context(dict(env,PAGES_DEPLOY_TOKEN='one'))
+            for changes in ({'PAGES_DEPLOY_TOKEN':'three'},{'PAGES_PROVISION_TOKEN':'three'},
+                             {'CLOUDFLARE_INVENTORY_READ_TOKEN':'one'},{'PAGES_PROVISION_TOKEN':''}):
+                with self.assertRaises(first.PublicationBlocked):first.require_context(dict(env,**changes))
+            verify.assert_called_once_with(env)
 
 if __name__=='__main__':unittest.main()
