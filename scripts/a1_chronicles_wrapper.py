@@ -31,6 +31,7 @@ fi
 hash="$(sha256sum -- "$helper")"
 printf 'CHRONICLES_API_WRAPPER_SHA256 %s\n' "${hash%% *}"
 """
+CONTROL_ENTRY = "/usr/local/sbin/shadowops-staging-component-deploy"
 WRAPPER_HASH = re.compile(r"CHRONICLES_API_WRAPPER_SHA256 ([0-9a-f]{64})")
 WRAPPER_ABSENT = {"CHRONICLES_API_WRAPPER_MISSING", "CHRONICLES_API_WRAPPER_UNSAFE"}
 
@@ -83,4 +84,48 @@ def staging_guard(expected_digest: str) -> str:
         "       printf '%s\\n' 'CHRONICLES_API_OCI_DEPLOY_BLOCKED type=WrapperError reason=WRAPPER_UNVERIFIED' >&2\n"
         "     fi; exit 66 ;;\n"
         "esac\n"
+    )
+
+def local_control_digest() -> str:
+    """Exact reviewed stable staging-only entry in the trusted checkout."""
+    source = Path(__file__).resolve().parents[1] / "host/a1-staging-component-deploy.py"
+    if not source.is_file() or source.is_symlink():
+        raise InventoryError("Trusted staging component entry missing or unsafe")
+    return hashlib.sha256(source.read_bytes()).hexdigest()
+
+
+def staging_dispatch(wrapper_digest: str, control_digest: str, image: str, vault: str) -> str:
+    """One finite route selector, one common observation, one sudo.
+    Paths and reason prefixes are fixed; inputs are validated hex/OCI IDs.
+    """
+    if not (re.fullmatch(r"[0-9a-f]{64}",wrapper_digest)
+            and re.fullmatch(r"[0-9a-f]{64}",control_digest)
+            and re.fullmatch(r"sha256:[0-9a-f]{64}",image)
+            and re.fullmatch(r"ocid1\.vault\.[A-Za-z0-9._-]{10,200}",vault)):
+        raise InventoryError("Invalid fixed staging dispatch")
+    selected = (
+        "set -euo pipefail\n"
+        + 'if [[ -e "' + CONTROL_ENTRY + '" || -L "' + CONTROL_ENTRY + '" ]]; then\n'
+        + ' selected_helper=' + CONTROL_ENTRY + "\n expected_hash=" + control_digest
+        + "\n reason_prefix=COMPONENT_CONTROL\n args=(" + CONTROL_ENTRY
+        + " chronicles-api-wrapper sha256:" + wrapper_digest + " " + image + " " + vault + ")\n"
+        + "else\n selected_helper=/usr/local/sbin/shadowops-chronicles-api\n expected_hash="
+        + wrapper_digest + "\n reason_prefix=WRAPPER\n args=(/usr/local/sbin/shadowops-chronicles-api deploy "
+        + image + " " + vault + ")\nfi\n"
+    )
+    # Reuse the fixed owner/mode/hash observation against the selected fixed
+    # path. It never trusts a caller-supplied filename or switches on errors.
+    observe = WRAPPER_COMMAND.replace("helper=/usr/local/sbin/shadowops-chronicles-api",
+                                     'helper="$selected_helper"')
+    return selected + (
+        'set +e\nobserved="$(\n' + observe + ')"\nprobe_status=$?\nset -e\n'
+        'blocked() { printf "%s_%s\\n" "CHRONICLES_API_OCI_DEPLOY_BLOCKED type=WrapperError reason=$reason_prefix" "$1" >&2; exit 66; }\n'
+        'if [ "$probe_status" -ne 0 ]; then blocked UNVERIFIED; fi\n'
+        'case "$observed" in\n'
+        '  "CHRONICLES_API_WRAPPER_SHA256 $expected_hash") ;;\n'
+        '  CHRONICLES_API_WRAPPER_MISSING) blocked MISSING ;;\n'
+        '  CHRONICLES_API_WRAPPER_UNSAFE) blocked UNSAFE ;;\n'
+        '  *) if [[ "$observed" =~ ^CHRONICLES_API_WRAPPER_SHA256[[:space:]][a-f0-9]{64}$ ]]; then blocked OUTDATED; else blocked UNVERIFIED; fi ;;\n'
+        'esac\n'
+        'sudo --non-interactive "${args[@]}" 2>&1\n'
     )

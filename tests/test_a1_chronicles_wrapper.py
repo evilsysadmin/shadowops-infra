@@ -26,7 +26,10 @@ class GuardTests(unittest.TestCase):
         self.wrapper.chmod(0o755)
         self.hash=hashlib.sha256(self.wrapper.read_bytes()).hexdigest()
         self.called=self.root/"sudo-called"
-        self.fake("sudo",'printf "test stub only" > "$SUDO_CALLED"\n')
+        self.control=self.root/"component-control"
+        self.control_bytes=b"known synthetic stable entry"
+        self.control_hash=hashlib.sha256(self.control_bytes).hexdigest()
+        self.fake("sudo",'printf "%s\\n" "$@" >> "$SUDO_CALLED"\n')
         self.fake("stat",'''case "$2" in
   %u) printf '0\n' ;;
   %a) printf '%s\n' "${TEST_MODE:-755}" ;;
@@ -39,10 +42,11 @@ esac
         p.chmod(0o755)
     def run_guard(self,**extra):
         self.called.unlink(missing_ok=True)
-        with patch.object(release,"local_wrapper_digest",return_value=self.hash):
+        with patch.object(release,"local_wrapper_digest",return_value=self.hash), \
+             patch.object(release,"local_control_digest",return_value=self.control_hash):
             command=release.command_for(DIGEST,VAULT)
         # Test fixture only. Production command generator always emits fixed path.
-        command=command.replace(release.WRAPPER,str(self.wrapper))
+        command=command.replace(release.WRAPPER,str(self.wrapper)).replace(release.CONTROL_ENTRY,str(self.control))
         env={**os.environ,"PATH":str(self.root)+os.pathsep+os.environ["PATH"],
              "SUDO_CALLED":str(self.called),**extra}
         return subprocess.run(["bash","-c",command],env=env,capture_output=True,text=True,timeout=10)
@@ -56,7 +60,22 @@ esac
         p=self.run_guard()
         self.assertEqual(p.returncode,0,p.stderr)
         self.assertTrue(self.called.exists())
+        self.assertEqual(self.called.read_text().splitlines(),["--non-interactive",str(self.wrapper),"deploy",DIGEST,VAULT])
         self.assertEqual(p.stdout,"")
+    def test_component_entry_uses_only_exact_staging_route(self):
+        self.control.write_bytes(self.control_bytes)
+        self.control.chmod(0o755)
+        self.wrapper.write_bytes(b"old legacy wrapper must not be used")
+        p=self.run_guard()
+        self.assertEqual(p.returncode,0,p.stderr)
+        self.assertEqual(self.called.read_text().splitlines(),["--non-interactive",str(self.control),
+                         "chronicles-api-wrapper","sha256:"+self.hash,DIGEST,VAULT])
+        self.control.write_bytes(b"foreign control")
+        self.assert_blocked("COMPONENT_CONTROL_OUTDATED")
+        self.control.unlink()
+        self.control.symlink_to("/dev/null")
+        self.assert_blocked("COMPONENT_CONTROL_UNSAFE")
+
     def test_outdated_missing_unsafe_never_sudo(self):
         self.wrapper.write_bytes(b"other synthetic wrapper")
         self.assert_blocked("WRAPPER_OUTDATED")
