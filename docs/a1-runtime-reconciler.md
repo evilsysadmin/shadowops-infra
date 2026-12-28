@@ -221,3 +221,13 @@ OCI Run Command. There is no verified rootless Docker engine on A1. A separate
 reviewed, narrowly scoped bootstrap and signed candidate proof are required
 before a disposable service can be admitted on the shared host; no generic
 root or Docker socket access is implied.
+
+The next expand step builds exactly the same synthetic fixture pair on a
+native GitHub ARM64 runner. Both x86 and ARM64 Docker lifecycle checks must
+pass before protected main may publish two SHA-and-variant tagged candidates
+to a dedicated GHCR package using the workflow token. The workflow verifies
+the attested digest against the exact repository, signer workflow, protected
+main source and SLSA predicate before reporting the candidate. A partial pair
+or superseded source cannot establish admission. There is no live deployment,
+registry visibility change, provider token, or host installation in this step.
+Only the four explicitly allowlisted fixture files are in the Docker context.
