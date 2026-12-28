@@ -41,10 +41,10 @@ jobs:
           for name in a1_tactics_podman_lab a1_runtime_podman_pilot a1_runtime_rootless_pilot a1_runtime_container_lab a1_runtime_reconcile a1_runtime_rehearsal; do
             sudo install -o root -g root -m 0644 "scripts/$name.py" "/opt/tactics-rehearsal/scripts/$name.py"
           done
-          for name in authority.py api-manifest.json api-bundle.json; do
+          for name in authority.py api-manifest.json api-bundle.json candidate-manifest.json candidate-bundle.json; do
             sudo install -o root -g root -m 0644 "tests/fixtures/a1-tactics-lab/$name" "/opt/tactics-rehearsal/tests/fixtures/a1-tactics-lab/$name"
           done
-      - name: Actual signed game image with isolated TLS Mongo and JWT authority rollback
+      - name: Two distinct signed game images with isolated TLS Mongo and JWT authority rollback
         run: |
           set -euo pipefail
           uid="$(id -u shadowops-runtime)"

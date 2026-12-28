@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import struct
 import unittest
-from unittest.mock import patch, Mock
+from unittest.mock import patch, Mock, MagicMock
 from types import SimpleNamespace
 import sys
 
@@ -24,6 +24,43 @@ class TacticsLabTests(unittest.TestCase):
         self.assertIn("dsseEnvelope",json.loads(bundle))
         self.assertEqual(lab.SOURCE,"c8b826d3bbcfa6cd9edc86f8b7d0e40e5dc3a66d")
 
+    def test_distinct_compatible_signed_candidate_manifest_and_bundle(self):
+        manifest=(FIXTURES/"candidate-manifest.json").read_bytes()
+        bundle=(FIXTURES/"candidate-bundle.json").read_bytes()
+        self.assertEqual(hashlib.sha256(manifest).hexdigest(),lab.CANDIDATE_DIGEST[7:])
+        self.assertEqual(hashlib.sha256(bundle).hexdigest(),lab.CANDIDATE_BUNDLE_SHA)
+        self.assertIn("arm64", [p.get("platform",{}).get("architecture") for p in json.loads(manifest)["manifests"]])
+        self.assertIn("dsseEnvelope",json.loads(bundle))
+        self.assertNotEqual(lab.SOURCE,lab.CANDIDATE_SOURCE)
+        self.assertNotEqual(lab.DIGEST,lab.CANDIDATE_DIGEST)
+        self.assertNotEqual(lab.CANDIDATE_SOURCE,"f2ba66bc46cf9287bfd6d830b6d745611620fa09")
+
+    def test_rehearsal_verifies_both_signed_sources_before_use(self):
+        fixture=object.__new__(lab.Lab)
+        fixture.root=MagicMock();trust=Mock();fixture.root.__truediv__.return_value=trust
+        fixture.run=Mock(return_value=SimpleNamespace(stdout="trusted-root"))
+        fixture.verify_signed_image=Mock(side_effect=["a"*64,"b"*64])
+        with patch.object(lab.common,"trusted_executable",return_value="gh"):
+            fixture.verify_image()
+        self.assertEqual(fixture.a,"a"*64);self.assertEqual(fixture.b,"b"*64)
+        self.assertEqual(fixture.verify_signed_image.call_count,2)
+        self.assertEqual(fixture.verify_signed_image.call_args_list[0].args[:4],(lab.SOURCE,lab.DIGEST,lab.BUNDLE_SHA,"api"))
+        self.assertEqual(fixture.verify_signed_image.call_args_list[1].args[:4],(lab.CANDIDATE_SOURCE,lab.CANDIDATE_DIGEST,lab.CANDIDATE_BUNDLE_SHA,"candidate"))
+
+    def test_journey_requires_candidate_write_before_exact_baseline_rollback(self):
+        fixture=object.__new__(lab.Lab)
+        fixture.a="a"*64;fixture.b="b"*64;fixture.api="api";fixture.authority="authority"
+        fixture.start_api=Mock();fixture.remove=Mock()
+        fixture.exec=Mock(side_effect=[SimpleNamespace(stdout="TACTICS_LAB_INITIAL_CHECKPOINT_OK\n"),
+            SimpleNamespace(stdout="TACTICS_LAB_CANDIDATE_NEW_CHECKPOINT_OK\nTACTICS_LAB_CANDIDATE_FRESHNESS_FAILURE_OK\n"),
+            SimpleNamespace(stdout="TACTICS_LAB_ROLLBACK_SAME_SESSION_CHECKPOINT_OK\n")])
+        fixture.journey()
+        self.assertEqual([x.args[0] for x in fixture.start_api.call_args_list],[fixture.a,fixture.b,fixture.a])
+        self.assertEqual([x.args[-2:] for x in fixture.exec.call_args_list],[("initial",lab.SOURCE),("candidate",lab.CANDIDATE_SOURCE),("rollback",lab.SOURCE)])
+        fixture.exec=Mock(side_effect=[SimpleNamespace(stdout="TACTICS_LAB_INITIAL_CHECKPOINT_OK\n"),
+            SimpleNamespace(stdout="TACTICS_LAB_CANDIDATE_FRESHNESS_FAILURE_OK\n")])
+        with self.assertRaisesRegex(RuntimeError,"candidate-failure-receipt"):fixture.journey()
+
     def test_fixture_dns_fixed_loopback_only(self):
         spec=importlib.util.spec_from_file_location("isolated_authority",FIXTURES/"authority.py")
         mod=importlib.util.module_from_spec(spec)
@@ -41,7 +78,7 @@ class TacticsLabTests(unittest.TestCase):
 
     def isolated_cleanup(self,images,volumes=()):
         fixture=object.__new__(lab.Lab)
-        fixture.api="api";fixture.mongo="mongo";fixture.authority="authority";fixture.copy="copy"
+        fixture.api="api";fixture.mongo="mongo";fixture.authority="authority"
         fixture.volume="db";fixture.created=set()
         fixture.root=Path("/fixture-private");fixture.runtime=Path("/fixture-runtime")
         a="a"*64;b="b"*64

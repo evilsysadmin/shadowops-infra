@@ -49,6 +49,26 @@ The three unclassified legacy products cannot be treated as proven absence from 
    use the same policy for other services as evidence permits, preserving
    pending exact-source recovery. No blanket paths filters.
 
+## Distinct signed Tactics rollback fixture
+
+The active Tactics API source `c8b826d` and new candidate `4f8aa4b` each
+have an independently published signed GHCR digest. The earlier `f2ba66b`
+image is not a suitable rollback: it predates the private-origin proof.
+The native ARM64 hosted rehearsal verifies both pinned public manifests and
+Sigstore bundles independently, pulls both by digest, and checks their actual
+launch/package contracts. The disposable TLS Mongo and synthetic JWT
+authority retain the same session through A → B → A. B reads the original
+checkpoint, rejects a different owner and unsigned origin, persists a further
+checkpoint, then experiences an injected freshness failure. A must recover
+B's checkpoint and continue through the same session; all fixture images,
+containers and volumes are cleaned up.
+
+The actual hosted ARM64 rehearsal [52379531149](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52379531149)
+proved both real signed versions and preserved the candidate checkpoint in a
+disposable runtime; it does not touch the live A1, DNS, player saves or production.
+Actual host resource/lock and recovery custody gates remain required.
+
+
 The current common signed component controller accepts only the reviewed
 Chronicles wrapper, not arbitrary future root code. Any new capability
 requires a separately reviewed boundary; do not make a generic root shell
