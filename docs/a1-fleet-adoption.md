@@ -49,6 +49,26 @@ The three unclassified legacy products cannot be treated as proven absence from 
    use the same policy for other services as evidence permits, preserving
    pending exact-source recovery. No blanket paths filters.
 
+## Distinct signed Tactics rollback fixture
+
+The active Tactics API source `c8b826d` and new candidate `4f8aa4b` each
+have an independently published signed GHCR digest. The earlier `f2ba66b`
+image is not a suitable rollback: it predates the private-origin proof.
+The native ARM64 hosted rehearsal verifies both pinned public manifests and
+Sigstore bundles independently, pulls both by digest, and checks their actual
+launch/package contracts. The disposable TLS Mongo and synthetic JWT
+authority retain the same session through A → B → A. B reads the original
+checkpoint, rejects a different owner and unsigned origin, persists a further
+checkpoint, then experiences an injected freshness failure. A must recover
+B's checkpoint and continue through the same session; all fixture images,
+containers and volumes are cleaned up.
+
+The actual hosted ARM64 rehearsal [52379531149](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52379531149)
+proved both real signed versions and preserved the candidate checkpoint in a
+disposable runtime; it does not touch the live A1, DNS, player saves or production.
+Actual host resource/lock and recovery custody gates remain required.
+
+
 The current common signed component controller accepts only the reviewed
 Chronicles wrapper, not arbitrary future root code. Any new capability
 requires a separately reviewed boundary; do not make a generic root shell
@@ -94,6 +114,40 @@ reviewed shared or disjoint resource contract and a simultaneous-operation
 rehearsal; the actual signed stateful rollback gate remains **NO-GO**. No change
 to current active publishers or production is authorized by this census.
 
+
+## Observed A1 state and shared staging gate decision (28 Dec)
+
+[Actual A1 census 52380291565](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52380291565)
+confirmed all six reviewed wrapper paths are root files. Chess watcher,
+component timer and Identity v3 backup timer are active; the Chess signal
+timer is inactive. The Chess and registered-backend lock paths are distinct
+observed inodes. Chronicles and Identity lock metadata were inaccessible
+(`unknown`, not absent). There were no host writes. The existing lock
+implementation is **not a fleet-wide mutual exclusion guarantee**.
+The independently signed Tactics stateful rollback fixture was also actually
+verified on native hosted ARM64 [52379531149](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52379531149):
+B wrote a new authenticated checkpoint, A recovered it after an injected
+freshness failure, same session and disposable cleanup verified. Neither
+observation authorizes live runtime cutover.
+
+The next shared staging control must hold a single host mutation lease before
+an individual publisher's existing service lock. A kernel lock alone is
+insufficient: killing a writer releases it while host state may be unknown.
+Persist the exact active owner/generation before mutation, serialize every
+participant, and block other publishers on a recovered intent until exact
+candidate or predecessor observation proves terminal state. An interrupted
+prepared intent is observed, not replayed; a stale terminal generation cannot
+run. A durable shared journal and OS lock are both essential. Implement and
+prove these rules first in a disposable fixture using independent processes
+and real process termination, without host permissions or real service code.
+Production keeps its current publisher and lock. Do not mix it into staging
+or assume disjoint resources until explicit review.
+
+**Updated verdict:** GO for controlled read-only observations, signed isolated
+runtime proof and existing protected frontend publication. NO-GO for moving
+active stateful services to a new publisher: cross-repository gate participation,
+actual A1 resource isolation and exact recovery custody are not yet proven.
+No existing writer or root policy is replaced by the rehearsal.
 
 ## Decouple Tactical save-image lineage from frontend iteration
 
