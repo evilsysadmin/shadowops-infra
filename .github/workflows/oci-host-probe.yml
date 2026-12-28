@@ -55,7 +55,7 @@ on:
       probe:
         description: Fixed, non-privileged A1 observation (never installs anything)
         type: choice
-        options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe, staging-runtime-pilot, staging-runtime-rootless]
+        options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe, staging-runtime-pilot, staging-runtime-rootless, staging-runtime-dedicated]
         default: host
         required: true
       request_id:
@@ -272,3 +272,20 @@ jobs:
           printf '%s\n' "$result"
           [[ "$status" == 0 ]] || exit 1
           printf 'SHADOWOPS_A1_STAGING_ROOTLESS_RECEIPT request_id=%s infra_sha=%s existing_services=not-modified\n' "$REQUEST_ID" "$INFRA_SHA"
+      - name: Run exact signed fixture pair through dedicated nonroot entry
+        if: inputs.probe == 'staging-runtime-dedicated'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/staging_dispatch.py runtime-dedicated-admission
+          status=0
+          result="$(python3 -B scripts/oci_host_probe.py runtime-dedicated)" || status=$?
+          python3 -B scripts/staging_dispatch.py runtime-dedicated-admission
+          printf '%s\n' "$result"
+          [[ "$status" == 0 ]] || exit 1
+          printf 'SHADOWOPS_A1_STAGING_DEDICATED_RECEIPT request_id=%s infra_sha=%s existing_services=not-modified\n' "$REQUEST_ID" "$INFRA_SHA"
