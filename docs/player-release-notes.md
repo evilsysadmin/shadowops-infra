@@ -144,6 +144,14 @@ producción continúa sin este fichero. Las notas son texto público revisado
 existentes. No cambia el nivel de protección del transporte Pages ni de sus
 aliases históricos.
 
+## Tactics of Matthias
+
+El perfil privado Vite admite únicamente el fichero opcional exacto de notas
+para Tactics y verifica el mismo esquema, SHA, hash y longitud que Black
+Protocol. Los paquetes anteriores siguen siendo válidos. El Worker existente
+sirve el fichero solo tras autorización y publica su recibo mínimo. No cambia
+el DNS, la identidad, el backend, los permisos ni la primera publicación:
+la activación de Tactics sigue su proceso separado y sus comprobaciones.
 ## Bridge Squad
 
 El adaptador de staging obtiene el diario opcional del SHA exacto ya admitido,
