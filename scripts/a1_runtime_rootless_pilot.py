@@ -36,6 +36,19 @@ UNIT_RE = re.compile(r"shadowops-a1-rootless-[a-f0-9]{20}\.service\Z")
 ROOT_RE = re.compile(r"shadowops-a1-rootless-[a-zA-Z0-9_]+\Z")
 ACK = "A1_ROOTLESS_PILOT_OK signed_images=2 rollback=verified fixture_checkpoint=preserved resource_limits=verified cleanup=verified existing_services=not-modified staging_admission=false"
 INNER_ACK = "A1_ROOTLESS_INNER_OK"
+BLOCK_REASONS = frozenset({
+    "required-tool-missing", "required-tool-unsafe", "private-root-unverified",
+    "invalid-unit", "cgroup-v2-unverified", "cgroup-unit-mismatch", "cgroup-limits-unverified",
+    "signed-image-unverified", "private-rootless-socket-unverified", "ambiguous-rootless-inspection",
+    "rootless-docker-operation-blocked", "invalid-fixture-variant", "signed-image-label-mismatch",
+    "not-arm64", "rootless-daemon-start-blocked", "rootless-daemon-isolation-unverified",
+    "nonroot-arm64-required", "user-manager-unavailable", "host-capacity-insufficient",
+    "cleanup-unverified", "isolated-pilot-blocked", "invalid-entrypoint", "unclassified",
+})
+def child_failure(stdout):
+    marker = "A1_ROOTLESS_PILOT_BLOCKED reason="
+    reasons = [line[len(marker):] for line in stdout.splitlines() if line.startswith(marker)]
+    return reasons[0] if len(reasons) == 1 and reasons[0] in BLOCK_REASONS else "isolated-pilot-blocked"
 
 class Blocked(RuntimeError):
     pass
@@ -250,10 +263,13 @@ def outer():
                 if cgroup.exists():
                     verified_cleanup = verified_cleanup and "populated 0" in (cgroup / "cgroup.events").read_text().splitlines()
             require(verified_cleanup, "cleanup-unverified")
-        require(result.returncode == 0 and INNER_ACK in result.stdout.splitlines(), "isolated-pilot-blocked")
+        require(result.returncode == 0 and INNER_ACK in result.stdout.splitlines(), child_failure(result.stdout))
     finally:
         if verified_cleanup:
-            shutil.rmtree(root)
+            try:
+                shutil.rmtree(root)
+            except OSError:
+                raise Blocked("cleanup-unverified") from None
     require(not root.exists(), "cleanup-unverified")
     print(ACK)
 
@@ -269,7 +285,7 @@ def main():
     except Blocked as exc:
         # Fixed reasons only; never raw provider, daemon, socket or user output.
         reason = str(exc)
-        if not re.fullmatch(r"[a-z0-9-]{1,60}", reason):
+        if reason not in BLOCK_REASONS:
             reason = "unclassified"
         print("A1_ROOTLESS_PILOT_BLOCKED reason="+reason)
     except (OSError, ValueError, subprocess.SubprocessError, RuntimeError):

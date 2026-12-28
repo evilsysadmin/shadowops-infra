@@ -63,6 +63,12 @@ class RootlessPilot(unittest.TestCase):
         self.assertIn('"--property=RuntimeMaxSec=240s"',body)
         self.assertIn('"--property=KillMode=control-group"',body)
 
+    def test_child_failure_only_emits_finite_reason(self):
+        marker="A1_ROOTLESS_PILOT_BLOCKED reason="
+        self.assertEqual(m.child_failure("noise\n"+marker+"cgroup-limits-unverified"),"cgroup-limits-unverified")
+        self.assertEqual(m.child_failure(marker+"unknown-sensitive-value"),"isolated-pilot-blocked")
+        self.assertEqual(m.child_failure(marker+"required-tool-missing\n"+marker+"unclassified"),"isolated-pilot-blocked")
+
     def test_outer_refuses_x86_without_starting_any_process(self):
         with patch.object(m.os,"uname",return_value=SimpleNamespace(machine="x86_64")),patch.object(m,"run_cmd") as run:
             with self.assertRaises(m.Blocked):m.outer()
