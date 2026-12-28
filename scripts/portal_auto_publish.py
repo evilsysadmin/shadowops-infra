@@ -18,12 +18,7 @@ import portal_cutover_preflight as preflight
 import portal_pages as portal
 from portal_test_session import Session
 
-# Pin the reviewed live staging Identity source. An Identity upgrade requires
-# a reviewed pin update; do not silently trust an arbitrary live revision.
-# Signed upgrade receipt: Infra run 51466287327, image digest
-# sha256:98d555e54a4128dd06206728cd29f44b6c2909e01d0bc8c5df8a165bab20ca9d.
-# Independently rechecked release, exact portal callback and public Ed25519 JWKS.
-IDENTITY_SHA="c0dcec4e9412c5ac80174585bbf05dbfb3c83c3a"
+import identity_staging_live_admission as live_identity
 
 
 class AutoBlocked(ValueError):
@@ -63,7 +58,7 @@ def prior(current,source,manifest_digest,*,api=admission.api):
 
 
 def publish(reader,writer,env,candidate,source,session,*,snapshot=cutover.snapshot,
-            seal=sealed.verify,execute=update.execute,api=admission.api):
+            seal=sealed.verify,execute=update.execute,api=admission.api,resolve_issuer=live_identity.resolve):
     if reader.account!=writer.account:
         raise AutoBlocked("provider-scope")
     # Verify sealed candidate and exact protected canonical identity before
@@ -73,8 +68,9 @@ def publish(reader,writer,env,candidate,source,session,*,snapshot=cutover.snapsh
     seal(candidate,source)
     digest=hashlib.sha256((candidate/"release.json").read_bytes()).hexdigest()
     previous,message=prior(snapshot(reader),source,digest,api=api)
+    issuer=resolve_issuer(env)["source_sha"]
     return execute(reader,writer,env=env,candidate=candidate,source=source,
-                   issuer=IDENTITY_SHA,previous_sha=previous,previous_message=message,
+                   issuer=issuer,previous_sha=previous,previous_message=message,
                    session=session)
 
 
@@ -89,6 +85,8 @@ def blocked_reason(exc):
         "predecessor-drift","foreign-canonical","upload-outcome-unverified",
         "synthetic-logout-unverified","candidate-changed","predecessor-receipt"}:
         label=str(exc)
+    if isinstance(exc,live_identity.Blocked):
+        return "identity-upgrade-evidence-unverified"
     if isinstance(exc,identity.IdentityNotReady):
         return "identity-source-mismatch" if str(exc)=="Live Identity source revision differs" else "identity-prerequisite-blocked"
     return label
