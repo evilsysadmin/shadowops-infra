@@ -101,6 +101,18 @@ token for the same synthetic session. Never retry a known byte, cache or
 body-size mismatch as transient; those fail immediately to the verified
 holding. The protected candidate is not re-uploaded during receipt retries.
 
+For a protected-to-protected update, two additional read-only complete
+matrices are allowed, after 5 and 10 seconds, only on the already-classified
+authenticated convergence failures. Each retry rechecks the exact canonical
+provider tuple, admitted source and issuer before reading with a fresh token
+for the same synthetic subject. The 28 Dec catalogue run 52377369494
+observed the exact prior index and then an authenticated asset 503; it
+restored the exact protected predecessor and proved guest/authenticated
+rollback. The third observation is bounded recovery from this exact shape,
+not acceptance of stale bytes. Any hard byte/cache/body mismatch, unexpected
+guest success, source or canonical drift, or exhausted convergence stops.
+The sole upload and sole rollback POST are never replayed.
+
 ## Preserve the exact authenticated HTML response
 
 The portal byte receipt is not a normalized HTML comparison. Cloudflare may
