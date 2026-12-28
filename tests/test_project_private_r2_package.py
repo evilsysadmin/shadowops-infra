@@ -208,6 +208,28 @@ class VitePackageTests(unittest.TestCase):
         actual = package.context("tactics-of-matthias")
         self.assertEqual(actual["policy"].artifact_prefix, "tactics-staging-")
 
+    def test_tactics_optional_notes_receipt_is_exact_and_worker_bound(self):
+        data = json.dumps({"schema":1,"source_sha":SHA,"entries":[{"id":"notice","kind":"new","text":"Novedades de Tactics"}]}).encode()
+        path,digest = self.archive({**self.files,"release-notes.json":data})
+        out = self.dir / "notes"
+        value = package.prepare("tactics-of-matthias",path,SHA,self.vite_receipt(digest),out,root=self.root)
+        receipt = value["files"]["release-notes.json"]
+        self.assertEqual(receipt["sha256"],hashlib.sha256(data).hexdigest())
+        self.assertEqual(receipt["bytes"],len(data))
+        self.assertEqual(receipt["contentType"],"application/json; charset=utf-8")
+        import project_private_r2_worker as worker
+        _, source = worker.render("tactics-of-matthias",out,root=self.root)
+        self.assertIn(b'release-notes.json',source)
+        self.assertIn(receipt["sha256"].encode(),source)
+        self.assertIn(b"style-src 'self'",source)
+        for i,bad in enumerate((b"{}",b"x"*4097,data.replace(SHA.encode(),b"f"*40))):
+            path,digest = self.archive({**self.files,"release-notes.json":bad},f"bad-notes-{i}.zip")
+            with self.assertRaises(package.PackageError):
+                package.prepare("tactics-of-matthias",path,SHA,self.vite_receipt(digest),self.dir / f"bad-notes-{i}",root=self.root)
+        (out / "runtime/release-notes.json").write_bytes(data+b" ")
+        with self.assertRaises(package.PackageError):
+            package.validate("tactics-of-matthias",out,SHA,root=self.root)
+
     def test_vite_rejects_bad_names_missing_content_and_extra_active_html(self):
         changes = [
             {"assets/../index-C392E1Y7.js": b"x"}, {"assets/file.js": b"x"},

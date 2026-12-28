@@ -61,7 +61,7 @@ def content_type(profile, name):
     if profile == private_r2.PROFILE:
         return CONTENT_TYPES.get(name)
     if profile == private_r2.VITE_PROFILE:
-        if name == "index.html":
+        if name in ("index.html", notes.PATH):
             return CONTENT_TYPES[name]
         match = VITE_ASSET.fullmatch(name)
         return VITE_TYPES[match.group(1)] if match else None
@@ -192,7 +192,8 @@ def manifest(ctx, contents, source_sha, artifact):
     profile = ctx.get("profile", private_r2.PROFILE)
     validate_contents(profile, contents)
     if notes.PATH in contents:
-        if ctx["project"] != "shadowops-black-protocol":
+        if (ctx["project"], profile) not in {("shadowops-black-protocol", private_r2.PROFILE),
+                                         ("tactics-of-matthias", private_r2.VITE_PROFILE)}:
             raise PackageError("Player release notes not admitted for this project")
         try:
             notes.validate(contents[notes.PATH], source_sha)
