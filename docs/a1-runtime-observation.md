@@ -134,3 +134,52 @@ insufficient resources, signature or daemon preflight failure) is a failed
 job, not an instruction to retry or change the host. Unknown or partial
 stdout is never passed through. Production, live games, existing Docker,
 Vault, DNS and Identity remain untouched.
+
+## Dedicated non-login bootstrap (installation not automatic)
+
+The actual one-shot OCI pilot returned `user-manager-unavailable` before
+starting its daemon or changing existing workloads. Do not enable a user
+manager for `ocarun`, grant it Docker-group membership or give it a root
+installer. The approved next experiment is **synthetic only**.
+
+The one-time reviewed root bootstrap creates a dedicated locked account
+`shadowops-runtime` with its own 0700 home, no supplementary groups, a
+non-login shell and nonoverlapping standard subordinate UID/GID allocations.
+Only this account gets a persistent systemd user manager. Its dedicated
+user slice is capped at 1536 MiB, 60% of one CPU and 192 tasks; the existing
+inner pilot independently enforces 1 GiB, 50%, 128 tasks and a 240s deadline.
+No Docker daemon stays running after the experiment. No production service,
+existing account, package installation, shared Docker socket, tunnel, Vault
+or database is modified.
+
+Root must explicitly install the exact reviewed protected-main revision using
+`host/install-a1-runtime-pilot.sh <sha>` from the existing trusted
+`/opt/shadowops-infra` checkout. It verifies repo/source bytes, four existing
+pinned synthetic modules, safe paths and tools, account isolation, systemd
+limits and user bus before installing a single exact no-argument sudo rule.
+It refuses unknown accounts, mismatched files or partial state that lacks the
+root custody marker. Exact same-revision repetition is allowed only with
+matching account UID and installed bytes; no automatic adoption or policy
+replacement. Stop and inspect any failure, including partial setup. The only
+new dispatcher-side admissible entry is:
+
+```sh
+sudo -n -u shadowops-runtime -- /usr/local/sbin/shadowops-a1-runtime-pilot
+```
+
+This is **not** a root command; it has no caller arguments or environment
+overrides, uses root-owned pinned code, a private lock and ten-minute
+cooldown, and permits only the synthetic signed fixture pair. It does not
+grant access to systemd as root or to a persistent Docker socket. The
+existing OCI dispatch continues to fail closed until a separate reviewed
+adapter invokes this exact entry. No game migration or production
+authorization follows from installation or successful synthetic testing.
+
+If installation fails before delegation, do not rerun blindly: examine
+the dedicated account, marker, user slice, linger and installed files. If
+the owner decides to abandon this experiment, first remove only the above
+dedicated sudoers rule, stop the dedicated user's manager and disable its
+linger, then review the dedicated account/home and exact installed files
+before removal. Never remove an existing game, Vault, or shared service.
+A disposable synthetic pilot receipt is required before any proposed
+expand-and-contract cutover.
