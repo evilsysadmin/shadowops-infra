@@ -46,7 +46,8 @@ jobs:
           [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$(uname -m)" == aarch64 ]]
           uid="$(id -u shadowops-runtime)"
           root="$(sudo -n -u shadowops-runtime mktemp -d /var/lib/shadowops-a1-runtime/ci-diagnostic-XXXXXXXX)"
-          sudo -n -u shadowops-runtime mkdir "$root/config" "$root/data" "$root/cache" "$root/tmp"
+          runtime="$(sudo -n -u shadowops-runtime mktemp -d "/run/user/$uid/pdiag-XXXXXXXX")"
+          sudo -n -u shadowops-runtime mkdir "$root/config" "$root/data" "$root/cache" "$runtime/tmp"
           sudo -n -u shadowops-runtime -- /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 \
             XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
             /usr/bin/systemd-run --user --wait --collect --pipe --quiet \
@@ -55,8 +56,8 @@ jobs:
             --setenv="DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" \
             --setenv="XDG_CONFIG_HOME=$root/config" --setenv="XDG_DATA_HOME=$root/data" \
             --setenv="XDG_CACHE_HOME=$root/cache" --setenv="REGISTRY_AUTH_FILE=$root/auth.json" \
-            --setenv="TMPDIR=$root/tmp" /usr/bin/podman --remote=false \
-            --root "$root/graph" --runroot "$root/run" --tmpdir "$root/tmp" \
+            --setenv="TMPDIR=$runtime/tmp" /usr/bin/podman --remote=false \
+            --root "$root/graph" --runroot "$runtime/run" --tmpdir "$runtime/tmp" \
             --storage-driver=vfs --cgroup-manager=systemd info --format json >/dev/null
       - name: Signed pair actual rootless rollback, no GitHub credentials in account
         run: |

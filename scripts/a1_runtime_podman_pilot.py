@@ -87,6 +87,15 @@ def private_root(root, uid):
             and len(root.name) == 26 and common.private_directory(root, uid), "private-root-unverified")
     return root
 
+def runtime_root(root, uid):
+    # Podman 4.9 rejects runroot paths longer than 50 bytes. Keep state
+    # beneath the verified private /run/user/UID (not /tmp or a shared path).
+    require(root.name.startswith("pilot-") and len(root.name) == 26 and
+            all(c in "0123456789abcdef" for c in root.name[6:]), "private-root-unverified")
+    path = Path("/run/user") / str(uid) / ("p-" + root.name[6:])
+    require(len(os.fsencode(path / "run")) <= 50, "private-root-unverified")
+    return path
+
 def pilot_env(root, uid):
     run = Path("/run/user") / str(uid)
     require(common.private_directory(run, uid) and common.own_socket(run / "bus", uid),
@@ -96,7 +105,7 @@ def pilot_env(root, uid):
             "XDG_CONFIG_HOME": str(root / "config"), "XDG_DATA_HOME": str(root / "data"),
             "XDG_CACHE_HOME": str(root / "cache"), "REGISTRY_AUTH_FILE": str(root / "auth.json"),
             "DOCKER_CONFIG": str(root / "docker-config"), "GH_CONFIG_DIR": str(root / "gh-config"),
-            "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "TMPDIR": str(root / "tmp")}
+            "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "TMPDIR": str(runtime_root(root, uid) / "tmp")}
 
 class PodmanLab(ci.Lab):
     def __init__(self, root, uid):
@@ -106,8 +115,9 @@ class PodmanLab(ci.Lab):
         self.container = "shadowops-a1-lab-" + self.key
         self.volume = self.container + "-data"
         self.images, self.owned_volume = {}, False
+        self.runtime = runtime_root(root, uid)
         self.command = [trusted("podman"), "--remote=false", "--root", str(root / "graph"),
-                        "--runroot", str(root / "run"), "--tmpdir", str(root / "tmp"),
+                        "--runroot", str(self.runtime / "run"), "--tmpdir", str(self.runtime / "tmp"),
                         "--storage-driver=vfs", "--cgroup-manager=systemd"]
 
     def docker(self, *args, allow_missing=False, timeout=30):
@@ -132,7 +142,7 @@ class PodmanLab(ci.Lab):
             raise Blocked("podman-info-unverified") from None
         require(host["security"]["rootless"] is True and host["cgroupVersion"] == "v2"
                 and host["cgroupManager"] == "systemd" and store["graphRoot"] == str(self.root / "graph")
-                and store["runRoot"] == str(self.root / "run") and store["graphDriverName"] == "vfs",
+                and store["runRoot"] == str(self.runtime / "run") and store["graphDriverName"] == "vfs",
                 "podman-isolation-unverified")
         require(not self.docker("ps", "-aq") and not self.docker("images", "-aq")
                 and not self.docker("volume", "ls", "-q"), "podman-isolation-unverified")
@@ -191,9 +201,12 @@ def inner(root, unit):
     private_root(root, uid)
     verify_slice(uid)
     common.limits(Path("/proc/self/cgroup").read_text(), unit)
-    for name in ("config", "cache", "data", "docker-config", "gh-config", "tmp"):
+    for name in ("config", "cache", "data", "docker-config", "gh-config"):
         (root / name).mkdir(mode=0o700)
-    tempfile.tempdir = str(root / "tmp")
+    runtime = runtime_root(root, uid)
+    require(common.private_directory(runtime, uid), "private-root-unverified")
+    (runtime / "tmp").mkdir(mode=0o700)
+    tempfile.tempdir = str(runtime / "tmp")
     lab = PodmanLab(root, uid)
     lab.verify_isolation()
     try:
@@ -213,6 +226,8 @@ def outer():
     require(mem >= 3072*1024 and shutil.disk_usage(HOME).free >= 4*1024**3, "host-capacity-insufficient")
     root = HOME / ("pilot-" + secrets.token_hex(10))
     root.mkdir(mode=0o700)
+    runtime = runtime_root(root, uid)
+    runtime.mkdir(mode=0o700)
     unit = "shadowops-a1-rootless-" + secrets.token_hex(10) + ".service"
     env = pilot_env(root, uid)
     success = False
@@ -235,7 +250,8 @@ def outer():
         # A failed experiment leaves its private directory for reviewed cleanup.
         if success:
             shutil.rmtree(root)
-            require(not root.exists(), "podman-cleanup-unverified")
+            shutil.rmtree(runtime)
+            require(not root.exists() and not runtime.exists(), "podman-cleanup-unverified")
     print(PODMAN_ACK)
 
 def main():

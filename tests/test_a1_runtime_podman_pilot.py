@@ -58,6 +58,14 @@ class PodmanPilot(unittest.TestCase):
             self.assertNotIn("podman.sock"," ".join(argv))
             self.assertEqual(env,{"HOME":str(root)})
 
+    def test_short_runroot_even_with_long_numeric_uid(self):
+        root=Path("/var/lib/shadowops-a1-runtime/pilot-"+"a"*20)
+        runtime=m.runtime_root(root,4294967294)
+        self.assertEqual(runtime.parent,Path("/run/user/4294967294"))
+        self.assertLessEqual(len(os.fsencode(runtime/"run")),50)
+        with self.assertRaises(m.Blocked):
+            m.runtime_root(Path("/var/lib/shadowops-a1-runtime/pilot-"+"x"*20),1001)
+
     def test_wrong_root_refused(self):
         with self.assertRaises(m.Blocked):
             m.private_root(Path("/tmp"),1001)
