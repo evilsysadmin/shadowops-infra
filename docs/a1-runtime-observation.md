@@ -192,3 +192,24 @@ linger, then review the dedicated account/home and exact installed files
 before removal. Never remove an existing game, Vault, or shared service.
 A disposable synthetic pilot receipt is required before any proposed
 expand-and-contract cutover.
+
+## Podman alternative: native Ubuntu ARM64 proof before touching A1
+
+The first dedicated bootstrap stopped before creating an account: A1 ships
+Ubuntu Noble `docker.io` 29.1.3, which lacks `dockerd-rootless.sh`; Docker CE
+extras are not in its configured repositories. Do not mix the Docker CE and
+Ubuntu package ecosystems or replace the existing engine. The reviewed APT
+simulation for Noble's Podman 4.9.3 showed five additions, no upgrades or
+removals. The new pilot is tested on disposable GitHub ARM64 first and uses
+the same two exact signed synthetic fixture digests, no runtime GitHub
+credentials, no daemon socket or shared image storage. The existing A1
+bootstrap/dispatcher is not switched by this PR.
+
+The synthetic runner uses a dedicated non-login user with a bounded user
+slice, private VFS graph/run roots and explicit local rootless Podman.
+Resources are checked at the actual process cgroup: memory, tasks, CPU and
+ancestry under the dedicated user slice. Failed limits never authorize a
+rollout; cleanup removes only the owned fixture, then verifies empty private
+volume/container/image lists. A failed operation retains its private directory
+for inspection rather than claiming successful cleanup. No host files, live
+users, real game checkpoints, service or production resource are involved.
