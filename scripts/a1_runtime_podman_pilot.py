@@ -119,7 +119,8 @@ class PodmanLab(ci.Lab):
             require(any(s in result.stderr.lower() for s in ("no such", "not found", "does not exist", "no container with name")),
                     "ambiguous-rootless-inspection")
             return None
-        require(result.returncode == 0 and len(result.stdout) <= (65536 if args[0] == "info" else 8192), "podman-operation-blocked")
+        require(result.returncode == 0 and len(result.stdout) <= (65536 if args[0] == "info" else 8192),
+                "podman-info-unverified" if args[0] == "info" else "podman-operation-blocked")
         return result.stdout.strip()
 
     def verify_isolation(self):
