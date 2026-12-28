@@ -83,3 +83,28 @@ not inferred from these local fault tests.
    backup/restore and rollback proof, use the common updater on the pilot.
 4. Switch game-by-game to the same descriptor and recovery ledger. Retire
    legacy installers only after actual verified use; production is excluded.
+
+## First signed component envelope
+
+The package workflow now builds a canonical, bounded JSON envelope from the
+exact tracked Chronicle wrapper in the common manifest. It contains only the
+already-public source bytes, exact Infra SHA and payload SHA-256. It cannot
+declare install destinations, modes, command arguments, credentials, data,
+services, or production. PRs exercise the parser and source selection with
+no signing authority. Only the canonical protected main workflow may attest
+the envelope, and independently verifies its own exact source provenance
+against a local Sigstore bundle.
+
+The seven-day public Actions artifact contains exactly `component.json`
+and its public `component.sigstore.jsonl` provenance; no logs, private
+backups, host files or configuration. The public artifact policy explicitly
+inventories this producer. It is not a live installation receipt.
+
+Next use the envelope with the single stable component control boundary,
+a separately reviewed staging-only destination and existing narrow OCI
+dispatcher (no arbitrary Git checkout executed as root). The controller must
+obtain both package and bundle, verify exact reviewed source/subject and
+reconcile only the fixed reviewed target; a valid signature alone does not
+grant a new capability or permission to write production. Existing
+Chronicles legacy wrapper remains in place until the staging-only path
+has been independently verified.
