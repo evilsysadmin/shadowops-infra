@@ -91,7 +91,7 @@ class TestFixedHostProbe(unittest.TestCase):
         self.assertEqual(output.getvalue().strip(),reason)
 
     def test_dedicated_probe_uses_fixed_command_and_finite_block(self):
-        from a1_runtime_rootless_command import DEDICATED_COMMAND, ACK, ROOTLESS_BLOCKED
+        from a1_runtime_rootless_command import DEDICATED_COMMAND, PODMAN_ACK as ACK, PODMAN_BLOCKED as ROOTLESS_BLOCKED
         sdk=HostSDK(output=ACK)
         output=io.StringIO()
         with redirect_stdout(output):
@@ -100,7 +100,7 @@ class TestFixedHostProbe(unittest.TestCase):
         obj=sdk.invocations[0][1]["create_instance_agent_command_details"]
         self.assertEqual(obj.kwargs["content"].kwargs["source"].kwargs["text"],DEDICATED_COMMAND)
         self.assertEqual(obj.kwargs["execution_time_out_in_seconds"],340)
-        reason=ROOTLESS_BLOCKED+"user-manager-unavailable"
+        reason=ROOTLESS_BLOCKED+"podman-manager-unavailable"
         sdk=HostSDK(output=reason,code=1,lifecycle="FAILED")
         output=io.StringIO()
         with redirect_stdout(output),self.assertRaises(cp.InventoryError):

@@ -25,6 +25,10 @@ class BootstrapTests(unittest.TestCase):
             lib = Path(tmp)
             for name in entry.FILES:
                 (lib / name).write_bytes((ROOT / "scripts" / name).read_bytes())
+            evidence = lib / "attestation"
+            evidence.mkdir()
+            for name in entry.PUBLIC_FILES:
+                (evidence / name).write_bytes((ROOT / "tests/fixtures/a1-runtime-attestation" / name).read_bytes())
             entry.validate_library(lib)
             (lib / "extra.py").write_text("extra")
             with self.assertRaises(ValueError):
@@ -61,7 +65,7 @@ class BootstrapTests(unittest.TestCase):
             run.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout=entry.ACK+"\n", stderr="")
             self.assertEqual(entry.main(), 0)
             args, kwargs = run.call_args
-            self.assertEqual(args[0], ["/usr/bin/python3", "-I", "-B", str(entry.LIB / "a1_runtime_rootless_pilot.py")])
+            self.assertEqual(args[0], ["/usr/bin/python3", "-I", "-B", str(entry.LIB / "a1_runtime_podman_pilot.py")])
             self.assertEqual(kwargs["env"], entry.ENV)
             self.assertEqual(kwargs["timeout"], 310)
             self.assertEqual(entry.main(), 1)
@@ -71,7 +75,7 @@ class BootstrapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(entry, "HOME", Path(tmp)), \
                 patch.object(entry, "verify_account"), patch.object(entry, "validate_library"), \
                 patch.object(sys, "argv", ["entry"]), patch.object(entry.subprocess, "run") as run, \
-                patch.dict(sys.modules, {"a1_runtime_rootless_pilot": __import__("types").SimpleNamespace(child_failure=lambda _: "isolated-pilot-blocked")}):
+                patch.dict(sys.modules, {"a1_runtime_podman_pilot": __import__("types").SimpleNamespace(REASONS={"podman-rootless-pilot-blocked"})}):
             run.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout=entry.ACK+"\nextra\n", stderr="")
             self.assertEqual(entry.main(), 1)
 

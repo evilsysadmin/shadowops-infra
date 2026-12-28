@@ -1,5 +1,6 @@
 """One fixed rootless signed-fixture pilot; no user-supplied code or arguments."""
 from a1_runtime_rootless_pilot import ACK, BLOCK_REASONS
+from a1_runtime_podman_pilot import PODMAN_ACK, PREFIX as PODMAN_BLOCKED, REASONS as PODMAN_REASONS
 
 # Reviewed implementation revision; pinned to a protected-main merge.
 ROOTLESS_REVISION = "eeabe0628d03ba92098ad66469aa71daf5027dce"
@@ -65,7 +66,7 @@ def classify(output, state, code):
 # Explicitly separate from the original OCI-user temporary pilot. The only
 # transition is to a reviewed dedicated uid, never root. The bootstrap's exact
 # installed wrapper is checked before invoking its no-argument sudo rule.
-DEDICATED_ENTRY_SHA256 = "aa5dea4756479cfb5d14bc684fdf3f34f8c8a64f3ce886a8f558f4d9dfa50dcb"
+DEDICATED_ENTRY_SHA256 = "dbb6fe12da008ea421a99f145884d4815b520deb1b2d35be601ae0965ec9b5bf"
 DEDICATED_COMMAND = """set -eu
 /usr/bin/python3 -I - <<'PYTHON'
 import hashlib,os,platform,pwd,stat,subprocess
@@ -74,7 +75,7 @@ entry=Path('/usr/local/sbin/shadowops-a1-runtime-pilot')
 digest=%r
 ack=%r
 reasons=%r
-prefix='A1_ROOTLESS_PILOT_BLOCKED reason='
+prefix='A1_PODMAN_PILOT_BLOCKED reason='
 def run():
  if os.geteuid()==0 or pwd.getpwuid(os.geteuid()).pw_name!='ocarun' or platform.machine() not in ('aarch64','arm64'):raise ValueError()
  for p in (entry,*entry.parents):
@@ -96,4 +97,15 @@ except Exception:
  print(prefix+'fixed-command-blocked');code=1
 raise SystemExit(code)
 PYTHON
-""" % (DEDICATED_ENTRY_SHA256, ACK, tuple(sorted(BLOCK_REASONS | {"fixed-command-blocked"})))
+""" % (DEDICATED_ENTRY_SHA256, PODMAN_ACK, tuple(sorted(PODMAN_REASONS | {"fixed-command-blocked"})))
+
+
+def classify_dedicated(output, state, code):
+    lines = output.splitlines()
+    if type(code) is int and code == 0 and state == "SUCCEEDED" and lines == [PODMAN_ACK]:
+        return PODMAN_ACK, True
+    if type(code) is int and code == 1 and state in ("FAILED", "SUCCEEDED") and len(lines) == 1:
+        line = lines[0]
+        if line.startswith(PODMAN_BLOCKED) and line[len(PODMAN_BLOCKED):] in (PODMAN_REASONS | {"fixed-command-blocked"}):
+            return line, False
+    raise ValueError("untrusted-dedicated-podman-result")

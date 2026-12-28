@@ -15,9 +15,12 @@ readonly account=shadowops-runtime
 readonly home=/var/lib/shadowops-a1-runtime
 readonly manifest=/var/lib/shadowops/a1-runtime-pilot-bootstrap
 readonly lock=/run/shadowops-a1-runtime-bootstrap.lock
-readonly files=(a1_runtime_rootless_pilot a1_runtime_container_lab a1_runtime_reconcile a1_runtime_rehearsal)
-readonly hashes=(f6511ed197111e67194e9bb45700c1381c3e2424bef1f0687451151f26c27563 f2a27c57cc3a59d95a7ab2db599560d6ad5f16f457ddcdbd5523b284336a6b08 ba9762109e7e9c8738ab17dddf696fb865d0eee96a0cfda84e2c1fd4884911bf 4b1050966f2aeceef050d61e9d8e37d45b85b0aa6b108c7323e2116f7b22e275)
-trap 'echo A1_RUNTIME_BOOTSTRAP_BLOCKED inspect-dedicated-state-before-retry >&2' ERR
+readonly files=(a1_runtime_podman_pilot a1_runtime_rootless_pilot a1_runtime_container_lab a1_runtime_reconcile a1_runtime_rehearsal)
+readonly hashes=(e8f19d1ccb56894c484c4d1508367fa298a3d6f99d7703f22d2e264c5080165c f6511ed197111e67194e9bb45700c1381c3e2424bef1f0687451151f26c27563 f2a27c57cc3a59d95a7ab2db599560d6ad5f16f457ddcdbd5523b284336a6b08 ba9762109e7e9c8738ab17dddf696fb865d0eee96a0cfda84e2c1fd4884911bf 4b1050966f2aeceef050d61e9d8e37d45b85b0aa6b108c7323e2116f7b22e275)
+readonly public_files=(a-manifest a-bundle b-manifest b-bundle)
+readonly public_hashes=(057b41c52d2f5c13b7dba32626a728357e0d2d1ba70590d28b5ff98214554a6d 85cdf0e6cdcd31771b277843b20bbf5aca97ec5bc2b40a53622493851c432c8c 7dc2f5032770614f8dd790ed2d3376e79f06fbf44937d456b3ee768ccf51ae8e f1031b8dc4f16452fc367dac3dd05980c093bf8ce56ae527d3c753fd2e41e5d5)
+phase=source-verification
+trap 'printf "A1_RUNTIME_BOOTSTRAP_BLOCKED phase=%s inspect-dedicated-state-before-retry\n" "$phase" >&2' ERR
 trusted_path() {
   local p="$1"
   while [[ "$p" != / ]]; do
@@ -29,7 +32,7 @@ trusted_path() {
     p="$(dirname "$p")"
   done
 }
-for p in "$repo" "$repo/.git" "$repo/host" "$repo/scripts" "$library" "$entry" "$policy" "$manifest" "$lock"; do trusted_path "$p"; done
+for p in "$repo" "$repo/.git" "$repo/host" "$repo/scripts" "$library" "$library/attestation" "$entry" "$policy" "$manifest" "$lock"; do trusted_path "$p"; done
 if [[ -e "$lock" ]]; then [[ -f "$lock" && "$(stat -c %h "$lock")" == 1 ]]; fi
 exec 9>>"$lock"
 flock -n 9
@@ -52,12 +55,22 @@ for i in "${!files[@]}"; do
   verify_source "$p"
   [[ "$(sha256sum "$repo/$p" | cut -d' ' -f1)" == "${hashes[$i]}" ]]
 done
-for binary in python3 systemctl loginctl useradd getent sudo visudo newuidmap newgidmap rootlesskit slirp4netns dockerd-rootless.sh gh docker; do
+for i in "${!public_files[@]}"; do
+  p="tests/fixtures/a1-runtime-attestation/${public_files[$i]}.json"
+  verify_source "$p"
+  [[ "$(sha256sum "$repo/$p" | cut -d' ' -f1)" == "${public_hashes[$i]}" ]]
+done
+phase=runtime-dependencies
+for binary in python3 systemctl loginctl useradd getent sudo visudo newuidmap newgidmap podman gh; do
   p="$(command -v "$binary")"; trusted_path "$(readlink -f "$p")"
 done
+[[ "$(podman --version)" == "podman version 4.9.3" ]]
+[[ "$(dpkg-query -W -f='${Version}' podman)" == "4.9.3+ds1-1ubuntu0.2" ]]
+GH_PROMPT_DISABLED=1 gh attestation trusted-root --help >/dev/null
 getent passwd ocarun >/dev/null
 visudo -c >/dev/null
 visudo -cf "$repo/host/a1-runtime-pilot.sudoers" >/dev/null
+phase=dedicated-account
 # No package install, no existing account adoption. A root custody marker
 # permits only exact repetition after successful creation, not replacement.
 if [[ ! -e "$manifest" ]]; then
@@ -103,12 +116,16 @@ install_exact() {
     install -o root -g root -m "$mode" "$src" "$dst"
   fi
 }
-install -d -o root -g root -m 0755 "$library"
+phase=install-pinned-files
+install -d -o root -g root -m 0755 "$library" "$library/attestation"
 for module in "${files[@]}"; do install_exact "$repo/scripts/$module.py" "$library/$module.py" 644; done
-[[ "$(find "$library" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)" == "$(printf '%s\n' "${files[@]/%/.py}" | sort)" ]]
+for name in "${public_files[@]}"; do install_exact "$repo/tests/fixtures/a1-runtime-attestation/$name.json" "$library/attestation/$name.json" 644; done
+[[ "$(find "$library" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)" == "$(printf '%s\n' "${files[@]/%/.py}" attestation | sort)" ]]
+[[ "$(find "$library/attestation" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)" == "$(printf '%s\n' "${public_files[@]/%/.json}" | sort)" ]]
 install_exact "$repo/host/a1-runtime-pilot-entry.py" "$entry" 755
 # Bound the dedicated manager and all its units independently of the inner
 # 1GiB/50%/128-task pilot. Never modify user.slice or another account.
+phase=dedicated-manager
 slice="/etc/systemd/system/user-${uid}.slice.d"
 trusted_path "$slice"
 if [[ -d "$slice" ]]; then
@@ -129,6 +146,7 @@ systemctl is-active --quiet "user@${uid}.service"
 [[ "$(systemctl show "user-${uid}.slice" -p TasksMax --value)" == 192 ]]
 [[ "$(systemctl show "user-${uid}.slice" -p CPUQuotaPerSecUSec --value)" == 600ms ]]
 # Publish the one non-root delegation only after every preflight succeeded.
+phase=exact-sudo-policy
 new_policy=false
 [[ -e "$policy" ]] || new_policy=true
 install_exact "$repo/host/a1-runtime-pilot.sudoers" "$policy" 440

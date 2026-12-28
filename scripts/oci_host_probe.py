@@ -17,7 +17,7 @@ from typing import Any
 
 from oci_control_plane import InventoryError, config_from_env, verified_run_command_host
 from a1_runtime_pilot_command import PILOT_COMMAND, PILOT_REVISION
-from a1_runtime_rootless_command import ROOTLESS_COMMAND, DEDICATED_COMMAND, classify as classify_rootless
+from a1_runtime_rootless_command import ROOTLESS_COMMAND, DEDICATED_COMMAND, classify as classify_rootless, classify_dedicated
 
 HOST_READY = "SHADOWOPS_EXISTING_A1_HOST_PROBE_OK"
 HOST_COMMAND = """set -eu
@@ -313,7 +313,7 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
             output = str(getattr(content, "text", "") or "")
             if probe in ("runtime-rootless", "runtime-dedicated"):
                 try:
-                    verdict, passed = classify_rootless(output, state, code)
+                    verdict, passed = (classify_dedicated if probe == "runtime-dedicated" else classify_rootless)(output, state, code)
                 except ValueError:
                     raise InventoryError("Untrusted rootless fixture result") from None
                 print(verdict, flush=True)
