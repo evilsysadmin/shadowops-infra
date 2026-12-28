@@ -60,6 +60,12 @@ jobs:
           sudo install -o root -g root -m 0755 host/a1-runtime-pilot-entry.py /usr/local/sbin/shadowops-a1-runtime-pilot
           sudo visudo -cf host/a1-runtime-pilot.sudoers
           sudo install -o root -g root -m 0440 host/a1-runtime-pilot.sudoers /etc/sudoers.d/107-shadowops-a1-runtime-pilot
+          # Hosted runner image ships its own permissive file mode; normalize
+          # that one ephemeral runner file, not any real host policy.
+          if sudo test -f /etc/sudoers.d/runner && ! sudo test -L /etc/sudoers.d/runner &&
+             [[ "$(sudo stat -c %u /etc/sudoers.d/runner)" == 0 ]]; then
+            sudo chmod 0440 /etc/sudoers.d/runner
+          fi
           sudo visudo -c >/dev/null
           sudo -l -U ocarun -u shadowops-runtime /usr/local/sbin/shadowops-a1-runtime-pilot >/dev/null
           if sudo -l -U ocarun -u shadowops-runtime /usr/local/sbin/shadowops-a1-runtime-pilot forbidden-argument >/dev/null 2>&1 ||
