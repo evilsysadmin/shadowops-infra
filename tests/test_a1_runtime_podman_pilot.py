@@ -11,6 +11,20 @@ import a1_runtime_podman_pilot as m
 
 
 class PodmanPilot(unittest.TestCase):
+    def test_public_fixtures_are_exact_digest_bound(self):
+        directory=ROOT/"tests/fixtures/a1-runtime-attestation"
+        for variant in ("a","b"):
+            manifest,bundle=m.verified_public_files(variant,directory)
+            self.assertEqual(manifest.name,variant+"-manifest.json")
+            self.assertEqual(bundle.name,variant+"-bundle.json")
+        with self.assertRaises(m.Blocked):
+            m.verified_public_files("latest",directory)
+        with tempfile.TemporaryDirectory() as tmp:
+            directory=Path(tmp)
+            (directory/"a-manifest.json").write_text("wrong")
+            with self.assertRaises(m.Blocked):
+                m.verified_public_files("a",directory)
+
     def test_digest_normalization_strict(self):
         self.assertEqual(m.image_id("a"*64), "sha256:"+"a"*64)
         self.assertEqual(m.image_id("sha256:"+"b"*64), "sha256:"+"b"*64)

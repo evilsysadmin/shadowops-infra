@@ -213,3 +213,14 @@ rollout; cleanup removes only the owned fixture, then verifies empty private
 volume/container/image lists. A failed operation retains its private directory
 for inspection rather than claiming successful cleanup. No host files, live
 users, real game checkpoints, service or production resource are involved.
+
+The public OCI test pair's manifest and Sigstore bundle bytes are checked into
+`tests/fixtures/a1-runtime-attestation/` from public GHCR referrers. These are
+only signed synthetic build metadata; no private artifact or credentials.
+Each byte digest is pinned; the local manifest hash must equal the exact
+published subject digest. Fresh TUF-verified Sigstore roots and local
+`gh attestation verify --bundle --custom-trusted-root` verify the subject
+without authenticating to GitHub. Repository/owner numeric IDs, workflow,
+source revision and predicate remain mandatory; the pulled image separately
+must carry the same registry digest and expected labels. No verification
+downgrade or token supplied to the dedicated user.

@@ -9,6 +9,7 @@ against its actual cgroup v2 limits. No Podman/Docker socket or host mounts.
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 from pathlib import Path
 import pwd
@@ -33,6 +34,7 @@ REASONS = common.BLOCK_REASONS | frozenset({
     "podman-resource-limits-unverified", "podman-cleanup-unverified",
     "podman-image-unverified", "podman-unexpected-id", "podman-manager-unavailable",
     "podman-rootless-pilot-blocked", "podman-info-unverified", "podman-fixture-checkpoint-unverified",
+    "public-attestation-bundle-unverified", "public-trusted-root-unavailable", "public-attestation-verification-failed",
 })
 Blocked = common.Blocked
 require = common.require
@@ -107,6 +109,57 @@ def pilot_env(root, uid):
             "DOCKER_CONFIG": str(root / "docker-config"), "GH_CONFIG_DIR": str(root / "gh-config"),
             "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "TMPDIR": str(runtime_root(root, uid) / "tmp")}
 
+# These are public synthetic fixture metadata bytes obtained anonymously
+# from the GHCR subject/referrer, not game data, credentials or private backup.
+BUNDLE_SHA = {
+    "a": "85cdf0e6cdcd31771b277843b20bbf5aca97ec5bc2b40a53622493851c432c8c",
+    "b": "f1031b8dc4f16452fc367dac3dd05980c093bf8ce56ae527d3c753fd2e41e5d5",
+}
+
+def verified_public_files(variant, directory):
+    require(variant in BUNDLE_SHA, "invalid-fixture-variant")
+    manifest = directory / (variant + "-manifest.json")
+    bundle = directory / (variant + "-bundle.json")
+    for path, digest in ((manifest, common.DIGESTS[variant][7:]), (bundle, BUNDLE_SHA[variant])):
+        data = path.read_bytes()
+        require(len(data) <= 65536 and hashlib.sha256(data).hexdigest() == digest,
+                "public-attestation-bundle-unverified")
+    return manifest, bundle
+
+def verify_public_attestation(variant, root, env):
+    manifest, bundle = verified_public_files(variant, Path(__file__).resolve().parent / "attestation")
+    # gh's online attestation API requires auth even with a public subject.
+    # Obtain fresh TUF-verified public Sigstore roots, then validate the
+    # actual manifest bytes with the local bundle. No GitHub or GHCR login.
+    trust = root / "trusted-root.jsonl"
+    if not trust.exists():
+        result = run_cmd([trusted("gh"), "attestation", "trusted-root"], env, 45)
+        require(result.returncode == 0 and 0 < len(result.stdout) <= 524288, "public-trusted-root-unavailable")
+        with trust.open("x") as handle:
+            handle.write(result.stdout)
+    result = run_cmd([trusted("gh"), "attestation", "verify", str(manifest),
+                      "--bundle", str(bundle), "--custom-trusted-root", str(trust),
+                      "--repo", "evilsysadmin/shadowops-infra", "--signer-workflow", common.SIGNER,
+                      "--source-ref", "refs/heads/main", "--source-digest", common.SOURCE,
+                      "--predicate-type", "https://slsa.dev/provenance/v1", "--format", "json"], env, 45)
+    require(result.returncode == 0 and len(result.stdout) <= 2*1024**2, "public-attestation-verification-failed")
+    try:
+        for record in json.loads(result.stdout):
+            verification = record["verificationResult"]
+            cert = verification["signature"]["certificate"]
+            statement = verification["statement"]
+            if str(cert.get("sourceRepositoryIdentifier")) != "1421049151" or str(cert.get("sourceRepositoryOwnerIdentifier")) != "12677236":
+                continue
+            if statement.get("predicateType") != "https://slsa.dev/provenance/v1":
+                continue
+            if any(subject.get("name") == common.IMAGE and subject.get("digest", {}).get("sha256") == common.DIGESTS[variant][7:]
+                   for subject in statement["subject"]):
+                return
+    except (ValueError, KeyError, TypeError, AttributeError):
+        pass
+    raise Blocked("public-attestation-verification-failed")
+
+
 class PodmanLab(ci.Lab):
     def __init__(self, root, uid):
         self.uid, self.root = uid, private_root(root, uid)
@@ -151,7 +204,7 @@ class PodmanLab(ci.Lab):
         require(variant in common.DIGESTS and variant not in self.images, "invalid-fixture-variant")
         digest = common.DIGESTS[variant]
         ref = common.IMAGE + "@" + digest
-        common.verify_attestation(variant, self.env)
+        verify_public_attestation(variant, self.root, self.env)
         self.docker("pull", "--platform=linux/arm64", ref, timeout=75)
         actual = self.docker("image", "inspect", "--format",
             '{{.Id}}|{{.Os}}/{{.Architecture}}|{{.Config.User}}|{{index .Config.Labels "org.opencontainers.image.revision"}}|{{index .Config.Labels "io.shadowops.runtime-fixture.variant"}}|{{index .Config.Labels "io.shadowops.runtime-fixture"}}|{{join .RepoDigests ","}}', ref)
