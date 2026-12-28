@@ -28,6 +28,11 @@ LOCK=Path("/var/lib/shadowops/registered-backend.lock")
 SELF="host/install-a1-runtime-control.py"
 WRAPPER="host/a1-runtime-control.py"
 RULE="host/a1-runtime-control.sudoers"
+V2_LIB=Path("/usr/local/lib/shadowops/a1-runtime-control-v2")
+V2_ENTRY=Path("/usr/local/sbin/shadowops-runtime-control-v2")
+V2_SUDOERS=Path("/etc/sudoers.d/110-shadowops-runtime-control-v2")
+V2_WRAPPER="host/a1-runtime-control-v2.py"
+V2_RULE="host/a1-runtime-control-v2.sudoers"
 REMOTE="https://github.com/evilsysadmin/shadowops-infra.git"
 SHA=re.compile(r"[a-f0-9]{40}\Z")
 ENV={"PATH":"/usr/bin:/bin:/usr/sbin:/sbin","HOME":"/root","LANG":"C.UTF-8",
@@ -85,8 +90,9 @@ def verified_source(source,name):
     return data
 
 
-def load_wrapper():
-    spec=importlib.util.spec_from_file_location("runtime_control",REPO/WRAPPER)
+def load_wrapper(name=WRAPPER):
+    require(name in (WRAPPER,V2_WRAPPER),"unknown-wrapper")
+    spec=importlib.util.spec_from_file_location("runtime_control",REPO/name)
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     return module
 
@@ -197,6 +203,22 @@ def install(paths,source,wrapper,rule,files,*,check=trusted,valid_rule=sudoers_o
     return "already-installed" if all(present) else "installed"
 
 
+def scope_verified_v2():
+    # Keep the existing v1 delegation and prove both exact v2 operations;
+    # reject command execution, wrong projects, invalid digests and extras.
+    def permitted(args):
+        result=subprocess.run(["/usr/bin/sudo","-n","-l","-U","ocarun",str(V2_ENTRY),*args],
+                              env=ENV,capture_output=True,timeout=30)
+        return result.returncode==0
+    chron=["observe-chronicles","123","a"*40,"sha256:"+"b"*64,"sha256:"+"c"*64]
+    return (scope_verified() and permitted(["observe-registered","tactics-of-matthias"])
+            and permitted(chron) and not any(permitted(args) for args in (
+                ["exec","id"],["observe-registered","tactical-shadowops"],
+                ["observe-registered","tactics-of-matthias","extra"],
+                chron+["extra"],["observe-chronicles","x",*chron[2:]],
+                [*chron[:3],"latest",chron[4]],["observe-chronicles","123","production",*chron[3:]])))
+
+
 @contextmanager
 def locked():
     trusted(LOCK,0o600)
@@ -208,22 +230,32 @@ def locked():
 
 
 def main(argv):
-    require(os.geteuid()==0 and os.uname().machine=="aarch64" and len(argv)==1 and
-            SHA.fullmatch(argv[0]),"invalid-owner-bootstrap")
+    v2=len(argv)==2 and argv[0]=="--v2"
+    source=argv[-1] if argv else ""
+    require(os.geteuid()==0 and os.uname().machine=="aarch64" and
+            (v2 or len(argv)==1) and SHA.fullmatch(source),"invalid-owner-bootstrap")
     os.umask(0o077)
-    source=argv[0]
     with locked():
         verify_head(source)
         verified_source(source,SELF)
-        wrapper=verified_source(source,WRAPPER);rule=verified_source(source,RULE)
-        module=load_wrapper()
+        wrapper_name,rule_name,paths=(V2_WRAPPER,V2_RULE,(V2_LIB,V2_ENTRY,V2_SUDOERS)) if v2 else (WRAPPER,RULE,(LIB,ENTRY,SUDOERS))
+        if v2:
+            # Never grant a new reader capability if the existing v1 policy
+            # is not exactly valid; no old files or delegation are replaced.
+            verified_source(source,WRAPPER)
+            load_wrapper().verify_policy()
+            require(scope_verified(),"existing-v1-scope-unverified")
+        wrapper=verified_source(source,wrapper_name);rule=verified_source(source,rule_name)
+        module=load_wrapper(wrapper_name)
         files={name:verified_source(source,name) for name in module.FILES}
         verify_head(source)
         expected=module.fingerprint(manifest(source,wrapper,files),module.contract_for(REPO))
-        status=install((LIB,ENTRY,SUDOERS),source,wrapper,rule,files,
-                       verify=lambda:module.verify_policy()==(source,expected),scope=scope_verified)
-    print("SHADOWOPS_RUNTIME_CONTROL_INSTALLED status="+status+" policy_sha="+source+
-          " policy_digest="+expected+" scope=read-only-tactics-predecessor")
+        status=install(paths,source,wrapper,rule,files,
+                       verify=lambda:module.verify_policy()==(source,expected),
+                       scope=scope_verified_v2 if v2 else scope_verified)
+    print(("SHADOWOPS_RUNTIME_CONTROL_V2_INSTALLED" if v2 else "SHADOWOPS_RUNTIME_CONTROL_INSTALLED")+
+          " status="+status+" policy_sha="+source+" policy_digest="+expected+
+          (" scope=read-only-tactics-and-chronicles" if v2 else " scope=read-only-tactics-predecessor"))
 
 
 if __name__=="__main__":

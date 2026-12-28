@@ -856,6 +856,153 @@
           "mode": "0644"
         }
       ]
+    },
+    {
+      "id": "a1-runtime-control-v2",
+      "stage": "inventory-only",
+      "services": [
+        "a1-runtime-control-v2"
+      ],
+      "depends_on": [
+        "a1-runtime-control"
+      ],
+      "files": [
+        {
+          "source": "config/identity/platform-contract.json",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/config/identity/platform-contract.json",
+          "mode": "0644"
+        },
+        {
+          "source": "config/projects/football-of-matthias.json",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/config/projects/football-of-matthias.json",
+          "mode": "0644"
+        },
+        {
+          "source": "config/projects/pawn-action.json",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/config/projects/pawn-action.json",
+          "mode": "0644"
+        },
+        {
+          "source": "config/projects/shadowops-black-protocol.json",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/config/projects/shadowops-black-protocol.json",
+          "mode": "0644"
+        },
+        {
+          "source": "config/projects/tactical-shadowops.json",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/config/projects/tactical-shadowops.json",
+          "mode": "0644"
+        },
+        {
+          "source": "config/projects/tactics-of-matthias.json",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/config/projects/tactics-of-matthias.json",
+          "mode": "0644"
+        },
+        {
+          "source": "config/registered-backends/tactical-shadowops.json",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/config/registered-backends/tactical-shadowops.json",
+          "mode": "0644"
+        },
+        {
+          "source": "config/registered-backends/tactics-of-matthias.json",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/config/registered-backends/tactics-of-matthias.json",
+          "mode": "0644"
+        },
+        {
+          "source": "host/a1-runtime-control.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/host/a1-runtime-control.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_chronicles_runtime_observer.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/scripts/a1_chronicles_runtime_observer.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_component_consumer.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/scripts/a1_component_consumer.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_component_package.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/scripts/a1_component_package.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_release_gate.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/scripts/a1_release_gate.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_runtime_adoption_observer.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/scripts/a1_runtime_adoption_observer.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_runtime_shadow.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/scripts/a1_runtime_shadow.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/github_evidence_retry.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/scripts/github_evidence_retry.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_onboarding.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/scripts/project_onboarding.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_pages_inventory.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/scripts/project_pages_inventory.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_pages_provision.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/scripts/project_pages_provision.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_registered_backend.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/scripts/project_registered_backend.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_registered_backend_host_plan.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/scripts/project_registered_backend_host_plan.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_registered_backend_snapshot.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/scripts/project_registered_backend_snapshot.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_release_admission.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/scripts/project_release_admission.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_staging_protection.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/scripts/project_staging_protection.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/shared_a1_host_guard.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control-v2/scripts/shared_a1_host_guard.py",
+          "mode": "0644"
+        },
+        {
+          "source": "host/a1-runtime-control-v2.py",
+          "target": "/usr/local/sbin/shadowops-runtime-control-v2",
+          "mode": "0755"
+        },
+        {
+          "source": "host/a1-runtime-control-v2.sudoers",
+          "target": "/etc/sudoers.d/110-shadowops-runtime-control-v2",
+          "mode": "0440"
+        }
+      ]
     }
   ],
   "installers": [
@@ -867,7 +1014,7 @@
     {
       "source": "host/install-a1-runtime-control.py",
       "component": "a1-runtime-control",
-      "scope": "generated policy manifest excluded"
+      "scope": "v1/v2 generated policy manifests excluded; side-by-side read-only expansion only"
     },
     {
       "source": "host/install-a1-runtime-pilot.sh",

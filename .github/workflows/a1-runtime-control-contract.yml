@@ -3,6 +3,12 @@ on:
   pull_request:
     paths:
       - 'host/a1-runtime-control.py'
+      - 'host/a1-runtime-control-v2.py'
+      - 'host/a1-runtime-control-v2.sudoers'
+      - 'tests/test_a1_runtime_control_v2.py'
+      - 'scripts/a1_chronicles_runtime_observer.py'
+      - 'scripts/a1_release_gate.py'
+      - 'config/a1-installed/components.json'
       - 'host/install-a1-runtime-control.py'
       - 'host/a1-runtime-control.sudoers'
       - 'scripts/a1_runtime_adoption_observer.py'
@@ -13,6 +19,12 @@ on:
     branches: [main]
     paths:
       - 'host/a1-runtime-control.py'
+      - 'host/a1-runtime-control-v2.py'
+      - 'host/a1-runtime-control-v2.sudoers'
+      - 'tests/test_a1_runtime_control_v2.py'
+      - 'scripts/a1_chronicles_runtime_observer.py'
+      - 'scripts/a1_release_gate.py'
+      - 'config/a1-installed/components.json'
       - 'host/install-a1-runtime-control.py'
       - 'host/a1-runtime-control.sudoers'
       - 'scripts/a1_runtime_adoption_observer.py'
@@ -30,6 +42,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -B -m unittest discover -s tests -p test_a1_runtime_control.py -v
+      - run: python3 -B -m unittest discover -s tests -p test_a1_runtime_control_v2.py -v
       - name: Prove exact read-only sudoers delegation on disposable ARM64
         env:
           CHECKOUT_SHA: ${{ github.sha }}
@@ -76,6 +89,53 @@ jobs:
           set -e
           [[ "$status" == 1 && "$result" == SHADOWOPS_RUNTIME_CONTROL_BLOCKED ]]
           echo 'RUNTIME_CONTROL_ARM64_POLICY_OK exact_delegate=true negative_scope=true idempotent=true no_runtime_mutation=true'
+      - name: Prove v2 coexistence and exact Chronicle read-only delegation
+        env:
+          CHECKOUT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$(uname -m)" == aarch64 ]]
+          [[ "$(git rev-parse HEAD)" == "$CHECKOUT_SHA" ]]
+          sudo env -i PATH=/usr/bin:/bin LANG=C.UTF-8 /usr/bin/python3 -I -B - "$PWD" "$CHECKOUT_SHA" <<'PY'
+          import importlib.util
+          from pathlib import Path
+          import sys
+          root=Path(sys.argv[1]);source=sys.argv[2]
+          def load(name,file):
+              spec=importlib.util.spec_from_file_location(name,root/file)
+              mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod);return mod
+          installer=load("installer","host/install-a1-runtime-control.py")
+          v1=load("v1",installer.WRAPPER);v2=load("v2",installer.V2_WRAPPER)
+          old=v1.verify_policy()
+          rule_before=installer.SUDOERS.read_bytes()
+          wrapper=(root/installer.V2_WRAPPER).read_bytes();rule=(root/installer.V2_RULE).read_bytes()
+          files={name:(root/name).read_bytes() for name in v2.FILES}
+          expected=v2.fingerprint(installer.manifest(source,wrapper,files),v2.contract_for(root))
+          args=((installer.V2_LIB,installer.V2_ENTRY,installer.V2_SUDOERS),source,wrapper,rule,files)
+          assert installer.install(*args,verify=lambda:v2.verify_policy()==(source,expected),scope=installer.scope_verified_v2)=="installed"
+          assert installer.install(*args,verify=lambda:v2.verify_policy()==(source,expected),scope=installer.scope_verified_v2)=="already-installed"
+          assert v1.verify_policy()==old and installer.SUDOERS.read_bytes()==rule_before
+          PY
+          source="$(printf 'a%.0s' {1..40})"
+          digest="sha256:$(printf 'b%.0s' {1..64})"
+          contract="sha256:$(printf 'c%.0s' {1..64})"
+          sudo -n -l -U ocarun /usr/local/sbin/shadowops-runtime-control-v2 observe-registered tactics-of-matthias >/dev/null
+          sudo -n -l -U ocarun /usr/local/sbin/shadowops-runtime-control-v2 observe-chronicles 123 "$source" "$digest" "$contract" >/dev/null
+          for operation in 'exec id' 'observe-registered production' 'observe-registered tactical-shadowops' 'observe-registered tactics-of-matthias extra'; do
+            read -ra args <<< "$operation"
+            if sudo -n -l -U ocarun /usr/local/sbin/shadowops-runtime-control-v2 "${args[@]}" >/dev/null 2>&1; then
+              echo RUNTIME_CONTROL_V2_SCOPE_WIDENED >&2; exit 65
+            fi
+          done
+          if sudo -n -l -U ocarun /usr/local/sbin/shadowops-runtime-control-v2 observe-chronicles 123 "$source" "$digest" "$contract" extra >/dev/null 2>&1; then
+            echo RUNTIME_CONTROL_V2_SCOPE_WIDENED >&2; exit 65
+          fi
+          set +e
+          result="$(sudo -n -u ocarun -- sudo -n -- /usr/local/sbin/shadowops-runtime-control-v2 observe-chronicles 123 "$source" "$digest" "$contract" 2>&1)"
+          status=$?
+          set -e
+          [[ "$status" == 1 && "$result" == SHADOWOPS_RUNTIME_CONTROL_V2_BLOCKED ]]
+          echo 'RUNTIME_CONTROL_V2_ARM64_POLICY_OK v1_preserved=true exact_two_routes=true no_runtime_mutation=true'
       - name: Validate projected Docker representation of resource and isolation controls
         run: |
           set -euo pipefail

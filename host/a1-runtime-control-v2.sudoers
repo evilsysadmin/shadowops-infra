@@ -1,0 +1,3 @@
+# Versioned common read-only boundary, exact two staging observations only.
+ocarun ALL=(root) NOPASSWD: /usr/local/sbin/shadowops-runtime-control-v2 observe-registered tactics-of-matthias
+ocarun ALL=(root) NOPASSWD: /usr/local/sbin/shadowops-runtime-control-v2 ^observe-chronicles [1-9][0-9]* [a-f0-9]{40} sha256\:[a-f0-9]{64} sha256\:[a-f0-9]{64}$
