@@ -52,6 +52,7 @@ jobs:
     concurrency:
       group: shadowops-oci-host-operations
       cancel-in-progress: false
+      queue: max
     env:
       GH_TOKEN: ${{ github.token }}
       PORTAL_READER_SHA: ${{ inputs.reader_sha }}
