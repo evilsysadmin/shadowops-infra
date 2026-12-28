@@ -244,3 +244,44 @@ lock and record exact admitted predecessor/candidate identities before
 starting the publisher. Recovery must inspect and verify rather than blindly
 replay an uncertain write. All existing paths remain sole writers until
 the corresponding capability is reviewed; no live root policy change here.
+
+
+## Shared gate: first real publisher adapter, not yet enabled
+
+[Actual schema-2 census 52389106567](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52389106567)
+completed 21:29:29 UTC, request 8164824997, Infra `24ff63f`, zero writes.
+Identity, registered-backend, runtime-control and component-control match
+their reviewed executable source and mode. The legacy Chronicles wrapper
+differs; its independently verified signed controller is a separate path.
+Chess remains separately owned. There is no reason to reinstall every
+wrapper. No complete imported module or common live lock proof yet.
+
+The first candidate integration, `scripts/a1_release_gate.py`, uses the
+existing component Store's root-private lock, atomic replace and fsync
+primitive; it does not introduce another service or generic command entry.
+The global journal owns an exact staging lane, candidate and predecessor
+(source SHA, image digest, contract digest and advancing generation). An
+owner-fenced adapter must independently verify admission, custody/backup,
+capacity and exact predecessor. It persists prepared and applying before
+invoking the existing fixed signed Chronicles staging publisher under the
+local component lock. No arbitrary command, path, environment or credential
+enters the journal. A local smoke transitions only to awaiting-verification,
+not committed. A second trusted verifier must establish the exact transaction,
+actual release, health and authenticated journey before releasing the global
+intent; wrong, missing, stale or uncertain evidence blocks. A killed or
+failed publisher retains the applying intent. Recovery observes exact
+candidate or predecessor; it never blindly replays apply or rollback.
+Generation lineage prohibits retry of a failed or already settled release,
+including the same immutable identities disguised as a newer generation.
+Only the Chronicle adapter calls its existing publisher; the other fixed
+lane names reserve journal identity, not authorization or executable routes.
+
+CI exercises the actual signed-component selection/runner entry using a
+disposable Store, real lock, atomic journal, real process termination and
+synthetic immutable receipts. The existing live controller, timers,
+installer, root policy, sudoers and publishers are unchanged. This code has
+no CLI and is not installed. The next adoption step is to bind the real
+authenticated/predecessor/custody verifiers and ensure every conflicting
+legacy path participates or is disjoint. Only then enable the fixed entry
+point through a narrowly reviewed policy transition. No staged deployment
+is redirected until that proof, no production is touched.
