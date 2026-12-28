@@ -174,7 +174,7 @@ class Lab:
             self.cli("pull","--platform=linux/arm64",ref,timeout=150);self.images.append(ref)
         # One network namespace, loopback only; share it with the other
         # two containers. Custom resolver never forwards unknown names.
-        self.add(self.authority,"--network=none","--dns=none","--read-only","--tmpfs","/tmp:rw,noexec,nosuid,nodev,size=16m",
+        self.add(self.authority,"--network=none","--read-only","--tmpfs","/tmp:rw,noexec,nosuid,nodev,size=16m",
                  "--cap-drop=ALL","--cap-add=NET_BIND_SERVICE","--security-opt=no-new-privileges",
                  "--memory=128m","--pids-limit=32","--cpus=0.25",
                  "-v",str(self.auth_dir)+":/fixture:ro","-v",str(self.resolver)+":/etc/resolv.conf:ro",PYTHON,

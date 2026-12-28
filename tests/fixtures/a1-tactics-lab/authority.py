@@ -126,6 +126,7 @@ def serve():
     threading.Thread(target=dns.serve_forever,daemon=True).start()
     http=ThreadingHTTPServer(("127.0.0.1",443),Identity)
     tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version=ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(FIXTURE/"identity.crt",FIXTURE/"identity.key")
     http.socket=tls.wrap_socket(http.socket,server_side=True)
     print("TACTICS_LAB_AUTHORITY_READY",flush=True)
