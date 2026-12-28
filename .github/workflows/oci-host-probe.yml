@@ -5,6 +5,8 @@ on:
       - '.github/workflows/oci-host-probe.yml'
       - '.github/actions/setup-oci-sdk/**'
       - 'scripts/oci_host_probe.py'
+      - 'scripts/a1_shared_gate_pilot_command.py'
+      - 'tests/test_a1_shared_gate_pilot_command.py'
       - 'scripts/a1_fleet_census.py'
       - 'tests/test_a1_fleet_census.py'
       - 'scripts/a1_component_status_probe.py'
@@ -43,6 +45,8 @@ on:
       - '.github/workflows/oci-host-probe.yml'
       - '.github/actions/setup-oci-sdk/**'
       - 'scripts/oci_host_probe.py'
+      - 'scripts/a1_shared_gate_pilot_command.py'
+      - 'tests/test_a1_shared_gate_pilot_command.py'
       - 'scripts/a1_fleet_census.py'
       - 'tests/test_a1_fleet_census.py'
       - 'scripts/a1_component_status_probe.py'
@@ -79,7 +83,7 @@ on:
       probe:
         description: Fixed A1 observation (never installs or deploys anything)
         type: choice
-        options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe, staging-runtime-pilot, staging-runtime-rootless, staging-runtime-dedicated, staging-runtime-control, staging-component-status, staging-fleet-census]
+        options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe, staging-runtime-pilot, staging-runtime-rootless, staging-runtime-dedicated, staging-runtime-control, staging-component-status, staging-fleet-census, staging-shared-gate-pilot]
         default: host
         required: true
       request_id:
@@ -103,6 +107,7 @@ jobs:
       - name: Only host-probe and admission contracts
         run: |
           python3 -m unittest discover -s tests -p 'test_oci_host_probe.py' -v
+          python3 -B -m unittest discover -s tests -p 'test_a1_shared_gate_pilot_command.py' -v
           python3 -B -m unittest discover -s tests -p 'test_a1_fleet_census.py' -v
           python3 -B -m unittest discover -s tests -p 'test_a1_component_status_probe.py' -v
           python3 -B -m unittest discover -s tests -p 'test_a1_runtime_control.py' -v
@@ -333,6 +338,23 @@ jobs:
           printf '%s\n' "$result"
           [[ "$status" == 0 ]] || exit 1
           printf 'SHADOWOPS_RUNTIME_CONTROL_RECEIPT request_id=%s infra_sha=%s mutation_authorized=false\n' "$REQUEST_ID" "$INFRA_SHA"
+      - name: Rehearse shared staging gate in a private bounded fixture on actual A1
+        if: inputs.probe == 'staging-shared-gate-pilot'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/staging_dispatch.py shared-gate-pilot-admission
+          status=0
+          result="$(python3 -B scripts/oci_host_probe.py shared-gate-pilot)" || status=$?
+          python3 -B scripts/staging_dispatch.py shared-gate-pilot-admission
+          printf '%s\n' "$result"
+          [[ "$status" == 0 ]] || exit 1
+          printf 'SHADOWOPS_A1_SHARED_GATE_PILOT_RECEIPT request_id=%s infra_sha=%s mutation_authorized=false\n' "$REQUEST_ID" "$INFRA_SHA"
       - name: Observe fixed staging fleet metadata without host writes
         if: inputs.probe == 'staging-fleet-census'
         env:
