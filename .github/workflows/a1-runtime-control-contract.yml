@@ -90,7 +90,12 @@ jobs:
           import subprocess
           import a1_runtime_adoption_observer as obs
           def runner(args,**kw):
-              return subprocess.run(args,**kw)
+              result=subprocess.run(args,**kw)
+              if result.returncode:
+                  # Only this disposable synthetic container/image; the host
+                  # observer itself never logs raw inspect output or stderr.
+                  print("CI_DOCKER_PROJECTION_ERROR",result.stderr[-500:].replace("\n"," "))
+              return result
           row=obs.inspect(runner,"container",sys.argv[1],obs.CONTAINER_FIELDS)
           expected={"id":sys.argv[1],"running":True,"user":"65532:65532","readonly":True,
                     "privileged":False,"memory":192*1024**2,"cpu":350*10**6,"pids":128,

@@ -44,7 +44,13 @@ def require(condition, reason):
 
 
 def projection(fields):
-    return "{" + ",".join(json.dumps(key) + ":{{json " + value + "}}"
+    def render(key,value):
+        # Images without labels are valid (notably the tunnel). Docker's Go
+        # template index of null is an error; return JSON null for that case.
+        if key=="revision" and value==IMAGE_FIELDS["revision"]:
+            return '{{if .Config.Labels}}{{json '+value+'}}{{else}}null{{end}}'
+        return "{{json "+value+"}}"
+    return "{" + ",".join(json.dumps(key) + ":" + render(key,value)
                           for key, value in fields.items()) + "}"
 
 
