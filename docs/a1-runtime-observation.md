@@ -148,14 +148,13 @@ non-login shell and nonoverlapping standard subordinate UID/GID allocations.
 Only this account gets a persistent systemd user manager. Its dedicated
 user slice is capped at 1536 MiB, 60% of one CPU and 192 tasks; the existing
 inner pilot independently enforces 1 GiB, 50%, 128 tasks and a 240s deadline.
-No Docker daemon stays running after the experiment. No production service,
+The dedicated pilot uses Podman locally, with no Docker daemon or socket. No production service,
 existing account, package installation, shared Docker socket, tunnel, Vault
 or database is modified.
 
 Root must explicitly install the exact reviewed protected-main revision using
 `host/install-a1-runtime-pilot.sh <sha>` from the existing trusted
-`/opt/shadowops-infra` checkout. It verifies repo/source bytes, four existing
-pinned synthetic modules, safe paths and tools, account isolation, systemd
+`/opt/shadowops-infra` checkout. It verifies repo/source bytes, five pinned synthetic modules and four public fixture signature/manifest files, safe paths and tools, account isolation, systemd
 limits and user bus before installing a single exact no-argument sudo rule.
 It refuses unknown accounts, mismatched files or partial state that lacks the
 root custody marker. Exact same-revision repetition is allowed only with
@@ -202,8 +201,10 @@ Ubuntu package ecosystems or replace the existing engine. The reviewed APT
 simulation for Noble's Podman 4.9.3 showed five additions, no upgrades or
 removals. The new pilot is tested on disposable GitHub ARM64 first and uses
 the same two exact signed synthetic fixture digests, no runtime GitHub
-credentials, no daemon socket or shared image storage. The existing A1
-bootstrap/dispatcher is not switched by this PR.
+credentials, no daemon socket or shared image storage. The first lab proved this on disposable ARM64 without changing A1. The
+reviewed bootstrap now installs the exact proven Podman script and four public
+metadata files; the dedicated dispatcher verifies the new installed entry SHA.
+The original OCI-user Docker pilot remains separate and unchanged.
 
 The synthetic runner uses a dedicated non-login user with a bounded user
 slice, private VFS graph/run roots and explicit local rootless Podman.
@@ -224,3 +225,13 @@ without authenticating to GitHub. Repository/owner numeric IDs, workflow,
 source revision and predicate remain mandatory; the pulled image separately
 must carry the same registry digest and expected labels. No verification
 downgrade or token supplied to the dedicated user.
+
+The hosted follow-up tests the actual root-owned installed library, the
+exact sudoers rule (positive command; negative shell and extra argument),
+and the same fixed OCI command executed as a disposable `ocarun` user.
+Only after those checks pass should the owner perform the one-time A1
+bootstrap at an exact protected main revision. It now requires the native
+Podman 4.9.3 Ubuntu package, not the missing Docker rootless launcher.
+Finite bootstrap phases identify source, dependencies, account, installed
+files, user manager, and exact sudo policy. No package is installed by the
+bootstrap itself.

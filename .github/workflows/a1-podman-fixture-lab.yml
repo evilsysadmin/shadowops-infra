@@ -6,6 +6,11 @@ on:
       - 'scripts/a1_runtime_podman_pilot.py'
       - 'tests/test_a1_runtime_podman_pilot.py'
       - 'tests/fixtures/a1-runtime-attestation/**'
+      - 'host/a1-runtime-pilot-entry.py'
+      - 'host/a1-runtime-pilot.sudoers'
+      - 'host/install-a1-runtime-pilot.sh'
+      - 'scripts/a1_runtime_rootless_command.py'
+      - 'scripts/oci_host_probe.py'
   push:
     branches: [main]
     paths:
@@ -13,6 +18,11 @@ on:
       - 'scripts/a1_runtime_podman_pilot.py'
       - 'tests/test_a1_runtime_podman_pilot.py'
       - 'tests/fixtures/a1-runtime-attestation/**'
+      - 'host/a1-runtime-pilot-entry.py'
+      - 'host/a1-runtime-pilot.sudoers'
+      - 'host/install-a1-runtime-pilot.sh'
+      - 'scripts/a1_runtime_rootless_command.py'
+      - 'scripts/oci_host_probe.py'
 permissions:
   contents: read
 jobs:
@@ -38,12 +48,29 @@ jobs:
           sudo systemctl start "user@$uid.service"
           sudo systemctl set-property --runtime "user-$uid.slice" MemoryMax=1536M CPUQuota=60% TasksMax=192
           sudo systemctl is-active --quiet "user@$uid.service"
-          sudo install -d -o root -g root -m 0755 /opt/shadowops-podman-ci/attestation
+          [[ "$(sudo systemctl show "user-$uid.slice" -p MemoryMax --value)" == 1610612736 ]]
+          [[ "$(sudo systemctl show "user-$uid.slice" -p TasksMax --value)" == 192 ]]
+          [[ "$(sudo systemctl show "user-$uid.slice" -p CPUQuotaPerSecUSec --value)" == 600ms ]]
+          [[ "$(sudo stat -c '%u:%a:%F' "/run/user/$uid")" == "$uid:700:directory" ]]
+          [[ "$(sudo passwd -S shadowops-runtime | awk '{print $2}')" == L ]]
+          [[ "$(id -G shadowops-runtime)" == "$(id -g shadowops-runtime)" ]]
+          [[ "$(dpkg-query -W -f='${Version}' podman)" == "4.9.3+ds1-1ubuntu0.2" ]]
+          sudo useradd --system --no-create-home --shell /usr/sbin/nologin ocarun
+          sudo install -d -o root -g root -m 0755 /usr/local/lib/shadowops/a1-runtime-pilot/attestation
+          sudo install -o root -g root -m 0755 host/a1-runtime-pilot-entry.py /usr/local/sbin/shadowops-a1-runtime-pilot
+          sudo visudo -cf host/a1-runtime-pilot.sudoers
+          sudo install -o root -g root -m 0440 host/a1-runtime-pilot.sudoers /etc/sudoers.d/107-shadowops-a1-runtime-pilot
+          sudo visudo -c >/dev/null
+          sudo -l -U ocarun -u shadowops-runtime /usr/local/sbin/shadowops-a1-runtime-pilot >/dev/null
+          if sudo -l -U ocarun -u shadowops-runtime /usr/local/sbin/shadowops-a1-runtime-pilot forbidden-argument >/dev/null 2>&1 ||
+             sudo -l -U ocarun -u shadowops-runtime /bin/sh >/dev/null 2>&1; then
+            echo "unexpected CI sudo admission"; exit 1
+          fi
           for name in a-manifest a-bundle b-manifest b-bundle; do
-            sudo install -o root -g root -m 0644 "tests/fixtures/a1-runtime-attestation/$name.json" "/opt/shadowops-podman-ci/attestation/$name.json"
+            sudo install -o root -g root -m 0644 "tests/fixtures/a1-runtime-attestation/$name.json" "/usr/local/lib/shadowops/a1-runtime-pilot/attestation/$name.json"
           done
           for name in a1_runtime_podman_pilot a1_runtime_rootless_pilot a1_runtime_container_lab a1_runtime_reconcile a1_runtime_rehearsal; do
-            sudo install -o root -g root -m 0644 "scripts/$name.py" "/opt/shadowops-podman-ci/$name.py"
+            sudo install -o root -g root -m 0644 "scripts/$name.py" "/usr/local/lib/shadowops/a1-runtime-pilot/$name.py"
           done
       - name: Diagnose exact rootless Podman info on the disposable runner only
         run: |
@@ -64,7 +91,8 @@ jobs:
             --setenv="TMPDIR=$runtime/tmp" /usr/bin/podman --remote=false \
             --root "$root/graph" --runroot "$runtime/run" --tmpdir "$runtime/tmp" \
             --storage-driver=vfs --cgroup-manager=systemd info --format json >/dev/null
-      - name: Signed pair actual rootless rollback, no GitHub credentials in account
+      - name: Exact installed entry, owner OCI command and signed rootless rollback
         run: |
           set -euo pipefail
-          sudo -n -u shadowops-runtime -- /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 /usr/bin/python3 -I -B /opt/shadowops-podman-ci/a1_runtime_podman_pilot.py
+          python3 -B -c 'import sys; sys.path.insert(0,"scripts"); from a1_runtime_rootless_command import DEDICATED_COMMAND; print(DEDICATED_COMMAND)' |
+            sudo -n -u ocarun -- /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 /bin/bash -s

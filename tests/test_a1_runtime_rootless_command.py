@@ -10,6 +10,14 @@ import a1_runtime_rootless_command as c
 import oci_host_probe as hp
 
 class RootlessCommand(unittest.TestCase):
+    def test_dedicated_classification_does_not_accept_old_pilot(self):
+        self.assertEqual(c.classify_dedicated(c.PODMAN_ACK,"SUCCEEDED",0),(c.PODMAN_ACK,True))
+        blocked=c.PODMAN_BLOCKED+"podman-manager-unavailable"
+        self.assertEqual(c.classify_dedicated(blocked,"FAILED",1),(blocked,False))
+        for bad in (c.ACK, c.PODMAN_ACK+"\nextra"):
+            with self.assertRaises(ValueError):
+                c.classify_dedicated(bad,"SUCCEEDED",0)
+
     def test_dedicated_only_exact_nonroot_no_argument_entry(self):
         self.assertEqual(hashlib.sha256((ROOT / "host/a1-runtime-pilot-entry.py").read_bytes()).hexdigest(), c.DEDICATED_ENTRY_SHA256)
         hp.assert_command_safe(c.DEDICATED_COMMAND)
