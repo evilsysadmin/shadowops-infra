@@ -93,3 +93,38 @@ establish mutual exclusion with Chess or all other workloads. The next step is a
 reviewed shared or disjoint resource contract and a simultaneous-operation
 rehearsal; the actual signed stateful rollback gate remains **NO-GO**. No change
 to current active publishers or production is authorized by this census.
+
+
+## Observed A1 state and shared staging gate decision (28 Dec)
+
+[Actual A1 census 52380291565](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52380291565)
+confirmed all six reviewed wrapper paths are root files. Chess watcher,
+component timer and Identity v3 backup timer are active; the Chess signal
+timer is inactive. The Chess and registered-backend lock paths are distinct
+observed inodes. Chronicles and Identity lock metadata were inaccessible
+(`unknown`, not absent). There were no host writes. The existing lock
+implementation is **not a fleet-wide mutual exclusion guarantee**.
+The independently signed Tactics stateful rollback fixture was also actually
+verified on native hosted ARM64 [52379531149](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52379531149):
+B wrote a new authenticated checkpoint, A recovered it after an injected
+freshness failure, same session and disposable cleanup verified. Neither
+observation authorizes live runtime cutover.
+
+The next shared staging control must hold a single host mutation lease before
+an individual publisher's existing service lock. A kernel lock alone is
+insufficient: killing a writer releases it while host state may be unknown.
+Persist the exact active owner/generation before mutation, serialize every
+participant, and block other publishers on a recovered intent until exact
+candidate or predecessor observation proves terminal state. An interrupted
+prepared intent is observed, not replayed; a stale terminal generation cannot
+run. A durable shared journal and OS lock are both essential. Implement and
+prove these rules first in a disposable fixture using independent processes
+and real process termination, without host permissions or real service code.
+Production keeps its current publisher and lock. Do not mix it into staging
+or assume disjoint resources until explicit review.
+
+**Updated verdict:** GO for controlled read-only observations, signed isolated
+runtime proof and existing protected frontend publication. NO-GO for moving
+active stateful services to a new publisher: cross-repository gate participation,
+actual A1 resource isolation and exact recovery custody are not yet proven.
+No existing writer or root policy is replaced by the rehearsal.
