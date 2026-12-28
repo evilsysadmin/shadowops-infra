@@ -305,6 +305,10 @@ jobs:
       - run: python3 scripts/project_onboarding.py --catalog
   registered-backend-plan:
     name: Observe registered staging backend prerequisites (read-only)
+    concurrency:
+      group: shadowops-oci-host-operations
+      cancel-in-progress: false
+      queue: max
     needs: plan-contract
     if: >-
       github.event_name == 'workflow_dispatch' &&

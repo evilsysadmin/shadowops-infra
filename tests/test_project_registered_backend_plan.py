@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 import project_registered_backend_plan as plan
@@ -43,6 +43,54 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(result["mongo_custody"],"not-observed")
         self.assertEqual(result["writes"],0)
         self.assertEqual(read.call_count,1)
+
+    def test_exact_signed_source_observes_existing_host_without_authorizing_mutation(self):
+        image=lambda _:{ "status":"image-attested","digest":DIGEST,"source_lineage":"exact-main"}
+        custody=lambda *a,**kw:{"mongo_custody":"metadata-exact","identity_custody":"absent"}
+        host=Mock(return_value={"status":"verified","reader_sha":INFRA,"available_mib":2048,"disk_free_mib":4096})
+        result=plan.observe(self.env(),admit=lambda _:("7",INFRA,SOURCE),image=image,custody=custody,host=host)
+        self.assertTrue(result["oci_wrapper_verified"])
+        self.assertEqual(result["host_plan"]["reader_sha"],INFRA)
+        self.assertFalse(result["provisioning_authorized"])
+        self.assertFalse(result["mongo_privileges_verified"])
+        self.assertFalse(result["tunnel_ownership_verified"])
+        self.assertEqual(result["writes"],0)
+        self.assertEqual(host.call_count,1)
+        ancestor=lambda _:{ "status":"image-attested","digest":DIGEST,"source_lineage":"backend-compatible-ancestor"}
+        result=plan.observe(self.env(),admit=lambda _:("7",INFRA,SOURCE),image=ancestor,custody=custody,host=host)
+        self.assertEqual(result["host_plan"],{"status":"not-observed","reason":"source-not-exact-main"})
+        self.assertEqual(host.call_count,1)
+        host.return_value={"status":"blocked","reason":"host-policy-mismatch","secret":"no"}
+        with self.assertRaises(plan.PlanBlocked):
+            plan.observe(self.env(),admit=lambda _:("7",INFRA,SOURCE),image=image,custody=custody,host=host)
+        host.return_value={"status":"blocked","reason":"opaque-provider-output"}
+        with self.assertRaises(plan.PlanBlocked):
+            plan.observe(self.env(),admit=lambda _:("7",INFRA,SOURCE),image=image,custody=custody,host=host)
+        host.return_value={"status":"blocked","reason":"host-wrapper-hash-mismatch"}
+        result=plan.observe(self.env(),admit=lambda _:("7",INFRA,SOURCE),image=image,custody=custody,host=host)
+        self.assertFalse(result["oci_wrapper_verified"])
+        self.assertEqual(result["host_plan"]["reason"],"host-wrapper-hash-mismatch")
+
+    def test_host_preflight_reuses_fixed_inspector_and_exact_source_fence(self):
+        from project_registered_backend_prepare import Blocked as HostBlocked
+        from oci_control_plane import DEFAULT_REGION
+        import hashlib
+        fence=Mock();find=Mock(return_value=("fixture-compartment","fixture-instance"))
+        inspect=Mock(return_value={"reader_sha":INFRA,"available_mib":2048,"disk_free_mib":4096})
+        call=Mock(return_value={"object":{"sha":SOURCE}});sdk=Mock()
+        with patch("oci_control_plane.config_from_env",return_value={"region":DEFAULT_REGION}):
+            result=plan.host_observation(self.env(),"7",INFRA,SOURCE,DIGEST,fence,sdk=sdk,call=call,find=find,inspect=inspect)
+            self.assertEqual(result["status"],"verified")
+            self.assertEqual(inspect.call_args.args[2:7],("7",("fixture-compartment","fixture-instance"),INFRA,SOURCE,DIGEST))
+            self.assertEqual(inspect.call_args.args[7],hashlib.sha256((plan.onboarding.ROOT/"host/registered-backend-staging.py").read_bytes()).hexdigest())
+            self.assertEqual(fence.call_count,2)
+            result=plan.host_observation(self.env(),"7",INFRA,SOURCE,DIGEST,fence,sdk=sdk,
+                        call=Mock(return_value={"object":{"sha":INFRA}}),find=find,inspect=inspect)
+            self.assertEqual(result,{"status":"blocked","reason":"source-not-exact-main"})
+            self.assertEqual(inspect.call_count,1)
+            inspect.side_effect=HostBlocked("PRIVATE_PROVIDER_DETAIL")
+            result=plan.host_observation(self.env(),"7",INFRA,SOURCE,DIGEST,fence,sdk=sdk,call=call,find=find,inspect=inspect)
+            self.assertEqual(result,{"status":"blocked","reason":"host-admission-unverified"})
 
     def test_unexpected_provider_payload_rejected_not_logged(self):
         with self.assertRaises(ValueError):

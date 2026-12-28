@@ -4,6 +4,7 @@ No OCI/Vault/Cloudflare/Mongo write or authentication attempt. Inspect source
 image/attestation and report only fixed custody metadata and named missing configuration. Never print URI, user, host, key, credential or provider output.
 """
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -191,7 +192,63 @@ def custody_observation(env, request, fence, *, sdk=None, root=onboarding.ROOT,
             "identity_custody":identity["status"]}
 
 
-def observe(env, *, admit=admitted, image=image_observation, custody=custody_observation, root=onboarding.ROOT):
+def host_reason(value):
+    from project_registered_backend_prepare import HOST_BLOCK_REASONS
+    allowed={"host-"+r for r in HOST_BLOCK_REASONS}|{"host-command-timed-out","host-command-not-executed",
+        "host-failed-output-unverified","host-success-receipt-unverified","host-admission-unverified",
+        "host-inspect-timeout","host-binding-changed","oci-inspect-submit-unverified",
+        "host-region-unverified","host-wrapper-source-unverified","source-not-exact-main"}
+    return value if isinstance(value,str) and value in allowed else "host-admission-unverified"
+
+
+def host_observation(env, request, infra, source, digest, fence, *, root=onboarding.ROOT,
+                     sdk=None, call=dispatch.gh, inspect=None, find=None):
+    """Reuse the existing fixed installed first-backend inspector, read-only.
+
+    The root wrapper independently requires exact current game and Infra main,
+    signed image, installed policy and capacity. Compatible ancestors remain
+    valid metadata evidence but cannot cross that stricter host boundary.
+    No prepare, Vault creation, tunnel, image pull, service start or DNS.
+    """
+    from oci_control_plane import config_from_env, verified_run_command_host, DEFAULT_REGION
+    from project_registered_backend_prepare import host_inspect, Blocked as HostBlocked, PROJECT as prepare_project
+    if sdk is None:
+        import oci as sdk
+    inspect=inspect or host_inspect
+    find=find or verified_run_command_host
+    if prepare_project!=PROJECT:
+        raise PlanBlocked("host-project-mismatch")
+    def exact_source():
+        return call(f"repos/evilsysadmin/{PROJECT}/git/ref/heads/main")["object"]["sha"]==source
+    fence()
+    if not exact_source():
+        return {"status":"blocked","reason":"source-not-exact-main"}
+    try:
+        config=config_from_env(sdk,env)
+        if config.get("region")!=DEFAULT_REGION:
+            return {"status":"blocked","reason":"host-region-unverified"}
+        host=find(sdk,config)
+        wrapper=root/"host/registered-backend-staging.py"
+        if not wrapper.is_file() or wrapper.is_symlink():
+            return {"status":"blocked","reason":"host-wrapper-source-unverified"}
+        result=inspect(sdk,config,request,host,infra,source,digest,hashlib.sha256(wrapper.read_bytes()).hexdigest())
+        if (not isinstance(result,dict) or set(result)!={"reader_sha","available_mib","disk_free_mib"}
+                or not isinstance(result["reader_sha"],str) or not dispatch.SHA.fullmatch(result["reader_sha"])
+                or type(result["available_mib"]) is not int or type(result["disk_free_mib"]) is not int
+                or result["available_mib"]<1024 or result["disk_free_mib"]<2048):
+            raise HostBlocked("host-admission-unverified")
+        if not exact_source():
+            return {"status":"blocked","reason":"source-not-exact-main"}
+        receipt={"status":"verified",**result}
+    except HostBlocked as exc:
+        receipt={"status":"blocked","reason":host_reason(str(exc))}
+    except Exception:
+        receipt={"status":"blocked","reason":"host-admission-unverified"}
+    fence()
+    return receipt
+
+
+def observe(env, *, admit=admitted, image=image_observation, custody=custody_observation, host=host_observation, root=onboarding.ROOT):
     request, infra, source = phase("owner-source-admission",lambda:admit(env))
     descriptor = phase("descriptor",lambda:onboarding.catalog(root)[PROJECT])
     if (descriptor["backend"].get("provider") != "oci-a1"
@@ -218,11 +275,28 @@ def observe(env, *, admit=admitted, image=image_observation, custody=custody_obs
                 or metadata["mongo_custody"] not in ("absent","metadata-exact")
                 or metadata["identity_custody"] not in (("not-used",) if backend.PROFILES[PROJECT]==backend.SAVE_PROFILE else ("absent","present"))):
             raise PlanBlocked("custody-receipt")
+    host_plan={"status":"not-observed"}
+    if candidate.get("status")=="image-attested":
+        if candidate.get("source_lineage")!="exact-main":
+            host_plan={"status":"not-observed","reason":"source-not-exact-main"}
+        elif not any(key in missing for key in PRIVATE_REQUIRED):
+            host_plan=phase("host-observation",lambda:host(env,request,infra,source,candidate["digest"],fence,root=root))
+            if not isinstance(host_plan,dict) or host_plan.get("status") not in ("verified","blocked"):
+                raise PlanBlocked("host-receipt-unverified")
+            if host_plan["status"]=="verified":
+                if (set(host_plan)!={"status","reader_sha","available_mib","disk_free_mib"}
+                        or not isinstance(host_plan["reader_sha"],str) or not dispatch.SHA.fullmatch(host_plan["reader_sha"])
+                        or type(host_plan["available_mib"]) is not int or type(host_plan["disk_free_mib"]) is not int
+                        or host_plan["available_mib"]<1024 or host_plan["disk_free_mib"]<2048):
+                    raise PlanBlocked("host-receipt-unverified")
+            elif set(host_plan)!={"status","reason"} or host_reason(host_plan["reason"])!=host_plan["reason"]:
+                raise PlanBlocked("host-receipt-unverified")
     fence()
     return {"request_id": request, "infra_sha": infra, "source_sha": source, "project": PROJECT,
             "environment": "staging", "image": candidate, "runtime_plan": runtime,
             "missing_configuration_names": missing, **metadata,
-            "mongo_privileges_verified": False, "oci_wrapper_verified": False,
+            "mongo_privileges_verified": False, "oci_wrapper_verified": host_plan["status"]=="verified",
+            "host_plan":host_plan,
             "tunnel_ownership_verified": False, "identity_custody_verified": False,
             "provisioning_authorized": False, "writes": 0}
 
