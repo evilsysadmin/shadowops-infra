@@ -19,7 +19,8 @@ from test_oci_host_probe import HostSDK, ENV
 
 
 def fixture():
-    return {'schema':1,'operator':'nonroot','wrappers':dict.fromkeys(p.WRAPPERS,'root-file'),
+    return {'schema':2,'operator':'nonroot','wrappers':dict.fromkeys(p.WRAPPERS,'root-file'),
+        'drift':{k:'match' if k in p.EXPECTED else 'unmanaged' for k in p.WRAPPERS},
         'locks':dict.fromkeys(p.LOCKS,'root-file'),'relations':dict.fromkeys(p.PAIRS,'distinct'),
         'units':dict.fromkeys(p.UNITS,'active')}
 
@@ -67,10 +68,12 @@ class CensusTest(unittest.TestCase):
             if args[-1]==p.UNITS['identity-backup']:return SimpleNamespace(stdout=b'LoadState=not-found\nActiveState=inactive\n',returncode=1)
             return SimpleNamespace(stdout=b'LoadState=loaded\nActiveState=active\n',returncode=0)
         out=io.StringIO()
-        with patch('os.geteuid',return_value=1001),patch('os.lstat',side_effect=lstat),patch('subprocess.run',side_effect=run),redirect_stdout(out):
-            exec(compile(p.HOST_BODY,'census-body','exec'),{'WRAPPERS':p.WRAPPERS,'LOCKS':p.LOCKS,'UNITS':p.UNITS})
+        with patch('os.geteuid',return_value=1001),patch('os.lstat',side_effect=lstat),patch('os.open',side_effect=PermissionError),patch('subprocess.run',side_effect=run),redirect_stdout(out):
+            exec(compile(p.HOST_BODY,'census-body','exec'),{'WRAPPERS':p.WRAPPERS,'EXPECTED':p.EXPECTED,'LOCKS':p.LOCKS,'UNITS':p.UNITS})
         row=json.loads(out.getvalue())
         self.assertEqual(row['wrappers']['chess'],'unsafe')
+        self.assertEqual(row['drift']['chess'],'unmanaged')
+        self.assertEqual(row['drift']['registered'],'unknown')
         self.assertEqual(row['locks']['identity'],'unknown')
         self.assertEqual(row['relations']['chronicles-vs-registered'],'same')
         self.assertEqual(row['relations']['chess-vs-identity'],'unknown')
@@ -78,6 +81,65 @@ class CensusTest(unittest.TestCase):
         p.classify(out.getvalue())
         with patch('os.geteuid',return_value=0),self.assertRaises(SystemExit):
             exec(compile(p.HOST_BODY,'census-body','exec'),{})
+
+    def test_desired_mapping_is_closed_and_manifest_bound(self):
+        import tempfile
+        import hashlib
+        manifest=json.loads((ROOT/'config/a1-installed/components.json').read_text())
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name)
+            target=root/'config/a1-installed/components.json'
+            target.parent.mkdir(parents=True)
+            target.write_text(json.dumps(manifest))
+            for source in p.SOURCES.values():
+                path=root/source;path.parent.mkdir(parents=True,exist_ok=True)
+                path.write_bytes(b'public')
+            self.assertEqual(p.expected(root),dict.fromkeys(p.SOURCES,hashlib.sha256(b'public').hexdigest()))
+            for c in manifest['components']:
+                for f in c['files']:
+                    if f['target']==p.WRAPPERS['registered']:f['source']='host/other.py'
+            target.write_text(json.dumps(manifest))
+            with self.assertRaises(ValueError):p.expected(root)
+
+    def test_wrapper_drift_only_comparison_never_raw_bytes(self):
+        import hashlib
+        data=b'public-code-fixture'
+        expected={'registered':hashlib.sha256(data).hexdigest()}
+        names={'EXPECTED':expected}
+        with patch('os.geteuid',return_value=1001):
+            exec(compile(p.HOST_BODY.split('locks={',1)[0],'drift-body','exec'),names)
+        def info(**changes):
+            return SimpleNamespace(**(dict(st_dev=1,st_ino=5,st_size=len(data),st_mtime_ns=1,
+                st_ctime_ns=1,st_mode=stat.S_IFREG|0o755,st_uid=0,st_gid=0,st_nlink=1)|changes))
+        class Stream(io.BytesIO):
+            def fileno(self):return 42
+        drift=names['drift']
+        path=p.WRAPPERS['registered']
+        for before,after,now,content,want in [
+            (info(),info(),info(),data,'match'),
+            (info(),info(),info(),b'x'*len(data),'different'),
+            (info(st_mode=stat.S_IFREG|0o711),info(st_mode=stat.S_IFREG|0o711),info(st_mode=stat.S_IFREG|0o711),data,'different'),
+            (info(),info(st_ino=6),info(),data,'unknown'),
+            (info(),info(),info(st_ino=6),data,'unknown'),
+            (info(st_size=1048577),info(),info(),data,'unknown'),
+            (info(st_uid=1001),info(),info(),data,'unsafe'),
+        ]:
+            with self.subTest(want=want),patch('os.open',return_value=42) as op,patch('os.fdopen',return_value=Stream(content)),patch('os.fstat',side_effect=[before,after]),patch('os.lstat',return_value=now):
+                self.assertEqual(drift('registered',path,'root-file'),want)
+                self.assertEqual(op.call_args.args[0],path)
+                self.assertTrue(op.call_args.args[1]&__import__('os').O_NOFOLLOW)
+        with patch('os.open',side_effect=AssertionError):
+            self.assertEqual(drift('chess',p.WRAPPERS['chess'],'root-file'),'unmanaged')
+            self.assertEqual(drift('registered',path,'absent'),'absent')
+        self.assertEqual(set(p.EXPECTED),set(p.SOURCES))
+        row=fixture();row['drift']['chess']='match'
+        with self.assertRaises(ValueError):p.classify(json.dumps(row))
+        row=fixture();row['wrappers']['identity']='absent'
+        with self.assertRaises(ValueError):p.classify(json.dumps(row))
+        row['drift']['identity']='absent'
+        self.assertIn('"identity":"absent"',p.classify(json.dumps(row)))
+        self.assertNotIn(expected['registered'],p.classify(json.dumps(fixture())))
+        self.assertLessEqual(len(json.dumps(fixture()).encode()),1024)
 
     def test_oci_uses_only_fixed_probe_and_attested_zero(self):
         marker=json.dumps(fixture())

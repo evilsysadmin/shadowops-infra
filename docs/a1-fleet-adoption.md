@@ -209,3 +209,38 @@ passing receipt proves the kernel/filesystem behaviour on A1, not that the
 legacy wrappers already use the gate. The one future host policy extension
 must explicitly admit a fixed shared gate component and bounded staging
 operations; never use arbitrary root commands or a generic installation path.
+
+
+## Native shared gate and installed publisher drift
+
+[Actual A1 run 52386430192](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52386430192)
+completed at 21:13:38 UTC, request 8164425241, Infra source `2e93f9a`,
+pinned shared journal source `b0a0dc9`: six of six concurrent process and
+crash-recovery tests passed as nonroot, temporary state removed and existing
+services untouched. This verifies the actual host's kernel/filesystem
+behaviour, **not** legacy writer participation or live rollback.
+
+Before wiring the shared gate into the existing stable entry point, establish
+the installed executable baseline. Reuse the owner-fenced fleet census (no
+new workflow, credentials, permissions or SSH). Schema 2 adds exactly five
+wrapper drift comparisons. The expected bytes and uid/gid/mode are derived
+from the reviewed public Infra source/manifest of the admitted checkout;
+Chess is separately owned and remains `unmanaged`. The unprivileged probe
+opens only those fixed root-owned ordinary public-code paths, with no symlink
+following, strict bounds, inode and metadata stability checks. It emits only
+`match`, `different`, `absent`, `unsafe`, `unknown`, or `unmanaged`,
+never source bytes, host digests, credentials, file contents or full paths.
+The exact main and original owner request are checked before and after.
+Unknown is not absent, and a different legacy Chronicles path is not by
+itself a failed signed component deployment; the active signed component
+receipt is independently required. A matching wrapper does not attest its
+imported module closure, timer policy or actual use of a shared lock.
+
+Keep the five reviewed source mappings in CI and use the same fixed census
+to verify installed drift over time. Changes to a desired wrapper do not
+automatically install it. For the future guard integration, the stable
+entry point must acquire the common durable gate before the existing local
+lock and record exact admitted predecessor/candidate identities before
+starting the publisher. Recovery must inspect and verify rather than blindly
+replay an uncertain write. All existing paths remain sole writers until
+the corresponding capability is reviewed; no live root policy change here.

@@ -8,6 +8,10 @@ on:
       - 'scripts/a1_shared_gate_pilot_command.py'
       - 'tests/test_a1_shared_gate_pilot_command.py'
       - 'scripts/a1_fleet_census.py'
+      - 'config/a1-installed/components.json'
+      - 'host/a1-staging-component-deploy.py'
+      - 'host/identity-staging-registered-upgrade.py'
+      - 'host/registered-backend-staging.py'
       - 'tests/test_a1_fleet_census.py'
       - 'scripts/a1_component_status_probe.py'
       - 'tests/test_a1_component_status_probe.py'
@@ -48,6 +52,10 @@ on:
       - 'scripts/a1_shared_gate_pilot_command.py'
       - 'tests/test_a1_shared_gate_pilot_command.py'
       - 'scripts/a1_fleet_census.py'
+      - 'config/a1-installed/components.json'
+      - 'host/a1-staging-component-deploy.py'
+      - 'host/identity-staging-registered-upgrade.py'
+      - 'host/registered-backend-staging.py'
       - 'tests/test_a1_fleet_census.py'
       - 'scripts/a1_component_status_probe.py'
       - 'tests/test_a1_component_status_probe.py'
@@ -78,6 +86,7 @@ on:
       - 'scripts/a1_runtime_adoption_observer.py'
       - 'tests/test_a1_runtime_control.py'
       - 'tests/test_staging_dispatch.py'
+      - 'host/chronicles-api-deploy.py'
   workflow_dispatch:
     inputs:
       probe:
