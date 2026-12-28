@@ -60,23 +60,33 @@ def source_fence(source):
         raise UpdateBlocked("source-superseded") from None
 
 
+AUTH_READ_RETRY_DELAYS=(5,10)
+
+
 def candidate_receipt(manifest,candidate,session,*,previous_digest=None,previous_index_digest=None,
-                      guest=receipt.guest,signed_in=receipt.signed_in):
-    guests=guest(manifest)
-    token,subject=session.issue()
-    try:
-        signed=signed_in(manifest,candidate,token,subject,previous_digest=previous_digest,
-                         previous_index_digest=previous_index_digest)
-    except receipt.AuthReceiptTransient:
-        # One fresh matrix and token, never a second write.
-        print("PORTAL_UPDATE_AUTH_CONVERGENCE_RETRY",flush=True)
+                      guest=receipt.guest,signed_in=receipt.signed_in,sleep=time.sleep,recheck=lambda:None):
+    subject=None
+    for attempt in range(len(AUTH_READ_RETRY_DELAYS)+1):
+        if attempt:
+            # Never repeat an upload, accept a stale byte or continue observing
+            # a foreign canonical deployment. Only retry an explicitly
+            # classified transient authenticated receipt after a bounded wait.
+            print("PORTAL_UPDATE_AUTH_CONVERGENCE_RETRY attempt="+str(attempt),flush=True)
+            sleep(AUTH_READ_RETRY_DELAYS[attempt-1])
+            recheck()
         guests=guest(manifest)
         fresh,seen=session.issue()
-        if seen!=subject:
+        if subject is not None and seen!=subject:
             raise UpdateBlocked("synthetic-subject-changed")
-        signed=signed_in(manifest,candidate,fresh,seen,previous_digest=previous_digest,
-                         previous_index_digest=previous_index_digest)
-    return guests,signed
+        subject=seen
+        try:
+            signed=signed_in(manifest,candidate,fresh,seen,previous_digest=previous_digest,
+                             previous_index_digest=previous_index_digest)
+        except receipt.AuthReceiptTransient:
+            if attempt==len(AUTH_READ_RETRY_DELAYS):raise
+        else:
+            return guests,signed
+    raise AssertionError("unreachable receipt retry state")
 
 
 def observe_prior(expected,session,observe):
@@ -153,6 +163,12 @@ def execute(reader,writer,*,env,candidate,source,issuer,previous_sha,previous_me
     if not same and (previous[0][0]!=previous_sha or previous[1]!=previous_message):
         raise UpdateBlocked("predecessor-drift")
     identity_ready(issuer)
+    def recheck(expected):
+        fence(source)
+        identity_ready(issuer)
+        if snapshot(reader)!=expected:
+            raise UpdateBlocked("foreign-canonical")
+
     session_open=False
     completed=None
     try:
@@ -160,7 +176,7 @@ def execute(reader,writer,*,env,candidate,source,issuer,previous_sha,previous_me
         session_open=True
         if same:
             print("PORTAL_UPDATE_PHASE already-current-read-only",flush=True)
-            guest_checks,auth_checks=verify_candidate(manifest,candidate,session)
+            guest_checks,auth_checks=verify_candidate(manifest,candidate,session,recheck=lambda:recheck(previous))
             if snapshot(reader)!=previous:
                 raise UpdateBlocked("foreign-canonical")
             fence(source)
@@ -198,7 +214,7 @@ def execute(reader,writer,*,env,candidate,source,issuer,previous_sha,previous_me
                 print("PORTAL_UPDATE_PHASE candidate-receipt",flush=True)
                 guest_checks,auth_checks=verify_candidate(manifest,candidate,session,
                     previous_digest=previous[1].removeprefix("PORTAL_PROTECTED sha256:"),
-                    previous_index_digest=prior_receipt["index_sha256"])
+                    previous_index_digest=prior_receipt["index_sha256"],recheck=lambda:recheck(forward))
                 if snapshot(reader)!=forward:
                     raise UpdateBlocked("foreign-canonical")
                 fence(source)
