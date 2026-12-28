@@ -6,6 +6,8 @@ on:
       - 'config/a1-installed/components.json'
       - 'scripts/a1_component_manifest.py'
       - 'scripts/a1_component_package.py'
+      - 'scripts/a1_component_publish.py'
+      - 'tests/test_a1_component_publish.py'
       - 'tests/test_a1_component_package.py'
       - 'host/chronicles-api-deploy.py'
   push:
@@ -15,6 +17,8 @@ on:
       - 'config/a1-installed/components.json'
       - 'scripts/a1_component_manifest.py'
       - 'scripts/a1_component_package.py'
+      - 'scripts/a1_component_publish.py'
+      - 'tests/test_a1_component_publish.py'
       - 'tests/test_a1_component_package.py'
       - 'host/chronicles-api-deploy.py'
   workflow_dispatch:
@@ -32,6 +36,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -B -m unittest discover -s tests -p test_a1_component_package.py -v
+      - run: python3 -B -m unittest discover -s tests -p test_a1_component_publish.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_component_manifest.py -v
   sign:
     name: Sign immutable staging source data (no host access)
@@ -88,3 +93,30 @@ jobs:
             ${{ runner.temp }}/a1-component/component.sigstore.jsonl
           retention-days: 7
           if-no-files-found: error
+
+  transport:
+    name: Publish SHA-addressed public staging component transport
+    needs: sign
+    if: >-
+      needs.sign.result == 'success' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+      actions: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: a1-public-component-${{ github.sha }}
+          path: ${{ runner.temp }}/a1-component
+      - name: Publish an immutable source-only release; never overwrite
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/a1_component_publish.py --source "$GITHUB_SHA" --package-dir "$RUNNER_TEMP/a1-component"
