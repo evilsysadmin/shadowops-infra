@@ -8,6 +8,46 @@
   },
   "components": [
     {
+      "id": "a1-component-control",
+      "stage": "inventory-only",
+      "services": [
+        "a1-component-control"
+      ],
+      "depends_on": [],
+      "files": [
+        {
+          "source": "scripts/a1_component_consumer.py",
+          "target": "/usr/local/lib/shadowops/a1-component-control/a1_component_consumer.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_component_package.py",
+          "target": "/usr/local/lib/shadowops/a1-component-control/a1_component_package.py",
+          "mode": "0644"
+        },
+        {
+          "source": "host/a1-component-control.service",
+          "target": "/etc/systemd/system/shadowops-a1-components.service",
+          "mode": "0644"
+        },
+        {
+          "source": "host/a1-component-control.timer",
+          "target": "/etc/systemd/system/shadowops-a1-components.timer",
+          "mode": "0644"
+        },
+        {
+          "source": "host/a1-staging-component-deploy.py",
+          "target": "/usr/local/sbin/shadowops-staging-component-deploy",
+          "mode": "0755"
+        },
+        {
+          "source": "host/a1-staging-component-deploy.sudoers",
+          "target": "/etc/sudoers.d/109-shadowops-staging-component-deploy",
+          "mode": "0440"
+        }
+      ]
+    },
+    {
       "id": "a1-runtime-control",
       "stage": "inventory-only",
       "services": [
@@ -819,6 +859,11 @@
     }
   ],
   "installers": [
+    {
+      "source": "host/install-a1-component-control.py",
+      "component": "a1-component-control",
+      "scope": "owner bootstrap common staging signed data receiver and bounded staging deploy entry; no production or arbitrary execution"
+    },
     {
       "source": "host/install-a1-runtime-control.py",
       "component": "a1-runtime-control",
