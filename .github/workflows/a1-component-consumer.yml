@@ -36,8 +36,34 @@ jobs:
       - run: python3 -B -m unittest discover -s tests -p test_a1_component_consumer.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_component_bootstrap.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_component_manifest.py -v
-      - name: Validate only the proposed argument-restricted sudoers syntax
-        run: sudo /usr/sbin/visudo -cf host/a1-staging-component-deploy.sudoers
+      - name: Verify the exact sudo argument scope on a disposable runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo /usr/sbin/visudo -cf host/a1-staging-component-deploy.sudoers
+          # Never execute the privileged adapter in CI. An inert stub proves
+          # the real sudoers matching behavior, not just its parser syntax.
+          entry=/usr/local/sbin/shadowops-staging-component-deploy
+          rule=/etc/sudoers.d/109-shadowops-staging-component-deploy
+          if getent passwd ocarun >/dev/null; then exit 65; fi
+          test ! -e "$entry" && test ! -e "$rule"
+          sudo useradd --system --no-create-home --shell /usr/sbin/nologin ocarun
+          trap 'sudo rm -f -- "$entry" "$rule"; sudo userdel ocarun' EXIT
+          printf '#!/bin/sh\nexit 99\n' > "$RUNNER_TEMP/a1-inert-sudo-test"
+          sudo install -o root -g root -m 0755 "$RUNNER_TEMP/a1-inert-sudo-test" "$entry"
+          sudo install -o root -g root -m 0440 host/a1-staging-component-deploy.sudoers "$rule"
+          expected="sha256:$(printf 'a%.0s' {1..64})"
+          image="sha256:$(printf 'b%.0s' {1..64})"
+          vault=ocid1.vault.oc1.eu-frankfurt-1.synthetic
+          permitted() { sudo -n -l -U ocarun "$entry" "$@" >/dev/null 2>&1; }
+          permitted chronicles-api-wrapper "$expected" "$image" "$vault"
+          denied() { if permitted "$@"; then echo A1_COMPONENT_SUDO_SCOPE_WIDENED >&2; exit 65; fi; }
+          denied
+          denied id
+          denied chronicles-api-wrapper "$expected" "$image" "$vault" production
+          denied /bin/sh "$expected" "$image" "$vault"
+          denied chronicles-api-wrapper "$expected" "$image"
+          echo A1_COMPONENT_SUDO_SCOPE_OK
   public-proof:
     name: Verify actual signed public transport and reconcile a disposable nonroot store
     needs: contracts
