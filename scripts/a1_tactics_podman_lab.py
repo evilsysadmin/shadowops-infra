@@ -110,13 +110,24 @@ class Lab:
         bad=self.cli(*flags,self.a,ok=False)
         require(bad.returncode!=0 and "invalid or absent staging runtime configuration" in bad.stderr+bad.stdout,"missing-credentials-fail-closed")
         print("TACTICS_LAB_SIGNED_PACKAGE_FAIL_CLOSED_OK",flush=True)
-        self.cli("create","--name",self.copy,"--network=none","--pull=never",self.a,"check-package")
+        # Create without an argv override; check-package is only the earlier
+        # inspection command and must not become the candidate's default CMD.
+        self.cli("create","--name",self.copy,"--network=none","--pull=never",self.a)
         self.created.add(self.copy)
         self.cli("commit","--change","LABEL io.shadowops.lab=rollback-only",self.copy,"localhost/tactics-rehearsal-b:"+self.key,timeout=90)
         self.bref="localhost/tactics-rehearsal-b:"+self.key
         self.images.append(self.bref)
         self.b=pod.image_id(self.cli("image","inspect","--format","{{.Id}}",self.bref).stdout.strip()).removeprefix("sha256:")
         require(self.a!=self.b,"distinct-local-candidate")
+        def config(iid):
+            data=json.loads(self.cli("image","inspect",iid).stdout)[0]["Config"]
+            env={v.split("=",1)[0]:v.split("=",1)[1] for v in data.get("Env",[]) if "=" in v}
+            return {"entrypoint":data.get("Entrypoint") or [],"cmd":data.get("Cmd") or [],
+                    "user":data.get("User"),"environment":{key:env.get(key) for key in
+                    ("ENVIRONMENT","TACTICS_BUILD_SHA","TACTICS_CONTENT_ROOT")}}
+        expected=config(self.a)
+        require(expected==config(self.b) and expected["entrypoint"]==["/app/tactics-api"]
+                and expected["cmd"]==[] and expected["user"]=="65532:65532","candidate-launch-contract")
         self.remove(self.copy)
 
     def prepare_fixture(self):
@@ -219,15 +230,27 @@ class Lab:
                 "-e","TACTICS_IDENTITY_FRESHNESS_CREDENTIAL="+self.service,iid)
         actual=self.cli("inspect","--format","{{.Image}}",self.api).stdout.strip()
         require(pod.image_id(actual).removeprefix("sha256:")==iid,"exact-runtime-image")
-        self.wait(lambda:self.exec(self.authority,"python3","-c",
-             "import urllib.request;assert urllib.request.urlopen('http://127.0.0.1:8080/api/ready',timeout=2).status==200",ok=False).returncode==0,"candidate-ready")
+        def ready():
+            state=self.cli("inspect","--format","{{.State.Status}}|{{.State.ExitCode}}",self.api).stdout.strip()
+            if state.startswith("exited|"):
+                output=self.cli("logs","--tail","10",self.api,ok=False)
+                message=(output.stderr+output.stdout).replace(self.password,"[fixture-password]").replace(self.service,"[fixture-proof]")
+                print("TACTICS_LAB_CANDIDATE_EXITED state="+state+" log="+message[-500:].replace("\n"," "),flush=True)
+                raise RuntimeError("candidate-exited-before-ready")
+            return self.exec(self.authority,"python3","-c",
+              "import urllib.request;assert urllib.request.urlopen('http://127.0.0.1:8080/api/ready',timeout=2).status==200",ok=False).returncode==0
+        self.wait(ready,"candidate-ready")
 
     def journey(self):
         self.stage="initial-A";self.start_api(self.a)
-        self.exec(self.authority,"python3","-I","-B","/fixture/authority.py","initial",SOURCE)
+        first=self.exec(self.authority,"python3","-I","-B","/fixture/authority.py","initial",SOURCE)
+        require(first.stdout.splitlines()==["TACTICS_LAB_INITIAL_CHECKPOINT_OK"],"initial-checkpoint-receipt")
+        print(first.stdout.strip(),flush=True)
         self.remove(self.api)
         self.stage="candidate-B";self.start_api(self.b)
-        self.exec(self.authority,"python3","-I","-B","/fixture/authority.py","candidate",SOURCE)
+        candidate=self.exec(self.authority,"python3","-I","-B","/fixture/authority.py","candidate",SOURCE)
+        require(candidate.stdout.splitlines()==["TACTICS_LAB_CANDIDATE_FRESHNESS_FAILURE_OK"],"candidate-failure-receipt")
+        print(candidate.stdout.strip(),flush=True)
         self.remove(self.api)
         self.stage="rollback-A";self.start_api(self.a)
         result=self.exec(self.authority,"python3","-I","-B","/fixture/authority.py","rollback",SOURCE)
@@ -253,6 +276,7 @@ if __name__=="__main__":
         finally:
             lab.cleanup()
     except Exception as exc:
-        print("TACTICS_LAB_BLOCKED stage="+lab.stage+" type="+type(exc).__name__,file=sys.stderr)
+        reason=str(exc) if isinstance(exc,RuntimeError) and str(exc).replace("-","").isalnum() and len(str(exc))<80 else type(exc).__name__
+        print("TACTICS_LAB_BLOCKED stage="+lab.stage+" reason="+reason,file=sys.stderr)
         raise SystemExit(1) from None
     print("TACTICS_LAB_OK signed_baseline=true lab_candidate_same_binary=true rollback=verified synthetic_auth=verified checkpoint=preserved no_live_service=true cleanup=verified",flush=True)
