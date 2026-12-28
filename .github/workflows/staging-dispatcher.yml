@@ -35,6 +35,7 @@ jobs:
       startsWith(github.event.comment.body, '/shadowops staging a1-staging-runtime-rootless ') ||
       startsWith(github.event.comment.body, '/shadowops staging a1-staging-runtime-dedicated ') ||
       startsWith(github.event.comment.body, '/shadowops staging a1-staging-runtime-control ') ||
+      startsWith(github.event.comment.body, '/shadowops staging a1-staging-fleet-census ') ||
       startsWith(github.event.comment.body, '/shadowops staging a1-staging-component-status ') ||
       startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-role-plan ') ||
       startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-role-prepare ') ||
