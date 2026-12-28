@@ -61,3 +61,23 @@ Bursts supersede: the game cancels its older export, and this workflow's
 concurrency group lets the running publication finish while only the newest
 request waits. This is deliberate and differs from the `queue: max` contract in
 `docs/game-deployment-queue.md`: intermediate builds are not wanted.
+
+## Tactics of Matthias: expand the same routine publisher
+
+After the first protected publication has proved the canonical source and
+guest denial, the owner dispatcher accepts the exact staging-only command
+
+```
+/shadowops staging backend-r2-update tactics-of-matthias <infra-main-sha> <new-source-main-sha> <currently-live-source-sha>
+```
+
+This reuses the same create-only R2/object and Worker-only transition as the
+existing Black Protocol updater, with current-main and explicit predecessor
+fences. It does not repeat first binding, modify Identity/DNS or touch A1.
+Tactics requires the existing signed-origin refusal and the protected relay
+guest refusal before and after the change. All Vite generations are preserved:
+the storage budget blocks instead of retiring anything under the Godot-specific
+retention rule. An ambiguous postflight is inspected, never blindly retried.
+A canonical receipt and guest denial are not authenticated gameplay proof.
+Black Protocol's existing entrypoint, retention and queued source handling
+remain unchanged. No production path is admitted.

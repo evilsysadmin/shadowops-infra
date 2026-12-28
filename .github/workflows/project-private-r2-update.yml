@@ -26,10 +26,16 @@ on:
       - 'tests/test_project_private_r2*.py'
   workflow_dispatch:
     inputs:
+      request_id:
+        required: false
+        type: string
+      infra_sha:
+        required: false
+        type: string
       project:
         description: Registered private R2 project
         type: choice
-        options: [shadowops-black-protocol]
+        options: [shadowops-black-protocol, tactics-of-matthias]
         required: true
       source_sha:
         description: Exact admitted source SHA of private release
@@ -73,9 +79,11 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       github.repository == 'evilsysadmin/shadowops-infra' &&
       github.ref == 'refs/heads/main' &&
-      github.actor == 'evilsysadmin' &&
       github.run_attempt == 1 &&
-      inputs.project == 'shadowops-black-protocol' &&
+      ((inputs.project == 'shadowops-black-protocol' && github.actor == 'evilsysadmin') ||
+       (inputs.project == 'tactics-of-matthias' && github.actor == 'github-actions[bot]' &&
+        github.triggering_actor == 'github-actions[bot]' && inputs.infra_sha == github.sha &&
+        vars.SHADOWOPS_LOCKED_ONBOARDING_ENABLED == 'enabled')) &&
       inputs.confirm == 'UPDATE_PRIVATE_R2_STAGING' &&
       vars.SHADOWOPS_REGISTERED_PAGES_APPLY == 'enabled'
     runs-on: ubuntu-24.04
@@ -84,6 +92,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      issues: read
     concurrency:
       group: shadowops-registered-pages-apply
       cancel-in-progress: false
@@ -99,6 +108,9 @@ jobs:
       - name: Publish exact newer private release without binding changes
         env:
           PROJECT: ${{ inputs.project }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
           SOURCE_SHA: ${{ inputs.source_sha }}
           PREVIOUS_SHA: ${{ inputs.previous_sha }}
           PRIVATE_R2_UPDATE_CONFIRM: ${{ inputs.confirm }}
