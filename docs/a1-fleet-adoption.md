@@ -388,3 +388,35 @@ observations through exact owner-fenced Git workflows, keep V1 until
 successful verification, and only then contract. Gate mutation and
 authenticated rollback remain **disabled**; this step only permits
 bounded observation of the two staging runtimes.
+
+
+## One common V2 observation from Git
+
+After the explicit owner-reviewed V2 bootstrap, the same existing owner
+dispatcher and OCI host-probe workflow can verify **both** staging runtimes:
+
+```
+/shadowops staging a1-staging-runtime-control-v2 <exact-infra-main-sha>
+```
+
+No manually supplied Chronicle source, image digest, run id or token. The
+read-only runner discovers the current public build, selects its newest
+unambiguous existing exact-name generation receipt, verifies the precise
+successful attempt, archive digest/bytes and reviewed wrapper via the
+existing evidence reader. No fallback to an older receipt on conflict.
+Only the resulting immutable release identity is sent to OCI, using a fixed
+bounded non-root program, previously verified host binding, exact installed
+V2 entry hash and common policy digest. That program calls the two exact
+read-only V2 operations and returns a compact finite receipt (no raw
+projected Docker metadata, credentials or gameplay data). Infra checks
+both observations against the independently expected identities and
+rechecks the original owner request and exact main before and after.
+The proof is read-only and does not settle a live gate or install anything.
+
+The old V1 observer remains unchanged, and the V2 route fails closed when
+the new operator has not been installed or differs. No automatic upstream
+fallback, no deployment, and no new token: only the workflow's existing
+ephemeral GitHub token with Actions read permission. After explicit
+bootstrap, observe V2 once and compare with the existing V1/Tactics
+receipt before contracting V1. State-changing gate adoption still requires
+exact real admission/backup/rollback proof and common gate participation.

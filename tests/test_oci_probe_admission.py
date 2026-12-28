@@ -96,7 +96,7 @@ class LiveProbeAdmission(unittest.TestCase):
 
     def test_chronicles_wrapper_probe_requires_manual_protected_main_and_fresh_sha(self):
         body = (ROOT / ".github/workflows/oci-host-probe.yml").read_text()
-        self.assertIn("options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe, staging-runtime-pilot, staging-runtime-rootless, staging-runtime-dedicated, staging-runtime-control, staging-component-status, staging-fleet-census, staging-shared-gate-pilot]", body)
+        self.assertIn("options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe, staging-runtime-pilot, staging-runtime-rootless, staging-runtime-dedicated, staging-runtime-control, staging-component-status, staging-fleet-census, staging-shared-gate-pilot, staging-runtime-control-v2]", body)
         self.assertIn("default: host", body)
         self.assertIn("if: inputs.probe == 'host'", body)
         self.assertIn("if: inputs.probe == 'chronicles-wrapper'", body)
@@ -121,6 +121,18 @@ class LiveProbeAdmission(unittest.TestCase):
         self.assertNotIn("sudo",step)
         dispatcher=(ROOT / ".github/workflows/staging-dispatcher.yml").read_text()
         self.assertIn("startsWith(github.event.comment.body, '/shadowops staging a1-staging-component-status ')",dispatcher)
+
+    def test_runtime_control_v2_requires_owner_exact_main_and_read_only(self):
+        body=(ROOT/".github/workflows/oci-host-probe.yml").read_text()
+        step=body.split("- name: Observe both staging runtimes through common V2 read-only control",1)[1].split("- name:",1)[0]
+        self.assertIn("if: inputs.probe == 'staging-runtime-control-v2'",step)
+        self.assertEqual(step.count("scripts/staging_dispatch.py runtime-control-v2-admission"),2)
+        self.assertLess(step.index("runtime-control-v2-admission"),step.index("scripts/oci_host_probe.py runtime-control-v2"))
+        self.assertLess(step.index("scripts/oci_host_probe.py runtime-control-v2"),step.rindex("runtime-control-v2-admission"))
+        self.assertIn("mutation_authorized=false",step)
+        self.assertNotIn("install-a1-runtime-control",step)
+        dispatcher=(ROOT/".github/workflows/staging-dispatcher.yml").read_text()
+        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging a1-staging-runtime-control-v2 ')",dispatcher)
 
     def test_fleet_census_requires_fixed_owner_admission_before_and_after(self):
         body=(ROOT / ".github/workflows/oci-host-probe.yml").read_text()
