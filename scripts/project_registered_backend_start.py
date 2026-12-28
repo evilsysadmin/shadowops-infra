@@ -97,11 +97,17 @@ def first_once(sdk,config,request,host,infra,source,digest,wrapper_sha,*,pause=t
     created=prepare.phase('first-submit-unverified-inspect',lambda:client.create_instance_agent_command(
         create_instance_agent_command_details=details,retry_strategy=sdk.retry.NoneRetryStrategy()).data)
     require(bool(getattr(created,'id',None)),'first-submit-unverified-inspect')
+    # Fixed public stage marker only; no command ID, provider output or secret.
+    # A subsequent read failure is not proof that the runtime did not start.
+    print('REGISTERED_BACKEND_FIRST_COMMAND_ACCEPTED',flush=True)
     deadline=clock()+1620
     while clock()<deadline:
         execution=prepare.phase('first-observation-unverified-inspect',lambda:client.get_instance_agent_command_execution(instance_agent_command_id=created.id,instance_id=instance).data)
         state=str(getattr(execution,'lifecycle_state','')).upper()
-        if state in prepare.TERMINAL:return exact_receipt(state,getattr(execution,'content',None),infra,source,digest)
+        if state in prepare.TERMINAL:
+            result=exact_receipt(state,getattr(execution,'content',None),infra,source,digest)
+            print('REGISTERED_BACKEND_FIRST_ROOT_VERIFIED',flush=True)
+            return result
         pause(5)
     raise prepare.Blocked('first-timeout-inspect-before-retry')
 
