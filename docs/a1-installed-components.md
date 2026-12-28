@@ -108,3 +108,18 @@ reconcile only the fixed reviewed target; a valid signature alone does not
 grant a new capability or permission to write production. Existing
 Chronicles legacy wrapper remains in place until the staging-only path
 has been independently verified.
+
+### Credential-free transport
+
+A separate protected-main job downloads the two already-verified public
+files from its own run and verifies the attestation again. It publishes only
+those two files in a SHA-named Infra release `a1-staging-components-<sha>`.
+Repositories and game release trains are untouched. A draft permits a
+resumable upload; existing assets must be exact and are never overwritten.
+A complete published release is verified and treated as an idempotent no-op.
+The tag and signed source SHA must match. This transport carries public Git
+source only, not a backup, database, private build or a deployment receipt.
+It requires only the ephemeral workflow token, no Cloudflare, OCI or new
+static secret. An A1 reader will be able to fetch both files anonymously
+and verify their bundle offline against fresh Sigstore trust roots. No
+host write is authorized by the transport itself.
