@@ -83,7 +83,7 @@ test('a live session streams exactly the pinned release with Godot isolation hea
  assert.equal(wasm.headers.get('Content-Type'),'application/wasm');
  assert.equal(wasm.headers.get('Cross-Origin-Embedder-Policy'),'require-corp');
  assert.equal(wasm.headers.get('Cross-Origin-Opener-Policy'),'same-origin');
- assert.match(wasm.headers.get('Cache-Control'),/no-store/);
+ assert.equal(wasm.headers.get('Cache-Control'),'private, no-cache, max-age=0, no-transform');
  assert.match(wasm.headers.get('Content-Security-Policy'),/'wasm-unsafe-eval'/);
  assert.deepEqual(Buffer.from(await wasm.arrayBuffer()),runtime('index.wasm'));
  const home=await gate.handle(await signed('/?shadowops=central'),env(r2),options);
@@ -339,4 +339,47 @@ finally:suite.tearDown()`,vdir],{cwd:root});
  assert.equal(forwarded.length,5);
  assert.equal((await relay.handle(request('/api/tactics/admin'),env,opts)).status,405);
  assert.equal(forwarded.length,5);
+});
+
+test('a kept engine or package is reused only after the gate says so',async()=>{
+ for(const file of ['index.wasm','index.pck']){
+  const r2=bucket(),path='/'+file;
+  const first=await gate.handle(await signed(path),env(r2),options);
+  const tag='"'+createHash('sha256').update(runtime(file)).digest('hex')+'"';
+  assert.equal(first.status,200);
+  assert.equal(first.headers.get('ETag'),tag);
+  assert.equal(first.headers.get('Accept-Ranges'),'none');
+  await first.arrayBuffer();
+  for(const held of [tag,'W/'+tag,'"old", '+tag]){
+   const again=await gate.handle(await signed(path,{headers:{'If-None-Match':held}}),env(r2),options);
+   assert.equal(again.status,304,held);assert.equal(again.body,null);
+   assert.equal(again.headers.get('ETag'),tag);
+   assert.equal(again.headers.get('Cache-Control'),'private, no-cache, max-age=0, no-transform');
+   assert.equal(again.headers.get('Cross-Origin-Embedder-Policy'),'require-corp');
+  }
+  const stale=await gate.handle(await signed(path,{headers:{'If-None-Match':'"old"'}}),env(r2),options);
+  assert.equal(stale.status,200);
+  assert.deepEqual(Buffer.from(await stale.arrayBuffer()),runtime(file));
+  // Revalidating never reads the object body.
+  assert.deepEqual(r2.reads.map(read=>read.split(' ')[0]),['GET','HEAD','HEAD','HEAD','GET']);
+  // A copy on disk is worth nothing without a live session.
+  const anonymous=await gate.handle(new Request(HOST+path,{headers:{'If-None-Match':tag}}),env(r2),options);
+  assert.equal(anonymous.status,401);
+  live=false;
+  try{
+   const revoked=await gate.handle(await signed(path,{headers:{'If-None-Match':tag}}),env(r2),options);
+   assert.equal(revoked.status,401);assert.match(revoked.headers.get('Cache-Control'),/no-store/);
+  }finally{live=true;}
+  assert.equal(r2.reads.length,5);
+ }
+});
+
+test('the page, loader and receipt are still never stored',async()=>{
+ for(const path of ['/?shadowops=central','/index.html','/index.js','/release.json']){
+  const answer=await gate.handle(await signed(path,{headers:{'If-None-Match':'"anything"'}}),env(),options);
+  assert.equal(answer.status,200,path);
+  assert.match(answer.headers.get('Cache-Control'),/no-store/,path);
+  assert.equal(answer.headers.get('ETag'),null,path);
+  await answer.arrayBuffer();
+ }
 });

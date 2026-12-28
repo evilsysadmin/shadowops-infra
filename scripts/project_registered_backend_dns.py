@@ -15,7 +15,12 @@ import project_registered_backend_journal as journal
 import project_registered_backend_provider as provider
 import staging_dispatch as dispatch
 
-PROJECT='tactics-of-matthias'
+PROJECT=backend.controlled_project(os.environ)
+SAVE=backend.PROFILES[PROJECT]==backend.SAVE_PROFILE
+HOST=('tactical' if SAVE else 'tactics')+'-api-staging.shadowops.dpdns.org'
+# The guest must reach the game's own refusal, and nothing else may answer.
+GUEST=('/api/save','GET') if SAVE else ('/api/tactics/runs','POST')
+PROBES=(GUEST,('/api/ready','GET'),('/api/release','GET'),('/','GET'))
 CONFIRM='PUBLISH_REGISTERED_STAGING_BACKEND_DNS'
 FIRST_WORKFLOW='.github/workflows/project-registered-backend-first.yml'
 
@@ -47,7 +52,7 @@ def admitted(env,*,now=None,call=dispatch.gh,ancestry=None):
             and repo.get('private') is False and repo.get('default_branch')=='main'
             and call('repos/evilsysadmin/'+PROJECT+'/git/ref/heads/main')['object']['sha']==source,'game-source-superseded')
     run=call(prefix+'/actions/runs/'+first_run)
-    match=re.fullmatch(r'Registered backend first tactics-of-matthias ([1-9][0-9]{0,18})',run.get('display_title',''))
+    match=re.fullmatch('Registered backend first '+re.escape(PROJECT)+' ([1-9][0-9]{0,18})',run.get('display_title',''))
     require(match is not None and run.get('id')==int(first_run) and run.get('event')=='workflow_dispatch'
             and run.get('path')==FIRST_WORKFLOW and type(run.get('run_attempt')) is int and run['run_attempt']==1
             and run.get('head_branch')=='main' and dispatch.SHA.fullmatch(run.get('head_sha',''))
@@ -105,13 +110,19 @@ def healthy(tunnel,owned):
     require(tunnel.configuration(owned)=='converged','tunnel-config-unverified')
 
 def status(host,path,method):
-    require(host=='tactics-api-staging.shadowops.dpdns.org','probe-host-unverified')
-    require((path,method) in (('/api/tactics/runs','POST'),('/api/ready','GET'),('/api/release','GET'),('/','GET')),'probe-path-unverified')
+    require(host==HOST,'probe-host-unverified')
+    require((path,method) in PROBES,'probe-path-unverified')
     opener=urllib.request.build_opener(backend.NoRedirect())
     req=urllib.request.Request('https://'+host+path,method=method,data=b'{}' if method=='POST' else None,
         headers={'User-Agent':'ShadowOps-Tactics-DNS-Guest/1.0','Accept':'application/json','Cache-Control':'no-cache',
                  **({'Content-Type':'application/json'} if method=='POST' else {})})
-    def observed(code,headers):
+    def observed(code,headers,body=b''):
+        if SAVE:
+            # Exact refusal of the save service; an edge page never matches it.
+            return code,(code==401 and headers is not None and body==b'{"error":"unauthorized"}'
+                and headers.get("X-Content-Type-Options")=="nosniff"
+                and headers.get("Content-Type","").split(";",1)[0].strip()=="application/json"
+                and headers.get("Cache-Control")=="no-store")
         # The signed-origin middleware emits its exact own marker before
         # Identity. A generic edge 403 is not evidence that the origin was reached.
         proof=(code==403 and headers is not None
@@ -122,13 +133,13 @@ def status(host,path,method):
     try:
         with opener.open(req,timeout=8) as r:return observed(r.status,r.headers)
     except urllib.error.HTTPError as error:
-        result=observed(error.code,error.headers);error.close();return result
+        result=observed(error.code,error.headers,error.read(129) if SAVE else b'');error.close();return result
     except (OSError,urllib.error.URLError):return 0,False
 
 def probe(host,fetch=status,*,pause=time.sleep):
-    expected=((403,True),(404,False),(404,False),(404,False))
+    expected=((401 if SAVE else 403,True),(404,False),(404,False),(404,False))
     for attempt in range(18):
-        observed=tuple(fetch(host,p,m) for p,m in (('/api/tactics/runs','POST'),('/api/ready','GET'),('/api/release','GET'),('/','GET')))
+        observed=tuple(fetch(host,p,m) for p,m in PROBES)
         if observed==expected:return True
         if any(200<=code<400 for code,_ in observed):break
         if attempt<17:pause(5)
@@ -183,7 +194,7 @@ def operate(env,*,admit=admitted,make_journal=journal.Journal,make_client=DNSCli
 def main():
     try:
         require(operate(os.environ) is True)
-        print('REGISTERED_BACKEND_DNS_OK project=tactics-of-matthias staging=true guest_denied=true private_paths_hidden=true frontend_published=false')
+        print('REGISTERED_BACKEND_DNS_OK project='+PROJECT+' staging=true guest_denied=true private_paths_hidden=true frontend_published=false')
         return 0
     except Blocked as error:
         # Fixed local stages only. No Cloudflare data or response bytes.

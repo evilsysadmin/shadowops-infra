@@ -5,6 +5,15 @@ on:
       - '.github/workflows/oci-host-probe.yml'
       - '.github/actions/setup-oci-sdk/**'
       - 'scripts/oci_host_probe.py'
+      - 'scripts/a1_runtime_shadow.py'
+      - 'tests/test_a1_runtime_shadow.py'
+      - 'config/a1-runtime-shadow/tactics-of-matthias.json'
+      - 'config/projects/tactics-of-matthias.json'
+      - 'config/registered-backends/tactics-of-matthias.json'
+      - 'scripts/a1_runtime_pilot_command.py'
+      - 'scripts/a1_runtime_rootless_command.py'
+      - 'tests/test_a1_runtime_rootless_command.py'
+      - 'tests/test_a1_runtime_pilot_command.py'
       - 'scripts/oci_production_host_candidate.py'
       - 'scripts/oci_production_host_load.py'
       - 'tests/test_oci_production_host_load.py'
@@ -13,6 +22,14 @@ on:
       - 'scripts/oci_control_plane.py'
       - 'tests/test_oci_host_probe.py'
       - 'tests/test_oci_probe_admission.py'
+      - 'scripts/staging_dispatch.py'
+      - 'host/a1-runtime-control.py'
+      - 'host/install-a1-runtime-control.py'
+      - 'host/a1-runtime-control.sudoers'
+      - 'scripts/a1_runtime_control_command.py'
+      - 'scripts/a1_runtime_adoption_observer.py'
+      - 'tests/test_a1_runtime_control.py'
+      - 'tests/test_staging_dispatch.py'
       - 'host/chronicles-api-deploy.py'
   push:
     branches: [main]
@@ -20,6 +37,15 @@ on:
       - '.github/workflows/oci-host-probe.yml'
       - '.github/actions/setup-oci-sdk/**'
       - 'scripts/oci_host_probe.py'
+      - 'scripts/a1_runtime_shadow.py'
+      - 'tests/test_a1_runtime_shadow.py'
+      - 'config/a1-runtime-shadow/tactics-of-matthias.json'
+      - 'config/projects/tactics-of-matthias.json'
+      - 'config/registered-backends/tactics-of-matthias.json'
+      - 'scripts/a1_runtime_pilot_command.py'
+      - 'scripts/a1_runtime_rootless_command.py'
+      - 'tests/test_a1_runtime_rootless_command.py'
+      - 'tests/test_a1_runtime_pilot_command.py'
       - 'scripts/oci_production_host_candidate.py'
       - 'scripts/oci_production_host_load.py'
       - 'tests/test_oci_production_host_load.py'
@@ -28,20 +54,28 @@ on:
       - 'scripts/oci_control_plane.py'
       - 'tests/test_oci_host_probe.py'
       - 'tests/test_oci_probe_admission.py'
+      - 'scripts/staging_dispatch.py'
+      - 'host/a1-runtime-control.py'
+      - 'host/install-a1-runtime-control.py'
+      - 'host/a1-runtime-control.sudoers'
+      - 'scripts/a1_runtime_control_command.py'
+      - 'scripts/a1_runtime_adoption_observer.py'
+      - 'tests/test_a1_runtime_control.py'
+      - 'tests/test_staging_dispatch.py'
   workflow_dispatch:
     inputs:
       probe:
-        description: Fixed, non-privileged A1 observation (never installs anything)
+        description: Fixed A1 observation (never installs or deploys anything)
         type: choice
-        options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load]
+        options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe, staging-runtime-pilot, staging-runtime-rootless, staging-runtime-dedicated, staging-runtime-control]
         default: host
         required: true
       request_id:
-        description: Correlation ID for production planning probes
+        description: Correlation ID for owner-admitted probes
         type: string
         required: false
       infra_sha:
-        description: Exact protected main SHA for production planning probes
+        description: Exact protected main SHA for owner-admitted probes
         type: string
         required: false
 
@@ -57,7 +91,12 @@ jobs:
       - name: Only host-probe and admission contracts
         run: |
           python3 -m unittest discover -s tests -p 'test_oci_host_probe.py' -v
+          python3 -B -m unittest discover -s tests -p 'test_a1_runtime_control.py' -v
+          python3 -m unittest discover -s tests -p 'test_a1_runtime_shadow.py' -v
+          python3 -m unittest discover -s tests -p 'test_a1_runtime_pilot_command.py' -v
+          python3 -m unittest discover -s tests -p 'test_a1_runtime_rootless_command.py' -v
           python3 -m unittest discover -s tests -p 'test_oci_probe_admission.py' -v
+          python3 -m unittest discover -s tests -p 'test_staging_dispatch.py' -v
           python3 -m unittest discover -s tests -p 'test_oci_production_host_candidate.py' -v
           python3 -m unittest discover -s tests -p 'test_oci_production_host_load.py' -v
       - run: python3 scripts/oci_host_probe.py self-test
@@ -71,6 +110,9 @@ jobs:
     concurrency:
       group: shadowops-oci-host-operations
       cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: read
     env:
       OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
       OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
@@ -190,3 +232,90 @@ jobs:
             exit 65
           }
           printf 'SHADOWOPS_A1_LOAD_RECEIPT request_id=%s infra_sha=%s production_admission=not-verified\n' "$REQUEST_ID" "$INFRA_SHA"
+
+      - name: Observe the fixed staging Tactics API locally without host mutation
+        if: inputs.probe == 'staging-runtime-observe'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/staging_dispatch.py runtime-observe-admission
+          result="$(python3 -B scripts/oci_host_probe.py runtime-observe)"
+          python3 -B scripts/staging_dispatch.py runtime-observe-admission
+          observation="${result%%$'\n'*}"
+          capability="${result#*$'\n'}"
+          [[ "$observation" != "$capability" && "$capability" == SHADOWOPS_A1_ROOTLESS_METADATA* ]]
+          printf '%s\n' "$observation" "$capability"
+          printf 'SHADOWOPS_A1_STAGING_RUNTIME_RECEIPT request_id=%s infra_sha=%s host_mutations=none\n' "$REQUEST_ID" "$INFRA_SHA"
+          printf '%s\n' "$observation" | python3 -B scripts/a1_runtime_shadow.py --request-id "$REQUEST_ID" --infra-sha "$INFRA_SHA"
+
+      - name: Run the pinned disposable non-root runtime rehearsal on A1
+        if: inputs.probe == 'staging-runtime-pilot'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/staging_dispatch.py runtime-pilot-admission
+          python3 -B scripts/oci_host_probe.py runtime-pilot
+          python3 -B scripts/staging_dispatch.py runtime-pilot-admission
+          printf 'SHADOWOPS_A1_STAGING_RUNTIME_PILOT_RECEIPT request_id=%s infra_sha=%s existing_services=not-modified\n' "$REQUEST_ID" "$INFRA_SHA"
+
+      - name: Run exact signed rootless fixture pair in a bounded temporary user unit
+        if: inputs.probe == 'staging-runtime-rootless'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/staging_dispatch.py runtime-rootless-admission
+          status=0
+          result="$(python3 -B scripts/oci_host_probe.py runtime-rootless)" || status=$?
+          python3 -B scripts/staging_dispatch.py runtime-rootless-admission
+          printf '%s\n' "$result"
+          [[ "$status" == 0 ]] || exit 1
+          printf 'SHADOWOPS_A1_STAGING_ROOTLESS_RECEIPT request_id=%s infra_sha=%s existing_services=not-modified\n' "$REQUEST_ID" "$INFRA_SHA"
+      - name: Run exact signed fixture pair through dedicated nonroot entry
+        if: inputs.probe == 'staging-runtime-dedicated'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/staging_dispatch.py runtime-dedicated-admission
+          status=0
+          result="$(python3 -B scripts/oci_host_probe.py runtime-dedicated)" || status=$?
+          python3 -B scripts/staging_dispatch.py runtime-dedicated-admission
+          printf '%s\n' "$result"
+          [[ "$status" == 0 ]] || exit 1
+          printf 'SHADOWOPS_A1_STAGING_DEDICATED_RECEIPT request_id=%s infra_sha=%s existing_services=not-modified\n' "$REQUEST_ID" "$INFRA_SHA"
+      - name: Observe registered predecessor through explicitly installed read-only control
+        if: inputs.probe == 'staging-runtime-control'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/staging_dispatch.py runtime-control-admission
+          status=0
+          result="$(python3 -B scripts/oci_host_probe.py runtime-control)" || status=$?
+          python3 -B scripts/staging_dispatch.py runtime-control-admission
+          printf '%s\n' "$result"
+          [[ "$status" == 0 ]] || exit 1
+          printf 'SHADOWOPS_RUNTIME_CONTROL_RECEIPT request_id=%s infra_sha=%s mutation_authorized=false\n' "$REQUEST_ID" "$INFRA_SHA"

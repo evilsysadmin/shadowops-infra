@@ -59,6 +59,158 @@ class TestFixedHostProbe(unittest.TestCase):
         self.assertNotIn("sudo", source)
         self.assertNotIn("docker compose up", source)
 
+    def test_runtime_pilot_fixed_nonroot_payload_and_explicit_integer_zero(self):
+        marker=f"SHADOWOPS_A1_RUNTIME_PILOT_OK revision={hp.PILOT_REVISION} tests=26 nonroot=true temp_cleanup=true"
+        sdk=HostSDK(output=marker)
+        captured=io.StringIO()
+        with redirect_stdout(captured):
+            hp.execute(sdk,cp.config_from_env(sdk,ENV),probe="runtime-pilot")
+        self.assertIn("host_mutations=temporary-fixture-only",captured.getvalue())
+        obj=sdk.invocations[0][1]["create_instance_agent_command_details"]
+        self.assertEqual(obj.kwargs["content"].kwargs["source"].kwargs["text"],hp.PILOT_COMMAND)
+        for code in (None,False,"0",1):
+            bad=HostSDK(output=marker,code=code)
+            with redirect_stdout(io.StringIO()),self.assertRaises(cp.InventoryError):
+                hp.execute(bad,cp.config_from_env(bad,ENV),probe="runtime-pilot")
+
+    def test_rootless_probe_uses_fixed_command_and_finite_block(self):
+        from a1_runtime_rootless_command import ROOTLESS_COMMAND, ACK, ROOTLESS_BLOCKED
+        sdk=HostSDK(output=ACK)
+        output=io.StringIO()
+        with redirect_stdout(output):
+            hp.execute(sdk,cp.config_from_env(sdk,ENV),probe="runtime-rootless")
+        self.assertEqual(output.getvalue().strip(),ACK)
+        obj=sdk.invocations[0][1]["create_instance_agent_command_details"]
+        self.assertEqual(obj.kwargs["content"].kwargs["source"].kwargs["text"],ROOTLESS_COMMAND)
+        self.assertEqual(obj.kwargs["execution_time_out_in_seconds"],340)
+        reason=ROOTLESS_BLOCKED+"user-manager-unavailable"
+        sdk=HostSDK(output=reason,code=1,lifecycle="FAILED")
+        output=io.StringIO()
+        with redirect_stdout(output),self.assertRaises(cp.InventoryError):
+            hp.execute(sdk,cp.config_from_env(sdk,ENV),probe="runtime-rootless")
+        self.assertEqual(output.getvalue().strip(),reason)
+
+    def test_dedicated_probe_uses_fixed_command_and_finite_block(self):
+        from a1_runtime_rootless_command import DEDICATED_COMMAND, PODMAN_ACK as ACK, PODMAN_BLOCKED as ROOTLESS_BLOCKED
+        sdk=HostSDK(output=ACK)
+        output=io.StringIO()
+        with redirect_stdout(output):
+            hp.execute(sdk,cp.config_from_env(sdk,ENV),probe="runtime-dedicated")
+        self.assertEqual(output.getvalue().strip(),ACK)
+        obj=sdk.invocations[0][1]["create_instance_agent_command_details"]
+        self.assertEqual(obj.kwargs["content"].kwargs["source"].kwargs["text"],DEDICATED_COMMAND)
+        self.assertEqual(obj.kwargs["execution_time_out_in_seconds"],340)
+        reason=ROOTLESS_BLOCKED+"podman-manager-unavailable"
+        sdk=HostSDK(output=reason,code=1,lifecycle="FAILED")
+        output=io.StringIO()
+        with redirect_stdout(output),self.assertRaises(cp.InventoryError):
+            hp.execute(sdk,cp.config_from_env(sdk,ENV),probe="runtime-dedicated")
+        self.assertEqual(output.getvalue().strip(),reason)
+
+    def test_runtime_control_fixed_command_and_finite_block(self):
+        import json
+        import a1_runtime_shadow as shadow
+        from a1_runtime_control_command import CONTROL_COMMAND, PREFIX, BLOCKED, expected_policy
+        spec=shadow.desired(root)
+        row={"schema":1,"project":spec["project"],"environment":"staging",
+             "source_sha":spec["source_sha"],"digest":spec["image_digest"],
+             "contract_digest":shadow.contract_digest(root),"runtime_projection":"matched","ready":True,
+             "publisher":"legacy-registered-backend","provenance":"not-verified","custody":"not-verified",
+             "authenticated_gameplay":"not-verified","mutation_authorized":False,"writes":0,
+             "policy_digest":expected_policy(root),"policy_sha":"a"*40,"first_release_infra_sha":"b"*40}
+        marker=PREFIX+json.dumps(row,sort_keys=True,separators=(",",":"))
+        sdk=HostSDK(output=marker)
+        out=io.StringIO()
+        with redirect_stdout(out):
+            hp.execute(sdk,cp.config_from_env(sdk,ENV),probe="runtime-control")
+        self.assertEqual(out.getvalue().strip(),marker)
+        obj=sdk.invocations[0][1]["create_instance_agent_command_details"]
+        self.assertEqual(obj.kwargs["content"].kwargs["source"].kwargs["text"],CONTROL_COMMAND)
+        for output,code,state,printed in [(BLOCKED,1,"FAILED",BLOCKED),
+                                         (marker+"\nsecret",0,"SUCCEEDED",""),
+                                         (marker,False,"SUCCEEDED","")]:
+            sdk=HostSDK(output=output,code=code,lifecycle=state)
+            out=io.StringIO()
+            with redirect_stdout(out),self.assertRaises(cp.InventoryError):
+                hp.execute(sdk,cp.config_from_env(sdk,ENV),probe="runtime-control")
+            self.assertEqual(out.getvalue().strip(),printed)
+
+    def test_runtime_observe_fixed_oci_command_and_attested_exit(self):
+        marker = "SHADOWOPS_A1_STAGING_RUNTIME_OBSERVED service=tactics-api source_sha=" + "a"*40 + " ready=true"
+        cap = "SHADOWOPS_A1_ROOTLESS_METADATA operator=nonroot docker=yes rootlesskit=no podman=no uidmap=no userns=yes docker_socket=absent podman_socket=absent"
+        marker += "\n" + cap
+        hp.assert_command_safe(hp.RUNTIME_OBSERVE_COMMAND)
+        for bad in (hp.RUNTIME_OBSERVE_COMMAND.replace("18083", "18081"), hp.RUNTIME_OBSERVE_COMMAND + "\necho any"):
+            with self.assertRaises(cp.InventoryError): hp.assert_command_safe(bad)
+        sdk=HostSDK(output=marker)
+        captured=io.StringIO()
+        with redirect_stdout(captured):
+            hp.execute(sdk,cp.config_from_env(sdk,ENV),probe="runtime-observe")
+        self.assertIn("image_attestation=not-verified authenticated_gameplay=not-verified host_mutations=none",captured.getvalue())
+        self.assertIn("candidate=not-observed runtime_use=not-verified host_mutations=none",captured.getvalue())
+        obj=sdk.invocations[0][1]["create_instance_agent_command_details"]
+        self.assertEqual(obj.kwargs["content"].kwargs["source"].kwargs["text"],hp.RUNTIME_OBSERVE_COMMAND)
+        for changes in ({"output": marker+"\nUNTRUSTED"},{"code":None},{"code":False},{"output":marker.replace("tactics-api","other-api")},{"output":marker.splitlines()[0]},{"output":marker.replace("operator=nonroot","operator=root")},{"output":marker.replace("docker_socket=absent","docker_socket=/run/docker.sock")}):
+            with self.subTest(changes=changes):
+                bad=HostSDK(output=changes.get("output",marker),code=changes.get("code",0))
+                out=io.StringIO()
+                with redirect_stdout(out),self.assertRaises(cp.InventoryError):
+                    hp.execute(bad,cp.config_from_env(bad,ENV),probe="runtime-observe")
+                self.assertEqual(out.getvalue(),"")
+
+    def test_runtime_observe_real_loopback_fixture_and_fails_closed_on_drift(self):
+        import json
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        import threading
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_): pass
+            def do_GET(self):
+                server=self.server
+                if self.path=="/api/ready":
+                    raw=b'{"ok":true}' if server.mode!="numeric" else b'{"ok":1}'
+                elif self.path=="/api/release":
+                    server.count+=1
+                    sha=("b" if server.mode=="drift" and server.count>1 else "a")*40
+                    raw=json.dumps({"service":"tactics-api","environment":"staging","source_sha":sha}).encode()
+                    if server.mode=="extra":raw=b'{"secret":"DO_NOT_PRINT"}'
+                    if server.mode=="duplicate":raw=b'{"service":"tactics-api","service":"tactics-api","environment":"staging","source_sha":"'+b'a'*40+b'"}'
+                    if server.mode=="redirect":
+                        self.send_response(302);self.send_header("Location","/api/ready");self.end_headers();return
+                else:
+                    self.send_error(404);return
+                self.send_response(200);self.send_header("Content-Length",str(len(raw)));self.end_headers();self.wfile.write(raw)
+        with HTTPServer(("127.0.0.1",0),Handler) as server:
+            thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            try:
+                command=hp.RUNTIME_OBSERVE_COMMAND.replace("18083",str(server.server_address[1]))
+                for mode in ("ok","drift","numeric","extra","duplicate","redirect"):
+                    server.count=0;server.mode=mode
+                    p=subprocess.run(["sh","-c",command],capture_output=True,text=True,timeout=10)
+                    if mode=="ok":
+                        self.assertEqual(p.returncode,0,p.stderr)
+                        self.assertIn("source_sha="+"a"*40,p.stdout)
+                        self.assertEqual(server.count,2)
+                        self.assertIn("operator=nonroot",p.stdout)
+                        self.assertIn("runtime_use=not-verified",hp.observed_runtime_with_capability(p.stdout))
+                    else:
+                        self.assertNotEqual(p.returncode,0,mode)
+                        self.assertEqual(p.stdout,"")
+                        self.assertNotIn("DO_NOT_PRINT",p.stderr)
+            finally:
+                server.shutdown();thread.join(timeout=5)
+
+    def test_rootless_metadata_is_never_runtime_authorization(self):
+        marker = "SHADOWOPS_A1_STAGING_RUNTIME_OBSERVED service=tactics-api source_sha=" + "a"*40 + " ready=true\n"
+        cap = "SHADOWOPS_A1_ROOTLESS_METADATA operator=nonroot docker=yes rootlesskit=yes podman=no uidmap=yes userns=yes docker_socket=absent podman_socket=absent"
+        for text, expected in ((cap,"tools-only"),(cap.replace("docker_socket=absent","docker_socket=present"),"owned-socket-observed"),(cap.replace("docker_socket=absent","docker_socket=unsafe"),"unverified"),(cap.replace("userns=yes","userns=no"),"not-observed")):
+            result = hp.observed_runtime_with_capability(marker+text)
+            self.assertIn("candidate="+expected+" runtime_use=not-verified host_mutations=none",result)
+        self.assertNotIn("docker.sock",hp.RUNTIME_OBSERVE_COMMAND.replace("'docker.sock'",""))
+        self.assertNotIn("socket.connect",hp.RUNTIME_OBSERVE_COMMAND)
+        self.assertNotIn("subprocess",hp.RUNTIME_OBSERVE_COMMAND)
+        self.assertNotIn("sudo ",hp.RUNTIME_OBSERVE_COMMAND)
+        self.assertLessEqual(len(hp.RUNTIME_OBSERVE_COMMAND.encode()),4096)
+
     def test_refuse_failed_or_missing_result(self):
         for change in ({"lifecycle": "FAILED"}, {"code": 1},
                        {"output": "untrusted output\\n"},

@@ -18,6 +18,9 @@ jobs:
           node-version: '22'
       - run: node scripts/validate-compose.mjs
 
+      - name: A1 registered predecessor adoption projection (offline)
+        run: python3 -B -m unittest discover -s tests -p test_a1_runtime_adoption_observer.py -v
+
       - name: Owner-only staging dispatcher contracts (offline)
         run: python3 -B -m unittest discover -s tests -p test_staging_dispatch.py -v
 
@@ -47,6 +50,11 @@ jobs:
 
       - name: A1 Atlas inventory, private config doctor and canonical plan (offline)
         run: python3 -B -m unittest discover -s tests -p 'test_a1_atlas_*.py' -v
+
+      - name: A1 shared runtime reconciliation simulation (offline)
+        run: |
+          python3 -B -m unittest discover -s tests -p 'test_a1_runtime_*.py' -v
+          python3 -B scripts/a1_runtime_reconcile.py tests/fixtures/a1-runtime/prepare.json
 
       - name: ShadowOps Identity P0 isolation contracts (no secrets/network)
         run: python3 -m unittest discover -s tests -p 'test_identity_platform_contract.py' -v

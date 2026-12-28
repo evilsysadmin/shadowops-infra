@@ -237,15 +237,39 @@ def verify_identity_backup(path: Path = Path('/var/lib/shadowops/identity-stagin
         raise ReleaseError('A recent verified Identity staging backup is required') from None
 
 
+def identity_lifecycle_exposed(state: Path) -> bool:
+    """Use the shared one-way Atlas lifecycle marker, not wrapper existence."""
+    marker = state / 'lifecycle-v3-exposed'
+    try:
+        marker.lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        raise ReleaseError('Identity lifecycle backup mode unavailable') from None
+    # The shared root-installed reader validates the exact marker bytes, owner,
+    # mode, link count and inode. No fallback on a malformed or vanished marker.
+    try:
+        check_root_file(Path('/usr/local/lib/shadowops/identity_staging_atlas_admission.py'))
+        from identity_staging_atlas_admission import lifecycle_exposed
+        if not lifecycle_exposed(state):
+            raise ValueError('Lifecycle marker moved')
+    except Exception:
+        raise ReleaseError('Identity lifecycle backup mode unavailable') from None
+    return True
+
+
 def verify_active_identity_backup(
     state: Path = Path('/var/lib/shadowops/identity-staging'), *,
     runner: Callable = subprocess.run,
 ) -> None:
     """Use Identity's root-owned takeover marker; never fall back from Atlas."""
+    lifecycle = identity_lifecycle_exposed(state)
     marker = state / 'atlas-active'
     try:
         metadata = marker.lstat()
     except FileNotFoundError:
+        if lifecycle:
+            raise ReleaseError('Identity lifecycle marker requires Atlas mode')
         verify_identity_backup(state / 'last-backup.json')
         return
     except OSError:
@@ -255,14 +279,17 @@ def verify_active_identity_backup(
     if (not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != 0
             or metadata.st_mode & 0o077):
         raise ReleaseError('Identity staging backup mode unavailable')
-    wrapper = Path('/usr/local/sbin/shadowops-identity-atlas-backup')
+    wrapper = Path('/usr/local/sbin/shadowops-identity-atlas-backup-v3' if lifecycle
+                   else '/usr/local/sbin/shadowops-identity-atlas-backup')
     check_root_file(wrapper)
     try:
         result = runner([str(wrapper), 'verify'], capture_output=True,
                         text=True, timeout=60,
                         env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin'})
-        if (result.returncode != 0
-                or result.stdout.strip() != 'IDENTITY_ATLAS_STAGING_BACKUP_VERIFIED'):
+        marker = result.stdout.strip()
+        verified = (re.fullmatch(r'IDENTITY_ATLAS_LIFECYCLE_V3_VERIFIED reader_sha=[a-f0-9]{40} backup_sha256=[a-f0-9]{64}', marker)
+                    if lifecycle else marker == 'IDENTITY_ATLAS_STAGING_BACKUP_VERIFIED')
+        if result.returncode != 0 or not verified:
             raise ReleaseError('A recent authenticated Atlas Identity staging backup is required')
     except (OSError, subprocess.SubprocessError):
         raise ReleaseError('A recent authenticated Atlas Identity staging backup is required') from None
