@@ -81,3 +81,17 @@ retention rule. An ambiguous postflight is inspected, never blindly retried.
 A canonical receipt and guest denial are not authenticated gameplay proof.
 Black Protocol's existing entrypoint, retention and queued source handling
 remain unchanged. No production path is admitted.
+
+### Live authenticated Tactics proof
+
+The fixed owner dispatcher accepts
+`/shadowops staging tactics-browser-verify <infra-main-sha> <source-main-sha> <release-id>`.
+The existing staging `portal_e2e` fixture logs in through the real Identity,
+opens the canonical game on desktop and a fresh mobile browser, checks the
+same server-assigned campaign/checkpoint without submitting any game action,
+and validates the exact protected release-notes digest. The app itself may
+create the fixture's default campaign on first access. Both sessions log out
+and close. No raw account, checkpoint, cookie, credential, screenshot, trace or
+browser state is logged or uploaded. This is separate from deployment,
+provides no mutation permission for production, and can be repeated after
+a new release without republishing it.
