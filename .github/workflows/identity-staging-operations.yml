@@ -181,6 +181,7 @@ jobs:
     concurrency:
       group: shadowops-oci-host-operations
       cancel-in-progress: false
+      queue: max
     env:
       OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
       OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
@@ -229,6 +230,7 @@ jobs:
     concurrency:
       group: shadowops-oci-host-operations
       cancel-in-progress: false
+      queue: max
     env:
       OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
       OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
@@ -265,6 +267,7 @@ jobs:
     concurrency:
       group: shadowops-oci-host-operations
       cancel-in-progress: false
+      queue: max
     env:
       IDENTITY_STAGING_CKA: ${{ inputs.cka_consumer || 'preserve' }}
       IDENTITY_STAGING_FOOTBALL: ${{ inputs.football_consumer || 'preserve' }}
@@ -301,6 +304,7 @@ jobs:
     concurrency:
       group: shadowops-oci-host-operations
       cancel-in-progress: false
+      queue: max
     env:
       OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
       OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
@@ -361,6 +365,7 @@ jobs:
     concurrency:
       group: shadowops-oci-host-operations
       cancel-in-progress: false
+      queue: max
     env:
       OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
       OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
@@ -389,6 +394,7 @@ jobs:
     concurrency:
       group: shadowops-oci-host-operations
       cancel-in-progress: false
+      queue: max
     env:
       OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
       OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
@@ -415,6 +421,7 @@ jobs:
     concurrency:
       group: shadowops-oci-host-operations
       cancel-in-progress: false
+      queue: max
     env:
       OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
       OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
@@ -440,6 +447,7 @@ jobs:
     concurrency:
       group: shadowops-oci-host-operations
       cancel-in-progress: false
+      queue: max
     env:
       OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
       OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
@@ -463,6 +471,7 @@ jobs:
     concurrency:
       group: shadowops-oci-host-operations
       cancel-in-progress: false
+      queue: max
     env:
       OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
       OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
@@ -592,6 +601,7 @@ jobs:
     concurrency:
       group: shadowops-oci-host-operations
       cancel-in-progress: false
+      queue: max
     env:
       OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
       OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
@@ -617,6 +627,7 @@ jobs:
     concurrency:
       group: shadowops-oci-host-operations
       cancel-in-progress: false
+      queue: max
     env:
       OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
       OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
@@ -646,6 +657,7 @@ jobs:
     concurrency:
       group: shadowops-oci-host-operations
       cancel-in-progress: false
+      queue: max
     env:
       OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
       OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
@@ -690,6 +702,7 @@ jobs:
     concurrency:
       group: shadowops-oci-host-operations
       cancel-in-progress: false
+      queue: max
     env:
       OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
       OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
@@ -738,6 +751,7 @@ jobs:
     concurrency:
       group: shadowops-oci-host-operations
       cancel-in-progress: false
+      queue: max
     env:
       OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
       OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
@@ -792,6 +806,7 @@ jobs:
     concurrency:
       group: shadowops-oci-host-operations
       cancel-in-progress: false
+      queue: max
     env:
       OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
       OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}

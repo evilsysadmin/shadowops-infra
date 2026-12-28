@@ -420,3 +420,39 @@ ephemeral GitHub token with Actions read permission. After explicit
 bootstrap, observe V2 once and compare with the existing V1/Tactics
 receipt before contracting V1. State-changing gate adoption still requires
 exact real admission/backup/rollback proof and common gate participation.
+
+
+## Existing host queue: prevent staging jobs from evicting each other
+
+The actual V2 fleet observation [52396124060](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52396124060)
+passed at 22:13:33 UTC (request 8165892805, Infra `6c63139`);
+Tactics `c8b826d` and Chronicles `ff8b47e` exact running images and
+contracts matched, policy digest `1429f593…`, writes zero.
+The new common reader is operating without SSH; this proves observation,
+not live shared mutation admission.
+
+At the same Infra revision the literal `shadowops-oci-host-operations`
+group has 38 jobs across 22 workflows; every job used default
+`queue: single` and disabled in-progress cancellation. GitHub's
+[documented queue semantics](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+allow a newly queued job to replace an already pending one in this mode.
+Historical actual [Chronicles API run 49784771869](https://github.com/evilsysadmin/shadowops-infra/actions/runs/49784771869)
+and [Identity fingerprint run 51367908552](https://github.com/evilsysadmin/shadowops-infra/actions/runs/51367908552)
+had cancelled host jobs with no executed steps after successful preceding
+jobs. This is compatible with queue eviction, not definitive proof of the
+cause of those specific cancellations.
+
+Expand 32 jobs in 18 staging/read-only workflows to `queue: max` while
+retaining exactly the same concurrency group, active-job cancellation
+policy, credentials, source fences, env, and deployment commands. This
+retains more pending operations subject to the platform's finite queue
+limit; old exact-main/owner requests still fail closed when superseded.
+CI inventories new group members and forbids silent single-queue or
+active-job-cancellation drift. Six existing jobs explicitly excluded:
+two mixed staging/production Chronicles API jobs and four CKA lab/account/
+retirement jobs. They retain their original queue policy, so shared-group
+eviction is not fully eliminated; separately review that scope rather
+than implicitly change production or unrelated lab semantics. The group
+is repository-local and is not the durable host lock or proof that
+Chess's separate watcher participates. Live stateful cutover still NO-GO
+until actual shared mutation/rollback evidence.
