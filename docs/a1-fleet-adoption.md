@@ -148,3 +148,25 @@ runtime proof and existing protected frontend publication. NO-GO for moving
 active stateful services to a new publisher: cross-repository gate participation,
 actual A1 resource isolation and exact recovery custody are not yet proven.
 No existing writer or root policy is replaced by the rehearsal.
+
+## Decouple Tactical save-image lineage from frontend iteration
+
+The existing read-only backend plan previously required the source to equal
+current game main. Tactical's signed API candidate `1e81d8d` was actually
+published in [52180937475](https://github.com/evilsysadmin/tactical-shadowops/actions/runs/52180937475),
+digest `67e3e4f…`. At frontend main `9a6eba8`, the full commit comparison
+was incomplete (300 file records), but exact immutable Git trees showed the
+server subtree, copied operative roster/identity modules, image/save CI
+workflows and Docker ignore inputs unchanged. Rebuilding the backend merely
+because art or frontend code moved main would be needless toil.
+
+The **read-only plan** may now observe a signed Tactical backend candidate
+that is an exact ancestor of protected current main, provided the fixed
+backend build and CI input tree identities match. It queries immutable,
+nonrecursive Git tree objects along the reviewed paths, rejects truncated,
+missing required, symlink or ambiguous evidence, verifies the exact signed
+image digest and rechecks lineage before/after. An actual changed backend
+input blocks it. The Tactics path remains exact-main. All existing mutation
+and deployment gates retain their exact-main requirements. The result is
+planning evidence only, not permission to provision or activate Tactical's
+deferred save backend.
