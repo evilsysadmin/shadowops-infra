@@ -56,7 +56,7 @@ class Lab:
         self.volume="tactics-mongo-"+self.key+"-data"
         self.copy="tactics-copy-"+self.key
         self.created=set()
-        self.images=[]
+        self.owned_image_ids=[]
         self.stage="init"
         self.password=secrets.token_hex(20)
         self.service="soc1_"+base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("=")
@@ -73,6 +73,15 @@ class Lab:
 
     def cli(self,*args,timeout=60,ok=True):
         return self.run([*self.base.command,*args],timeout,ok)
+
+    def record_image(self,ref):
+        iid=pod.image_id(self.cli("image","inspect","--format","{{.Id}}",ref).stdout.strip()).removeprefix("sha256:")
+        if iid not in self.owned_image_ids:self.owned_image_ids.append(iid)
+        return iid
+
+    def pull(self,ref,timeout):
+        self.cli("pull","--platform=linux/arm64",ref,timeout=timeout)
+        return self.record_image(ref)
 
     def verify_image(self):
         manifest=FIXTURES/"api-manifest.json";bundle=FIXTURES/"api-bundle.json"
@@ -93,17 +102,16 @@ class Lab:
                     subject.get("name")==IMAGE and subject.get("digest",{}).get("sha256")==DIGEST[7:] for subject in statement["subject"])
         require(found,"exact-source-signer-subject-unverified")
         self.ref=IMAGE+"@"+DIGEST
-        self.cli("pull","--platform=linux/arm64",self.ref,timeout=120)
+        self.pull(self.ref,timeout=120)
         out=self.cli("image","inspect","--format",
             '{{.Id}}|{{.Os}}/{{.Architecture}}|{{.Config.User}}|{{index .Config.Labels "org.opencontainers.image.revision"}}|{{join .RepoDigests ","}}',self.ref).stdout.strip()
         iid,*labels,digests=out.split("|")
         require(labels==["linux/arm64","65532:65532",SOURCE] and self.ref in digests.split(","),"signed-image-readback")
         self.a=pod.image_id(iid).removeprefix("sha256:")
-        self.images.append(self.ref)
         print("TACTICS_LAB_SIGNED_NATIVE_IMAGE_VERIFIED source_sha="+SOURCE,flush=True)
 
     def package(self):
-        flags=["run","--rm","--network=none","--pull=never","--read-only","--cap-drop=ALL","--security-opt=no-new-privileges",
+        flags=["run","--rm","--image-volume=ignore","--network=none","--pull=never","--read-only","--cap-drop=ALL","--security-opt=no-new-privileges",
                "--memory=128m","--pids-limit=32","--cpus=0.25"]
         good=self.cli(*flags,self.a,"check-package")
         require("TACTICS_IMAGE_CONTENT_OK source_sha="+SOURCE in good.stderr+good.stdout,"actual-package-check")
@@ -112,12 +120,11 @@ class Lab:
         print("TACTICS_LAB_SIGNED_PACKAGE_FAIL_CLOSED_OK",flush=True)
         # Create without an argv override; check-package is only the earlier
         # inspection command and must not become the candidate's default CMD.
-        self.cli("create","--name",self.copy,"--network=none","--pull=never",self.a)
+        self.cli("create","--name",self.copy,"--image-volume=ignore","--network=none","--pull=never",self.a)
         self.created.add(self.copy)
         self.cli("commit","--change","LABEL io.shadowops.lab=rollback-only",self.copy,"localhost/tactics-rehearsal-b:"+self.key,timeout=90)
         self.bref="localhost/tactics-rehearsal-b:"+self.key
-        self.images.append(self.bref)
-        self.b=pod.image_id(self.cli("image","inspect","--format","{{.Id}}",self.bref).stdout.strip()).removeprefix("sha256:")
+        self.b=self.record_image(self.bref)
         require(self.a!=self.b,"distinct-local-candidate")
         def config(iid):
             data=json.loads(self.cli("image","inspect",iid).stdout)[0]["Config"]
@@ -162,7 +169,7 @@ class Lab:
         ca_key.unlink()
 
     def add(self,name,*args):
-        self.cli("run","-d","--name",name,"--pull=never",*args,timeout=60)
+        self.cli("run","-d","--name",name,"--image-volume=ignore","--pull=never",*args,timeout=60)
         self.created.add(name)
 
     def remove(self,name):
@@ -182,7 +189,7 @@ class Lab:
     def infra(self):
         self.prepare_fixture()
         for ref in (PYTHON,MONGO):
-            self.cli("pull","--platform=linux/arm64",ref,timeout=150);self.images.append(ref)
+            self.pull(ref,timeout=150)
         # One network namespace, loopback only; share it with the other
         # two containers. Custom resolver never forwards unknown names.
         self.add(self.authority,"--network=none","--read-only","--tmpfs","/tmp:rw,noexec,nosuid,nodev,size=16m",
@@ -260,9 +267,20 @@ class Lab:
     def cleanup(self):
         for name in (self.api,self.mongo,self.authority,self.copy):self.remove(name)
         if self.cli("volume","exists",self.volume,ok=False).returncode==0:self.cli("volume","rm",self.volume)
-        for image in reversed(self.images):self.cli("image","rm",image)
-        require(not self.cli("ps","-aq").stdout.strip() and not self.cli("volume","ls","-q").stdout.strip()
-                and not self.cli("images","-aq").stdout.strip(),"private-store-cleanup")
+        containers=self.cli("ps","-aq").stdout.split()
+        volumes=self.cli("volume","ls","-q").stdout.split()
+        require(not containers and not volumes,"private-container-or-volume-cleanup")
+        # Mongo declares /data/configdb as an image volume. All runs ignore
+        # implicit image volumes; only the explicitly owned DB volume exists.
+        # Remove only recorded IDs in the empty-at-start isolated graph.
+        def remaining():
+            return {pod.image_id(i).removeprefix("sha256:") for i in
+                    self.cli("images","--no-trunc","-aq").stdout.split()}
+        pending=remaining()
+        require(pending <= set(self.owned_image_ids),"private-store-unowned-image")
+        for iid in reversed(self.owned_image_ids):
+            if iid in pending:self.cli("image","rm","--force",iid)
+        require(not remaining(),"private-image-cleanup")
         shutil.rmtree(self.root);shutil.rmtree(self.runtime)
 
 if __name__=="__main__":
