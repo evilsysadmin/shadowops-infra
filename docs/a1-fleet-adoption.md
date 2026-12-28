@@ -321,3 +321,37 @@ corrupt/old-attempt/skipped-step/production/incorrect-image examples. No
 new artifact, gameplay test, secret, workflow or host permission is needed;
 reuse the existing authenticated source runner and fixed reader when the
 reviewed admission and runtime-observer integration is complete.
+
+
+## Candidate: reuse the bounded host runtime observation
+
+The existing root read-only runtime-control entry on A1 is explicitly
+scoped to `observe-registered tactics-of-matthias`. It must not be used
+to read another runtime by bypassing its installed policy. Prepare the
+fixed Chronicles projection as a library for the **same future common
+reader**, not another per-game operator or root shell.
+
+`a1_chronicles_runtime_observer.py` reuses the already-reviewed projected
+Docker inspect/listing functions and shared reserved-port guard. It checks
+exact Chronicle API and tunnel container identity, immutable image reference
+and actual image ID/RepoDigests, architecture and source revision label,
+fixed staging resource/network/loopback/security constraints, the root-local
+verified deployment marker and retained signed component slot. Loopback
+health/ready and release source must pass; a second full projection must
+match the first, covering runtime replacement during observation. It returns
+only the exact admitted release identity, not raw Docker output, Env, config,
+credentials, provider data or authenticated player data. The fixed future
+root-reader function acquires existing ordinary component and service locks
+read-only/shared (never creates a missing lock), in the same order as the
+publisher. A future globally gated call must acquire the global lock first.
+
+The existing installed Tactics reader, policy fingerprint, sudoers,
+controller and manifest are deliberately unchanged. Tests use disposable
+signed slots, projected Docker fixtures, fixed loopback response checks and
+real lock contention. This is executable read-only library code, not a live
+Chronicles receipt. Enabling it requires one reviewed common-reader policy
+transition preserving the existing Tactics operation, exact hash/policy
+admission and fixed Chronicle-only read capability, not generic privilege
+or repeated per-game bootstraps. The signed controller does not allow
+self-extension of its trusted root policy. No actual runtime mutation or
+production change is authorized by this library.
