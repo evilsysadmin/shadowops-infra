@@ -6,6 +6,11 @@ on:
       - 'scripts/a1_component_consumer.py'
       - 'scripts/a1_release_gate.py'
       - 'scripts/chronicles_a1_release_evidence.py'
+      - 'scripts/a1_chronicles_runtime_observer.py'
+      - 'tests/test_a1_chronicles_runtime_observer.py'
+      - 'scripts/a1_runtime_adoption_observer.py'
+      - 'scripts/shared_a1_host_guard.py'
+      - 'compose.api.staging.yaml'
       - 'scripts/chronicles_staging_receipt.py'
       - 'tests/test_chronicles_a1_release_evidence.py'
       - 'tests/test_a1_release_gate.py'
@@ -23,6 +28,11 @@ on:
       - 'scripts/a1_component_consumer.py'
       - 'scripts/a1_release_gate.py'
       - 'scripts/chronicles_a1_release_evidence.py'
+      - 'scripts/a1_chronicles_runtime_observer.py'
+      - 'tests/test_a1_chronicles_runtime_observer.py'
+      - 'scripts/a1_runtime_adoption_observer.py'
+      - 'scripts/shared_a1_host_guard.py'
+      - 'compose.api.staging.yaml'
       - 'scripts/chronicles_staging_receipt.py'
       - 'tests/test_chronicles_a1_release_evidence.py'
       - 'tests/test_a1_release_gate.py'
@@ -46,6 +56,7 @@ jobs:
       - run: python3 -B -m unittest discover -s tests -p test_a1_component_consumer.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_release_gate.py -v
       - run: python3 -B -m unittest discover -s tests -p test_chronicles_a1_release_evidence.py -v
+      - run: python3 -B -m unittest discover -s tests -p test_a1_chronicles_runtime_observer.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_component_bootstrap.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_component_manifest.py -v
       - name: Verify the exact sudo argument scope on a disposable runner
