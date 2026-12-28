@@ -27,6 +27,7 @@ jobs:
             git fetch --no-tags --depth=1 origin "$A1_BASE_SHA"
           fi
           python3 -B -m unittest discover -s tests -p test_a1_component_manifest.py -v
+          python3 -B -m unittest discover -s tests -p test_a1_component_install_rehearsal.py -v
           python3 -B scripts/a1_component_manifest.py --base "$A1_BASE_SHA" --head "$A1_HEAD_SHA"
       - uses: actions/setup-node@v4
         with:
