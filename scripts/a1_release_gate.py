@@ -131,6 +131,8 @@ class Journal:
             require(tx["candidate"]["generation"] > prior["candidate"]["generation"]
                     and tx["predecessor"] == prior["candidate" if last["outcome"] == "committed"
                                                        else "predecessor"], "stale-or-unrelated-generation")
+            require(any(tx["candidate"][k] != prior["candidate"][k] for k in
+                        ("source_sha", "image_digest", "contract_digest")), "same-terminal-release-no-replay")
 
     def _save(self, data):
         raw = component.canonical(data)

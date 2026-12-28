@@ -271,7 +271,8 @@ actual release, health and authenticated journey before releasing the global
 intent; wrong, missing, stale or uncertain evidence blocks. A killed or
 failed publisher retains the applying intent. Recovery observes exact
 candidate or predecessor; it never blindly replays apply or rollback.
-Generation lineage prohibits retry of a failed or already settled release.
+Generation lineage prohibits retry of a failed or already settled release,
+including the same immutable identities disguised as a newer generation.
 Only the Chronicle adapter calls its existing publisher; the other fixed
 lane names reserve journal identity, not authorization or executable routes.
 

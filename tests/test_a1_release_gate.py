@@ -87,6 +87,8 @@ class GateTest(unittest.TestCase):
             self.assertEqual(publisher.call_count,1)
             self.assertEqual(self.gate.settle(self.tx,verify_actual=lambda t:self.verify(t,"rolled-back")),"rolled-back")
             with self.assertRaises(p.Blocked):self.apply()
+            repeated=g.transaction("chronicles-api",release(3,"b"),release(1,"a"))
+            with self.assertRaises(p.Blocked):self.apply(repeated)
 
     def test_predecessor_admission_and_lane_before_publisher(self):
         with patch.object(c,"deploy_staging",side_effect=AssertionError):
