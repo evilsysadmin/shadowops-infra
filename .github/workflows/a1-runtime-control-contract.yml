@@ -56,10 +56,10 @@ jobs:
           files={name:(root/name).read_bytes() for name in control.FILES}
           wrapper=(root/"host/a1-runtime-control.py").read_bytes()
           rule=(root/"host/a1-runtime-control.sudoers").read_bytes()
-          expected=control.fingerprint(installer.manifest(source,wrapper,files))
+          expected=control.fingerprint(installer.manifest(source,wrapper,files),control.contract_for(root))
           args=((installer.LIB,installer.ENTRY,installer.SUDOERS),source,wrapper,rule,files)
-          assert installer.install(*args,verify=lambda:control.verify_policy()==(source,expected))=="installed"
-          assert installer.install(*args,verify=lambda:control.verify_policy()==(source,expected))=="already-installed"
+          assert installer.install(*args,verify=lambda:control.verify_policy()==(source,expected),scope=installer.scope_verified)=="installed"
+          assert installer.install(*args,verify=lambda:control.verify_policy()==(source,expected),scope=installer.scope_verified)=="already-installed"
           PY
           sudo -n -l -U ocarun /usr/local/sbin/shadowops-runtime-control observe-registered tactics-of-matthias >/dev/null
           for operation in 'exec id' 'observe-registered tactical-shadowops' 'observe-registered tactics-of-matthias extra'; do

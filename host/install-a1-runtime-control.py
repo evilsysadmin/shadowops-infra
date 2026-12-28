@@ -157,7 +157,18 @@ def sudoers_ok(data):
         return subprocess.run(["/usr/sbin/visudo","-cf",stream.name],env=ENV,capture_output=True,timeout=30).returncode==0
 
 
-def install(paths,source,wrapper,rule,files,*,check=trusted,valid_rule=sudoers_ok,verify=lambda:True):
+def scope_verified():
+    def permitted(args):
+        result=subprocess.run(["/usr/bin/sudo","-n","-l","-U","ocarun",str(ENTRY),*args],
+                              env=ENV,capture_output=True,timeout=30)
+        return result.returncode==0
+    return (permitted(["observe-registered","tactics-of-matthias"]) and
+            not any(permitted(args) for args in (["observe-registered","tactical-shadowops"],
+                    ["observe-registered","tactics-of-matthias","extra"],["exec","id"])))
+
+
+def install(paths,source,wrapper,rule,files,*,check=trusted,valid_rule=sudoers_ok,
+            verify=lambda:True,scope=lambda:True):
     library,entry,sudoers=paths
     entries={**files,"manifest.json":(json.dumps(manifest(source,wrapper,files),sort_keys=True)+"\n").encode()}
     for path in paths:check(path.parent,directory=True)
@@ -173,7 +184,16 @@ def install(paths,source,wrapper,rule,files,*,check=trusted,valid_rule=sudoers_o
     # Verify the exact installed boundary before granting any new capability.
     require(verify() is True,"installed-boundary-unverified")
     if not present[2]:atomic_file(sudoers,rule,0o440)
-    same_file(sudoers,rule,0o440,check)
+    try:
+        same_file(sudoers,rule,0o440,check)
+        require(scope() is True,"actual-sudo-scope-unverified")
+    except Exception:
+        if not present[2]:
+            # Remove only the exact newly installed delegation; never edit
+            # any other pre-existing policy. Valid code remains resumable.
+            same_file(sudoers,rule,0o440,check)
+            sudoers.unlink();sync_directory(sudoers.parent)
+        raise
     return "already-installed" if all(present) else "installed"
 
 
@@ -199,9 +219,9 @@ def main(argv):
         module=load_wrapper()
         files={name:verified_source(source,name) for name in module.FILES}
         verify_head(source)
-        expected=module.fingerprint(manifest(source,wrapper,files))
+        expected=module.fingerprint(manifest(source,wrapper,files),module.contract_for(REPO))
         status=install((LIB,ENTRY,SUDOERS),source,wrapper,rule,files,
-                       verify=lambda:module.verify_policy()==(source,expected))
+                       verify=lambda:module.verify_policy()==(source,expected),scope=scope_verified)
     print("SHADOWOPS_RUNTIME_CONTROL_INSTALLED status="+status+" policy_sha="+source+
           " policy_digest="+expected+" scope=read-only-tactics-predecessor")
 

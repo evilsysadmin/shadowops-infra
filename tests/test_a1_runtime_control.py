@@ -95,10 +95,19 @@ class ControlTests(unittest.TestCase):
             self.assertEqual(installer.install((lib,entry,sudoers),SOURCE,wrapper,rule,files,
                                                check=check,valid_rule=lambda _:True),"installed")
             report=control.verify_policy(lib,entry,check=check)
-            self.assertEqual(report,(SOURCE,control.fingerprint(installer.manifest(SOURCE,wrapper,files))))
-            self.assertEqual(report[1],control.fingerprint(installer.manifest("1"*40,wrapper,files)))
+            self.assertEqual(report,(SOURCE,control.fingerprint(installer.manifest(SOURCE,wrapper,files),shadow.contract_digest(ROOT))))
+            self.assertEqual(report[1],control.fingerprint(installer.manifest("1"*40,wrapper,files),shadow.contract_digest(ROOT)))
             self.assertEqual(installer.install((lib,entry,sudoers),SOURCE,wrapper,rule,files,
                                                check=check,valid_rule=lambda _:True),"already-installed")
+            # Unrelated catalog changes do not force a new root bootstrap;
+            # exact installed bytes are still checked separately.
+            manifest=installer.manifest(SOURCE,wrapper,files)
+            contract=shadow.contract_digest(ROOT)
+            manifest["files"]["config/projects/pawn-action.json"]="f"*64
+            self.assertEqual(control.fingerprint(manifest,contract),report[1])
+            self.assertNotEqual(control.fingerprint(manifest,DIGEST),report[1])
+            manifest["files"]["scripts/a1_runtime_shadow.py"]="f"*64
+            self.assertNotEqual(control.fingerprint(manifest,contract),report[1])
             # Refuse unknown or tampered executable before import.
             extra=lib/"scripts/extra.py";extra.write_text("bad");extra.chmod(0o644)
             with self.assertRaises(control.Blocked):control.verify_policy(lib,entry,check=check)
@@ -136,6 +145,10 @@ class ControlTests(unittest.TestCase):
             with self.assertRaises(installer.Blocked):
                 installer.install(paths,SOURCE,wrapper,rule,files,check=check,
                                   valid_rule=lambda _:True,verify=lambda:False)
+            self.assertFalse(paths[2].exists())
+            with self.assertRaises(installer.Blocked):
+                installer.install(paths,SOURCE,wrapper,rule,files,check=check,
+                                  valid_rule=lambda _:True,verify=lambda:True,scope=lambda:False)
             self.assertFalse(paths[2].exists())
             self.assertEqual(installer.install(paths,SOURCE,wrapper,rule,files,check=check,
                                                valid_rule=lambda _:True,verify=lambda:True),"installed")

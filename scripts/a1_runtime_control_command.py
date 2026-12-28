@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 
 import a1_runtime_shadow as shadow
+import project_registered_backend as backend
 
 ROOT=Path(__file__).resolve().parents[1]
 PREFIX="SHADOWOPS_RUNTIME_CONTROL_OBSERVED "
@@ -30,7 +31,11 @@ def expected_policy(root=ROOT):
         path=root/name
         if not path.is_file() or path.is_symlink():raise ValueError("unverified-control-policy")
         files[name]=hashlib.sha256(path.read_bytes()).hexdigest()
-    return control.fingerprint({"entry_sha256":hashlib.sha256(entry_bytes(root)).hexdigest(),"files":files})
+    # Current canonical catalog must independently remain valid, even if an
+    # unrelated project has changed since the root policy was installed.
+    backend.target(shadow.desired(root)["project"],root)
+    return control.fingerprint({"entry_sha256":hashlib.sha256(entry_bytes(root)).hexdigest(),"files":files},
+                               shadow.contract_digest(root))
 
 
 CONTROL_COMMAND="""set -eu

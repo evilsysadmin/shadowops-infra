@@ -337,10 +337,14 @@ The reader obtains the expected source and digest from the existing
 root-private first-release receipt under the same lock as the old publisher.
 No caller-supplied path, SHA, digest or commands are passed to root. It takes
 the projected Docker observations and emits only the fixed receipt already
-described. The bundle fingerprint covers code and reviewed public catalog
-bytes, not a mutable main SHA; unrelated Infra changes and later release
-identities do not require reinstallation. A catalog/security policy change
-must be explicitly reviewed. The initial allowlist is intentionally only
+described. The runtime fingerprint covers code and the target's semantic runtime
+contract, not the mutable main SHA or unrelated public catalog entries.
+The full installed manifest still verifies every installed byte, and the
+cloud controller independently validates the current catalog for collisions.
+Unrelated game/portal changes do not require reinstallation. Actual installed
+sudo scope is rechecked on A1 by the installer; if it is broader than expected,
+only the exact newly installed rule is withdrawn. A relevant runtime/security
+policy change must be explicitly reviewed. The initial allowlist is intentionally only
 Tactics; do not broaden it through workflow arguments.
 
 After **owner approval and actual install receipt**, the ordinary operation

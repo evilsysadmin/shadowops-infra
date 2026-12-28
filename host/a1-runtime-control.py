@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -70,8 +71,19 @@ def unique(pairs):
     return value
 
 
-def fingerprint(data):
-    contents={key:data[key] for key in ("entry_sha256","files")}
+def contract_for(root):
+    # Call only after installed bytes have been verified (or from the exact
+    # trusted source checkout). The shared semantic contract excludes
+    # presentation and unrelated projects, not the reviewed runtime bindings.
+    spec=importlib.util.spec_from_file_location("runtime_control_contract",root/"scripts/a1_runtime_shadow.py")
+    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+    return module.contract_digest(root)
+
+
+def fingerprint(data,contract):
+    require(isinstance(contract,str) and DIGEST.fullmatch(contract),"invalid-control-contract")
+    contents={"entry_sha256":data["entry_sha256"],"scripts":{name:digest for name,digest in data["files"].items()
+              if name.startswith("scripts/")},"contract_digest":contract}
     return "sha256:"+hashlib.sha256(json.dumps(contents,sort_keys=True,separators=(",",":")).encode()).hexdigest()
 
 
@@ -98,7 +110,7 @@ def verify_policy(library=LIB,entry=ENTRY,*,check=trusted):
         require(isinstance(digest,str) and HASH.fullmatch(digest) and
                 hashlib.sha256(read(library/name,0o644,1024*1024,check=check)).hexdigest()==digest,
                 "installed-policy-drift")
-    return data["source_sha"],fingerprint(data)
+    return data["source_sha"],fingerprint(data,contract_for(library))
 
 
 def first_receipt(path=RECEIPT,*,check=trusted):
