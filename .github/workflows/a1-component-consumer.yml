@@ -4,6 +4,8 @@ on:
     paths:
       - '.github/workflows/a1-component-consumer.yml'
       - 'scripts/a1_component_consumer.py'
+      - 'scripts/a1_release_gate.py'
+      - 'tests/test_a1_release_gate.py'
       - 'scripts/a1_component_package.py'
       - 'host/a1-component-control.*'
       - 'host/a1-staging-component-deploy.*'
@@ -16,6 +18,8 @@ on:
     paths:
       - '.github/workflows/a1-component-consumer.yml'
       - 'scripts/a1_component_consumer.py'
+      - 'scripts/a1_release_gate.py'
+      - 'tests/test_a1_release_gate.py'
       - 'scripts/a1_component_package.py'
       - 'host/a1-component-control.*'
       - 'host/a1-staging-component-deploy.*'
@@ -34,6 +38,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -B -m unittest discover -s tests -p test_a1_component_consumer.py -v
+      - run: python3 -B -m unittest discover -s tests -p test_a1_release_gate.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_component_bootstrap.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_component_manifest.py -v
       - name: Verify the exact sudo argument scope on a disposable runner
