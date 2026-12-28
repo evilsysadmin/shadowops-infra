@@ -17,6 +17,8 @@ on:
       - 'scripts/cka_account_provision.py'
       - 'scripts/cka_lab_tunnel_provision.py'
       - 'scripts/oci_chronicles_api_release.py'
+      - 'scripts/a1_chronicles_wrapper.py'
+      - 'tests/test_a1_chronicles_wrapper.py'
       - 'scripts/oci_control_plane.py'
       - 'tests/test_oci_control_plane.py'
       - 'scripts/chronicles_staging_smoke.py'
@@ -100,6 +102,7 @@ jobs:
           exit 65
       - run: python3 -m unittest discover -s tests -p 'test_chronicles_api_host_deploy.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_chronicles_api_wrapper_check.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_a1_chronicles_wrapper.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_chronicles_identity_activation.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_chronicles_api_cd_workflow.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_chronicles_api_candidate.py' -v
