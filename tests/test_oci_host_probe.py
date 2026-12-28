@@ -73,6 +73,23 @@ class TestFixedHostProbe(unittest.TestCase):
             with redirect_stdout(io.StringIO()),self.assertRaises(cp.InventoryError):
                 hp.execute(bad,cp.config_from_env(bad,ENV),probe="runtime-pilot")
 
+    def test_rootless_probe_uses_fixed_command_and_finite_block(self):
+        from a1_runtime_rootless_command import ROOTLESS_COMMAND, ACK, ROOTLESS_BLOCKED
+        sdk=HostSDK(output=ACK)
+        output=io.StringIO()
+        with redirect_stdout(output):
+            hp.execute(sdk,cp.config_from_env(sdk,ENV),probe="runtime-rootless")
+        self.assertEqual(output.getvalue().strip(),ACK)
+        obj=sdk.invocations[0][1]["create_instance_agent_command_details"]
+        self.assertEqual(obj.kwargs["content"].kwargs["source"].kwargs["text"],ROOTLESS_COMMAND)
+        self.assertEqual(obj.kwargs["execution_time_out_in_seconds"],340)
+        reason=ROOTLESS_BLOCKED+"user-manager-unavailable"
+        sdk=HostSDK(output=reason,code=1,lifecycle="FAILED")
+        output=io.StringIO()
+        with redirect_stdout(output),self.assertRaises(cp.InventoryError):
+            hp.execute(sdk,cp.config_from_env(sdk,ENV),probe="runtime-rootless")
+        self.assertEqual(output.getvalue().strip(),reason)
+
     def test_runtime_observe_fixed_oci_command_and_attested_exit(self):
         marker = "SHADOWOPS_A1_STAGING_RUNTIME_OBSERVED service=tactics-api source_sha=" + "a"*40 + " ready=true"
         cap = "SHADOWOPS_A1_ROOTLESS_METADATA operator=nonroot docker=yes rootlesskit=no podman=no uidmap=no userns=yes docker_socket=absent podman_socket=absent"
