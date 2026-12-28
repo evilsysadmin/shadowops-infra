@@ -96,7 +96,7 @@ class LiveProbeAdmission(unittest.TestCase):
 
     def test_chronicles_wrapper_probe_requires_manual_protected_main_and_fresh_sha(self):
         body = (ROOT / ".github/workflows/oci-host-probe.yml").read_text()
-        self.assertIn("options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe, staging-runtime-pilot, staging-runtime-rootless, staging-runtime-dedicated, staging-runtime-control]", body)
+        self.assertIn("options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe, staging-runtime-pilot, staging-runtime-rootless, staging-runtime-dedicated, staging-runtime-control, staging-component-status]", body)
         self.assertIn("default: host", body)
         self.assertIn("if: inputs.probe == 'host'", body)
         self.assertIn("if: inputs.probe == 'chronicles-wrapper'", body)
@@ -109,6 +109,18 @@ class LiveProbeAdmission(unittest.TestCase):
         self.assertIn("host/chronicles-api-deploy.py", body)
         self.assertNotIn("sudo --non-interactive", body)
         self.assertNotIn("pull_request_target", body)
+
+    def test_component_status_requires_fixed_owner_admission_before_and_after(self):
+        body=(ROOT / ".github/workflows/oci-host-probe.yml").read_text()
+        step=body.split("- name: Observe fixed public A1 component receipt unprivileged",1)[1]
+        self.assertIn("if: inputs.probe == 'staging-component-status'",step)
+        self.assertEqual(step.count("scripts/staging_dispatch.py component-status-admission"),2)
+        self.assertLess(step.index("component-status-admission"),step.index("scripts/oci_host_probe.py component-status"))
+        self.assertLess(step.index("scripts/oci_host_probe.py component-status"),step.rindex("component-status-admission"))
+        self.assertIn("mutation_authorized=false",step)
+        self.assertNotIn("sudo",step)
+        dispatcher=(ROOT / ".github/workflows/staging-dispatcher.yml").read_text()
+        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging a1-staging-component-status ')",dispatcher)
 
     @staticmethod
     def workflow_shell_step(name: str) -> str:

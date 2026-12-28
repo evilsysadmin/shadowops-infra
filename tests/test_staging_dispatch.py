@@ -203,6 +203,22 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaises(d.Blocked):verify(main=IDENTITY)
         with self.assertRaises(d.Blocked):verify(source=INFRA)
 
+    def test_component_status_dispatch_fixed_no_mutation(self):
+        body=f"/shadowops staging a1-staging-component-status {INFRA}"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.CAPACITY_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[probe]=staging-component-status")
+        env={**self.env,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_ACTOR":"github-actions[bot]",
+             "GITHUB_TRIGGERING_ACTOR":"github-actions[bot]","REQUEST_ID":"456","INFRA_SHA":INFRA}
+        def verify(comment=self.current_comment,main=INFRA,context=env):
+            return d.admit_exact_main_owner_request(context,NOW,Mock(side_effect=[self.event["issue"],comment,{"object":{"sha":main}}]),operation="a1-staging-component-status")
+        self.assertEqual(verify(),("456",INFRA))
+        with self.assertRaises(d.Blocked):verify(main=IDENTITY)
+        with self.assertRaises(d.Blocked):verify(context={**env,"GITHUB_ACTOR":"evilsysadmin"})
+        with self.assertRaises(d.Blocked):verify(comment={**self.current_comment,"body":body+" extra"})
+
     def test_tactics_browser_dispatch_is_exact_and_owner_only(self):
         release="d"*16
         body=f"/shadowops staging tactics-browser-verify {INFRA} {IDENTITY} {release}"
