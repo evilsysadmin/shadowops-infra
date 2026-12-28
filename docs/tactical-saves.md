@@ -58,3 +58,25 @@ container, port or Vault secret with `tactics-of-matthias`.
 
 To switch it off, remove the Pages secret and publish again. Browser saves
 remain in place throughout.
+
+## First-start recovery
+
+The 28 Dec 2026 first-start attempt
+[52407073811](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52407073811)
+stopped at the public Identity release observation, after a successful
+[prepared-custody receipt](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52405366934).
+The phase alone cannot distinguish a pre-start failure from an unavailable
+post-start observation, so do not replay the root start blindly.
+
+The registered prepare/first controller now retries only the fixed public
+Identity GET on bounded transient transport failures (429, 502, 503, 504,
+timeout or connection failure), after 5 and 10 seconds. Each retry of a
+release fence rechecks exact owner/source admission. A changed, malformed,
+unauthorized or untrusted Identity response is never accepted. This does
+not retry any provider write or OCI submission. The first controller emits
+fixed command-accepted and exact-root-verified stage markers, with no
+provider identifiers or private output. A failed final receipt after a
+verified root start still blocks DNS/publication until reconciliation.
+The existing read-only backend plan can establish that no active runtime or
+reserved endpoint exists before a fresh first attempt; an ambiguous state
+must be inspected rather than overwritten.

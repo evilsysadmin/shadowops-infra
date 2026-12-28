@@ -18,6 +18,35 @@ URI='mongodb+srv://fixture:synthetic@sample.mongodb.net/shadowops_tactics_stagin
 UID={'id':d.OWNER_ID,'login':d.OWNER,'type':'User'}
 
 class PrepareTests(unittest.TestCase):
+    def test_public_identity_transient_read_retry_is_bounded_and_refenced(self):
+        import urllib.error
+        from io import BytesIO
+        good={'service':'shadowops-identity','environment':'staging','source_sha':IDENTITY}
+        unavailable=lambda code:urllib.error.HTTPError('https://fixture.invalid',code,'fixture',{},BytesIO())
+        read=Mock(side_effect=[unavailable(503),urllib.error.URLError(TimeoutError()),good])
+        delays=[];fence=Mock()
+        self.assertEqual(p.read_public_identity(read,recheck=fence,pause=delays.append),good)
+        self.assertEqual((read.call_count,fence.call_count,delays),(3,2,[5,10]))
+        read=Mock(side_effect=unavailable(502));delays=[];fence.reset_mock()
+        with self.assertRaisesRegex(p.Blocked,'^public-identity-release-unavailable$'):
+            p.read_public_identity(read,recheck=fence,pause=delays.append)
+        self.assertEqual((read.call_count,fence.call_count,delays),(3,2,[5,10]))
+
+    def test_public_identity_hard_failure_or_supersession_never_retries(self):
+        import ssl, urllib.error
+        from io import BytesIO
+        for failure in (urllib.error.HTTPError('https://fixture.invalid',401,'fixture',{},BytesIO()),
+                        urllib.error.URLError(ssl.SSLCertVerificationError('fixture')),
+                        ValueError('invalid JSON')):
+            read=Mock(side_effect=failure);fence=Mock();pause=Mock()
+            with self.assertRaises(type(failure)):
+                p.read_public_identity(read,recheck=fence,pause=pause)
+            self.assertEqual(read.call_count,1);fence.assert_not_called();pause.assert_not_called()
+        read=Mock(side_effect=TimeoutError());fence=Mock(side_effect=p.Blocked('owner-source-recheck'))
+        with self.assertRaisesRegex(p.Blocked,'^owner-source-recheck$'):
+            p.read_public_identity(read,recheck=fence,pause=lambda _:None)
+        self.assertEqual(read.call_count,1)
+
     def test_owner_admission_and_source(self):
         now=dt.datetime.fromisoformat('2026-12-25T10:00:00+00:00')
         env={'GITHUB_REPOSITORY':d.REPO,'GITHUB_REPOSITORY_ID':str(d.REPO_ID),'GITHUB_REF':'refs/heads/main',
@@ -149,6 +178,31 @@ class PrepareTests(unittest.TestCase):
         records.clear();seen.clear()
         with self.assertRaisesRegex(p.Blocked,'provider-preparation-absent'):self.run_fixture(kw)
         self.assertNotIn('first',seen)
+
+    def test_transient_after_first_does_not_repeat_root_start_or_provider_writes(self):
+        seen,records,kw=self.fixture()
+        tunnel=kw['tunnel_factory'](None,None);vault=kw['vault_factory'](None,None,None)
+        records.update({'tunnel':j.resource_hash(p.PROJECT,'tunnel',TUNNEL),'vault':j.resource_hash(p.PROJECT,'vault',VAULT)})
+        tunnel.resolve_owned=lambda _:TUNNEL
+        vault.resolve_owned=lambda _:VAULT
+        tunnel.read_token=Mock(return_value='Z'*40)
+        vault.read_exact=Mock(return_value=True)
+        good=kw['public']();reads=[]
+        def public():
+            reads.append('first' in seen)
+            if 'first' in seen:raise TimeoutError()
+            return good
+        def first(*a):
+            seen.append('first')
+            return {'schema_version':1,'project':p.PROJECT,'environment':'staging','infra_sha':INFRA,
+                'source_sha':SOURCE,'digest':DIGEST,'api_ready':True,'tunnel_running':True,'publication_verified':False}
+        kw.update(mode='first',first=first,public=public)
+        with patch.object(p,'IDENTITY_READ_RETRY_DELAYS',(0,0)):
+            with self.assertRaisesRegex(p.Blocked,'^public-identity-release-unavailable$'):
+                self.run_fixture(kw)
+        self.assertEqual(seen.count('first'),1)
+        self.assertEqual(reads.count(True),3)
+        self.assertNotIn('tunnel',seen);self.assertNotIn('vault',seen)
 
     def test_cli_receipt_is_independent_of_secret_bearing_controller_result(self):
         from contextlib import redirect_stdout,redirect_stderr

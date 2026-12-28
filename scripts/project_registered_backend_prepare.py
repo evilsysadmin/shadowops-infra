@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.error
 
 import staging_dispatch as dispatch
 import project_registered_backend as backend
@@ -72,8 +73,31 @@ def admitted(env,*,now=None,call=dispatch.gh):
         and call('repos/evilsysadmin/'+PROJECT+'/git/ref/heads/main')['object']['sha']==source,'game-source-superseded')
     return request,infra,source
 
+IDENTITY_READ_RETRY_DELAYS=(5,10)
+IDENTITY_TRANSIENT_HTTP=frozenset({429,502,503,504})
+
+
+def read_public_identity(public, *, recheck=lambda:None, pause=time.sleep):
+    # Fixed GET-only observation; the caller checks the exact signed tuple.
+    # Retrying a failed read must never repeat an OCI/provider mutation.
+    for attempt in range(len(IDENTITY_READ_RETRY_DELAYS)+1):
+        if attempt:
+            pause(IDENTITY_READ_RETRY_DELAYS[attempt-1])
+            recheck()
+        try:
+            return public()
+        except urllib.error.HTTPError as exc:
+            if exc.code not in IDENTITY_TRANSIENT_HTTP:raise
+            exc.close()
+        except urllib.error.URLError as exc:
+            if not isinstance(exc.reason,(TimeoutError,ConnectionError)):raise
+        except (TimeoutError,ConnectionError):
+            pass
+    raise Blocked('public-identity-release-unavailable')
+
+
 def identity_release(public=dispatch.identity_release,runner=subprocess.run):
-    value=public();source=value.get('source_sha','')
+    value=read_public_identity(public);source=value.get('source_sha','')
     require(dispatch.SHA.fullmatch(source) and value=={'service':'shadowops-identity','environment':'staging','source_sha':source},'identity-release-unverified')
     def manifest(ref):
         raw=runner(['docker','buildx','imagetools','inspect',ref,'--format','{{json .Manifest}}'],capture_output=True,check=True,timeout=60).stdout
@@ -83,7 +107,7 @@ def identity_release(public=dispatch.identity_release,runner=subprocess.run):
     runner(['gh','attestation','verify','oci://'+IDENTITY_IMAGE+'@'+digest,'--repo',dispatch.REPO,
         '--signer-workflow',dispatch.REPO+'/.github/workflows/identity-service.yml','--source-ref','refs/heads/main','--source-digest',source],
         capture_output=True,check=True,timeout=90)
-    require(public()==value,'identity-source-changed')
+    require(read_public_identity(public)==value,'identity-source-changed')
     return source,digest
 
 # Only finite diagnostics from the installed root operator may cross OCI's
@@ -181,9 +205,12 @@ def operate(env,*,sdk=None,root=ROOT,admit=admitted,image=plan.image_observation
     require(candidate.get('status')=='image-attested' and dispatch.DIGEST.fullmatch(candidate.get('digest','')),'signed-image-admission')
     digest=candidate['digest'];identity_source,identity_digest=phase('identity-image-admission',identity)
     require(dispatch.SHA.fullmatch(identity_source) and dispatch.DIGEST.fullmatch(identity_digest),'identity-image-admission')
-    def source_fence():
+    def owner_fence():
         require(phase('owner-source-recheck',lambda:admit(env))==(request,infra,source),'owner-source-recheck')
-        require(phase('public-identity-release',public)=={'service':'shadowops-identity','environment':'staging','source_sha':identity_source},'identity-source-changed')
+    def source_fence():
+        owner_fence()
+        observed=phase('public-identity-release',lambda:read_public_identity(public,recheck=owner_fence))
+        require(observed=={'service':'shadowops-identity','environment':'staging','source_sha':identity_source},'identity-source-changed')
     if sdk is None:import oci as sdk
     config=phase('oci-config',lambda:config_from_env(sdk,env));require(config.get('region')==DEFAULT_REGION)
     host=phase('host-admission',lambda:host_find(sdk,config))
