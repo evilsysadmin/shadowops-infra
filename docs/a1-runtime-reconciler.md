@@ -313,3 +313,55 @@ as a workaround.
 
 This is a plan for the shortest next gates, not an authorization to deploy
 or evidence that any of the pending gates have passed.
+
+### Common control boundary, initial read-only admission
+
+The next slice prepares `/usr/local/sbin/shadowops-runtime-control`.
+It is intentionally **not** the runtime writer. Its first allowed verb is
+`observe-registered tactics-of-matthias`, with exactly those arguments:
+the existing OCI agent user can invoke only that fixed root-owned reader.
+The dedicated non-root Podman pilot retains its original separate scope.
+There is no shell, arbitrary Docker command, Docker socket membership,
+Vault read, service start/stop, provider operation or production access.
+
+A one-time owner-approved install of the exact reviewed Infra main records
+the root-owned entry, library and public catalog hashes. It validates the
+checkout/remote revision and only normal reviewed blobs, uses the same
+registered backend lock, checks the complete installed inventory, and
+installs the exact sudoers rule last; identical interrupted installs can
+resume without replacing a different policy. A different existing policy
+stops for explicit review. CI runs the installation core and exact positive
+and negative sudo listing on **disposable native ARM64**, not on A1.
+
+The reader obtains the expected source and digest from the existing
+root-private first-release receipt under the same lock as the old publisher.
+No caller-supplied path, SHA, digest or commands are passed to root. It takes
+the projected Docker observations and emits only the fixed receipt already
+described. The runtime fingerprint covers code and the target's semantic runtime
+contract, not the mutable main SHA or unrelated public catalog entries.
+The full installed manifest still verifies every installed byte, and the
+cloud controller independently validates the current catalog for collisions.
+Unrelated game/portal changes do not require reinstallation. Actual installed
+sudo scope is rechecked on A1 by the installer; if it is broader than expected,
+only the exact newly installed rule is withdrawn. A relevant runtime/security
+policy change must be explicitly reviewed. The initial allowlist is intentionally only
+Tactics; do not broaden it through workflow arguments.
+
+After **owner approval and actual install receipt**, the ordinary operation
+is the owner-authenticated issue dispatcher:
+
+```text
+/shadowops staging a1-staging-runtime-control <exact-infra-main-sha>
+```
+
+The child admits the owner request before and after the fixed OCI
+observation, compares the installed entry and projected policy digest
+against trusted checkout bytes, checks the expected exact predecessor
+source/digest and catalog, and emits only the bounded successful receipt.
+An outdated policy or a changed container blocks; it cannot cause automatic
+installation or mutation. Existing first-release custody is not modified.
+The previous publisher remains the only writer. A successful observation
+still does not prove image provenance, authenticated gameplay or authority
+to cut over. **No host deployment or privilege change is performed by this
+PR.** The installed read-only scope must be separately authorized; the
+existing synthetic-pilot approval does not authorize it.

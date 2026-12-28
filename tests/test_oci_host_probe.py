@@ -107,6 +107,34 @@ class TestFixedHostProbe(unittest.TestCase):
             hp.execute(sdk,cp.config_from_env(sdk,ENV),probe="runtime-dedicated")
         self.assertEqual(output.getvalue().strip(),reason)
 
+    def test_runtime_control_fixed_command_and_finite_block(self):
+        import json
+        import a1_runtime_shadow as shadow
+        from a1_runtime_control_command import CONTROL_COMMAND, PREFIX, BLOCKED, expected_policy
+        spec=shadow.desired(root)
+        row={"schema":1,"project":spec["project"],"environment":"staging",
+             "source_sha":spec["source_sha"],"digest":spec["image_digest"],
+             "contract_digest":shadow.contract_digest(root),"runtime_projection":"matched","ready":True,
+             "publisher":"legacy-registered-backend","provenance":"not-verified","custody":"not-verified",
+             "authenticated_gameplay":"not-verified","mutation_authorized":False,"writes":0,
+             "policy_digest":expected_policy(root),"policy_sha":"a"*40,"first_release_infra_sha":"b"*40}
+        marker=PREFIX+json.dumps(row,sort_keys=True,separators=(",",":"))
+        sdk=HostSDK(output=marker)
+        out=io.StringIO()
+        with redirect_stdout(out):
+            hp.execute(sdk,cp.config_from_env(sdk,ENV),probe="runtime-control")
+        self.assertEqual(out.getvalue().strip(),marker)
+        obj=sdk.invocations[0][1]["create_instance_agent_command_details"]
+        self.assertEqual(obj.kwargs["content"].kwargs["source"].kwargs["text"],CONTROL_COMMAND)
+        for output,code,state,printed in [(BLOCKED,1,"FAILED",BLOCKED),
+                                         (marker+"\nsecret",0,"SUCCEEDED",""),
+                                         (marker,False,"SUCCEEDED","")]:
+            sdk=HostSDK(output=output,code=code,lifecycle=state)
+            out=io.StringIO()
+            with redirect_stdout(out),self.assertRaises(cp.InventoryError):
+                hp.execute(sdk,cp.config_from_env(sdk,ENV),probe="runtime-control")
+            self.assertEqual(out.getvalue().strip(),printed)
+
     def test_runtime_observe_fixed_oci_command_and_attested_exit(self):
         marker = "SHADOWOPS_A1_STAGING_RUNTIME_OBSERVED service=tactics-api source_sha=" + "a"*40 + " ready=true"
         cap = "SHADOWOPS_A1_ROOTLESS_METADATA operator=nonroot docker=yes rootlesskit=no podman=no uidmap=no userns=yes docker_socket=absent podman_socket=absent"

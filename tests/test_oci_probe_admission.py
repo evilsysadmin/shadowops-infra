@@ -79,9 +79,24 @@ class LiveProbeAdmission(unittest.TestCase):
         dispatcher=(ROOT / ".github/workflows/staging-dispatcher.yml").read_text()
         self.assertIn("startsWith(github.event.comment.body, '/shadowops staging a1-staging-runtime-observe ')",dispatcher)
 
+    def test_runtime_control_requires_owner_admission_before_and_after(self):
+        body=(ROOT / ".github/workflows/oci-host-probe.yml").read_text()
+        step=body.split("- name: Observe registered predecessor through explicitly installed read-only control",1)[1]
+        self.assertIn("if: inputs.probe == 'staging-runtime-control'",step)
+        self.assertEqual(step.count("scripts/staging_dispatch.py runtime-control-admission"),2)
+        self.assertLess(step.index("scripts/staging_dispatch.py runtime-control-admission"),
+                        step.index("scripts/oci_host_probe.py runtime-control"))
+        self.assertLess(step.index("scripts/oci_host_probe.py runtime-control"),
+                        step.rindex("scripts/staging_dispatch.py runtime-control-admission"))
+        self.assertIn("SHADOWOPS_RUNTIME_CONTROL_RECEIPT",step)
+        self.assertIn("mutation_authorized=false",step)
+        self.assertNotIn("install-a1-runtime-control",step)
+        dispatcher=(ROOT / ".github/workflows/staging-dispatcher.yml").read_text()
+        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging a1-staging-runtime-control ')",dispatcher)
+
     def test_chronicles_wrapper_probe_requires_manual_protected_main_and_fresh_sha(self):
         body = (ROOT / ".github/workflows/oci-host-probe.yml").read_text()
-        self.assertIn("options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe, staging-runtime-pilot, staging-runtime-rootless, staging-runtime-dedicated]", body)
+        self.assertIn("options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe, staging-runtime-pilot, staging-runtime-rootless, staging-runtime-dedicated, staging-runtime-control]", body)
         self.assertIn("default: host", body)
         self.assertIn("if: inputs.probe == 'host'", body)
         self.assertIn("if: inputs.probe == 'chronicles-wrapper'", body)

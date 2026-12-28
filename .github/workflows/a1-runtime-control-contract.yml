@@ -1,0 +1,115 @@
+name: A1 ARM64 read-only runtime control boundary
+on:
+  pull_request:
+    paths:
+      - 'host/a1-runtime-control.py'
+      - 'host/install-a1-runtime-control.py'
+      - 'host/a1-runtime-control.sudoers'
+      - 'scripts/a1_runtime_adoption_observer.py'
+      - 'scripts/a1_runtime_control_command.py'
+      - 'tests/test_a1_runtime_control.py'
+      - '.github/workflows/a1-runtime-control-contract.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'host/a1-runtime-control.py'
+      - 'host/install-a1-runtime-control.py'
+      - 'host/a1-runtime-control.sudoers'
+      - 'scripts/a1_runtime_adoption_observer.py'
+      - 'scripts/a1_runtime_control_command.py'
+      - 'tests/test_a1_runtime_control.py'
+      - '.github/workflows/a1-runtime-control-contract.yml'
+permissions:
+  contents: read
+jobs:
+  boundary:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s tests -p test_a1_runtime_control.py -v
+      - name: Prove exact read-only sudoers delegation on disposable ARM64
+        env:
+          CHECKOUT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$(uname -m)" == aarch64 ]]
+          [[ "$(git rev-parse HEAD)" == "$CHECKOUT_SHA" ]]
+          sudo useradd --user-group --no-create-home --shell /usr/sbin/nologin ocarun
+          sudo install -d -o root -g root -m 0755 /usr/local/lib/shadowops
+          # Never invoke the owner bootstrap against an actual host or on a PR.
+          # The isolated runner exercises its installation core with the exact
+          # reviewed PR files, default paths, actual root ownership and visudo.
+          sudo env -i PATH=/usr/bin:/bin LANG=C.UTF-8 /usr/bin/python3 -I -B - "$PWD" "$CHECKOUT_SHA" <<'PY'
+          import importlib.util
+          from pathlib import Path
+          import sys
+          root=Path(sys.argv[1]);source=sys.argv[2]
+          def load(name,relative):
+              spec=importlib.util.spec_from_file_location(name,root/relative)
+              module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+              return module
+          installer=load("installer","host/install-a1-runtime-control.py")
+          control=load("control","host/a1-runtime-control.py")
+          files={name:(root/name).read_bytes() for name in control.FILES}
+          wrapper=(root/"host/a1-runtime-control.py").read_bytes()
+          rule=(root/"host/a1-runtime-control.sudoers").read_bytes()
+          expected=control.fingerprint(installer.manifest(source,wrapper,files),control.contract_for(root))
+          args=((installer.LIB,installer.ENTRY,installer.SUDOERS),source,wrapper,rule,files)
+          assert installer.install(*args,verify=lambda:control.verify_policy()==(source,expected),scope=installer.scope_verified)=="installed"
+          assert installer.install(*args,verify=lambda:control.verify_policy()==(source,expected),scope=installer.scope_verified)=="already-installed"
+          PY
+          sudo -n -l -U ocarun /usr/local/sbin/shadowops-runtime-control observe-registered tactics-of-matthias >/dev/null
+          for operation in 'exec id' 'observe-registered tactical-shadowops' 'observe-registered tactics-of-matthias extra'; do
+            read -ra args <<< "$operation"
+            if sudo -n -l -U ocarun /usr/local/sbin/shadowops-runtime-control "${args[@]}" >/dev/null 2>&1; then
+              echo 'RUNTIME_CONTROL_UNEXPECTED_SUDO_SCOPE' >&2; exit 1
+            fi
+          done
+          # No existing runtime/receipt on this disposable runner. A real sudo
+          # invocation must fail closed rather than granting another operation.
+          set +e
+          result="$(sudo -n -u ocarun -- sudo -n -- /usr/local/sbin/shadowops-runtime-control observe-registered tactics-of-matthias 2>&1)"
+          status=$?
+          set -e
+          [[ "$status" == 1 && "$result" == SHADOWOPS_RUNTIME_CONTROL_BLOCKED ]]
+          echo 'RUNTIME_CONTROL_ARM64_POLICY_OK exact_delegate=true negative_scope=true idempotent=true no_runtime_mutation=true'
+      - name: Validate projected Docker representation of resource and isolation controls
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$(uname -m)" == aarch64 ]]
+          image='docker.io/library/python@sha256:281d39ff02e3b389401586134ff9e6572954687822a58055ec07a60ded4e0b7f'
+          docker pull --platform linux/arm64 "$image"
+          docker network create runtime-control-ci
+          trap 'docker rm -f runtime-control-ci >/dev/null 2>&1 || true; docker network rm runtime-control-ci >/dev/null 2>&1 || true' EXIT
+          id="$(docker run -d --name runtime-control-ci --user 65532:65532 --read-only --memory 192m --cpus .35 --pids-limit 128 --restart unless-stopped --security-opt no-new-privileges:true --cap-drop ALL --network runtime-control-ci -p 127.0.0.1:18083:8080 "$image" python3 -c 'import time;time.sleep(300)')"
+          PYTHONPATH=scripts python3 -B - "$id" <<'PY'
+          import sys
+          import subprocess
+          import a1_runtime_adoption_observer as obs
+          def runner(args,**kw):
+              result=subprocess.run(args,**kw)
+              if result.returncode:
+                  # Only this disposable synthetic container/image; the host
+                  # observer itself never logs raw inspect output or stderr.
+                  print("CI_DOCKER_PROJECTION_ERROR",result.stderr[-500:].replace("\n"," "))
+              return result
+          row=obs.inspect(runner,"container",sys.argv[1],obs.CONTAINER_FIELDS)
+          expected={"id":sys.argv[1],"running":True,"user":"65532:65532","readonly":True,
+                    "privileged":False,"memory":192*1024**2,"cpu":350*10**6,"pids":128,
+                    "security":["no-new-privileges:true"],"caps":["ALL"],"mount_count":0,
+                    "network_mode":"runtime-control-ci","restart":"unless-stopped",
+                    "ports":{"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18083"}]}}
+          for field,value in expected.items():
+              if row[field]!=value:
+                  # Only a synthetic CI field name; never dump container Env.
+                  raise AssertionError("projection-drift:"+field)
+          img=obs.inspect(runner,"image",row["image"],obs.IMAGE_FIELDS)
+          assert img["id"]==row["image"] and img["architecture"]=="arm64" and img["os"]=="linux"
+          print("RUNTIME_CONTROL_DOCKER_PROJECTION_OK native_arm64=true projected_fields=true")
+          PY
+          docker rm -f runtime-control-ci
+          docker network rm runtime-control-ci
+          trap - EXIT

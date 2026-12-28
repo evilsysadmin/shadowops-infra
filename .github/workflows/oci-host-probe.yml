@@ -23,6 +23,12 @@ on:
       - 'tests/test_oci_host_probe.py'
       - 'tests/test_oci_probe_admission.py'
       - 'scripts/staging_dispatch.py'
+      - 'host/a1-runtime-control.py'
+      - 'host/install-a1-runtime-control.py'
+      - 'host/a1-runtime-control.sudoers'
+      - 'scripts/a1_runtime_control_command.py'
+      - 'scripts/a1_runtime_adoption_observer.py'
+      - 'tests/test_a1_runtime_control.py'
       - 'tests/test_staging_dispatch.py'
       - 'host/chronicles-api-deploy.py'
   push:
@@ -49,13 +55,19 @@ on:
       - 'tests/test_oci_host_probe.py'
       - 'tests/test_oci_probe_admission.py'
       - 'scripts/staging_dispatch.py'
+      - 'host/a1-runtime-control.py'
+      - 'host/install-a1-runtime-control.py'
+      - 'host/a1-runtime-control.sudoers'
+      - 'scripts/a1_runtime_control_command.py'
+      - 'scripts/a1_runtime_adoption_observer.py'
+      - 'tests/test_a1_runtime_control.py'
       - 'tests/test_staging_dispatch.py'
   workflow_dispatch:
     inputs:
       probe:
-        description: Fixed, non-privileged A1 observation (never installs anything)
+        description: Fixed A1 observation (never installs or deploys anything)
         type: choice
-        options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe, staging-runtime-pilot, staging-runtime-rootless, staging-runtime-dedicated]
+        options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe, staging-runtime-pilot, staging-runtime-rootless, staging-runtime-dedicated, staging-runtime-control]
         default: host
         required: true
       request_id:
@@ -79,6 +91,7 @@ jobs:
       - name: Only host-probe and admission contracts
         run: |
           python3 -m unittest discover -s tests -p 'test_oci_host_probe.py' -v
+          python3 -B -m unittest discover -s tests -p 'test_a1_runtime_control.py' -v
           python3 -m unittest discover -s tests -p 'test_a1_runtime_shadow.py' -v
           python3 -m unittest discover -s tests -p 'test_a1_runtime_pilot_command.py' -v
           python3 -m unittest discover -s tests -p 'test_a1_runtime_rootless_command.py' -v
@@ -289,3 +302,20 @@ jobs:
           printf '%s\n' "$result"
           [[ "$status" == 0 ]] || exit 1
           printf 'SHADOWOPS_A1_STAGING_DEDICATED_RECEIPT request_id=%s infra_sha=%s existing_services=not-modified\n' "$REQUEST_ID" "$INFRA_SHA"
+      - name: Observe registered predecessor through explicitly installed read-only control
+        if: inputs.probe == 'staging-runtime-control'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/staging_dispatch.py runtime-control-admission
+          status=0
+          result="$(python3 -B scripts/oci_host_probe.py runtime-control)" || status=$?
+          python3 -B scripts/staging_dispatch.py runtime-control-admission
+          printf '%s\n' "$result"
+          [[ "$status" == 0 ]] || exit 1
+          printf 'SHADOWOPS_RUNTIME_CONTROL_RECEIPT request_id=%s infra_sha=%s mutation_authorized=false\n' "$REQUEST_ID" "$INFRA_SHA"
