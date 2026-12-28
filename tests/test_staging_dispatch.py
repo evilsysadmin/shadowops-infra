@@ -203,6 +203,31 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaises(d.Blocked):verify(main=IDENTITY)
         with self.assertRaises(d.Blocked):verify(source=INFRA)
 
+    def test_tactics_browser_dispatch_is_exact_and_owner_only(self):
+        release="d"*16
+        body=f"/shadowops staging tactics-browser-verify {INFRA} {IDENTITY} {release}"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.TACTICS_BROWSER_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f",f"inputs[source_sha]={IDENTITY}","-f",f"inputs[release]={release}")
+        env={**self.env,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_ACTOR":"github-actions[bot]",
+             "GITHUB_TRIGGERING_ACTOR":"github-actions[bot]","REQUEST_ID":"456","INFRA_SHA":INFRA,
+             "TACTICS_SOURCE_SHA":IDENTITY,"TACTICS_RELEASE":release}
+        import project_registered_backend as backend
+        repo={"id":backend.target("tactics-of-matthias")["source_repository_id"],"full_name":"evilsysadmin/tactics-of-matthias","private":False,"default_branch":"main"}
+        def verify(e=env,comment=self.current_comment,main=INFRA,source=IDENTITY):
+            return d.admit_tactics_browser(e,NOW,Mock(side_effect=[self.event["issue"],comment,{"object":{"sha":main}},repo,{"object":{"sha":source}}]))
+        self.assertTrue(verify())
+        for patch in ({"TACTICS_RELEASE":"e"*16},{"TACTICS_SOURCE_SHA":"c"*40},{"GITHUB_ACTOR":"evilsysadmin"}):
+            with self.assertRaises(d.Blocked):verify({**env,**patch})
+        with self.assertRaises(d.Blocked):verify(main=IDENTITY)
+        with self.assertRaises(d.Blocked):verify(source=INFRA)
+        with self.assertRaises(d.Blocked):verify(comment={**self.current_comment,"updated_at":"2026-12-23T21:24:01Z"})
+        for invalid in (body+" extra",body.replace(release,"invalid"),body.replace("staging","production")):
+            self.event["comment"]["body"]=invalid
+            with self.assertRaises(d.Blocked):d.authorize(self.event,self.env,NOW)
+
     def test_registered_r2_update_is_exact_owner_and_distinct_predecessor(self):
         previous="c"*40
         body=f"/shadowops staging backend-r2-update tactics-of-matthias {INFRA} {IDENTITY} {previous}"

@@ -154,6 +154,7 @@ test('both deployed hosts link only to their own world environments, even withou
       chess: 'https://staging.chess-studio.shadowops.dpdns.org/',
       chronicles: 'https://staging.chronicles.shadowops.dpdns.org/?shadowops=central',
       star: 'https://staging.staradvs.shadowops.dpdns.org/',
+      tactics: 'https://staging.tactics.shadowops.dpdns.org/?shadowops=central',
     }, true],
     ['shadowops.dpdns.org', {
       chess: 'https://chess-studio.shadowops.dpdns.org/',
@@ -545,7 +546,7 @@ for (const width of [360,390,430,1440]) {
     await page.goto('https://staging.shadowops.dpdns.org/');
     await expect(page.getByRole('heading',{name:'Todos los juegos'})).toBeVisible();
     await expect(page.locator('.library-card')).toHaveCount(10);
-    await expect(page.locator('a.library-play')).toHaveCount(9);
+    await expect(page.locator('a.library-play')).toHaveCount(10);
     await expect(page.locator('.library-card[data-game="tactics"] a')).toHaveAttribute('href','https://staging.tactics.shadowops.dpdns.org/?shadowops=central');
     await expect(page.locator('.library-card[data-game="black-protocol"] a')).toHaveAttribute('href','https://staging.blackprotocol.shadowops.dpdns.org/');
     await expect(page.locator('canvas')).toHaveCount(0);
