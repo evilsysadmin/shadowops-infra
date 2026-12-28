@@ -75,6 +75,8 @@ class TestFixedHostProbe(unittest.TestCase):
 
     def test_runtime_observe_fixed_oci_command_and_attested_exit(self):
         marker = "SHADOWOPS_A1_STAGING_RUNTIME_OBSERVED service=tactics-api source_sha=" + "a"*40 + " ready=true"
+        cap = "SHADOWOPS_A1_ROOTLESS_METADATA operator=nonroot docker=yes rootlesskit=no podman=no uidmap=no userns=yes docker_socket=absent podman_socket=absent"
+        marker += "\n" + cap
         hp.assert_command_safe(hp.RUNTIME_OBSERVE_COMMAND)
         for bad in (hp.RUNTIME_OBSERVE_COMMAND.replace("18083", "18081"), hp.RUNTIME_OBSERVE_COMMAND + "\necho any"):
             with self.assertRaises(cp.InventoryError): hp.assert_command_safe(bad)
@@ -83,9 +85,10 @@ class TestFixedHostProbe(unittest.TestCase):
         with redirect_stdout(captured):
             hp.execute(sdk,cp.config_from_env(sdk,ENV),probe="runtime-observe")
         self.assertIn("image_attestation=not-verified authenticated_gameplay=not-verified host_mutations=none",captured.getvalue())
+        self.assertIn("candidate=not-observed runtime_use=not-verified host_mutations=none",captured.getvalue())
         obj=sdk.invocations[0][1]["create_instance_agent_command_details"]
         self.assertEqual(obj.kwargs["content"].kwargs["source"].kwargs["text"],hp.RUNTIME_OBSERVE_COMMAND)
-        for changes in ({"output": marker+"\nUNTRUSTED"},{"code":None},{"code":False},{"output":marker.replace("tactics-api","other-api")}):
+        for changes in ({"output": marker+"\nUNTRUSTED"},{"code":None},{"code":False},{"output":marker.replace("tactics-api","other-api")},{"output":marker.splitlines()[0]},{"output":marker.replace("operator=nonroot","operator=root")},{"output":marker.replace("docker_socket=absent","docker_socket=/run/docker.sock")}):
             with self.subTest(changes=changes):
                 bad=HostSDK(output=changes.get("output",marker),code=changes.get("code",0))
                 out=io.StringIO()
@@ -125,12 +128,26 @@ class TestFixedHostProbe(unittest.TestCase):
                         self.assertEqual(p.returncode,0,p.stderr)
                         self.assertIn("source_sha="+"a"*40,p.stdout)
                         self.assertEqual(server.count,2)
+                        self.assertIn("operator=nonroot",p.stdout)
+                        self.assertIn("runtime_use=not-verified",hp.observed_runtime_with_capability(p.stdout))
                     else:
                         self.assertNotEqual(p.returncode,0,mode)
                         self.assertEqual(p.stdout,"")
                         self.assertNotIn("DO_NOT_PRINT",p.stderr)
             finally:
                 server.shutdown();thread.join(timeout=5)
+
+    def test_rootless_metadata_is_never_runtime_authorization(self):
+        marker = "SHADOWOPS_A1_STAGING_RUNTIME_OBSERVED service=tactics-api source_sha=" + "a"*40 + " ready=true\n"
+        cap = "SHADOWOPS_A1_ROOTLESS_METADATA operator=nonroot docker=yes rootlesskit=yes podman=no uidmap=yes userns=yes docker_socket=absent podman_socket=absent"
+        for text, expected in ((cap,"tools-only"),(cap.replace("docker_socket=absent","docker_socket=present"),"owned-socket-observed"),(cap.replace("docker_socket=absent","docker_socket=unsafe"),"unverified"),(cap.replace("userns=yes","userns=no"),"not-observed")):
+            result = hp.observed_runtime_with_capability(marker+text)
+            self.assertIn("candidate="+expected+" runtime_use=not-verified host_mutations=none",result)
+        self.assertNotIn("docker.sock",hp.RUNTIME_OBSERVE_COMMAND.replace("'docker.sock'",""))
+        self.assertNotIn("socket.connect",hp.RUNTIME_OBSERVE_COMMAND)
+        self.assertNotIn("subprocess",hp.RUNTIME_OBSERVE_COMMAND)
+        self.assertNotIn("sudo ",hp.RUNTIME_OBSERVE_COMMAND)
+        self.assertLessEqual(len(hp.RUNTIME_OBSERVE_COMMAND.encode()),4096)
 
     def test_refuse_failed_or_missing_result(self):
         for change in ({"lifecycle": "FAILED"}, {"code": 1},

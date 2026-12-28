@@ -135,7 +135,7 @@ def wrapper_verdict(output: str, expected_digest: str) -> str:
 # Only readiness and release metadata on the already assigned loopback port.
 RUNTIME_OBSERVE_COMMAND = """set -eu
 /usr/bin/python3 -I - <<'PY'
-import json, re, urllib.request
+import json, os, re, stat, urllib.request
 class DenyRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -162,11 +162,47 @@ def observe():
     if not isinstance(r,dict) or set(r)!={'service','environment','source_sha'} or r['service']!='tactics-api' or r['environment']!='staging' or not isinstance(r['source_sha'],str) or not re.fullmatch('[a-f0-9]{40}',r['source_sha']):
         raise ValueError()
     return r['source_sha']
+def executable(name):
+    return 'yes' if any(os.path.isfile(d+'/'+name) and os.access(d+'/'+name,os.X_OK) for d in ('/usr/bin','/bin')) else 'no'
+def owned_socket(uid,parts):
+    root='/run/user/'+str(uid)
+    try:
+        info=os.lstat(root)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid!=uid or info.st_mode&0o077:
+            return 'unsafe'
+        for part in parts[:-1]:
+            root+='/'+part
+            info=os.lstat(root)
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid!=uid or info.st_mode&0o022:
+                return 'unsafe'
+        info=os.lstat(root+'/'+parts[-1])
+        return 'present' if stat.S_ISSOCK(info.st_mode) and info.st_uid==uid else 'unsafe'
+    except FileNotFoundError:
+        return 'absent'
+    except OSError:
+        return 'unknown'
+def namespaces():
+    try:
+        with open('/proc/sys/user/max_user_namespaces','r') as f:
+            return 'yes' if int(f.read(32))>0 else 'no'
+    except (OSError,ValueError):
+        return 'unknown'
+def capability():
+    uid=os.geteuid()
+    if uid==0:
+        raise ValueError()
+    return ('SHADOWOPS_A1_ROOTLESS_METADATA operator=nonroot docker='+executable('docker')+
+        ' rootlesskit='+executable('rootlesskit')+' podman='+executable('podman')+
+        ' uidmap='+('yes' if executable('newuidmap')==executable('newgidmap')=='yes' else 'no')+
+        ' userns='+namespaces()+' docker_socket='+owned_socket(uid,('docker.sock',))+
+        ' podman_socket='+owned_socket(uid,('podman','podman.sock')))
 try:
     first=observe()
     if first != observe():
         raise ValueError()
+    caps=capability()
     print('SHADOWOPS_A1_STAGING_RUNTIME_OBSERVED service=tactics-api source_sha='+first+' ready=true')
+    print(caps)
 except Exception:
     raise SystemExit(1) from None
 PY
@@ -183,6 +219,28 @@ def runtime_observation(output: str) -> str:
             f"source_sha={match.group(1)} ready=true image_attestation=not-verified "
             "authenticated_gameplay=not-verified host_mutations=none")
 
+ROOTLESS_OUTPUT = re.compile(
+    r"SHADOWOPS_A1_ROOTLESS_METADATA operator=nonroot docker=(yes|no) rootlesskit=(yes|no) "
+    r"podman=(yes|no) uidmap=(yes|no) userns=(yes|no|unknown) "
+    r"docker_socket=(present|absent|unsafe|unknown) podman_socket=(present|absent|unsafe|unknown)"
+)
+
+def observed_runtime_with_capability(output: str) -> str:
+    lines = output.splitlines()
+    if len(lines) != 2 or not ROOTLESS_OUTPUT.fullmatch(lines[1]):
+        raise InventoryError("Untrusted staging runtime capability observation")
+    match = ROOTLESS_OUTPUT.fullmatch(lines[1])
+    docker, rootlesskit, podman, uidmap, userns, ds, ps = match.groups()
+    if (docker == 'yes' and ds == 'present') or (podman == 'yes' and ps == 'present'):
+        candidate = "owned-socket-observed"
+    elif 'unsafe' in (ds, ps) or 'unknown' in (ds, ps, userns):
+        candidate = "unverified"
+    elif userns == 'yes' and uidmap == 'yes' and (podman == 'yes' or docker == rootlesskit == 'yes'):
+        candidate = "tools-only"
+    else:
+        candidate = "not-observed"
+    return (runtime_observation(lines[0]) + "\n" + lines[1] +
+            " candidate=" + candidate + " runtime_use=not-verified host_mutations=none")
 
 def runtime_pilot_verdict(output: str) -> str:
     expected = f"SHADOWOPS_A1_RUNTIME_PILOT_OK revision={PILOT_REVISION} tests=26 nonroot=true temp_cleanup=true"
@@ -263,7 +321,7 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
             elif probe == "capacity":
                 print(capacity_verdict(output), flush=True)
             elif probe == "runtime-observe":
-                print(runtime_observation(output), flush=True)
+                print(observed_runtime_with_capability(output), flush=True)
             elif probe == "runtime-pilot":
                 print(runtime_pilot_verdict(output), flush=True)
             else:
