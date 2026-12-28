@@ -235,3 +235,28 @@ Podman 4.9.3 Ubuntu package, not the missing Docker rootless launcher.
 Finite bootstrap phases identify source, dependencies, account, installed
 files, user manager, and exact sudo policy. No package is installed by the
 bootstrap itself.
+
+## Tactics: authenticated real-image rehearsal (CI only)
+
+Two actual signed Tactics candidates were identified: `f2ba66b` and
+`c8b826d`. The previous `f2ba66b` lacks the private edge-to-origin HMAC
+introduced in the current API. It is not an admissible rollback predecessor.
+The first protected publication still owns its exact `c8b826d` source, so do
+not move game main merely to manufacture a second release.
+
+The next audit rehearsal verifies the actual signed public `c8b826d` manifest
+digest and bundle (public build metadata, no credentials) using the same
+tokenless verification pattern as the A1 fixture. It runs the actual native
+package through rootless Podman and checks that no-credential startup fails.
+The lab creates a distinct local candidate image derived from the exact same
+signed baseline (label only, no binary or security changes). It then runs
+the actual compiled Tactics binary against a disposable Mongo with TLS and
+SCRAM, a synthetic Ed25519 JWT/freshness authority, and fixed DNS answers
+in an isolated loopback-only network. No production trust or data is used.
+The same synthetic authenticated session creates a campaign, writes a
+server-confirmed checkpoint, reads in B, observes an injected freshness
+failure, rolls back to A, and resumes the checkpoint. Cross-account denial
+and unsigned-origin rejection are required. No real game cutover proof is
+claimed: the lab candidate has the same binary and the Identity is synthetic;
+a distinct admitted secure revision and authenticated staging proof remain
+required before a real game is migrated.
