@@ -171,8 +171,17 @@ This is **not** a root command; it has no caller arguments or environment
 overrides, uses root-owned pinned code, a private lock and ten-minute
 cooldown, and permits only the synthetic signed fixture pair. It does not
 grant access to systemd as root or to a persistent Docker socket. The
-existing OCI dispatch continues to fail closed until a separate reviewed
-adapter invokes this exact entry. No game migration or production
+owner dispatcher uses a separate exact-main operation, with no arbitrary
+command or arguments:
+
+```text
+/shadowops staging a1-staging-runtime-dedicated <current Infra main SHA>
+```
+
+The operation checks the original owner request before and after the OCI
+call; it verifies the root-owned wrapper SHA-256 before executing the fixed
+non-root command. It never falls back to the original OCI-user pilot.
+No actual call before a verified bootstrap receipt. No game migration or production
 authorization follows from installation or successful synthetic testing.
 
 If installation fails before delegation, do not rerun blindly: examine

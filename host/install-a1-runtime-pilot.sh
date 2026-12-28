@@ -56,13 +56,14 @@ for binary in python3 systemctl loginctl useradd getent sudo visudo newuidmap ne
   p="$(command -v "$binary")"; trusted_path "$(readlink -f "$p")"
 done
 getent passwd ocarun >/dev/null
+visudo -c >/dev/null
 visudo -cf "$repo/host/a1-runtime-pilot.sudoers" >/dev/null
 # No package install, no existing account adoption. A root custody marker
 # permits only exact repetition after successful creation, not replacement.
 if [[ ! -e "$manifest" ]]; then
   if getent passwd "$account" >/dev/null || getent group "$account" >/dev/null; then exit 65; fi
   [[ ! -e "$home" && ! -L "$home" && ! -e "$library" && ! -e "$entry" && ! -e "$policy" ]]
-  useradd -K CREATE_MAIL_SPOOL=no --user-group --no-create-home --home-dir "$home" --shell /usr/sbin/nologin "$account"
+  useradd --user-group --no-create-home --home-dir "$home" --shell /usr/sbin/nologin "$account"
   install -d -o "$account" -g "$account" -m 0700 "$home"
   printf '%s:%s\n' "$expected" "$(id -u "$account")" > "$manifest"
 fi
@@ -128,6 +129,19 @@ systemctl is-active --quiet "user@${uid}.service"
 [[ "$(systemctl show "user-${uid}.slice" -p TasksMax --value)" == 192 ]]
 [[ "$(systemctl show "user-${uid}.slice" -p CPUQuotaPerSecUSec --value)" == 600ms ]]
 # Publish the one non-root delegation only after every preflight succeeded.
+new_policy=false
+[[ -e "$policy" ]] || new_policy=true
 install_exact "$repo/host/a1-runtime-pilot.sudoers" "$policy" 440
-visudo -c >/dev/null
+# Verify policy with sudo list-mode, never run the entry as root or as a
+# privileged user. If admission is unexpected, retract only our new rule.
+if ! visudo -c >/dev/null ||
+   ! sudo -l -U ocarun -u "$account" "$entry" >/dev/null ||
+   sudo -l -U ocarun -u "$account" "$entry" forbidden-argument >/dev/null 2>&1 ||
+   sudo -l -U ocarun -u "$account" /bin/sh >/dev/null 2>&1; then
+  if [[ "$new_policy" == true ]]; then
+    cmp -s "$repo/host/a1-runtime-pilot.sudoers" "$policy" && rm -f -- "$policy"
+  fi
+  echo A1_RUNTIME_BOOTSTRAP_BLOCKED sudo-policy-unverified >&2
+  exit 66
+fi
 printf 'A1_RUNTIME_BOOTSTRAP_INSTALLED source_sha=%s manager=active scope=synthetic-pilot-only\n' "$expected"

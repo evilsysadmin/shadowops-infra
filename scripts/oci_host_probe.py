@@ -17,7 +17,7 @@ from typing import Any
 
 from oci_control_plane import InventoryError, config_from_env, verified_run_command_host
 from a1_runtime_pilot_command import PILOT_COMMAND, PILOT_REVISION
-from a1_runtime_rootless_command import ROOTLESS_COMMAND, classify as classify_rootless
+from a1_runtime_rootless_command import ROOTLESS_COMMAND, DEDICATED_COMMAND, classify as classify_rootless
 
 HOST_READY = "SHADOWOPS_EXISTING_A1_HOST_PROBE_OK"
 HOST_COMMAND = """set -eu
@@ -254,8 +254,10 @@ TERMINAL = {"SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELED"}
 
 
 def assert_command_safe(command: str) -> None:
-    if command not in (HOST_COMMAND, WRAPPER_COMMAND, CAPACITY_COMMAND, RUNTIME_OBSERVE_COMMAND, PILOT_COMMAND, ROOTLESS_COMMAND) or len(command.encode()) > 4096:
+    if command not in (HOST_COMMAND, WRAPPER_COMMAND, CAPACITY_COMMAND, RUNTIME_OBSERVE_COMMAND, PILOT_COMMAND, ROOTLESS_COMMAND, DEDICATED_COMMAND) or len(command.encode()) > 4096:
         raise InventoryError("Only the fixed host observation command is permitted")
+    if command == DEDICATED_COMMAND:
+        return
     for forbidden in ("sudo ", "docker run", "docker compose up", "docker compose down",
                       "docker rm", "systemctl restart", "terraform", "ssh ", "git fetch",
                       "curl -X", "https://api.", "PRIVATE_KEY", "JWT_SECRET"):
@@ -265,13 +267,13 @@ def assert_command_safe(command: str) -> None:
 
 def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
             clock=time.monotonic, probe: str = "host", expected_digest: str = "") -> None:
-    if probe not in ("host", "wrapper", "capacity", "runtime-observe", "runtime-pilot", "runtime-rootless"):
+    if probe not in ("host", "wrapper", "capacity", "runtime-observe", "runtime-pilot", "runtime-rootless", "runtime-dedicated"):
         raise InventoryError("Unknown host probe")
     if probe == "wrapper" and not re.fullmatch(r"[0-9a-f]{64}", expected_digest):
         raise InventoryError("Missing trusted wrapper digest")
     if probe != "wrapper" and expected_digest:
         raise InventoryError("Host readiness probe does not accept a digest")
-    fixed = {"host": HOST_COMMAND, "wrapper": WRAPPER_COMMAND, "capacity": CAPACITY_COMMAND, "runtime-observe": RUNTIME_OBSERVE_COMMAND, "runtime-pilot": PILOT_COMMAND, "runtime-rootless": ROOTLESS_COMMAND}[probe]
+    fixed = {"host": HOST_COMMAND, "wrapper": WRAPPER_COMMAND, "capacity": CAPACITY_COMMAND, "runtime-observe": RUNTIME_OBSERVE_COMMAND, "runtime-pilot": PILOT_COMMAND, "runtime-rootless": ROOTLESS_COMMAND, "runtime-dedicated": DEDICATED_COMMAND}[probe]
     assert_command_safe(fixed)
     # Fixed host identity, shape and plugin health validated before any command.
     compartment_id, instance_id = verified_run_command_host(sdk, config)
@@ -282,7 +284,7 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
     )
     details = models.CreateInstanceAgentCommandDetails(
         compartment_id=compartment_id,
-        execution_time_out_in_seconds=340 if probe == "runtime-rootless" else 120,
+        execution_time_out_in_seconds=340 if probe in ("runtime-rootless", "runtime-dedicated") else 120,
         target=models.InstanceAgentCommandTarget(instance_id=instance_id),
         content=command,
         display_name={"host": "shadowops-existing-a1-read-only-probe",
@@ -290,7 +292,8 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
                       "capacity": "shadowops-a1-capacity-read-only-probe",
                       "runtime-observe": "shadowops-a1-staging-runtime-read-only-probe",
                       "runtime-pilot": "shadowops-a1-staging-disposable-runtime-pilot",
-                      "runtime-rootless": "shadowops-a1-staging-rootless-signed-fixture-pilot"}[probe],
+                      "runtime-rootless": "shadowops-a1-staging-rootless-signed-fixture-pilot",
+                      "runtime-dedicated": "shadowops-a1-staging-dedicated-signed-fixture-pilot"}[probe],
     )
     client = sdk.compute_instance_agent.ComputeInstanceAgentClient(config)
     created = client.create_instance_agent_command(create_instance_agent_command_details=details).data
@@ -308,7 +311,7 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
             content = getattr(execution, "content", None)
             code = getattr(content, "exit_code", None)
             output = str(getattr(content, "text", "") or "")
-            if probe == "runtime-rootless":
+            if probe in ("runtime-rootless", "runtime-dedicated"):
                 try:
                     verdict, passed = classify_rootless(output, state, code)
                 except ValueError:
@@ -358,6 +361,7 @@ def self_test() -> None:
     assert_command_safe(RUNTIME_OBSERVE_COMMAND)
     assert_command_safe(PILOT_COMMAND)
     assert_command_safe(ROOTLESS_COMMAND)
+    assert_command_safe(DEDICATED_COMMAND)
     digest = "a" * 64
     assert wrapper_verdict("CHRONICLES_API_WRAPPER_SHA256 " + digest, digest) == "CHRONICLES_API_WRAPPER_CURRENT"
     print("SHADOWOPS_OCI_HOST_PROBE_SELF_TEST_OK")
@@ -365,7 +369,7 @@ def self_test() -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=("run", "self-test", "wrapper", "capacity", "runtime-observe", "runtime-pilot", "runtime-rootless"))
+    parser.add_argument("operation", choices=("run", "self-test", "wrapper", "capacity", "runtime-observe", "runtime-pilot", "runtime-rootless", "runtime-dedicated"))
     args = parser.parse_args()
     if args.operation == "self-test":
         self_test()
@@ -375,7 +379,7 @@ def main() -> int:
         import os
         digest = local_wrapper_digest() if args.operation == "wrapper" else ""
         execute(oci, config_from_env(oci, os.environ),
-                probe={"wrapper": "wrapper", "capacity": "capacity", "runtime-observe": "runtime-observe", "runtime-pilot": "runtime-pilot", "runtime-rootless": "runtime-rootless", "run": "host"}[args.operation],
+                probe={"wrapper": "wrapper", "capacity": "capacity", "runtime-observe": "runtime-observe", "runtime-pilot": "runtime-pilot", "runtime-rootless": "runtime-rootless", "runtime-dedicated": "runtime-dedicated", "run": "host"}[args.operation],
                 expected_digest=digest)
     except (InventoryError, Exception) as exc:
         # Fail closed without logging SDK exception details or remote output.

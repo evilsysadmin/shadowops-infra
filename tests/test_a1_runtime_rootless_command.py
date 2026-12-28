@@ -10,6 +10,15 @@ import a1_runtime_rootless_command as c
 import oci_host_probe as hp
 
 class RootlessCommand(unittest.TestCase):
+    def test_dedicated_only_exact_nonroot_no_argument_entry(self):
+        self.assertEqual(hashlib.sha256((ROOT / "host/a1-runtime-pilot-entry.py").read_bytes()).hexdigest(), c.DEDICATED_ENTRY_SHA256)
+        hp.assert_command_safe(c.DEDICATED_COMMAND)
+        self.assertLessEqual(len(c.DEDICATED_COMMAND.encode()),4096)
+        self.assertIn("['/usr/bin/sudo','-n','-u','shadowops-runtime','--',str(entry)]",c.DEDICATED_COMMAND)
+        for bad in (c.DEDICATED_COMMAND.replace("shadowops-runtime","root"),c.DEDICATED_COMMAND+"\nid",c.DEDICATED_COMMAND.replace("str(entry)","str(entry),'extra'")):
+            with self.assertRaises(hp.InventoryError):
+                hp.assert_command_safe(bad)
+
     def test_exact_pinned_source(self):
         self.assertRegex(c.ROOTLESS_REVISION,r"^[0-9a-f]{40}$")
         self.assertEqual(len(c.ROOTLESS_FILES),4)
