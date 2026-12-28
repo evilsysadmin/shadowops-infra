@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {context,checkNotes,checkpoint} from '../scripts/tactics-staging-browser-verify.mjs';
+import {context,checkNotes,checkpoint,canonicalDocument,responseLabel} from '../scripts/tactics-staging-browser-verify.mjs';
 const source='a'.repeat(40),release='b'.repeat(16);
 const env={GITHUB_REPOSITORY:'evilsysadmin/shadowops-infra',GITHUB_REPOSITORY_ID:'1421049151',GITHUB_EVENT_NAME:'workflow_dispatch',
  GITHUB_REF:'refs/heads/main',GITHUB_RUN_ATTEMPT:'1',GITHUB_SHA:source,INFRA_SHA:source,GITHUB_ACTOR:'github-actions[bot]',
@@ -30,4 +30,17 @@ test('requires a remote active checkpoint, never logs the run id',()=>{
  for(const bad of [{source:'local'},{runStatus:'defeated'},{runId:'other'},{worldVersion:-1}]){
   assert.throws(()=>checkpoint({...good,...bad}));
  }
+});
+
+test('accepts only both canonical document forms; labels fixed HTTP phases',()=>{
+ const host='https://staging.tactics.shadowops.dpdns.org';
+ assert.equal(canonicalDocument(host+'/'),true);
+ assert.equal(canonicalDocument(host+'/?shadowops=central'),true);
+ for(const wrong of [host+'/?shadowops=central&extra=1',host+'/index.html','https://foreign.invalid/']){
+  assert.equal(canonicalDocument(wrong),false);
+ }
+ assert.equal(responseLabel(host+'/?shadowops=central','GET','document'),'document');
+ assert.equal(responseLabel(host+'/api/tactics/session','POST','fetch'),'exchange');
+ assert.equal(responseLabel(host+'/api/tactics/runs','POST','fetch'),'runs');
+ assert.equal(responseLabel(host+'/api/tactics/runs?private=1','POST','fetch'),null);
 });

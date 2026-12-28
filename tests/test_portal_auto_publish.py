@@ -78,14 +78,15 @@ class Tests(unittest.TestCase):
             def execute(reader,writer,**kw):
                 invoked.append(kw);return {"sha":SRC,"publication":"uploaded"}
             result=auto.publish(Provider(),Provider(),ENV,candidate,SRC,object(),
-                snapshot=lambda _:self.current,seal=lambda *args:None,execute=execute,api=self.api)
+                snapshot=lambda _:self.current,seal=lambda *args:None,execute=execute,api=self.api,
+                resolve_issuer=lambda env:{'source_sha':DIFF})
             self.assertEqual(result["sha"],SRC)
             self.assertEqual(len(invoked),1)
             self.assertEqual(invoked[0]["previous_sha"],OLD)
             self.assertEqual(invoked[0]["previous_message"],MSG)
-            self.assertEqual(invoked[0]["issuer"],auto.IDENTITY_SHA)
-    def test_current_reviewed_signed_identity_pin_and_redacted_block_reason(self):
-        self.assertEqual(auto.IDENTITY_SHA,"c0dcec4e9412c5ac80174585bbf05dbfb3c83c3a")
+            self.assertEqual(invoked[0]['issuer'],DIFF)
+    def test_dynamic_signed_identity_and_redacted_block_reason(self):
+        self.assertFalse(hasattr(auto,'IDENTITY_SHA'))
         mismatch=auto.identity.IdentityNotReady("Live Identity source revision differs")
         self.assertEqual(auto.blocked_reason(mismatch),"identity-source-mismatch")
         self.assertEqual(auto.blocked_reason(auto.identity.IdentityNotReady("untrusted response data")),"identity-prerequisite-blocked")

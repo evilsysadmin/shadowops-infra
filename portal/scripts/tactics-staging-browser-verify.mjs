@@ -11,6 +11,20 @@ class Blocked extends Error { constructor(phase){super('Tactics verification blo
 const require=(value,phase)=>{if(!value)throw new Blocked(phase);};
 const noStore=response=>String(response?.headers()['cache-control']??'').toLowerCase().split(',').some(v=>v.trim()==='no-store');
 const status=(response,expected)=>response?.status()===expected;
+export function canonicalDocument(url){
+ // The protected Worker may reload the same requested central entry, not
+ // navigate to a query-free root. Both exact canonical forms are valid.
+ return url===HOST+'/'||url===HOST+'/?shadowops=central';
+}
+export function responseLabel(url,method,resource){
+ if(canonicalDocument(url)&&method==='GET'&&resource==='document')return 'document';
+ if(url===ID+'/api/identity/token'&&method==='POST')return 'token';
+ if(url===HOST+'/api/tactics/session'&&(method==='POST'||method==='GET'))return method==='POST'?'exchange':'session';
+ if(url===HOST+'/api/tactics/runs'&&method==='POST')return 'runs';
+ if(url===HOST+'/_shadowops/session.js'&&method==='GET')return 'bootstrap';
+ return null;
+}
+
 export function context(env){
  const source=env.TACTICS_SOURCE_SHA??'',release=env.TACTICS_RELEASE??'';
  require(env.GITHUB_REPOSITORY==='evilsysadmin/shadowops-infra'&&env.GITHUB_REPOSITORY_ID==='1421049151'
@@ -43,7 +57,7 @@ const post=(request,path,data)=>request.post(ID+path,{
  data,headers:{Origin:ID,'Content-Type':'application/json'},timeout:12000,maxRedirects:0,failOnStatusCode:false
 });
 export async function verify(env,launch){
- const config=context(env);let browser,phase='launch';
+ const config=context(env);let browser,phase='launch';const statuses=Object.create(null);
  try{
   browser=await launch({args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--mute-audio']});
   let previous;
@@ -59,14 +73,19 @@ export async function verify(env,launch){
     require(sso.length===1&&sso[0].domain===new URL(ID).hostname&&sso[0].path==='/'
       &&sso[0].secure&&sso[0].httpOnly&&sso[0].sameSite==='Lax','cookie-boundary');
     phase='navigation';page=await ctx.newPage();
+    page.on('response',response=>{
+     const label=responseLabel(response.url(),response.request().method(),response.request().resourceType());
+     const code=response.status();
+     if(label&&Number.isInteger(code)&&code>=100&&code<=599)statuses[label]=code;
+    });
     const [document,worldResponse]=await Promise.all([
-      page.waitForResponse(r=>r.url()===HOST+'/'&&r.request().method()==='GET'&&r.request().resourceType()==='document',{timeout:85000}),
+      page.waitForResponse(r=>canonicalDocument(r.url())&&r.request().method()==='GET'&&r.request().resourceType()==='document'&&r.status()===200,{timeout:85000}),
       page.waitForResponse(r=>r.url()===HOST+'/api/tactics/runs'&&r.request().method()==='POST'&&r.ok(),{timeout:85000}),
       page.goto(HOST+'/?shadowops=central',{waitUntil:'commit',timeout:20000})
     ]);
     phase='document';
     require(status(document,200)&&noStore(document)&&await document.headerValue('x-shadowops-release')===config.release,'document');
-    require(page.url()===HOST+'/','canonical-navigation');
+    require(canonicalDocument(page.url()),'canonical-navigation');
     phase='world';const current=checkpoint(await worldResponse.json());
     await page.locator('.tactics-app[data-state="ready"] canvas').waitFor({state:'visible',timeout:15000});
     if(previous)require(current[0]===previous[0]&&current[1]===previous[1],'checkpoint-changed');
@@ -89,10 +108,10 @@ export async function verify(env,launch){
    }
   }
   return 'TACTICS_STAGING_BROWSER_VERIFIED source_sha='+config.source+' release='+config.release+' desktop=1280 mobile=390 same_checkpoint=true notes_hash=true logout=204';
- }catch(error){throw error instanceof Blocked?error:new Blocked(phase);}
+ }catch(error){const failure=error instanceof Blocked?error:new Blocked(phase);failure.statuses=statuses;throw failure;}
  finally{if(browser){try{await browser.close();}catch{throw new Blocked('cleanup');}}}
 }
 if(import.meta.url===pathToFileURL(process.argv[1]??'').href){
  try{const {chromium}=await import('@playwright/test');console.log(await verify(process.env,options=>chromium.launch(options)));}
- catch(error){console.error('TACTICS_STAGING_BROWSER_BLOCKED phase='+(error instanceof Blocked?error.phase:'unexpected'));process.exitCode=1;}
+ catch(error){console.error('TACTICS_STAGING_BROWSER_BLOCKED phase='+(error instanceof Blocked?error.phase:'unexpected'));if(error instanceof Blocked&&error.statuses)console.error('TACTICS_BROWSER_OBSERVED_STATUSES '+JSON.stringify(error.statuses));process.exitCode=1;}
 }
