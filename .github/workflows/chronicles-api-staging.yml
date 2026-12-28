@@ -33,6 +33,10 @@ on:
       - 'scripts/chronicles_source_ci.py'
       - 'scripts/github_evidence_retry.py'
       - 'scripts/chronicles_api_candidate.sh'
+      - 'scripts/a1_service_work_plan.py'
+      - 'scripts/a1_component_manifest.py'
+      - 'config/a1-installed/components.json'
+      - 'tests/test_a1_component_manifest.py'
       - 'scripts/chronicles_api_current_sha.sh'
       - 'tests/test_chronicles_api_current_sha.py'
       - 'scripts/chronicles_production_admission.py'
@@ -88,7 +92,60 @@ permissions:
   contents: read
 
 jobs:
+  push_plan:
+    name: Decide whether staging reconciliation needs full contracts
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run_contracts: ${{ steps.decision.outputs.run_contracts }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Observe existing exact source and release receipt
+        id: candidate
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_SHA: ''
+          TARGET_ENV: staging
+          ONLY_IF_NEW: 'false'
+        run: bash scripts/chronicles_api_candidate.sh
+      - name: Observe affected service and existing PR path coverage
+        id: impact
+        if: steps.candidate.outputs.deploy_needed != 'true'
+        continue-on-error: true
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          affected="$(python3 scripts/a1_service_work_plan.py --base "$BEFORE" --head "$GITHUB_SHA" --service chronicles-api --workflow .github/workflows/chronicles-api-staging.yml)"
+          echo "affected=$affected" >> "$GITHUB_OUTPUT"
+      - name: Keep every ambiguous or pending release on the original path
+        id: decision
+        env:
+          OBSERVATION: ${{ steps.candidate.outcome }}
+          NEEDED: ${{ steps.candidate.outputs.deploy_needed }}
+          IMPACT_OBSERVATION: ${{ steps.impact.outcome }}
+          IMPACT: ${{ steps.impact.outputs.affected }}
+        run: |
+          if [[ "$OBSERVATION" == success && "$NEEDED" == false && "$IMPACT_OBSERVATION" == success && "$IMPACT" == false ]]; then
+            echo 'run_contracts=false' >> "$GITHUB_OUTPUT"
+            echo 'CHRONICLES_API_PUSH_PLAN_NOOP'
+          else
+            echo 'run_contracts=true' >> "$GITHUB_OUTPUT"
+            echo 'CHRONICLES_API_PUSH_PLAN_FULL'
+          fi
+
   contracts:
+    needs: push_plan
+    # A missing/failed/ambiguous observation is never permission to skip.
+    # PR and all manual (including production) contracts remain unchanged.
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.push_plan.result != 'success' || needs.push_plan.outputs.run_contracts != 'false') }}
     name: Chronicles API host + provisioning contracts
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -107,6 +164,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -p 'test_chronicles_identity_activation.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_chronicles_api_cd_workflow.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_chronicles_api_candidate.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_a1_component_manifest.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_chronicles_api_current_sha.py' -v
       - run: bash -n scripts/chronicles_api_current_sha.sh
       - run: bash -n scripts/chronicles_api_candidate.sh

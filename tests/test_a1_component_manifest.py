@@ -9,6 +9,7 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 import a1_component_manifest as m
+import a1_service_work_plan as work
 
 SRC="host/chronicles-api-deploy.py"
 TARGET="/usr/local/sbin/shadowops-chronicles-api"
@@ -117,6 +118,48 @@ class ManifestTests(unittest.TestCase):
         sha=self.commit("invalid symlink")
         with self.assertRaisesRegex(m.Blocked,"ordinary-tracked-file"):
             m.compare(self.root,self.adopted,sha)
+
+    def _service_fixture(self, patterns=None):
+        workflow=".github/workflows/chronicles-api-staging.yml"
+        self.write(workflow, json.dumps({"on":{"pull_request":{"paths":patterns or [
+            workflow, "scripts/candidate.sh", "tests/test_chronicles*"]}}}))
+        self.write("scripts/candidate.sh","candidate A")
+        return workflow,self.commit("workflow coverage")
+
+    def test_selective_service_noop_requires_complete_exact_evidence(self):
+        workflow,base=self._service_fixture()
+        self.write("docs/example.md","unrelated docs")
+        head=self.commit("unrelated")
+        self.assertFalse(work.impact(self.root,base,head,"chronicles-api",workflow))
+        self.write("scripts/candidate.sh","candidate B")
+        changed=self.commit("candidate")
+        self.assertTrue(work.impact(self.root,head,changed,"chronicles-api",workflow))
+        self.write("tests/test_chronicles_new.py","test")
+        added=self.commit("test")
+        self.assertTrue(work.impact(self.root,changed,added,"chronicles-api",workflow))
+        (self.root/"tests/test_chronicles_new.py").unlink()
+        deleted=self.commit("remove test")
+        self.assertTrue(work.impact(self.root,added,deleted,"chronicles-api",workflow))
+
+    def test_selective_service_tracks_installed_dependency_even_outside_workflow_paths(self):
+        workflow,base=self._service_fixture()
+        self.write("scripts/shared_a1_host_guard.py","guard changed")
+        head=self.commit("shared dependency")
+        self.assertTrue(work.impact(self.root,base,head,"chronicles-api",workflow))
+        self.write(SRC,"source B")
+        new=self.commit("wrapper")
+        self.assertTrue(work.impact(self.root,head,new,"chronicles-api",workflow))
+
+    def test_selective_service_unknown_inputs_cannot_report_unaffected(self):
+        workflow,base=self._service_fixture(["scripts/**"])
+        self.write("docs/example.md","doc only")
+        head=self.commit("unrelated")
+        for before,after,service in [(base,head,"chronicles-api"),
+                                     ("0"*40,head,"chronicles-api"),
+                                     (head,base,"chronicles-api"),
+                                     (base,head,"unknown-service")]:
+            with self.assertRaises(m.Blocked):
+                work.impact(self.root,before,after,service,workflow)
 
     def test_fixed_wrapper_verdict_bound_to_current_exact_bytes(self):
         observed={"component":"chronicles-api-wrapper","expected_digest":"sha256:"+hashlib.sha256(b"source A").hexdigest(),"verdict":"OUTDATED"}
