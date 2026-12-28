@@ -17,10 +17,10 @@ The previously reviewed \`pawn_action_pages_shell.py\` generator builds exactly:
    An existing project is admitted only if it has no preview or production
    deployments, custom domain or staging DNS; existing content is never overwritten.
 2. The protected staging environment must contain distinct
-   \`CLOUDFLARE_API_TOKEN\` (read-only zone/Pages/DNS/deployment inventory)
-   \`PAWN_ACTION_PAGES_PROVISION_TOKEN\` (project reservation), and
-   \`PAWN_ACTION_PAGES_DEPLOY_TOKEN\` (Pages deployment only) plus the
-   exact \`CLOUDFLARE_ACCOUNT_ID\`. Never reuse production deployment tokens.
+   \`CLOUDFLARE_INVENTORY_READ_TOKEN\` (read-only zone/Pages/DNS/deployment inventory)
+   and \`CLOUDFLARE_API_TOKEN\` (the shared writer: project reservation
+   and Pages deployment) plus the
+   exact \`CLOUDFLARE_ACCOUNT_ID\`.
    The workflow checks Infra HEAD and performs a **fresh empty-project
    preflight before any Pages deployment**. On an uncertain result, stop
    and inspect manually: no retries or rollback/deletion are automatic.

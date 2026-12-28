@@ -15,8 +15,8 @@ Offline plan:
 The "Pawn Action · empty Pages project create-once" workflow on Infra
 main can be explicitly dispatched with operation=reserve and
 confirm_project=pawn-action-staging. The protected staging environment must
-have independent CLOUDFLARE_API_TOKEN (read-only inventory),
-CLOUDFLARE_ACCOUNT_ID, and PAWN_ACTION_PAGES_PROVISION_TOKEN (Pages Write).
+have independent CLOUDFLARE_INVENTORY_READ_TOKEN (read-only inventory),
+CLOUDFLARE_ACCOUNT_ID, and CLOUDFLARE_API_TOKEN (the shared writer).
 The two token values MUST be distinct. PR/push jobs run offline tests only
 and never receive Cloudflare credentials.
 
@@ -46,9 +46,9 @@ Chess Studio's legacy pointer/production remain unchanged.
 Antes de usar el token de escritura, ejecutar manualmente en Infra `main`
 **Pawn Action · empty Pages project create-once** con `operation=inspect`.
 El job requiere el entorno protegido `staging` y únicamente
-`CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN` con permisos de lectura
-de Pages, zonas y DNS. **No recibe** `PAWN_ACTION_PAGES_PROVISION_TOKEN`
-ni `PAWN_ACTION_PAGES_DEPLOY_TOKEN`. En PR/push solo se ejecutan tests offline.
+`CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_INVENTORY_READ_TOKEN` con permisos de lectura
+de Pages, zonas y DNS. **No recibe** el token de escritura
+`CLOUDFLARE_API_TOKEN`. En PR/push solo se ejecutan tests offline.
 
 El recibo `PAWN_ACTION_PAGES_READINESS` informa:
 

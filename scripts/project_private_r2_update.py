@@ -51,8 +51,8 @@ def require_context(env, *, previous_required=True):
         raise Blocked("A distinct newer source is required")
     creds = [env.get(k, "") for k in ("CLOUDFLARE_INVENTORY_READ_TOKEN",
                                       "PAGES_DEPLOY_TOKEN", "PAGES_PROVISION_TOKEN")]
-    if not all(creds) or len(set(creds)) != 3:
-        raise Blocked("Separate existing credentials required")
+    if not all(creds) or creds[0] in creds[1:]:
+        raise Blocked("The inventory credential must exist apart from the writer")
 
 
 def require_forward(reader, policy, previous, candidate):

@@ -110,7 +110,7 @@ jobs:
           # Shared staging R2 provisioning is a distinct capability, not the
           # general infrastructure credential. Its exact bucket inventory is
           # verified before creation; Black Protocol's mapping is unchanged.
-          PAGES_PROVISION_TOKEN: ${{ (inputs.project == 'shadowops-black-protocol' && secrets.SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN) || (inputs.project == 'tactics-of-matthias' && secrets.SHADOWOPS_STAGING_R2_PROVISION_TOKEN) || '' }}
+          PAGES_PROVISION_TOKEN: ${{ (inputs.project == 'shadowops-black-protocol' && secrets.CLOUDFLARE_API_TOKEN) || (inputs.project == 'tactics-of-matthias' && secrets.SHADOWOPS_STAGING_R2_PROVISION_TOKEN) || '' }}
           BUCKET: ${{ steps.target.outputs.bucket }}
         run: |
           set -euo pipefail

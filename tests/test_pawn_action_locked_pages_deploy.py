@@ -143,7 +143,8 @@ class TestLockedPagesDeployment(unittest.TestCase):
         self.assertLess(deploy.index(admission), deploy.index(write))
         self.assertIn("inputs.confirm == 'pawn-action-staging:locked'", workflow)
         self.assertIn("github.event_name == 'workflow_dispatch'", workflow)
-        self.assertIn("secrets.PAWN_ACTION_PAGES_DEPLOY_TOKEN", workflow)
+        self.assertIn("PAWN_ACTION_PAGES_DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}", workflow)
+        self.assertIn("CLOUDFLARE_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}", workflow)
 
     def test_workflow_reserves_project_after_shell_and_main_admission(self):
         workflow=(Path(__file__).resolve().parents[1] /
@@ -159,7 +160,8 @@ class TestLockedPagesDeployment(unittest.TestCase):
         self.assertIn('test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"', admission)
         self.assertIn("pawn_action_pages_shell.py verify", admission)
         self.assertIn("pawn_action_pages_create.py reserve --confirm-project pawn-action-staging", admission)
-        self.assertIn("secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN", admission)
+        self.assertIn("PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}", admission)
+        self.assertIn(" CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}", admission)
 
     def test_bootstrap_attaches_domain_only_after_verified_shell(self):
         workflow=(Path(__file__).resolve().parents[1] /
