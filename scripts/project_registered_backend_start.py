@@ -13,6 +13,7 @@ import sys
 import time
 
 import staging_dispatch as dispatch
+import a1_backend_source_lineage as lineage
 import project_registered_backend_prepare as prepare
 import project_registered_backend_journal as journal
 from oci_control_plane import verified_run_command_host, DEFAULT_REGION
@@ -25,7 +26,7 @@ def require(ok,reason='first-admission-blocked'):
     if not ok:raise prepare.Blocked(reason)
 
 
-def admitted(env,*,now=None,call=dispatch.gh,ancestry=None):
+def admitted(env,*,now=None,call=dispatch.gh,ancestry=None,source_proof=lineage.classify,proof_cache=None):
     dispatch.check_context(env,'workflow_dispatch')
     request,issue,infra,source,prepared=(env.get(key,'') for key in ('REQUEST_ID','DISPATCH_ISSUE','INFRA_SHA','SOURCE_SHA','PREPARE_RUN_ID'))
     require(dispatch.NUMBER.fullmatch(request) and dispatch.NUMBER.fullmatch(issue) and dispatch.NUMBER.fullmatch(prepared)
@@ -55,11 +56,27 @@ def admitted(env,*,now=None,call=dispatch.gh,ancestry=None):
         and journal.bot(run.get('actor')) and journal.bot(run.get('triggering_actor')) and run.get('status')=='completed'
         and run.get('conclusion')=='success','prepare-run-not-admitted')
     prior_request=match.group(1);prior=call(prefix+'/issues/comments/'+prior_request);prior_infra=run['head_sha']
+    prior_body=re.fullmatch(re.escape(f'/shadowops staging backend-prepare {PROJECT} {prior_infra} ')+r'([0-9a-f]{40})',
+                               prior.get('body','') if isinstance(prior.get('body'),str) else '')
     require(prior.get('id')==int(prior_request) and prior.get('issue_url')==comment['issue_url'] and dispatch.owner(prior.get('user',{}))
         and prior.get('author_association')=='OWNER' and prior.get('created_at')==prior.get('updated_at')
-        and prior.get('body')==f'/shadowops staging backend-prepare {PROJECT} {prior_infra} {source}'
+        and prior_body is not None
         and journal.moment(prior['created_at'])<=journal.moment(run['created_at'])<=journal.moment(run['updated_at'])<=instant,
         'prepare-request-not-admitted')
+    prior_source=prior_body.group(1)
+    if prior_source!=source:
+        # Prepare owns only provider custody. Reuse it for Tactical's unchanged
+        # complete backend input closure, never a divergent/changed backend.
+        # The new image, host and live custody are still admitted for exact main.
+        require(PROJECT==lineage.TACTICAL,'prepare-source-not-admitted')
+        key=(PROJECT,prior_source,source)
+        if proof_cache is None or key not in proof_cache:
+            relation=prepare.phase('prepare-source-lineage-unverified',lambda:source_proof(PROJECT,prior_source,source,call))
+            require(relation=='backend-compatible-ancestor','prepare-source-not-admitted')
+            if proof_cache is not None:proof_cache[key]=relation
+        else:
+            require(proof_cache[key]=='backend-compatible-ancestor','prepare-source-not-admitted')
+        require(call('repos/evilsysadmin/'+PROJECT+'/git/ref/heads/main')['object']['sha']==source,'game-source-superseded')
     if ancestry is None:
         def ancestry(old,new):
             return subprocess.run(['git','merge-base','--is-ancestor',old,new],cwd=prepare.ROOT,capture_output=True,timeout=30).returncode==0
@@ -120,14 +137,17 @@ def operate(env,*,admit=admitted,start=first_once,controller=prepare.operate,ima
 def main():
     try:
         public_env={key:os.getenv(key,"") for key in (*prepare.PUBLIC_CONTEXT_KEYS,'PREPARE_RUN_ID')}
-        request,infra,source=prepare.phase('public-admission',lambda:admitted(public_env))
+        proof_cache={}  # Immutable Git object proof only, scoped to this run.
+        def admit_current(env):
+            return admitted(env,proof_cache=proof_cache)
+        request,infra,source=prepare.phase('public-admission',lambda:admit_current(public_env))
         candidate=prepare.phase('signed-image-admission',lambda:prepare.plan.image_observation(source))
         require(candidate.get('status')=='image-attested','signed-image-admission')
         receipt={**prepare.public_receipt(request,infra,source,candidate.get('digest','')),'runtime_started':True}
         def admitted_image(current):
             require(current==source,'game-source-superseded')
             return candidate
-        result=operate(os.environ,image=admitted_image)
+        result=operate(os.environ,admit=admit_current,image=admitted_image)
         require(isinstance(result,dict) and set(result)==set(receipt)|{'reader_sha'}
                 and isinstance(result['reader_sha'],str) and dispatch.SHA.fullmatch(result['reader_sha'])
                 and all(type(result[key]) is type(value) and result[key]==value for key,value in receipt.items()),'receipt-mismatch-inspect')

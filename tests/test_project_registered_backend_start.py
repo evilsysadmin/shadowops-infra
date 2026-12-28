@@ -33,14 +33,39 @@ class StartTests(unittest.TestCase):
              'actor':BOT,'triggering_actor':BOT,'status':'completed','conclusion':'success','created_at':'2026-12-25T09:41:00Z','updated_at':'2026-12-25T09:48:00Z'}
         prior={'id':70,'issue_url':url,'user':UID,'author_association':'OWNER','created_at':'2026-12-25T09:40:00Z','updated_at':'2026-12-25T09:40:00Z',
                'body':f'/shadowops staging backend-prepare {p.PROJECT} {OLD} {SOURCE}'}
-        def admitted(r=run,c=prior,a=True):
-            mock=Mock(side_effect=[issue,comment,{'object':{'sha':INFRA}},repo,{'object':{'sha':SOURCE}},r,c])
-            return s.admitted(env,now=NOW,call=mock,ancestry=lambda *_:a)
+        def admitted(r=run,c=prior,a=True,project=p.PROJECT,source_proof=None,cache=None,latest=SOURCE):
+            local_env={**env,'PROJECT':project}
+            local_comment={**comment,'body':comment['body'].replace(p.PROJECT,project)}
+            local_repo={'id':p.backend.target(project)['source_repository_id'],'full_name':'evilsysadmin/'+project,'private':False,'default_branch':'main'}
+            local_run={**r,'display_title':r['display_title'].replace(p.PROJECT,project)}
+            local_prior={**c,'body':c['body'].replace(p.PROJECT,project)}
+            mock=Mock(side_effect=[issue,local_comment,{'object':{'sha':INFRA}},local_repo,{'object':{'sha':SOURCE}},local_run,local_prior,{'object':{'sha':latest}}])
+            options={} if source_proof is None else {'source_proof':source_proof}
+            with patch.object(s,'PROJECT',project):
+                return s.admitted(local_env,now=NOW,call=mock,ancestry=lambda *_:a,proof_cache=cache,**options)
         self.assertEqual(admitted(),('7',INFRA,SOURCE))
         for r in ({**run,'conclusion':'failure'},{**run,'path':'wrong'}, {**run,'actor':UID},{**run,'run_attempt':2}):
             with self.assertRaises(p.Blocked):admitted(r=r)
         with self.assertRaises(p.Blocked):admitted(c={**prior,'body':prior['body'].replace(SOURCE,OLD)})
         with self.assertRaises(p.Blocked):admitted(a=False)
+        # Exact source remains the default; only the Tactical profile can reuse
+        # a historical successful preparation with a complete immutable proof.
+        historical={**prior,'body':prior['body'].replace(SOURCE,OLD)}
+        compatible=Mock(return_value='backend-compatible-ancestor');cache={}
+        self.assertEqual(admitted(c=historical,project='tactical-shadowops',source_proof=compatible,cache=cache),('7',INFRA,SOURCE))
+        self.assertEqual(compatible.call_count,1)
+        self.assertEqual(compatible.call_args.args[:3],('tactical-shadowops',OLD,SOURCE))
+        self.assertEqual(admitted(c=historical,project='tactical-shadowops',source_proof=compatible,cache=cache),('7',INFRA,SOURCE))
+        self.assertEqual(compatible.call_count,1)
+        with self.assertRaisesRegex(p.Blocked,'game-source-superseded'):
+            admitted(c=historical,project='tactical-shadowops',source_proof=compatible,cache=cache,latest=OLD)
+        for relation in ('source-superseded','backend-inputs-changed','exact-main',None):
+            with self.assertRaisesRegex(p.Blocked,'prepare-source-not-admitted'):
+                admitted(c=historical,project='tactical-shadowops',source_proof=Mock(return_value=relation),cache={})
+        with self.assertRaisesRegex(p.Blocked,'prepare-source-lineage-unverified'):
+            admitted(c=historical,project='tactical-shadowops',source_proof=Mock(side_effect=RuntimeError('PRIVATE')),cache={})
+        with self.assertRaisesRegex(p.Blocked,'prepare-source-not-admitted'):
+            admitted(c=historical,project='tactics-of-matthias',source_proof=compatible)
     def test_exact_first_receipt_and_private_error_redacted(self):
         value={'schema_version':1,'project':p.PROJECT,'environment':'staging','infra_sha':INFRA,'source_sha':SOURCE,'digest':DIGEST,
                'api_ready':True,'tunnel_running':True,'publication_verified':False}
