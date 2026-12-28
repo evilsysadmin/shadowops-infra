@@ -13,6 +13,7 @@ import sys
 import project_onboarding as onboarding
 import project_registered_backend as backend
 import staging_dispatch as dispatch
+import a1_backend_source_lineage as lineage
 
 PROJECT = backend.controlled_project(os.environ)
 AUDIENCE = {"tactics-of-matthias": "tactics", "tactical-shadowops": "tactical"}[PROJECT]
@@ -69,8 +70,9 @@ def admitted(env, *, now=None, call=dispatch.gh):
     repo=call("repos/evilsysadmin/"+PROJECT)
     dispatch.require(repo.get("id")==backend.target(PROJECT)["source_repository_id"]
                      and repo.get("full_name")=="evilsysadmin/"+PROJECT
-                     and repo.get("default_branch")=="main" and repo.get("private") is False
-                     and call("repos/evilsysadmin/"+PROJECT+"/git/ref/heads/main")["object"]["sha"]==source)
+                     and repo.get("default_branch")=="main" and repo.get("private") is False)
+    head=call("repos/evilsysadmin/"+PROJECT+"/git/ref/heads/main")["object"]["sha"]
+    dispatch.require(lineage.classify(PROJECT,source,head,call) in ("exact-main","backend-compatible-ancestor"))
     return request, infra, source
 
 
@@ -84,8 +86,12 @@ def image_observation(source, *, call=dispatch.gh, runner=subprocess.run):
         raise ValueError("invalid source")
     repo = "evilsysadmin/" + PROJECT
     try:
-        if call(f"repos/{repo}/git/ref/heads/main")["object"]["sha"] != source:
-            return {"status": "source-superseded"}
+        def compatible():
+            head=call(f"repos/{repo}/git/ref/heads/main")["object"]["sha"]
+            return lineage.classify(PROJECT,source,head,call)
+        relation=compatible()
+        if relation not in ("exact-main","backend-compatible-ancestor"):
+            return {"status": relation}
         def manifest(ref):
             data = runner(["docker", "buildx", "imagetools", "inspect", ref,
                            "--format", "{{json .Manifest}}"], capture_output=True,
@@ -108,9 +114,10 @@ def image_observation(source, *, call=dispatch.gh, runner=subprocess.run):
                 "--owner", "evilsysadmin", "--signer-workflow", repo + "/.github/workflows/api.yml",
                 "--source-ref", "refs/heads/main", "--source-digest", source],
                capture_output=True, check=True, timeout=60)
-        if call(f"repos/{repo}/git/ref/heads/main")["object"]["sha"] != source:
-            return {"status": "source-superseded"}
-        return {"status": "image-attested", "digest": digest}
+        relation=compatible()
+        if relation not in ("exact-main","backend-compatible-ancestor"):
+            return {"status": relation}
+        return {"status": "image-attested", "digest": digest, "source_lineage": relation}
     except Exception:
         return {"status": "registry-or-attestation-unverified"}
 

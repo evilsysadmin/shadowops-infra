@@ -31,6 +31,8 @@ on:
       - 'tests/test_project_registered_backend_snapshot.py'
       - 'tests/test_project_registered_backend_host_plan.py'
       - 'tests/test_project_registered_backend_plan.py'
+      - 'scripts/a1_backend_source_lineage.py'
+      - 'tests/test_a1_backend_source_lineage.py'
       - 'scripts/staging_dispatch.py'
       - 'tests/test_staging_dispatch.py'
       - 'scripts/project_onboarding_operator.py'
@@ -131,6 +133,8 @@ on:
       - 'tests/test_project_registered_backend_snapshot.py'
       - 'tests/test_project_registered_backend_host_plan.py'
       - 'tests/test_project_registered_backend_plan.py'
+      - 'scripts/a1_backend_source_lineage.py'
+      - 'tests/test_a1_backend_source_lineage.py'
       - 'scripts/staging_dispatch.py'
       - 'tests/test_staging_dispatch.py'
       - 'scripts/project_onboarding_operator.py'
@@ -263,6 +267,7 @@ jobs:
         run: python3 scripts/project_locked_recovery.py check-request "$PROJECT"
       - run: python3 -m unittest discover -s tests -p test_project_onboarding.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_backend_plan.py -v
+      - run: python3 -B -m unittest discover -s tests -p test_a1_backend_source_lineage.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_backend.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_backend_snapshot.py -v
       - run: python3 -m unittest discover -s tests -p test_project_registered_backend_host_plan.py -v

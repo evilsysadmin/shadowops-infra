@@ -96,7 +96,7 @@ class PlanTests(unittest.TestCase):
                                subprocess.CompletedProcess([],0,stdout=manifest),
                                subprocess.CompletedProcess([],0,stdout=b"verified but private output")])
         self.assertEqual(plan.image_observation(SOURCE,call=current,runner=proc),
-                         {"status":"image-attested","digest":DIGEST})
+                         {"status":"image-attested","digest":DIGEST,"source_lineage":"exact-main"})
         self.assertEqual(current.call_count,2)
         args=proc.call_args_list[-1].args[0]
         self.assertEqual(args[:4],["gh","attestation","verify","oci://"+plan.IMAGE+"@"+DIGEST])
