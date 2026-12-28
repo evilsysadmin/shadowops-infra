@@ -271,6 +271,28 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaises(d.Blocked):child(main=IDENTITY)
         with self.assertRaises(d.Blocked):child(context={**env,"GITHUB_RUN_ATTEMPT":"2"})
 
+    def test_a1_staging_runtime_rootless_fixed_owner_and_child(self):
+        body=f"/shadowops staging a1-staging-runtime-rootless {INFRA}"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.CAPACITY_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[probe]=staging-runtime-rootless")
+        for invalid in (body+" https://other.invalid",body+";id",body.replace("staging","production"),body.replace(INFRA,IDENTITY)):
+            self.event["comment"]["body"]=invalid;call=Mock()
+            with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+        env={**self.env,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_ACTOR":"github-actions[bot]",
+             "GITHUB_TRIGGERING_ACTOR":"github-actions[bot]","REQUEST_ID":"456","INFRA_SHA":INFRA}
+        def child(comment=None,main=INFRA,context=env):
+            return d.admit_runtime_rootless(context,NOW,Mock(side_effect=[self.event["issue"],comment or self.current_comment,{"object":{"sha":main}}]))
+        self.assertIn("STAGING_DISPATCH_A1_RUNTIME_ROOTLESS_ADMITTED",child())
+        for bad in ({**self.current_comment,"body":body.replace("rootless","observe")},{**self.current_comment,"user":{**USER,"id":1}},
+                    {**self.current_comment,"updated_at":"2026-12-23T21:24:01Z"}):
+            with self.assertRaises(d.Blocked):child(bad)
+        with self.assertRaises(d.Blocked):child(main=IDENTITY)
+        with self.assertRaises(d.Blocked):child(context={**env,"GITHUB_RUN_ATTEMPT":"2"})
+
     def test_a1_staging_runtime_observe_fixed_owner_and_child(self):
         body=f"/shadowops staging a1-staging-runtime-observe {INFRA}"
         self.event["comment"]["body"]=body;self.current_comment["body"]=body

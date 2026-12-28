@@ -113,3 +113,24 @@ isolation. `tools-only`, `not-observed`, and `unverified` likewise cannot
 authorize execution. The original Tactics shadow receipt and publisher are
 unchanged. The signed fixture pair must still be admitted by a separate
 reviewed, bounded executor before any real host container is started.
+
+## Owner-admitted signed rootless fixture pilot
+
+The isolated executor is pinned to protected Infra merge
+`eeabe0628d03ba92098ad66469aa71daf5027dce`. The finite owner command
+`/shadowops staging a1-staging-runtime-rootless <current Infra main SHA>`
+on the existing owner issue accepts no image, service, URL or arguments.
+The child checks the fresh original owner request and exact protected main
+before and after the OCI operation. The inline command is below 4 KiB,
+fetches exactly four reviewed files from the pinned revision, checks byte
+length and SHA-256, and invokes the script non-root with no ambient
+credentials. The isolated user unit's own resource deadline is 240 seconds;
+the OCI command deadline is 340 seconds.
+
+Only an exact success marker with rollback, preserved fixture checkpoint,
+actual cgroup limits and cleanup verified can emit the owner-bound receipt.
+A known finite refusal (e.g. unavailable user manager, missing delegation,
+insufficient resources, signature or daemon preflight failure) is a failed
+job, not an instruction to retry or change the host. Unknown or partial
+stdout is never passed through. Production, live games, existing Docker,
+Vault, DNS and Identity remain untouched.
