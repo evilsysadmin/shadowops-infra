@@ -96,3 +96,20 @@ malformed observation fails closed. All results say `mutation_authorized=false`,
 gameplay not verified. This is not a live service migration or an adoption of
 an image solely from its self-report. No new host code, deploy path, permission,
 token or provider mutation is introduced; production remains excluded.
+
+## Rootless readiness metadata (no execution or socket connection)
+
+The already owner-admitted runtime-observe command also reports finite
+metadata for the current unprivileged OCI operator. It checks system runtime
+and uid-map binary presence, the kernel user-namespace limit, and ownership,
+type and directory safety of conventional per-user Docker/Podman sockets.
+The controller validates both lines before emitting either. It never connects
+to a socket, starts a runtime, reads configuration or credentials, inspects
+the privileged Docker socket, changes groups or writes to the filesystem.
+
+`owned-socket-observed` is only evidence that an unprivileged socket-shaped
+endpoint exists, not proof of a functioning rootless daemon or correct
+isolation. `tools-only`, `not-observed`, and `unverified` likewise cannot
+authorize execution. The original Tactics shadow receipt and publisher are
+unchanged. The signed fixture pair must still be admitted by a separate
+reviewed, bounded executor before any real host container is started.

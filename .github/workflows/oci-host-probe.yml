@@ -226,9 +226,12 @@ jobs:
         run: |
           set -euo pipefail
           python3 -B scripts/staging_dispatch.py runtime-observe-admission
-          observation="$(python3 -B scripts/oci_host_probe.py runtime-observe)"
+          result="$(python3 -B scripts/oci_host_probe.py runtime-observe)"
           python3 -B scripts/staging_dispatch.py runtime-observe-admission
-          printf '%s\n' "$observation"
+          observation="${result%%$'\n'*}"
+          capability="${result#*$'\n'}"
+          [[ "$observation" != "$capability" && "$capability" == SHADOWOPS_A1_ROOTLESS_METADATA* ]]
+          printf '%s\n' "$observation" "$capability"
           printf 'SHADOWOPS_A1_STAGING_RUNTIME_RECEIPT request_id=%s infra_sha=%s host_mutations=none\n' "$REQUEST_ID" "$INFRA_SHA"
           printf '%s\n' "$observation" | python3 -B scripts/a1_runtime_shadow.py --request-id "$REQUEST_ID" --infra-sha "$INFRA_SHA"
 
