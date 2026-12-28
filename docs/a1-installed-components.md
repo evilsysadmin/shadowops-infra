@@ -48,6 +48,28 @@ verdict bound to the exact expected public source digest. It does not read
 host files or trust observation as write authorization. Unknown/missing/unsafe
 data never becomes a current result.
 
+## Component transaction rehearsal (disposable only)
+
+The two-file rehearsal extends the runtime release journal's durable intent
+and known-predecessor recovery to a file set. Each fixture replacement is
+synced, atomically renamed and directory-synced under a private lock. The
+journal binds both exact generations and hashes before mutation. Test-only
+SIGKILL after the first or second replacement and during rollback proves
+recovery restores the entire previously verified set; foreign bytes stop
+without any file or journal mutation. A validation failure never retries the
+same generation. The fixture accepts only three fixed synthetic byte pairs
+under a newly created private temporary directory. It cannot install host
+files, execute an updater, change permissions, or authorize a root operation.
+
+```sh
+python3 -B -m unittest discover -s tests -p test_a1_component_install_rehearsal.py -v
+```
+
+This does not change the pinned existing A1 synthetic runtime pilot. An
+actual common installer still needs an independently reviewed signed package,
+fixed approved target and a separate owner bootstrap; real host recovery is
+not inferred from these local fault tests.
+
 ## Next expand stages
 
 1. Reuse the fixed read-only host probe to report actual drift and the exact
