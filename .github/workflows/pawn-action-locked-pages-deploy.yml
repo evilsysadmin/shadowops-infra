@@ -82,8 +82,8 @@ jobs:
       cancel-in-progress: false
     env:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      CLOUDFLARE_READ_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      PAWN_ACTION_PAGES_DEPLOY_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_DEPLOY_TOKEN }}
+      CLOUDFLARE_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+      PAWN_ACTION_PAGES_DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -107,8 +107,8 @@ jobs:
           test "$(find "$RUNNER_TEMP/pawn-action-locked-shell" -maxdepth 1 -type f | wc -l)" -eq 3
       - name: Reconcile only the dedicated empty Pages project
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
           test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
@@ -117,7 +117,7 @@ jobs:
       - name: Recheck Infra main, empty Pages inventory, independent write token
         shell: bash
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
         run: |
           set -euo pipefail
           test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
@@ -125,8 +125,8 @@ jobs:
       - name: Deploy the verified deny-all Worker; NO game or custom domain
         shell: bash
         env:
-          CLOUDFLARE_READ_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_DEPLOY_TOKEN }}
+          CLOUDFLARE_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
           test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
@@ -138,15 +138,15 @@ jobs:
       - name: Verify live pages.dev alias denies ALL protected paths
         shell: bash
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
         run: |
           set -euo pipefail
           python3 scripts/pawn_action_locked_pages_deploy.py verify-alias
       - name: Attach exact staging domain to newly deployed locked shell
         if: inputs.operation == 'bootstrap'
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.PAWN_ACTION_PAGES_PROVISION_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
+          PAWN_ACTION_PAGES_PROVISION_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
           test "$(gh api repos/evilsysadmin/shadowops-infra/commits/main --jq .sha)" = "$GITHUB_SHA"
@@ -154,7 +154,7 @@ jobs:
       - name: Verify canonical locked HTTPS after DNS and TLS propagation
         if: inputs.operation == 'bootstrap'
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
         run: |
           set -euo pipefail
           for attempt in $(seq 1 12); do

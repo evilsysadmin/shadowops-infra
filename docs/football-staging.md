@@ -18,7 +18,7 @@ El workflow se ejecuta al cambiar esta entrega, manualmente o a los minutos 13 y
 
 El staging exige ShadowOps ID en el edge y conserva carreras por navegador, separadas por el UUID verificado. Un dominio no puede leer otro Web Storage: la transferencia de carrera es explícita y valida sólo el journal de Football. Ninguna cuenta/perfil de Chess se copia ni se convierte en autoridad en el cliente.
 
-R2 uses the existing operator R2 credential delivered encrypted as `FOOTBALL_R2_API_TOKEN` in Infra Actions. Pages/DNS retain `CLOUDFLARE_API_TOKEN`; its scope does not include object inventory. No token value is logged or stored in the source repository.
+R2, Pages and DNS use the shared `CLOUDFLARE_API_TOKEN` of Infra Actions; the scripts still read it for R2 under the variable `FOOTBALL_R2_API_TOKEN`. No token value is logged or stored in the source repository.
 
 
 El edge conserva `fail_open=false` en producción y previews: una cuota agotada o función no disponible no convierte el sitio en público. El artefacto debe acreditar `authentication={provider:shadowops-id,audience:football,required:true}` e incluir `_worker.js`; una entrega anónima se rechaza antes de mutar recursos.

@@ -334,7 +334,7 @@ class RegisteredProvisionTests(unittest.TestCase):
                          "environment:\n      name: staging", "CLOUDFLARE_INVENTORY_READ_TOKEN",
                          "project_registered_pages_provision.py reconcile-empty",
                          'onboarding_credential_name(sys.argv[1],"create")',
-                         "secrets.SHADOWOPS_STAGING_ONBOARDING_TOKEN", "secrets.CLOUDFLARE_API_TOKEN"):
+                         "secrets.CLOUDFLARE_API_TOKEN"):
             self.assertIn(expected, job)
         self.assertLess(job.index("commits/main --jq .sha"), job.index("reconcile-empty \"$PROJECT\""))
         self.assertNotIn("wrangler", job)

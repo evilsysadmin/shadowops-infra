@@ -878,8 +878,8 @@ the operator commands. Review and merge those declarative changes first.
 Then `MODE=credentials` checks the required token metadata using the
 authenticated ShadowOps GitHub CLI account. It reports names and presence
 only; no token values or scope claims. For new locked-domain projects, use
-one common `SHADOWOPS_STAGING_ONBOARDING_TOKEN` in the protected Infra
-`staging` environment only, with Pages Write for the ShadowOps Cloudflare
+the shared `CLOUDFLARE_API_TOKEN` writer of the protected Infra
+`staging` environment ([decision](staging-credential-consolidation.md)), with Pages Write for the ShadowOps Cloudflare
 account and DNS Write for the ShadowOps zone (and only necessary read
 permissions). Keep the existing separate inventory-read secret. Pages
 and DNS grants are account/zone-wide, not hostname-scoped: never expose the
@@ -923,10 +923,8 @@ make onboard-game PROJECT=shadowops-black-protocol MODE=apply
 make onboard-game PROJECT=shadowops-black-protocol MODE=verify
 ```
 
-Apply stops as blocked until the project-scoped
-`SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_DEPLOY_TOKEN` and
-`SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN` exist in the
-staging environment. A 404 `deny-only-v1` holding response proves the locked
+Apply uses the shared `CLOUDFLARE_API_TOKEN` writer of the staging
+environment. A 404 `deny-only-v1` holding response proves the locked
 domain, not Identity, a release or gameplay. The first complete apply
 succeeded on 2026-12-23 (Pages 51280701216, holding 51280865360, domain
 51281066908); this is historical runner evidence, not current state.

@@ -5,6 +5,42 @@ claims, credential changes, publication or production changes are made by this
 slice. The staging migration remains gated on demonstrated recovery,
 concurrency, compatible operator installation and authenticated rollback.
 
+## Owner decision, 2026-12-28: one Cloudflare writer
+
+The owner decided to use one Cloudflare token for every ShadowOps project
+instead of one per project and role. This replaces the writer rows of the role
+table below; the rest of the document stays as background.
+
+- **Writer:** `CLOUDFLARE_API_TOKEN`, in the repository secrets and in the
+  `staging` environment of Infra. Grants: Pages Edit, Workers R2 Storage Edit,
+  Workers Scripts Edit, Cloudflare Tunnel Edit, Account Settings Read, and DNS
+  Edit and Zone Read on the ShadowOps zone.
+- **Reader:** `CLOUDFLARE_INVENTORY_READ_TOKEN` stays separate. Operations that
+  compare a reader with a writer still refuse the same value for both.
+- **Access policies:** `CLOUDFLARE_ACCESS_WRITE_TOKEN` stays separate.
+- **Accepted cost:** the writer is shared by staging and production jobs and
+  reaches every project of the account, so a leak or a revocation affects all
+  of them. Scripts keep their exact project, bucket and confirmation checks.
+
+Expand (this change): workflows take the writer from `CLOUDFLARE_API_TOKEN`
+and keep the variable names the scripts read. The old secrets stay in place
+and unused, so reverting this change restores the previous mapping:
+`FOOTBALL_R2_API_TOKEN`, `PAWN_ACTION_PAGES_PROVISION_TOKEN`,
+`PAWN_ACTION_PAGES_DEPLOY_TOKEN`, `SHADOWOPS_STAGING_ONBOARDING_TOKEN`,
+`SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN` and
+`SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_DEPLOY_TOKEN`.
+
+The onboarding operator still uses two of those names to label a role and to
+check that the secret exists; that goes with the contract step.
+
+Contract (later, with the owner's approval): move the operator to the shared
+name, delete those secrets and revoke their tokens once Football, Pawn Action and Black Protocol have each published
+with the shared writer and one rollback has been proven.
+
+Not changed here: `SHADOWOPS_STAGING_R2_PROVISION_TOKEN` (Tactics), which does
+not exist yet and belongs to its pending first publication, and the Chess
+repository, whose cache rules need grants this token does not have.
+
 ## Reproduce the inventory
 
 From local checkouts of the repositories under review (all required Git objects

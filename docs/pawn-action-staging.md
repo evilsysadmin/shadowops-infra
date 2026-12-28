@@ -447,8 +447,8 @@ that may create the bucket. The explicit `diagnose` operation is GET-only.
 The operator must configure:
 
 - `CLOUDFLARE_ACCOUNT_ID` — existing exact 32-hex account identity.
-- `PAWN_ACTION_PAGES_PROVISION_TOKEN` — existing Pawn Action provisioning
-  token, also used for Pages and canonical DNS; requires Workers R2 Storage Edit.
+- `PAWN_ACTION_PAGES_PROVISION_TOKEN` — filled from the shared `CLOUDFLARE_API_TOKEN` writer,
+  also used for Pages and canonical DNS; requires Workers R2 Storage Edit.
   For this create-once operation it authenticates both exact-bucket GETs and
   the single creation POST. It is not a read-only provider credential.
 - `CLOUDFLARE_API_TOKEN` — general read-only inventory token, unchanged;

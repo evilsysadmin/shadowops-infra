@@ -127,10 +127,14 @@ class FirstTests(unittest.TestCase):
 
     def test_context_blocks_non_main_rerun_or_shared_credential(self):
         for key, bad in (("GITHUB_REF", "refs/heads/other"), ("GITHUB_RUN_ATTEMPT", "2"),
-                         ("PAGES_DEPLOY_TOKEN", self.env["PAGES_PROVISION_TOKEN"]),
+                         ("PAGES_DEPLOY_TOKEN", self.env["CLOUDFLARE_INVENTORY_READ_TOKEN"]),
+                         ("PAGES_PROVISION_TOKEN", self.env["CLOUDFLARE_INVENTORY_READ_TOKEN"]),
                          ("GITHUB_ACTOR", "other"), ("REGISTERED_PAGES_APPLY_ENABLED", "")):
             with self.subTest(key=key), self.assertRaises(first.PublicationBlocked):
                 first.require_context({**self.env, key: bad})
+
+    def test_one_writer_may_provision_and_deploy(self):
+        first.require_context({**self.env, "PAGES_DEPLOY_TOKEN": self.env["PAGES_PROVISION_TOKEN"]})
 
     def test_compiled_plan_refuses_extra_or_modified_worker(self):
         first.worker.package_worker(PROJECT, self.candidate, self.edge)
