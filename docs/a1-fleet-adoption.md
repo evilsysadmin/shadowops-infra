@@ -63,8 +63,9 @@ checkpoint, then experiences an injected freshness failure. A must recover
 B's checkpoint and continue through the same session; all fixture images,
 containers and volumes are cleaned up.
 
-This only proves the two real signed versions in a disposable hosted ARM64
-runtime; it does not touch the live A1, DNS, player saves or production.
+The actual hosted ARM64 rehearsal [52379531149](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52379531149)
+proved both real signed versions and preserved the candidate checkpoint in a
+disposable runtime; it does not touch the live A1, DNS, player saves or production.
 Actual host resource/lock and recovery custody gates remain required.
 
 
@@ -81,3 +82,34 @@ Prioritize existing correct functionality and operational simplification:
 frontends with no owned backend should never require game-specific host work;
 registered backends adopt the common runtime only after those audit gates.
 Production and credential contract remain untouched.
+
+## Fixed staging fleet metadata observation
+
+Use the owner dispatcher only:
+
+```
+/shadowops staging a1-staging-fleet-census <exact-infra-main-sha>
+```
+
+This expands the existing nonprivileged OCI observation without installing
+anything or granting any new host permissions. It observes six fixed wrapper
+paths, four lock paths and four systemd units (Chess watcher and signal,
+component timer, Identity v3 backup timer). Only `lstat` metadata and fixed
+`systemctl show` LoadState/ActiveState are used; there is no file content read,
+lock acquisition, Docker socket, process enumeration, account, Vault or database
+access. Each path is classified as `root-file`, `absent`, `unsafe` or `unknown`;
+inaccessible paths are unknown, not missing. Pairwise lock inode relationships
+are emitted as `same`, `distinct` or `unknown`, never device/inode numbers.
+Exact owner request, protected main and OCI result are verified on both sides.
+The receipt is not a full host census or proof that any process uses a lock.
+
+Source ownership evidence: Chess `7495bcc` watcher and root deployer reference
+`/var/lib/chess-studio/deploy.lock`. Infra registered backend and runtime control
+reference `/var/lib/shadowops/registered-backend.lock`; Chronicles uses the
+staging state-local `deploy.lock`, and Identity uses its own
+`registered-image-upgrade.lock`. The existing shared A1 guard checks the
+Chronicles reserved ports, including stopped-container bindings, but it does not
+establish mutual exclusion with Chess or all other workloads. The next step is a
+reviewed shared or disjoint resource contract and a simultaneous-operation
+rehearsal; the actual signed stateful rollback gate remains **NO-GO**. No change
+to current active publishers or production is authorized by this census.

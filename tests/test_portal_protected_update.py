@@ -80,13 +80,59 @@ class UpdateTests(unittest.TestCase):
             guests.append(m)
             return 53
         def verify(manifest,candidate,session,**kwargs):
-            return update.candidate_receipt(manifest,candidate,session,guest=guest,signed_in=checked,**kwargs)
+            return update.candidate_receipt(manifest,candidate,session,guest=guest,signed_in=checked,sleep=lambda _:None,**kwargs)
         result=self.execute(verify_candidate=verify)
         self.assertEqual(result["publication"],"uploaded")
         self.assertEqual(seen,[("a"*64,"b"*64),("a"*64,"b"*64)])
         self.assertEqual(len(guests),2)
         self.assertEqual(len(self.uploads),1)
         self.assertEqual(self.posts,[])
+
+    def test_exact_predecessor_then_transient_503_converges_with_one_upload(self):
+        attempts=[];delays=[];guests=[];checks=[]
+        def checked(*args,**kwargs):
+            attempts.append((kwargs["previous_digest"],kwargs["previous_index_digest"]))
+            if len(attempts)==1:raise receipt.AuthReceiptTransient("exact predecessor index")
+            if len(attempts)==2:raise receipt.AuthReceiptTransient("asset temporarily unavailable")
+            return 14
+        def guest(m):guests.append(m);return 53
+        def verify(manifest,candidate,session,recheck,**kwargs):
+            def fenced():checks.append(self.current);recheck()
+            return update.candidate_receipt(manifest,candidate,session,guest=guest,signed_in=checked,
+                       sleep=delays.append,recheck=fenced,**kwargs)
+        result=self.execute(verify_candidate=verify)
+        self.assertEqual(delays,[5,10]);self.assertEqual(checks,[self.forward,self.forward])
+        self.assertEqual(len(guests),3);self.assertEqual(len(attempts),3)
+        self.assertEqual(attempts,[("a"*64,"b"*64)]*3)
+        self.assertEqual(result["publication"],"uploaded")
+        self.assertEqual(len(self.uploads),1);self.assertEqual(self.posts,[])
+        self.assertEqual(self.session.calls[-1],"logout")
+
+    def test_hard_mismatch_after_transient_never_retries(self):
+        attempts=[];delays=[]
+        def checked(*args,**kwargs):
+            attempts.append(1)
+            if len(attempts)==1:raise receipt.AuthReceiptTransient("fixture")
+            raise receipt.ReceiptBlocked("unexpected asset digest")
+        def verify(manifest,candidate,session,**kwargs):
+            return update.candidate_receipt(manifest,candidate,session,guest=lambda _:53,
+                        signed_in=checked,sleep=delays.append,**kwargs)
+        with self.assertRaisesRegex(update.UpdateBlocked,"protected-rollback-verified"):
+            self.execute(verify_candidate=verify)
+        self.assertEqual(attempts,[1,1]);self.assertEqual(delays,[5]);self.assertEqual(len(self.posts),1)
+
+    def test_foreign_canonical_before_retry_prevents_extra_reads_and_rollback(self):
+        attempts=[]
+        def checked(*args,**kwargs):
+            attempts.append(1)
+            self.current=(("4"*40,"33333333-3333-4333-8333-333333333333"),"foreign",True,self.policy)
+            raise receipt.AuthReceiptTransient("fixture")
+        def verify(manifest,candidate,session,**kwargs):
+            return update.candidate_receipt(manifest,candidate,session,guest=lambda _:53,
+                        signed_in=checked,sleep=lambda _:None,**kwargs)
+        with self.assertRaisesRegex(update.UpdateBlocked,"rollback-unverified"):
+            self.execute(verify_candidate=verify)
+        self.assertEqual(attempts,[1]);self.assertEqual(len(self.uploads),1);self.assertEqual(self.posts,[])
 
     def test_unanchored_prior_index_blocks_before_cloud_write(self):
         def bad(*args):
@@ -96,17 +142,17 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(self.uploads,[])
         self.assertEqual(self.posts,[])
 
-    def test_persistent_transient_still_rolls_back_after_one_read_retry(self):
+    def test_persistent_transient_still_rolls_back_after_two_read_retries(self):
         seen=[]
         def checked(*args,**kwargs):
             seen.append(1)
             raise receipt.AuthReceiptTransient("fixture")
         def verify(manifest,candidate,session,**kwargs):
             return update.candidate_receipt(manifest,candidate,session,
-                guest=lambda _:53,signed_in=checked,**kwargs)
+                guest=lambda _:53,signed_in=checked,sleep=lambda _:None,**kwargs)
         with self.assertRaisesRegex(update.UpdateBlocked,"protected-rollback-verified"):
             self.execute(verify_candidate=verify)
-        self.assertEqual(len(seen),2)
+        self.assertEqual(len(seen),3)
         self.assertEqual(len(self.uploads),1)
         self.assertEqual(len(self.posts),1)
         self.assertEqual(self.current,self.previous)
