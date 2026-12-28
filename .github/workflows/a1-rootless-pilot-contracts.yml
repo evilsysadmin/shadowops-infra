@@ -1,0 +1,36 @@
+name: A1 runtime rootless pilot contracts
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/a1-rootless-pilot-contracts.yml'
+      - 'scripts/a1_runtime_rootless_pilot.py'
+      - 'scripts/a1_runtime_container_lab.py'
+      - 'scripts/a1_runtime_reconcile.py'
+      - 'scripts/a1_runtime_rehearsal.py'
+      - 'tests/test_a1_runtime_rootless_pilot.py'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/a1-rootless-pilot-contracts.yml'
+      - 'scripts/a1_runtime_rootless_pilot.py'
+      - 'scripts/a1_runtime_container_lab.py'
+      - 'scripts/a1_runtime_reconcile.py'
+      - 'scripts/a1_runtime_rehearsal.py'
+      - 'tests/test_a1_runtime_rootless_pilot.py'
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s tests -p 'test_a1_runtime_*.py' -v
+      - name: Refuse the wrong architecture without starting any process
+        run: |
+          set -euo pipefail
+          status=0
+          output="$(python3 -B scripts/a1_runtime_rootless_pilot.py)" || status=$?
+          [[ "$status" == 1 && "$output" == "A1_ROOTLESS_PILOT_BLOCKED reason=nonroot-arm64-required" ]]
