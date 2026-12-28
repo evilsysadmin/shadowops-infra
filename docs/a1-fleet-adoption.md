@@ -1,0 +1,64 @@
+# A1 / ShadowOps fleet adoption: expand before cutover
+
+Updated 28 December 2026 after the first actual common signed component
+publication and the Tactics private frontend rollout. This is a staged
+operational decision, not an assertion that all games share the same runtime
+or a grant to mutate production.
+
+## Actual staging evidence and remaining ownership
+
+| Game | Current architecture / last independently observed source | Immediate next step |
+|---|---|---|
+| Chess Studio | Own OCI watcher and root deployer, Pages and AI Worker. [52038173816](https://github.com/evilsysadmin/chess-studio/actions/runs/52038173816) exact `7495bcc`: backend, frontend, AI, live browser and checkpoint restore green. | Inventory installed watcher/control and compare resource/lock boundary; preserve successful sole writer. |
+| Chronicles | Shared signed component controller restored [52356757824 attempt 2](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52356757824) exact API `ff8b47e`, authenticated E2E and [frontend](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52361964949) green. | Observe controller status without SSH. Runtime stays on existing Compose until actual rollback proof. |
+| Tactics | Registered backend `c8b826d`, fixed read-only predecessor proved [52326430523](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52326430523). First private frontend [52363575516](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52363575516), routine update [52366585793](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52366585793) `2b47df9`, previous release preserved. | Authenticated browser and exact notes proof; then distinct signed backend candidate/custody and rollback. Frontend update does not replace backend. |
+| Tactical | Protected frontend `6fbcda9`; registered save service descriptor is explicitly deferred. | Do not activate saves from a frontend release; isolated encrypted backup/restore and real fixture before admission. |
+| Football | Registered frontend-only descriptor; [52343077737](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52343077737) protected `8e15819`. | Common source/receipt and queue gates, no game-specific A1 install. |
+| Pawn Action | Registered frontend-only descriptor; [52028197531](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52028197531) protected `3253341`. | Exact queued release and shared-token rollback proof; no game-specific A1 install. |
+| Black Protocol | Registered frontend-only private R2; [52359002958](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52359002958) `6d725de`. | Shared protected updater already reused by Tactics; preserve predecessor and test real rollback. |
+| Star Adventures | Legacy protected frontend [52037174785](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52037174785) `b15780d`. No registered owned-backend descriptor. | Inventory legacy delivery and host ownership before classifying absence; keep existing publisher. |
+| Snooker | Legacy protected frontend [52040473386](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52040473386) `110faf5`. No registered owned-backend descriptor. | Same inventory, protected delivery/rollback only until a game-specific backend is proven. |
+| Bridge Squad | Sealed frontend routine [52130597681](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52130597681) `0bdeb84`. Current source notifier is skipped, owner dispatcher verified. No registered owned-backend descriptor. | Review source signal/admission before enabling automation; no A1 game-specific install by default. |
+
+Historical receipts show the operation succeeded at that exact revision. They
+are not a complete current host census, all-game authenticated play, or permission
+to overwrite a live generation. Identity is shared, not a game-specific runtime.
+The three unclassified legacy products cannot be treated as proven absence from A1.
+
+## Priority blockers (no-go for real runtime cutover)
+
+1. **Cross-repository host mutual exclusion is not proven.** Chess current
+   source `7495bcc` watcher uses `/var/lib/chess-studio/deploy.lock`,
+   while the Infra staging deployers use state-local `deploy.lock`s.
+   GitHub concurrency does not cross repository boundaries. This is a
+   source-level evidence gap, not an assertion that a particular race has
+   happened. Do a fixed read-only census, then prove a single shared lock or
+   documented disjoint resource domains with synthetic simultaneous operations.
+2. **Real rollback is not proven for a changed stateful image.** Existing
+   ARM64 Podman and Mongo rehearsals prove crash/rollback and fixture checkpoint
+   continuity, not real live cutover. Tactics needs two independently signed
+   compatible backend versions and exact backup/restore and real fixture
+   recovery. Its frontend update is not a new signed backend candidate.
+3. **Publisher contract convergence.** The common staging notifier covers
+   several games; Chess, Chronicles and Star retain independent paths; Bridge
+   signal is disabled/skipped and Tactics routine owner dispatch is verified,
+   not yet the automatic source signal. Do not equate release success with
+   queue-depth, supersession, authorization or rollback proof.
+4. **No-op isolation.** The common inventory impact planner has a real
+   Chronicles no-op [52365125557](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52365125557);
+   use the same policy for other services as evidence permits, preserving
+   pending exact-source recovery. No blanket paths filters.
+
+The current common signed component controller accepts only the reviewed
+Chronicles wrapper, not arbitrary future root code. Any new capability
+requires a separately reviewed boundary; do not make a generic root shell
+to avoid SSH. Normal updates use Git and the existing signed transport.
+The owner dispatcher can now observe its status using
+`/shadowops staging a1-staging-component-status <infra-main-sha>` and the
+existing public status receipt, without sudo, private slots or workload
+operations. This is evidence, not mutation authorization.
+
+Prioritize existing correct functionality and operational simplification:
+frontends with no owned backend should never require game-specific host work;
+registered backends adopt the common runtime only after those audit gates.
+Production and credential contract remain untouched.
