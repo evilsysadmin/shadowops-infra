@@ -41,6 +41,14 @@ silently once, and offers reload only on user request. A successful
 deployment receipt is not authenticated gameplay; confirm a real open
 tab sees a real newer release before marking the notification proven.
 
+Every response is `no-store` except, for Black Protocol only, `index.wasm` and
+`index.pck` (`REVALIDATED` in `scripts/project_private_r2_worker.py`). Those are
+`private, no-cache`: the browser keeps them on the player's disk and asks again
+each time, so the gate authorizes the live session before answering 304. The
+`ETag` is the file's content digest, and ranges stay refused
+(`Accept-Ranges: none`). Signing out does not delete the copy on disk; it only
+stops the game from being served with it.
+
 ## Delivery on push
 
 The shared staging signal (`docs/game-staging-notification.md`) requests this
@@ -53,3 +61,37 @@ Bursts supersede: the game cancels its older export, and this workflow's
 concurrency group lets the running publication finish while only the newest
 request waits. This is deliberate and differs from the `queue: max` contract in
 `docs/game-deployment-queue.md`: intermediate builds are not wanted.
+
+## Tactics of Matthias: expand the same routine publisher
+
+After the first protected publication has proved the canonical source and
+guest denial, the owner dispatcher accepts the exact staging-only command
+
+```
+/shadowops staging backend-r2-update tactics-of-matthias <infra-main-sha> <new-source-main-sha> <currently-live-source-sha>
+```
+
+This reuses the same create-only R2/object and Worker-only transition as the
+existing Black Protocol updater, with current-main and explicit predecessor
+fences. It does not repeat first binding, modify Identity/DNS or touch A1.
+Tactics requires the existing signed-origin refusal and the protected relay
+guest refusal before and after the change. All Vite generations are preserved:
+the storage budget blocks instead of retiring anything under the Godot-specific
+retention rule. An ambiguous postflight is inspected, never blindly retried.
+A canonical receipt and guest denial are not authenticated gameplay proof.
+Black Protocol's existing entrypoint, retention and queued source handling
+remain unchanged. No production path is admitted.
+
+### Live authenticated Tactics proof
+
+The fixed owner dispatcher accepts
+`/shadowops staging tactics-browser-verify <infra-main-sha> <source-main-sha> <release-id>`.
+The existing staging `portal_e2e` fixture logs in through the real Identity,
+opens the canonical game on desktop and a fresh mobile browser, checks the
+same server-assigned campaign/checkpoint without submitting any game action,
+and validates the exact protected release-notes digest. The app itself may
+create the fixture's default campaign on first access. Both sessions log out
+and close. No raw account, checkpoint, cookie, credential, screenshot, trace or
+browser state is logged or uploaded. This is separate from deployment,
+provides no mutation permission for production, and can be repeated after
+a new release without republishing it.

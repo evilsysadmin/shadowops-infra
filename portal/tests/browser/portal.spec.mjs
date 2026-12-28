@@ -154,6 +154,7 @@ test('both deployed hosts link only to their own world environments, even withou
       chess: 'https://staging.chess-studio.shadowops.dpdns.org/',
       chronicles: 'https://staging.chronicles.shadowops.dpdns.org/?shadowops=central',
       star: 'https://staging.staradvs.shadowops.dpdns.org/',
+      tactics: 'https://staging.tactics.shadowops.dpdns.org/?shadowops=central',
     }, true],
     ['shadowops.dpdns.org', {
       chess: 'https://chess-studio.shadowops.dpdns.org/',
@@ -185,7 +186,7 @@ test('both deployed hosts link only to their own world environments, even withou
     }
     if (starLaunchable) {
       await expect(page.locator('.library-card')).toHaveCount(10);
-      await expect(page.locator('a.library-play')).toHaveCount(9);
+      await expect(page.locator('a.library-play')).toHaveCount(10);
       for (const [id,destination] of Object.entries(expected)) {
         await expect(page.locator(`.library-card[data-game="${id}"] a.library-play`)).toHaveAttribute('href',destination);
       }
@@ -535,7 +536,7 @@ test('normal catalog does not enable render timing instrumentation',async({page}
 });
 
 for (const width of [360,390,430,1440]) {
-  test(`staging library ${width}: nine direct links, no scroll overflow or WebGL`, async ({page},testInfo)=>{
+  test(`staging library ${width}: ten direct links, no scroll overflow or WebGL`, async ({page},testInfo)=>{
     await page.setViewportSize({width,height:900});
     await page.emulateMedia({reducedMotion:'reduce'});
     await page.route('https://staging.shadowops.dpdns.org/**',async route=>{
@@ -545,8 +546,8 @@ for (const width of [360,390,430,1440]) {
     await page.goto('https://staging.shadowops.dpdns.org/');
     await expect(page.getByRole('heading',{name:'Todos los juegos'})).toBeVisible();
     await expect(page.locator('.library-card')).toHaveCount(10);
-    await expect(page.locator('a.library-play')).toHaveCount(9);
-    await expect(page.locator('.library-card[data-game="tactics"] a')).toHaveCount(0);
+    await expect(page.locator('a.library-play')).toHaveCount(10);
+    await expect(page.locator('.library-card[data-game="tactics"] a')).toHaveAttribute('href','https://staging.tactics.shadowops.dpdns.org/?shadowops=central');
     await expect(page.locator('.library-card[data-game="black-protocol"] a')).toHaveAttribute('href','https://staging.blackprotocol.shadowops.dpdns.org/');
     await expect(page.locator('canvas')).toHaveCount(0);
     await expect(page.locator('.library-cover')).toHaveCount(10);
@@ -580,6 +581,7 @@ for (const width of [360,390,430,1440]) {
       'https://staging.pawnaction.shadowops.dpdns.org/',
       'https://staging.snooker.shadowops.dpdns.org/',
       'https://staging.bridgesquad.shadowops.dpdns.org/',
+      'https://staging.tactics.shadowops.dpdns.org/?shadowops=central',
       'https://staging.blackprotocol.shadowops.dpdns.org/',
     ]);
     await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth)).toBeLessThanOrEqual(1);
@@ -592,6 +594,14 @@ for (const width of [360,390,430,1440]) {
     });
     await page.getByRole('link',{name:'Jugar a Chronicles of Matthias en staging'}).click();
     await expect(page).toHaveURL('https://staging.chronicles.shadowops.dpdns.org/?shadowops=central');
+    await page.goBack();
+    await expect(page.getByRole('heading',{name:'Todos los juegos'})).toBeVisible();
+    await page.route('https://staging.tactics.shadowops.dpdns.org/**', route=>{
+      expect(new URL(route.request().url()).search).toBe('?shadowops=central');
+      return route.fulfill({body:'Tactics central entry'});
+    });
+    await page.getByRole('link',{name:'Jugar a Tactics of Matthias en staging'}).click();
+    await expect(page).toHaveURL('https://staging.tactics.shadowops.dpdns.org/?shadowops=central');
     await page.goBack();
     await expect(page.getByRole('heading',{name:'Todos los juegos'})).toBeVisible();
     // Verify a native play link navigates on one activation, intercepting the target.

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {stagingGamesForHost} from '../src/stagingLibrary.mjs';
 
-test('staging has ten unique games and nine distinct exact launch destinations',()=>{
+test('staging has ten unique games and ten distinct exact launch destinations',()=>{
   const games=stagingGamesForHost('staging.shadowops.dpdns.org');
   assert.equal(games.length,10);
   assert.equal(new Set(games.map(game=>game.id)).size,10);
@@ -16,11 +16,11 @@ test('staging has ten unique games and nine distinct exact launch destinations',
     'https://staging.pawnaction.shadowops.dpdns.org/',
     'https://staging.snooker.shadowops.dpdns.org/',
     'https://staging.bridgesquad.shadowops.dpdns.org/',
+    'https://staging.tactics.shadowops.dpdns.org/?shadowops=central',
     'https://staging.blackprotocol.shadowops.dpdns.org/',
   ]);
-  assert.deepEqual(games.filter(game=>!game.destination).map(game=>[game.id,game.availability]),[
-    ['tactics','Juego independiente en desarrollo'],
-  ]);
+  assert.deepEqual(games.filter(game=>!game.destination),[]);
+  assert.equal(new Set(games.map(game=>game.destination)).size,10);
   assert.equal(games.find(game=>game.id==='bridge').genre,'ACCIÓN · ARCADE');
   assert.match(games.find(game=>game.id==='bridge').description,/escuadrón/);
   assert.ok(Object.isFrozen(games));
@@ -32,11 +32,11 @@ test('never exposes staging links to any other hostname',()=>{
   }
 });
 
-test('only Chronicles selects the transitional central Identity provider',()=>{
+test('only Chronicles and Tactics explicitly select central Identity',()=>{
   const games=stagingGamesForHost('staging.shadowops.dpdns.org');
   for(const game of games.filter(game=>game.destination)) {
     const destination=new URL(game.destination);
-    assert.equal(destination.search,game.id==='chronicles'?'?shadowops=central':'');
+    assert.equal(destination.search,['chronicles','tactics'].includes(game.id)?'?shadowops=central':'');
     assert.equal(destination.hash,'');
   }
 });
@@ -72,7 +72,7 @@ test('illustrated cards stay in one filtered grid, preserve direct links, and av
   assert.equal(cards.length,10);
   assert.equal(byClass('library-grid').length,1);
   assert.equal(byClass('library-cover').length,10);
-  assert.equal(byClass('library-play').length,9);
+  assert.equal(byClass('library-play').length,10);
   for(const image of byClass('library-cover')){
     assert.equal(image.alt,'');assert.equal(image.width,960);
     assert.ok(image.src.startsWith('file:'));

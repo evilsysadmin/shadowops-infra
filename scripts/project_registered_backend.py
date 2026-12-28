@@ -16,14 +16,20 @@ import urllib.request
 import project_onboarding as onboarding
 
 PROFILE = "go-atlas-tunnel-v1"
+# A private save store. It has its own edge credential and no Identity proof.
+SAVE_PROFILE = "save-atlas-tunnel-v1"
+PROFILES = {"tactics-of-matthias": PROFILE, "tactical-shadowops": SAVE_PROFILE}
+DEFAULT_PROJECT = "tactics-of-matthias"
 TUNNEL_IMAGE = "cloudflare/cloudflared@sha256:b269e8abd07a5bf6f3f4be65d5050b2174eca89c56a0241a8ff32a16aec454e4"
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
 SHA = re.compile(r"[a-f0-9]{40}\Z")
 SERVICE_PROOF = re.compile(r"soc1_[A-Za-z0-9_-]{43}\Z")
+SAVE_CREDENTIAL = re.compile(r"tsc1_[A-Za-z0-9_-]{43}\Z")
 SLUG = re.compile(r"[a-z][a-z0-9-]{1,39}\Z")
 # Existing shared host ports must stay untouched.
 RESERVED_PORTS = frozenset({18081, 18082, 18091})
 VAULT_KEYS = frozenset({"schema_version", "project", "environment", "mongo_uri", "identity_service_proof", "tunnel_token"})
+SAVE_VAULT_KEYS = (VAULT_KEYS - {"identity_service_proof"}) | {"save_service_credential"}
 
 
 class BackendBlocked(ValueError):
@@ -33,6 +39,16 @@ class BackendBlocked(ValueError):
 def require(value, message):
     if not value:
         raise BackendBlocked(message)
+
+
+def controlled_project(env):
+    """One reviewed project per controller process.
+
+    An unknown name keeps the default, and every admission still requires the
+    requested project to equal the selected one, so it is refused there.
+    """
+    name = env.get("PROJECT", "")
+    return name if name in PROFILES else DEFAULT_PROJECT
 
 
 def valid_mongo_uri(value, database):
@@ -69,7 +85,7 @@ def target(project, root=onboarding.ROOT):
                 "api_cpu_millis","api_memory_mib","tunnel_cpu_millis","tunnel_memory_mib"}
         require(set(data) == keys and type(data["schema_version"]) is int and data["schema_version"] == 1
                 and type(data["source_repository_id"]) is int and 0 < data["source_repository_id"] <= 2**53-1
-                and data["profile"] == PROFILE and data["environment"] == "staging", "invalid backend specification")
+                and data["profile"] == PROFILES.get(data["project"]) and data["environment"] == "staging", "invalid backend specification")
         name = data["project"]
         require(isinstance(name,str) and SLUG.fullmatch(name) and path.stem == name
                 and name in descriptors and name not in specs, "unregistered backend project")
@@ -143,17 +159,23 @@ def runtime_env(project, bundle, *, root=onboarding.ROOT):
     The caller must write mode 0600 atomically; this function never writes.
     """
     spec = target(project, root)
-    require(isinstance(bundle,dict) and set(bundle)==VAULT_KEYS and type(bundle["schema_version"]) is int
+    save = spec["profile"] == SAVE_PROFILE
+    require(isinstance(bundle,dict) and set(bundle)==(SAVE_VAULT_KEYS if save else VAULT_KEYS) and type(bundle["schema_version"]) is int
             and bundle["schema_version"]==1 and bundle["project"]==project and bundle["environment"]=="staging",
             "runtime bundle identity mismatch")
-    for key in ("mongo_uri","identity_service_proof","tunnel_token"):
+    secret, shape = ("save_service_credential", SAVE_CREDENTIAL) if save else ("identity_service_proof", SERVICE_PROOF)
+    for key in ("mongo_uri",secret,"tunnel_token"):
         require(safe_value(bundle[key]),"runtime bundle contains invalid value")
     require(valid_mongo_uri(bundle["mongo_uri"],spec["database"])
-            and SERVICE_PROOF.fullmatch(bundle["identity_service_proof"])
+            and shape.fullmatch(bundle[secret])
             and re.fullmatch(r"[A-Za-z0-9._+/=-]{20,4096}",bundle["tunnel_token"]),"runtime bundle violates reviewed contract")
     def literal(rows):
         return "".join(f"{key}='{value}'\n" for key,value in rows)
     prefix=spec["env_prefix"]
+    if save:
+        return {"api.env":literal([(prefix+"_MONGODB_URI",bundle["mongo_uri"]),
+                                   (prefix+"_SAVE_SERVICE_CREDENTIAL",bundle[secret])]),
+                "tunnel.env":literal([("TUNNEL_TOKEN",bundle["tunnel_token"])])}
     return {"api.env":literal([(prefix+"_MONGO_URI",bundle["mongo_uri"]),
                                (prefix+"_IDENTITY_FRESHNESS_CREDENTIAL",bundle["identity_service_proof"])]),
             "tunnel.env":literal([("TUNNEL_TOKEN",bundle["tunnel_token"])])}

@@ -16,6 +16,8 @@ import time
 from typing import Any
 
 from oci_control_plane import InventoryError, config_from_env, verified_run_command_host
+from a1_chronicles_wrapper import (CONTROL_ENTRY, local_control_digest,
+                                   local_wrapper_digest, staging_dispatch)
 
 DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 WRAPPER = "/usr/local/sbin/shadowops-chronicles-api"
@@ -55,15 +57,15 @@ def command_for(digest: str, vault_id: str, environment: str = "staging") -> str
         raise InventoryError("Invalid Vault OCID")
     if environment not in ENVIRONMENTS:
         raise InventoryError("Invalid environment")
-    # Staging keeps the original 2-argument form (works with any installed wrapper).
-    suffix = "" if environment == "staging" else " " + environment
-    command = (
-        "set -euo pipefail\n"
-        "test -x " + WRAPPER + "\n"
-        # stderr joins stdout so the wrapper's bounded BLOCKED reason (fixed,
-        # authored strings only) can be surfaced; nothing else is ever echoed.
-        "sudo --non-interactive " + WRAPPER + " deploy " + digest + " " + vault_id + suffix + " 2>&1\n"
-    )
+    if environment == "production":
+        # Production is deliberately byte-identical to the existing route.
+        command = ("set -euo pipefail\ntest -x " + WRAPPER + "\n"
+                   + "sudo --non-interactive " + WRAPPER + " deploy " + digest
+                   + " " + vault_id + " production 2>&1\n")
+    else:
+        # Expand: old route remains the only writer on an unbootstrapped
+        # host. A malformed/stale new entry never falls back to legacy.
+        command = staging_dispatch(local_wrapper_digest(),local_control_digest(),digest,vault_id)
     if len(command.encode()) > 4096 or WRAPPER not in command:
         raise InventoryError("Chronicles API Run Command exceeds fixed policy")
     return command

@@ -144,6 +144,14 @@ producción continúa sin este fichero. Las notas son texto público revisado
 existentes. No cambia el nivel de protección del transporte Pages ni de sus
 aliases históricos.
 
+## Tactics of Matthias
+
+El perfil privado Vite admite únicamente el fichero opcional exacto de notas
+para Tactics y verifica el mismo esquema, SHA, hash y longitud que Black
+Protocol. Los paquetes anteriores siguen siendo válidos. El Worker existente
+sirve el fichero solo tras autorización y publica su recibo mínimo. No cambia
+el DNS, la identidad, el backend, los permisos ni la primera publicación:
+la activación de Tactics sigue su proceso separado y sus comprobaciones.
 ## Bridge Squad
 
 El adaptador de staging obtiene el diario opcional del SHA exacto ya admitido,
@@ -153,3 +161,19 @@ la sesión ShadowOps ID existente y también se comprueban en aliases. Los
 paquetes antiguos siguen conservando sus tres archivos originales. El aviso
 no fuerza la recarga ni la autenticación, y advierte de una partida en curso.
 El paquete y el flujo de producción siguen intactos.
+
+La entrega rutinaria de Bridge puede solicitarse mediante el dispatcher owner:
+`/shadowops staging bridge-release <infra-main-sha> <bridge-main-sha>`.
+El nuevo modo exige un proyecto ya provisionado, proof vinculado y denegación
+anónima observada, vuelve a comprobar ambas revisiones antes de publicar y
+no provisiona, no modifica DNS, no toca Vault ni actualiza credenciales. Si el
+SHA ya coincide, no escribe; esa observación no sustituye una comprobación
+independiente del contenido autenticado. El modo `activate` original queda
+separado para el onboarding explícito. No se toca producción.
+
+Para volver a verificar una publicación ya realizada sin desplegar otra vez:
+`/shadowops staging bridge-release-audit <infra-main-sha> <bridge-main-sha>`.
+El workflow solo consulta el estado y exige SHA exacto y denegación del Worker
+(404 con cuerpo exacto en aliases, 401 canónico). Una respuesta transitoria de
+transporte/proveedor se reintenta de forma acotada; cualquier respuesta de acceso
+inesperada falla con host, ruta, método y estado, sin mostrar cuerpos ni tokens.

@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "mode": "shadow-only",
+  "environment": "staging",
+  "project": "tactics-of-matthias",
+  "publisher": "legacy-registered-backend",
+  "source_sha": "c8b826d3bbcfa6cd9edc86f8b7d0e40e5dc3a66d",
+  "image_repository": "ghcr.io/evilsysadmin/tactics-api",
+  "image_digest": "sha256:6013f5f141703d043aa0cde150d24423793ba91e113f64e387a8e53ef6c8dddf",
+  "contract_digest": "sha256:998582cb2b9c5f888c3d3fe3e3a69b69323d23a16bf467599af35bb823cae86d",
+  "candidate_build_run": 51636717372,
+  "backend_first_run": 51827961739,
+  "backend_dns_run": 51830540380
+}

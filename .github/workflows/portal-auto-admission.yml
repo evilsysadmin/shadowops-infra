@@ -5,6 +5,8 @@ on:
       - 'scripts/portal_auto_admission.py'
       - 'scripts/portal_main_admission.py'
       - 'scripts/portal_auto_publish.py'
+      - 'scripts/identity_staging_live_admission.py'
+      - 'tests/test_identity_staging_live_admission.py'
       - 'tests/test_portal_auto_publish.py'
       - 'tests/test_portal_auto_admission.py'
       - '.github/workflows/portal-auto-admission.yml'
@@ -26,6 +28,7 @@ jobs:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -p test_portal_auto_admission.py -v
       - run: python3 -m unittest discover -s tests -p test_portal_auto_publish.py -v
+      - run: python3 -m unittest discover -s tests -p test_identity_staging_live_admission.py -v
       - run: python3 -m unittest discover -s tests -p test_portal_protected_update.py -v
   observe:
     if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == 'evilsysadmin/shadowops-infra' && github.repository == 'evilsysadmin/shadowops-infra'
@@ -49,6 +52,12 @@ jobs:
     if: github.event_name == 'workflow_run' && needs.observe.result == 'success' && needs.observe.outputs.source_sha != '' && (vars.PORTAL_AUTO_STAGING_DISABLED == '' || vars.PORTAL_AUTO_STAGING_DISABLED == 'false')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      packages: read
+      attestations: read
     environment: staging
     concurrency:
       group: shadowops-universe-staging-protected-policy
@@ -66,6 +75,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/portal_auto_publish.py --admit
+      - name: Admit live Identity from authorized signed upgrade before building
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+        run: python3 -B scripts/identity_staging_live_admission.py
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -96,6 +110,7 @@ jobs:
       - name: Publish only over exact verified protected predecessor
         env:
           GH_TOKEN: ${{ github.token }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

@@ -4,11 +4,12 @@ import os
 import sys
 from urllib.parse import urlsplit
 
+import project_registered_backend as backend
 import project_registered_backend_journal as journal
 import project_registered_backend_provider as provider
 import staging_dispatch as dispatch
 
-PROJECT = 'tactics-of-matthias'
+PROJECT = backend.controlled_project(os.environ)
 CONFIRM = 'INSPECT_REGISTERED_STAGING_TUNNEL'
 
 class Blocked(ValueError):
@@ -36,7 +37,7 @@ def admit(env, *, now=None, call=dispatch.gh):
     time=dt.datetime.fromisoformat(comment['created_at'].replace('Z','+00:00'))
     require(dt.timedelta(0)<= (now or dt.datetime.now(dt.timezone.utc))-time<=dt.timedelta(hours=2))
     require(call(prefix+'/git/ref/heads/main')['object']['sha']==infra)
-    require(call('repos/evilsysadmin/tactics-of-matthias/git/ref/heads/main')['object']['sha']==source)
+    require(call('repos/evilsysadmin/'+PROJECT+'/git/ref/heads/main')['object']['sha']==source)
     return request,infra,source
 
 class ReadOnlyClient(provider.Client):

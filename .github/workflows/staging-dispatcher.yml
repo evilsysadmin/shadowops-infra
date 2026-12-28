@@ -30,16 +30,27 @@ jobs:
       startsWith(github.event.comment.body, '/shadowops staging a1-production-capacity ') ||
       startsWith(github.event.comment.body, '/shadowops staging a1-production-candidate ') ||
       startsWith(github.event.comment.body, '/shadowops staging a1-production-load ') ||
+      startsWith(github.event.comment.body, '/shadowops staging a1-staging-runtime-observe ') ||
+      startsWith(github.event.comment.body, '/shadowops staging a1-staging-runtime-pilot ') ||
+      startsWith(github.event.comment.body, '/shadowops staging a1-staging-runtime-rootless ') ||
+      startsWith(github.event.comment.body, '/shadowops staging a1-staging-runtime-dedicated ') ||
+      startsWith(github.event.comment.body, '/shadowops staging a1-staging-runtime-control ') ||
+      startsWith(github.event.comment.body, '/shadowops staging a1-staging-component-status ') ||
       startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-role-plan ') ||
       startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-role-prepare ') ||
       startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-role-principals ') ||
       startsWith(github.event.comment.body, '/shadowops staging identity-lifecycle-role-writer ') ||
       startsWith(github.event.comment.body, '/shadowops staging identity-consumer-inspect ') ||
       startsWith(github.event.comment.body, '/shadowops staging identity-consumer-reconcile ') ||
+      startsWith(github.event.comment.body, '/shadowops staging bridge-release ') ||
+      startsWith(github.event.comment.body, '/shadowops staging bridge-release-audit ') ||
       startsWith(github.event.comment.body, '/shadowops staging backend-first ') ||
       startsWith(github.event.comment.body, '/shadowops staging backend-dns ') ||
       startsWith(github.event.comment.body, '/shadowops staging backend-r2-bucket ') ||
       startsWith(github.event.comment.body, '/shadowops staging backend-r2-release ') ||
+      startsWith(github.event.comment.body, '/shadowops staging backend-r2-update ') ||
+      startsWith(github.event.comment.body, '/shadowops staging tactics-browser-verify ') ||
+      startsWith(github.event.comment.body, '/shadowops staging backend-r2-first ') ||
       startsWith(github.event.comment.body, '/shadowops staging backend-prepare ') ||
       startsWith(github.event.comment.body, '/shadowops staging backend-tunnel-inspect ') ||
       startsWith(github.event.comment.body, '/shadowops staging backend-plan ') ||

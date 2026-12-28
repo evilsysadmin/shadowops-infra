@@ -1,0 +1,3 @@
+# A fixed synthetic pilot as its dedicated non-login user. No root target,
+# caller arguments, shell, environment overrides, Docker socket or installer.
+ocarun ALL=(shadowops-runtime) NOPASSWD: NOSETENV: /usr/local/sbin/shadowops-a1-runtime-pilot ""

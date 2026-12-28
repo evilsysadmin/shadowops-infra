@@ -119,6 +119,10 @@ def read_bound_bundle(project, root, *, locator=vault_locator, sdk=trusted_sdk, 
     compare only the selected proof privately to the fixed runtime bundle.
     No account data or credential output and no Identity mutation.
     """
+    if backend.target(project, root)["profile"] == backend.SAVE_PROFILE:
+        # No Identity proof to bind: read_bundle already validates the exact
+        # project, database, save credential and tunnel token contract.
+        return runtime(project,root,locator=locator,sdk=sdk,runner=runner)
     require(project == "tactics-of-matthias", "runtime-identity-binding-unverified")
     operator=Path("/usr/local/sbin/shadowops-identity-atlas-project")
     try:

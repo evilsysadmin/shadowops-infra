@@ -119,3 +119,19 @@ injection or of zone-level settings. If index bytes still differ, bounded
 in-memory inspection emits only a finite transformation hint and byte sizes,
 not HTML or protected resource contents. The exact expected hash remains the
 gate, and a mismatch always fails closed.
+
+## Current signed Identity admission
+
+The automatic protected publisher previously pinned a historical issuer source
+in Python. It now resolves the public exact staging release against the latest
+actual completed owner-dispatched registered Identity upgrade: the immutable
+owner request, exact protected-main ancestry, successful contracts and real
+upgrade step/public release observation must agree. The image digest is
+independently verified with the protected-main Identity signer attestation,
+not a mutable tag. It rechecks the live public source after verification and
+again through the existing protected update engine before upload. This fails
+closed on a missing/foreign/skipped/ambiguous upgrade, source mismatch or
+unverified attestation; a manual legacy change must be reconciled via the
+reviewed registered path first. The early read-only admission avoids expensive
+builds when the issuer is not proven. There is no new credential, Identity
+mutation, rollout or change in protected predecessor/rollback checks.

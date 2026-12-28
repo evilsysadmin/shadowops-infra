@@ -157,6 +157,23 @@ class StagingTests(unittest.TestCase):
             sleep.assert_not_called()
         self.assertIsNone(cf.domain)
 
+    def test_alias_transient_status_retries_but_missing_worker_proof_never_passes(self):
+        cf=FakeCloudflare(); st.provision(cf); cf.deploy()
+        for transient in (429,502,503,504,599):
+            calls=[]
+            def status(url,method="GET"):
+                calls.append((url,method)); return transient if len(calls)==1 else 404
+            with patch.object(st.time,"sleep") as sleep:
+                st.prove_aliases(cf.project,status); sleep.assert_called_once_with(5)
+            self.assertEqual(calls[0],calls[1])
+        with patch.object(st.time,"sleep") as sleep:
+            with self.assertRaisesRegex(st.StagingError,"status=599"): st.prove_aliases(cf.project,lambda *a:599)
+            self.assertEqual(sleep.call_count,4)
+        for code in (200,302,401,403):
+            with patch.object(st.time,"sleep") as sleep:
+                with self.assertRaisesRegex(st.StagingError,f"status={code}"): st.prove_aliases(cf.project,lambda *a:code)
+                sleep.assert_not_called()
+
     def test_attach_reuses_automatic_pages_cname(self):
         class AutomaticDNS(FakeCloudflare):
             def write(self, method, path, value, *, zone=None):
@@ -269,6 +286,30 @@ class StagingTests(unittest.TestCase):
                 st.verify_package(out, SHA)
             with self.assertRaises(st.StagingError):
                 st.package(SHA, out, fetch=lambda sha: GOOD_HTML)  # destination must be new
+
+    def test_routine_release_plan_is_read_only_existing_bound_and_exact(self):
+        cf=FakeCloudflare(); st.provision(cf); cf.deploy(); st.attach(cf,guest=deny)
+        project=cf.project; project["deployment_configs"]["production"]["env_vars"]={st.KEY:{"type":"secret_text"}}
+        shell=("<p>Tu cuenta ShadowOps ID</p><a href=\""+st.ISSUER+"/login?app=bridgesquad\">").encode()
+        csp={"Content-Security-Policy":"default-src 'none'"}
+        def web(path,method="GET"):
+            if path in ("/","/index.html"): return 401,csp,shell if method=="GET" else b""
+            return 401,{},b'{"error":"authentication_required"}'
+        def plan(sha,previous=None): return st.routine_release_preflight(cf,sha,web=web,guest=deny,resolve=lambda *a,**k:[1],previous=previous)
+        before=len(cf.writes); target="a"*40
+        self.assertEqual(plan(target),{"previous":SHA,"publish":True})
+        self.assertEqual(plan(SHA),{"previous":SHA,"publish":False})
+        checked=st.routine_release_audit(cf,SHA,web=web,guest=deny,resolve=lambda *a,**k:[1])
+        self.assertEqual(checked["source_sha"],SHA)
+        with self.assertRaises(st.StagingError): st.routine_release_audit(cf,target,web=web,guest=deny,resolve=lambda *a,**k:[1])
+        self.assertEqual(plan(target,SHA),{"previous":SHA,"publish":True})
+        with self.assertRaises(st.StagingError): plan(target,"b"*40)
+        project["deployment_configs"]["production"]["env_vars"]={}
+        with self.assertRaises(st.StagingError): plan(target)
+        project["deployment_configs"]["production"]["env_vars"]={st.KEY:{"type":"secret_text"}}
+        cf.deploy("b"*40)
+        with self.assertRaises(st.StagingError): plan(target,SHA)
+        self.assertEqual(len(cf.writes),before)
 
     def test_audit_requires_id_staging_shell_and_denied_assets(self):
         cf = FakeCloudflare()

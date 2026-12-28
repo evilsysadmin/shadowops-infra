@@ -23,7 +23,8 @@ UUID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}
 API = "https://api.cloudflare.com/client/v4"
 # Keep the private readiness and release endpoints on loopback. The API itself
 # independently verifies method, path, HMAC and live player authorization.
-ROUTES = {"tactics": r"^/api/tactics/runs(/run-[0-9a-f]{64}/(actions|bootstrap))?$"}
+ROUTES = {"tactics": r"^/api/tactics/runs(/run-[0-9a-f]{64}/(actions|bootstrap))?$",
+          "tactical": r"^/api/save$"}
 LIMIT = 2_000_000
 
 

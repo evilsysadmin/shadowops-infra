@@ -134,6 +134,44 @@ class UpdateTests(unittest.TestCase):
         with self.assertRaises(update.Blocked):
             update.resolve_previous({**env,"GITHUB_ACTOR":"someone"},policy,reader=reader,live_sha=lambda:PRIOR)
 
+    def test_tactics_reuses_update_without_retiring_or_relaxing_relay(self):
+        import hashlib,zipfile
+        project=update.tactics.PROJECT
+        path=self.directory/"vite.zip"
+        files={"index.html":b'<html><head><script type="module" src="/assets/app-abcdefgh.js"></script></head><body></body></html>',
+               "assets/app-abcdefgh.js":b"export const fixture=1;"}
+        with zipfile.ZipFile(path,"w") as archive:
+            for name,data in files.items():archive.writestr(name,data)
+        origin={"runId":5,"artifactId":7,"digest":"sha256:"+hashlib.sha256(path.read_bytes()).hexdigest(),"name":"tactics-staging-"+SHA}
+        candidate=self.directory/"vite"
+        manifest=update.package.prepare(project,path,SHA,origin,candidate)
+        receipt={"source_sha":SHA,"artifact_id":7,"artifact_digest":origin["digest"],"artifact_name":origin["name"],"run_id":5}
+        def tactics_snapshot(sha,tag,new=False):
+            import json
+            return json.loads(json.dumps(snapshot(sha,tag,new)).replace(TARGET,"tactics-staging"))
+        self.actual=(tactics_snapshot(PRIOR,PRIOR_TAG),(PRIOR,PRIOR_ID),PRIOR_TAG)
+        self.upload.side_effect=lambda plan,env:setattr(self,"actual",(tactics_snapshot(SHA,plan["tag"],True),(SHA,NEW_ID),plan["tag"]))
+        env={**self.env,"PROJECT":project,"GITHUB_ACTOR":"github-actions[bot]","GITHUB_TRIGGERING_ACTOR":"github-actions[bot]",
+             "INFRA_SHA":self.env["GITHUB_SHA"]}
+        self.bucket.bucket=manifest["bucket"]
+        guest=Mock(return_value=True);backend=Mock(return_value=True)
+        def run():
+            return update.update(project,PRIOR,SHA,candidate,self.edge,client=self.client,bucket=self.bucket,
+                s3=Mock(),fence=self.fence,env=env,ready=self.ready,observe=self.observe,
+                prepare=Mock(return_value=(manifest,receipt)),upload=self.upload,store_objects=self.store,
+                sleep=Mock(),snapshot=self.snapshot,retire=self.retire,guest_api=guest,backend_probe=backend)
+        guest.return_value=False
+        with self.assertRaises(update.Blocked):run()
+        self.store.assert_not_called();self.upload.assert_not_called()
+        guest.return_value=True;guest.reset_mock();backend.reset_mock()
+        result=run()
+        self.assertEqual(result["source_sha"],SHA)
+        self.assertEqual(result["authenticated_gameplay"],"not-verified")
+        self.retire.assert_not_called();self.store.assert_called_once();self.upload.assert_called_once()
+        self.assertEqual(guest.call_count,2);self.assertEqual(backend.call_count,2)
+        for bad in ({"GITHUB_ACTOR":"evilsysadmin"},{"INFRA_SHA":"f"*40},{"PREVIOUS_SHA":""}):
+            with self.assertRaises(update.Blocked):update.require_context({**env,**bad})
+
     def test_named_previous_is_left_alone(self):
         live=Mock()
         self.assertEqual(update.resolve_previous(self.env,Mock(),reader=Mock(),live_sha=live),(self.env,None))
