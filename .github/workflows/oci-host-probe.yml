@@ -5,6 +5,8 @@ on:
       - '.github/workflows/oci-host-probe.yml'
       - '.github/actions/setup-oci-sdk/**'
       - 'scripts/oci_host_probe.py'
+      - 'scripts/a1_component_status_probe.py'
+      - 'tests/test_a1_component_status_probe.py'
       - 'scripts/a1_chronicles_wrapper.py'
       - 'tests/test_a1_chronicles_wrapper.py'
       - 'scripts/a1_runtime_shadow.py'
@@ -39,6 +41,8 @@ on:
       - '.github/workflows/oci-host-probe.yml'
       - '.github/actions/setup-oci-sdk/**'
       - 'scripts/oci_host_probe.py'
+      - 'scripts/a1_component_status_probe.py'
+      - 'tests/test_a1_component_status_probe.py'
       - 'scripts/a1_chronicles_wrapper.py'
       - 'tests/test_a1_chronicles_wrapper.py'
       - 'scripts/a1_runtime_shadow.py'
@@ -71,7 +75,7 @@ on:
       probe:
         description: Fixed A1 observation (never installs or deploys anything)
         type: choice
-        options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe, staging-runtime-pilot, staging-runtime-rootless, staging-runtime-dedicated, staging-runtime-control]
+        options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe, staging-runtime-pilot, staging-runtime-rootless, staging-runtime-dedicated, staging-runtime-control, staging-component-status]
         default: host
         required: true
       request_id:
@@ -95,6 +99,7 @@ jobs:
       - name: Only host-probe and admission contracts
         run: |
           python3 -m unittest discover -s tests -p 'test_oci_host_probe.py' -v
+          python3 -B -m unittest discover -s tests -p 'test_a1_component_status_probe.py' -v
           python3 -B -m unittest discover -s tests -p 'test_a1_runtime_control.py' -v
           python3 -m unittest discover -s tests -p 'test_a1_runtime_shadow.py' -v
           python3 -m unittest discover -s tests -p 'test_a1_runtime_pilot_command.py' -v
@@ -323,3 +328,20 @@ jobs:
           printf '%s\n' "$result"
           [[ "$status" == 0 ]] || exit 1
           printf 'SHADOWOPS_RUNTIME_CONTROL_RECEIPT request_id=%s infra_sha=%s mutation_authorized=false\n' "$REQUEST_ID" "$INFRA_SHA"
+      - name: Observe fixed public A1 component receipt unprivileged
+        if: inputs.probe == 'staging-component-status'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/staging_dispatch.py component-status-admission
+          status=0
+          result="$(python3 -B scripts/oci_host_probe.py component-status)" || status=$?
+          python3 -B scripts/staging_dispatch.py component-status-admission
+          printf '%s\n' "$result"
+          [[ "$status" == 0 ]] || exit 1
+          printf 'SHADOWOPS_A1_COMPONENT_STATUS_RECEIPT request_id=%s infra_sha=%s mutation_authorized=false\n' "$REQUEST_ID" "$INFRA_SHA"
