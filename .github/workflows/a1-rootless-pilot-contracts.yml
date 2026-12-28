@@ -8,6 +8,10 @@ on:
       - 'scripts/a1_runtime_reconcile.py'
       - 'scripts/a1_runtime_rehearsal.py'
       - 'tests/test_a1_runtime_rootless_pilot.py'
+      - 'tests/test_a1_runtime_bootstrap.py'
+      - 'host/a1-runtime-pilot-entry.py'
+      - 'host/a1-runtime-pilot.sudoers'
+      - 'host/install-a1-runtime-pilot.sh'
   push:
     branches: [main]
     paths:
@@ -17,6 +21,10 @@ on:
       - 'scripts/a1_runtime_reconcile.py'
       - 'scripts/a1_runtime_rehearsal.py'
       - 'tests/test_a1_runtime_rootless_pilot.py'
+      - 'tests/test_a1_runtime_bootstrap.py'
+      - 'host/a1-runtime-pilot-entry.py'
+      - 'host/a1-runtime-pilot.sudoers'
+      - 'host/install-a1-runtime-pilot.sh'
 permissions:
   contents: read
 jobs:
@@ -34,3 +42,8 @@ jobs:
           status=0
           output="$(python3 -B scripts/a1_runtime_rootless_pilot.py)" || status=$?
           [[ "$status" == 1 && "$output" == "A1_ROOTLESS_PILOT_BLOCKED reason=nonroot-arm64-required" ]]
+      - name: Validate only the bounded non-root delegation
+        run: |
+          set -euo pipefail
+          bash -n host/install-a1-runtime-pilot.sh
+          sudo visudo -cf host/a1-runtime-pilot.sudoers
