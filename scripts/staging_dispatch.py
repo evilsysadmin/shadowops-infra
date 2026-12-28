@@ -21,6 +21,7 @@ CAPACITY_COMMAND = re.compile(r"/shadowops staging a1-production-(capacity|candi
 RUNTIME_OBSERVE_COMMAND = re.compile(r"/shadowops staging a1-staging-runtime-observe ([0-9a-f]{40})")
 RUNTIME_PILOT_COMMAND = re.compile(r"/shadowops staging a1-staging-runtime-pilot ([0-9a-f]{40})")
 RUNTIME_ROOTLESS_COMMAND = re.compile(r"/shadowops staging a1-staging-runtime-rootless ([0-9a-f]{40})")
+RUNTIME_CONTROL_COMMAND = re.compile(r"/shadowops staging a1-staging-runtime-control ([0-9a-f]{40})")
 RUNTIME_DEDICATED_COMMAND = re.compile(r"/shadowops staging a1-staging-runtime-dedicated ([0-9a-f]{40})")
 CONSUMER_WORKFLOW = "project-registered-consumer-onboard.yml"
 CONSUMER_COMMAND = re.compile(r"/shadowops staging identity-consumer-(inspect|reconcile) (tactics-of-matthias) ([0-9a-f]{40}) ([0-9a-f]{40}) ([0-9a-f]{40}) (sha256:[0-9a-f]{64})")
@@ -111,6 +112,11 @@ def authorize(event, env, now):
         infra, identity, release = presence.groups()
         require(infra == env["GITHUB_SHA"])
         return issue_number, str(comment["id"]), "pawn-presence-verify", infra, (identity, release)
+    runtime_control = RUNTIME_CONTROL_COMMAND.fullmatch(comment["body"])
+    if runtime_control is not None:
+        infra = runtime_control.group(1)
+        require(infra == env["GITHUB_SHA"])
+        return issue_number, str(comment["id"]), "a1-staging-runtime-control", infra, None
     runtime_dedicated = RUNTIME_DEDICATED_COMMAND.fullmatch(comment["body"])
     if runtime_dedicated is not None:
         infra = runtime_dedicated.group(1)
@@ -228,7 +234,7 @@ def dispatch(event, env, now, call=gh):
     # never a blind POST retry. The child verifies its own exact main SHA.
     fields = ["-f", "ref=main", "-f", f"inputs[request_id]={request_id}",
               "-f", f"inputs[infra_sha]={infra}"]
-    if operation not in ("identity-image-build", "identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "a1-staging-runtime-observe", "a1-staging-runtime-pilot", "a1-staging-runtime-rootless", "a1-staging-runtime-dedicated", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan", "backend-mongo-prepare", "identity-consumer-inspect", "identity-consumer-reconcile", "backend-prepare", "backend-first", "backend-tunnel-inspect", "backend-dns", "backend-r2-bucket", "backend-r2-release", "bridge-release", "bridge-release-audit"):
+    if operation not in ("identity-image-build", "identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "a1-staging-runtime-observe", "a1-staging-runtime-pilot", "a1-staging-runtime-rootless", "a1-staging-runtime-dedicated", "a1-staging-runtime-control", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan", "backend-mongo-prepare", "identity-consumer-inspect", "identity-consumer-reconcile", "backend-prepare", "backend-first", "backend-tunnel-inspect", "backend-dns", "backend-r2-bucket", "backend-r2-release", "bridge-release", "bridge-release-audit"):
         fields.extend(["-f", f"inputs[identity_sha]={identity}"])
     if operation == "identity-probe":
         target = WORKFLOW
@@ -242,7 +248,7 @@ def dispatch(event, env, now, call=gh):
         fields.extend(["-f", f"inputs[identity_sha]={identity[0]}",
                        "-f", f"inputs[pawn_release]={identity[1]}",
                        "-f", "inputs[confirm]=VERIFY_PAWN_STAGING_PRESENCE"])
-    elif operation in ("a1-staging-runtime-observe", "a1-staging-runtime-pilot", "a1-staging-runtime-rootless", "a1-staging-runtime-dedicated"):
+    elif operation in ("a1-staging-runtime-observe", "a1-staging-runtime-pilot", "a1-staging-runtime-rootless", "a1-staging-runtime-dedicated", "a1-staging-runtime-control"):
         target = CAPACITY_WORKFLOW
         fields.extend(["-f", f"inputs[probe]={operation.removeprefix('a1-')}"])
     elif operation in ("a1-production-capacity", "a1-production-candidate", "a1-production-load"):
@@ -328,7 +334,7 @@ def dispatch(event, env, now, call=gh):
 
 def admit_exact_main_owner_request(env, now, call=gh, *, operation):
     """Only a reviewed, fixed, exact-main owner request; no arbitrary operation."""
-    require(operation in ("identity-image-build", "a1-staging-runtime-observe", "a1-staging-runtime-pilot", "a1-staging-runtime-rootless", "a1-staging-runtime-dedicated"))
+    require(operation in ("identity-image-build", "a1-staging-runtime-observe", "a1-staging-runtime-pilot", "a1-staging-runtime-rootless", "a1-staging-runtime-dedicated", "a1-staging-runtime-control"))
     check_context(env, "workflow_dispatch")
     request, issue, infra = (env.get(key, "") for key in ("REQUEST_ID", "DISPATCH_ISSUE", "INFRA_SHA"))
     require(NUMBER.fullmatch(request) and NUMBER.fullmatch(issue) and infra == env["GITHUB_SHA"])
@@ -359,6 +365,11 @@ def admit_image_build(env, now, call=gh):
 def admit_runtime_observe(env, now, call=gh):
     request, infra = admit_exact_main_owner_request(env, now, call, operation="a1-staging-runtime-observe")
     return f"STAGING_DISPATCH_A1_RUNTIME_OBSERVE_ADMITTED request_id={request} infra_sha={infra}"
+
+
+def admit_runtime_control(env, now, call=gh):
+    request, infra = admit_exact_main_owner_request(env, now, call, operation="a1-staging-runtime-control")
+    return f"STAGING_DISPATCH_A1_RUNTIME_CONTROL_ADMITTED request_id={request} infra_sha={infra}"
 
 
 def admit_runtime_dedicated(env, now, call=gh):
@@ -494,6 +505,8 @@ def main():
         elif sys.argv[1:] == ["registered-r2-bucket-admission"]:
             require(admit_registered_r2_bucket(os.environ,dt.datetime.now(dt.timezone.utc)))
             print("REGISTERED_R2_BUCKET_OWNER_ADMITTED")
+        elif sys.argv[1:] == ["runtime-control-admission"]:
+            print(admit_runtime_control(os.environ, dt.datetime.now(dt.timezone.utc)))
         elif sys.argv[1:] == ["runtime-dedicated-admission"]:
             print(admit_runtime_dedicated(os.environ, dt.datetime.now(dt.timezone.utc)))
         elif sys.argv[1:] == ["runtime-rootless-admission"]:

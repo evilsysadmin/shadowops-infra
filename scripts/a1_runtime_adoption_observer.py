@@ -127,9 +127,23 @@ def verify_service(runner, spec, ident, role, source, digest):
 def observe(*, root=shadow.ROOT, runner=host.docker, ready=backend.verify_local_api):
     """Fixed read-only candidate for eventual installed observer; never authorize."""
     desired = shadow.desired(root)
+    return observe_predecessor(desired["source_sha"], desired["image_digest"], desired["contract_digest"],
+                               root=root, runner=runner, ready=ready)
+
+
+def observe_predecessor(shadow_source, digest, contract, *, root, runner=host.docker,
+                        ready=backend.verify_local_api):
+    """Use a trusted, root-owned first-release receipt rather than caller input.
+
+    The installed reader can observe changing source/digest without reinstalling.
+    The host entrypoint must validate custody of the receipt and hold the lock.
+    This library still makes no authorization or signature claim.
+    """
+    require(isinstance(shadow_source,str) and backend.SHA.fullmatch(shadow_source)
+            and isinstance(digest,str) and backend.DIGEST.fullmatch(digest)
+            and isinstance(contract,str) and backend.DIGEST.fullmatch(contract), "invalid-predecessor-receipt")
     spec = backend.target(PROJECT, root)
-    require(shadow.contract_digest(root) == desired["contract_digest"], "catalog-drift")
-    shadow_source, digest = desired["source_sha"], desired["image_digest"]
+    require(shadow.contract_digest(root) == contract, "catalog-drift")
     shared.verify_shared_a1_containers(runner)
     first = census(spec, runner)
     images = {role: verify_service(runner, spec, ident, role, shadow_source, digest)
@@ -142,7 +156,7 @@ def observe(*, root=shadow.ROOT, runner=host.docker, ready=backend.verify_local_
     require({role: verify_service(runner, spec, ident, role, shadow_source, digest)
              for role, ident in first.items()} == images, "predecessor-changed")
     return {"schema": 1, "project": PROJECT, "environment": "staging", "source_sha": shadow_source,
-            "digest": digest, "contract_digest": desired["contract_digest"],
+            "digest": digest, "contract_digest": contract,
             "runtime_projection": "matched", "ready": True, "publisher": "legacy-registered-backend",
             "provenance": "not-verified", "custody": "not-verified", "authenticated_gameplay": "not-verified",
             "mutation_authorized": False, "writes": 0}
