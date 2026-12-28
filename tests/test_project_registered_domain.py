@@ -383,8 +383,8 @@ class DomainTests(unittest.TestCase):
             self.assertIn(value, job)
         self.assertNotIn("PAGES_DEPLOY_TOKEN", job)
         self.assertNotIn("secrets[", job)
-        self.assertIn("secrets.SHADOWOPS_STAGING_ONBOARDING_TOKEN", job)
-        self.assertIn("secrets.SHADOWOPS_SHADOWOPS_BLACK_PROTOCOL_PAGES_PROVISION_TOKEN", job)
+        self.assertIn("secrets.CLOUDFLARE_API_TOKEN", job)
+        self.assertNotIn("secrets.SHADOWOPS_", job)
         self.assertNotIn("wrangler", job)
 
 

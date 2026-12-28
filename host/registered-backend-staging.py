@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Fixed root entrypoint for registered staging backends.
 
-Inspect and the explicitly reviewed Tactics-only first transaction are
+Inspect and the explicitly reviewed per-project first transaction are
 argument-bound root capabilities. No update, arbitrary commands, caller
 URLs/paths or production operation.
 """
@@ -24,6 +24,7 @@ LOCK = Path("/var/lib/shadowops/registered-backend.lock")
 SHA = re.compile(r"[a-f0-9]{40}\Z")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
 PROJECT = re.compile(r"[a-z][a-z0-9-]{1,39}\Z")
+FIRST_PROJECTS = frozenset({"tactics-of-matthias", "tactical-shadowops"})
 MODULES = frozenset({
     "project_registered_backend.py", "project_registered_backend_snapshot.py",
     "project_registered_backend_host_plan.py", "project_registered_backend_host_admission.py",
@@ -46,7 +47,7 @@ def require(condition, reason):
 def parse(args):
     require(len(args) == 5 and args[0] in ("inspect", "first") and PROJECT.fullmatch(args[1])
             and SHA.fullmatch(args[2]) and SHA.fullmatch(args[3]) and DIGEST.fullmatch(args[4])
-            and (args[0] != "first" or args[1] == "tactics-of-matthias"),
+            and (args[0] != "first" or args[1] in FIRST_PROJECTS),
             "invalid-request")
     return tuple(args)
 

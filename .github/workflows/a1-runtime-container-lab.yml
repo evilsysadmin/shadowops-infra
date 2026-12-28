@@ -1,0 +1,123 @@
+name: A1 runtime container lifecycle lab
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/a1-runtime-container-lab.yml'
+      - 'scripts/a1_runtime_container_lab.py'
+      - 'scripts/a1_runtime_reconcile.py'
+      - 'scripts/a1_runtime_rehearsal.py'
+      - 'tests/test_a1_runtime_container_lab.py'
+      - 'tests/test_a1_runtime_signed_fixture.py'
+      - 'tests/fixtures/a1-runtime/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/a1-runtime-container-lab.yml'
+      - 'scripts/a1_runtime_container_lab.py'
+      - 'scripts/a1_runtime_reconcile.py'
+      - 'scripts/a1_runtime_rehearsal.py'
+      - 'tests/test_a1_runtime_container_lab.py'
+      - 'tests/test_a1_runtime_signed_fixture.py'
+      - 'tests/fixtures/a1-runtime/**'
+permissions:
+  contents: read
+concurrency:
+  group: a1-runtime-container-lab-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  lifecycle:
+    name: Disposable real Docker apply and rollback
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s tests -p test_a1_runtime_container_lab.py -v
+      - run: python3 -B -m unittest discover -s tests -p test_a1_runtime_signed_fixture.py -v
+      - run: python3 -B scripts/a1_runtime_container_lab.py
+  arm-lifecycle:
+    name: Disposable Docker apply and rollback (ARM64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: test "$(uname -m)" = aarch64
+      - run: python3 -B scripts/a1_runtime_container_lab.py
+
+  signed-pilot-pair:
+    name: Attest ARM64 synthetic fixture ${{ matrix.variant }}
+    needs: [lifecycle, arm-lifecycle]
+    if: github.repository == 'evilsysadmin/shadowops-infra' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [a, b]
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ghcr.io/evilsysadmin/shadowops-a1-runtime-fixture
+      VARIANT: ${{ matrix.variant }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require exact trusted main and fixed ARM64 fixture variant
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          [[ "$VARIANT" == a || "$VARIANT" == b ]]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build and push only the synthetic ARM64 candidate
+        id: build
+        run: |
+          set -euo pipefail
+          metadata="$RUNNER_TEMP/a1-fixture-${VARIANT}.json"
+          docker buildx build --platform linux/arm64 --push \
+            --metadata-file "$metadata" \
+            --build-arg "PILOT_VARIANT=$VARIANT" \
+            --label "org.opencontainers.image.source=https://github.com/evilsysadmin/shadowops-infra" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$IMAGE:sha-${GITHUB_SHA}-${VARIANT}" \
+            tests/fixtures/a1-runtime
+          digest="$(jq -er '."containerimage.digest"' "$metadata")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+      - name: Verify the exact signed registry subject and protected main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          gh attestation verify "oci://$IMAGE@$DIGEST" --bundle-from-oci \
+            --repo evilsysadmin/shadowops-infra \
+            --signer-workflow evilsysadmin/shadowops-infra/.github/workflows/a1-runtime-container-lab.yml \
+            --source-ref refs/heads/main --source-digest "$GITHUB_SHA" \
+            --predicate-type https://slsa.dev/provenance/v1 >/dev/null
+          docker pull --platform linux/arm64 "$IMAGE@$DIGEST" >/dev/null
+          actual="$(docker image inspect "$IMAGE@$DIGEST" --format '{{.Os}}/{{.Architecture}} {{.Config.User}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "io.shadowops.runtime-fixture.variant"}} {{index .Config.Labels "io.shadowops.runtime-fixture"}}')"
+          [[ "$actual" == "linux/arm64 65532:65532 $GITHUB_SHA $VARIANT true" ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]
+          printf 'A1_SIGNED_FIXTURE_CANDIDATE variant=%s source_sha=%s digest=%s platform=linux/arm64 deployment=false\n' "$VARIANT" "$GITHUB_SHA" "$DIGEST"

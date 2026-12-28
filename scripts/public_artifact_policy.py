@@ -15,6 +15,7 @@ CLASSES = {
     "receipt",
     "synthetic-qa",
     "public-art-transfer",
+    "public-source-package",
     "encrypted-locator",
     "legacy-protected-build",
     "legacy-live-capture",

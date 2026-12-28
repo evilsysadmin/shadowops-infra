@@ -32,6 +32,46 @@ class DispatchTests(unittest.TestCase):
         self.call = Mock(side_effect=[self.event["issue"], self.current_comment,
                                      {"object": {"sha": INFRA}}, None])
 
+    def test_bridge_release_owner_only_exact_child(self):
+        body=f"/shadowops staging bridge-release {INFRA} {IDENTITY}"
+        self.event["comment"]["body"]=body
+        self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.BRIDGE_RELEASE_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[action]=release","-f",f"inputs[game_sha]={IDENTITY}")
+        env={**self.env,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_ACTOR":"github-actions[bot]",
+             "GITHUB_TRIGGERING_ACTOR":"github-actions[bot]","REQUEST_ID":"456","INFRA_SHA":INFRA,"SOURCE_SHA":IDENTITY}
+        repo={"id":d.BRIDGE_SOURCE_ID,"full_name":d.BRIDGE_SOURCE,"private":False,"default_branch":"main"}
+        def verify(comment=None,main=INFRA,source=IDENTITY,repository=repo,context=env):
+            call=Mock(side_effect=[self.event["issue"],comment or self.current_comment,{"object":{"sha":main}},repository,{"object":{"sha":source}}])
+            return d.admit_bridge_release(context,NOW,call)
+        self.assertTrue(verify())
+        for bad in ({**self.current_comment,"body":body+" extra"},{**self.current_comment,"updated_at":"2026-12-23T21:24:01Z"},{**self.current_comment,"user":{**USER,"id":1}},
+                    {**self.current_comment,"body":body.replace("staging","production")}):
+            with self.assertRaises(d.Blocked): verify(comment=bad)
+        with self.assertRaises(d.Blocked): verify(main=IDENTITY)
+        with self.assertRaises(d.Blocked): verify(source=INFRA)
+        with self.assertRaises(d.Blocked): verify(repository={**repo,"id":1})
+        with self.assertRaises(d.Blocked): verify(context={**env,"GITHUB_RUN_ATTEMPT":"2"})
+        with self.assertRaises(d.Blocked): verify(context={**env,"GITHUB_ACTOR":"attacker"})
+
+    def test_bridge_read_only_audit_command_cannot_authorize_release(self):
+        body=f"/shadowops staging bridge-release-audit {INFRA} {IDENTITY}"
+        self.event["comment"]["body"]=body; self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.BRIDGE_RELEASE_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[action]=release-audit","-f",f"inputs[game_sha]={IDENTITY}")
+        env={**self.env,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_ACTOR":"github-actions[bot]",
+             "GITHUB_TRIGGERING_ACTOR":"github-actions[bot]","REQUEST_ID":"456","INFRA_SHA":INFRA,"SOURCE_SHA":IDENTITY}
+        repo={"id":d.BRIDGE_SOURCE_ID,"full_name":d.BRIDGE_SOURCE,"private":False,"default_branch":"main"}
+        def verify(audit,comment):
+            return d.admit_bridge_release(env,NOW,Mock(side_effect=[self.event["issue"],comment,{"object":{"sha":INFRA}},repo,{"object":{"sha":IDENTITY}}]),audit=audit)
+        self.assertTrue(verify(True,self.current_comment))
+        with self.assertRaises(d.Blocked): verify(False,self.current_comment)
+        with self.assertRaises(d.Blocked): verify(True,{**self.current_comment,"body":body.replace("release-audit","release")})
+
     def test_identity_build_dispatch_has_only_fixed_main_and_request(self):
         body=f"/shadowops staging identity-image-build {INFRA}"
         self.event["comment"]["body"]=body
@@ -163,6 +203,23 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaises(d.Blocked):verify(main=IDENTITY)
         with self.assertRaises(d.Blocked):verify(source=INFRA)
 
+    def test_registered_r2_first_dispatch_binds_dns_and_holding(self):
+        holding="c"*40; request="d"*32; release="releases/"+"e"*16
+        body=f"/shadowops staging backend-r2-first tactics-of-matthias {INFRA} {IDENTITY} {holding} {request} {release} 12345"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.REGISTERED_R2_FIRST_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[project]=tactics-of-matthias","-f",f"inputs[source_sha]={IDENTITY}",
+            "-f",f"inputs[holding_sha]={holding}","-f",f"inputs[holding_request_id]={request}",
+            "-f",f"inputs[confirm_release]={release}","-f","inputs[dns_run_id]=12345",
+            "-f","inputs[confirm]=PUBLISH_PRIVATE_R2_STAGING_FIRST")
+        for bad in (body+" extra",body.replace("12345","--id"),body.replace("staging","production"),body.replace(release,"bucket")):
+            self.event["comment"]["body"]=bad
+            call=Mock()
+            with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
     def test_exact_owner_dispatch(self):
         self.assertIn("request_id=456", d.dispatch(self.event, self.env, NOW, self.call))
         self.assertEqual(self.call.call_count, 4)
@@ -208,6 +265,116 @@ class DispatchTests(unittest.TestCase):
             with self.assertRaises(d.Blocked):
                 d.dispatch(bad,self.env,NOW,call)
             call.assert_not_called()
+
+    def test_a1_staging_runtime_pilot_fixed_owner_and_child(self):
+        body=f"/shadowops staging a1-staging-runtime-pilot {INFRA}"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.CAPACITY_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[probe]=staging-runtime-pilot")
+        for invalid in (body+" https://other.invalid",body+";id",body.replace("staging","production"),body.replace(INFRA,IDENTITY)):
+            self.event["comment"]["body"]=invalid;call=Mock()
+            with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+        env={**self.env,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_ACTOR":"github-actions[bot]",
+             "GITHUB_TRIGGERING_ACTOR":"github-actions[bot]","REQUEST_ID":"456","INFRA_SHA":INFRA}
+        def child(comment=None,main=INFRA,context=env):
+            return d.admit_runtime_pilot(context,NOW,Mock(side_effect=[self.event["issue"],comment or self.current_comment,{"object":{"sha":main}}]))
+        self.assertIn("STAGING_DISPATCH_A1_RUNTIME_PILOT_ADMITTED",child())
+        for bad in ({**self.current_comment,"body":body.replace("pilot","observe")},{**self.current_comment,"user":{**USER,"id":1}},
+                    {**self.current_comment,"updated_at":"2026-12-23T21:24:01Z"}):
+            with self.assertRaises(d.Blocked):child(bad)
+        with self.assertRaises(d.Blocked):child(main=IDENTITY)
+        with self.assertRaises(d.Blocked):child(context={**env,"GITHUB_RUN_ATTEMPT":"2"})
+
+    def test_a1_staging_runtime_rootless_fixed_owner_and_child(self):
+        body=f"/shadowops staging a1-staging-runtime-rootless {INFRA}"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.CAPACITY_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[probe]=staging-runtime-rootless")
+        for invalid in (body+" https://other.invalid",body+";id",body.replace("staging","production"),body.replace(INFRA,IDENTITY)):
+            self.event["comment"]["body"]=invalid;call=Mock()
+            with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+        env={**self.env,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_ACTOR":"github-actions[bot]",
+             "GITHUB_TRIGGERING_ACTOR":"github-actions[bot]","REQUEST_ID":"456","INFRA_SHA":INFRA}
+        def child(comment=None,main=INFRA,context=env):
+            return d.admit_runtime_rootless(context,NOW,Mock(side_effect=[self.event["issue"],comment or self.current_comment,{"object":{"sha":main}}]))
+        self.assertIn("STAGING_DISPATCH_A1_RUNTIME_ROOTLESS_ADMITTED",child())
+        for bad in ({**self.current_comment,"body":body.replace("rootless","observe")},{**self.current_comment,"user":{**USER,"id":1}},
+                    {**self.current_comment,"updated_at":"2026-12-23T21:24:01Z"}):
+            with self.assertRaises(d.Blocked):child(bad)
+        with self.assertRaises(d.Blocked):child(main=IDENTITY)
+        with self.assertRaises(d.Blocked):child(context={**env,"GITHUB_RUN_ATTEMPT":"2"})
+
+    def test_a1_staging_runtime_dedicated_fixed_owner_and_child(self):
+        body=f"/shadowops staging a1-staging-runtime-dedicated {INFRA}"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.CAPACITY_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[probe]=staging-runtime-dedicated")
+        for invalid in (body+" https://other.invalid",body+";id",body.replace("staging","production"),body.replace(INFRA,IDENTITY)):
+            self.event["comment"]["body"]=invalid;call=Mock()
+            with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+        env={**self.env,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_ACTOR":"github-actions[bot]",
+             "GITHUB_TRIGGERING_ACTOR":"github-actions[bot]","REQUEST_ID":"456","INFRA_SHA":INFRA}
+        def child(comment=None,main=INFRA,context=env):
+            return d.admit_runtime_dedicated(context,NOW,Mock(side_effect=[self.event["issue"],comment or self.current_comment,{"object":{"sha":main}}]))
+        self.assertIn("STAGING_DISPATCH_A1_RUNTIME_DEDICATED_ADMITTED",child())
+        for bad in ({**self.current_comment,"body":body.replace("dedicated","observe")},{**self.current_comment,"user":{**USER,"id":1}},
+                    {**self.current_comment,"updated_at":"2026-12-23T21:24:01Z"}):
+            with self.assertRaises(d.Blocked):child(bad)
+        with self.assertRaises(d.Blocked):child(main=IDENTITY)
+        with self.assertRaises(d.Blocked):child(context={**env,"GITHUB_RUN_ATTEMPT":"2"})
+
+    def test_a1_staging_runtime_control_fixed_owner_and_child(self):
+        body=f"/shadowops staging a1-staging-runtime-control {INFRA}"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.CAPACITY_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[probe]=staging-runtime-control")
+        for invalid in (body+" https://other.invalid",body+";id",body.replace("staging","production"),body.replace(INFRA,IDENTITY)):
+            self.event["comment"]["body"]=invalid;call=Mock()
+            with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+        env={**self.env,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_ACTOR":"github-actions[bot]",
+             "GITHUB_TRIGGERING_ACTOR":"github-actions[bot]","REQUEST_ID":"456","INFRA_SHA":INFRA}
+        def child(comment=None,main=INFRA,context=env):
+            return d.admit_runtime_control(context,NOW,Mock(side_effect=[self.event["issue"],comment or self.current_comment,{"object":{"sha":main}}]))
+        self.assertIn("STAGING_DISPATCH_A1_RUNTIME_CONTROL_ADMITTED",child())
+        for bad in ({**self.current_comment,"body":body.replace("control","observe")},{**self.current_comment,"user":{**USER,"id":1}},
+                    {**self.current_comment,"updated_at":"2026-12-23T21:24:01Z"}):
+            with self.assertRaises(d.Blocked):child(bad)
+        with self.assertRaises(d.Blocked):child(main=IDENTITY)
+        with self.assertRaises(d.Blocked):child(context={**env,"GITHUB_RUN_ATTEMPT":"2"})
+
+    def test_a1_staging_runtime_observe_fixed_owner_and_child(self):
+        body=f"/shadowops staging a1-staging-runtime-observe {INFRA}"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.CAPACITY_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[probe]=staging-runtime-observe")
+        for invalid in (body+" 18091",body+";id",body.replace("staging","production"),body.replace(INFRA,IDENTITY)):
+            self.event["comment"]["body"]=invalid;call=Mock()
+            with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+        env={**self.env,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_ACTOR":"github-actions[bot]",
+             "GITHUB_TRIGGERING_ACTOR":"github-actions[bot]","REQUEST_ID":"456","INFRA_SHA":INFRA}
+        def child(comment=None,main=INFRA,context=env):
+            return d.admit_runtime_observe(context,NOW,Mock(side_effect=[self.event["issue"],comment or self.current_comment,{"object":{"sha":main}}]))
+        self.assertIn("STAGING_DISPATCH_A1_RUNTIME_OBSERVE_ADMITTED",child())
+        for bad in ({**self.current_comment,"body":body+" extra"},{**self.current_comment,"user":{**USER,"id":1}},
+                    {**self.current_comment,"updated_at":"2026-12-23T21:24:01Z"}):
+            with self.assertRaises(d.Blocked):child(bad)
+        with self.assertRaises(d.Blocked):child(main=IDENTITY)
+        with self.assertRaises(d.Blocked):child(context={**env,"GITHUB_RUN_ATTEMPT":"2"})
 
     def test_a1_capacity_dispatch_has_only_fixed_mode_and_exact_sha(self):
         self.event["comment"]["body"] = f"/shadowops staging a1-production-capacity {INFRA}"

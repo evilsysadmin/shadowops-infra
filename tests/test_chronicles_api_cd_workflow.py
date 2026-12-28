@@ -48,6 +48,42 @@ class StagingConvergenceContracts(unittest.TestCase):
         self.assertIn("--receipt-only", selection)
         self.assertIn("deploy_needed=false", selection)
 
+    def test_push_plan_only_skips_on_complete_noop_and_never_licenses_mutation(self):
+        jobs=self.workflow["jobs"]
+        plan=jobs["push_plan"]
+        self.assertIn("github.event_name == 'push'",plan["if"])
+        self.assertEqual(plan["permissions"],{"contents":"read","actions":"read"})
+        self.assertNotIn("environment",plan)
+        self.assertEqual(jobs["contracts"]["needs"],"push_plan")
+        self.assertIn("github.event_name != 'push'",jobs["contracts"]["if"])
+        self.assertIn("needs.push_plan.result != 'success'",jobs["contracts"]["if"])
+        self.assertIn("needs.push_plan.outputs.run_contracts != 'false'",jobs["contracts"]["if"])
+        candidate=next(step for step in plan["steps"] if step.get("id")=="candidate")
+        self.assertEqual(candidate["run"],"bash scripts/chronicles_api_candidate.sh")
+        self.assertEqual(candidate["env"]["TARGET_ENV"],"staging")
+        self.assertEqual(candidate["continue-on-error"],"true")
+        decision=next(step for step in plan["steps"] if step.get("id")=="decision")
+        for observation,needed,impact_observation,impact,expected in [
+            ("success","false","success","false","false"),
+            ("success","true","success","false","true"),
+            ("success","false","success","true","true"),
+            ("success","false","success","unknown","true"),
+            ("success","false","success","","true"),
+            ("success","false","failure","false","true"),
+            ("failure","false","success","false","true"),
+            ("skipped","","success","false","true"),
+        ]:
+            with self.subTest(observation=observation,needed=needed,impact=impact):
+                with tempfile.TemporaryDirectory() as tmp:
+                    output=Path(tmp)/"output"
+                    run=subprocess.run(["bash","-eu","-c",decision["run"]], env={
+                        **os.environ,"GITHUB_OUTPUT":str(output),"OBSERVATION":observation,
+                        "NEEDED":needed,"IMPACT_OBSERVATION":impact_observation,"IMPACT":impact}, capture_output=True,text=True)
+                    self.assertEqual(run.returncode,0,run.stderr)
+                    self.assertEqual(output.read_text().strip(),"run_contracts="+expected)
+        # Admission still repeats exact source/receipt checks after full contracts.
+        self.assertIn("needs.contracts.result == 'success'",jobs["admit"]["if"])
+
     def test_deploy_runs_after_skipped_provision_only_with_successful_admission(self):
         # Normal push/deploy skips the optional provision job.
         # GitHub's implicit success() otherwise skips the downstream deploy

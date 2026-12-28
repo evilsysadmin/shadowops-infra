@@ -1,0 +1,26 @@
+[Unit]
+Description=ShadowOps staging signed component reconciliation
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+ExecStart=/usr/bin/python3 -I /usr/local/lib/shadowops/a1-component-control/a1_component_consumer.py reconcile
+TimeoutStartSec=300
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/shadowops/a1-components /var/lib/shadowops/a1-components-status
+MemoryMax=256M
+CPUQuota=50%
+TasksMax=64

@@ -1,0 +1,3 @@
+# Stable registered staging read-only boundary, one reviewed pilot target.
+# No wildcard, shell, Docker socket, runtime update or production verb.
+ocarun ALL=(root) NOPASSWD: /usr/local/sbin/shadowops-runtime-control observe-registered tactics-of-matthias

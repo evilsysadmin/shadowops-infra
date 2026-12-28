@@ -41,6 +41,14 @@ silently once, and offers reload only on user request. A successful
 deployment receipt is not authenticated gameplay; confirm a real open
 tab sees a real newer release before marking the notification proven.
 
+Every response is `no-store` except, for Black Protocol only, `index.wasm` and
+`index.pck` (`REVALIDATED` in `scripts/project_private_r2_worker.py`). Those are
+`private, no-cache`: the browser keeps them on the player's disk and asks again
+each time, so the gate authorizes the live session before answering 304. The
+`ETag` is the file's content digest, and ranges stay refused
+(`Accept-Ranges: none`). Signing out does not delete the copy on disk; it only
+stops the game from being served with it.
+
 ## Delivery on push
 
 The shared staging signal (`docs/game-staging-notification.md`) requests this

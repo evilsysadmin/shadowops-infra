@@ -2,20 +2,23 @@
 """Run a fixed, non-privileged HOST observation through OCI Run Command.
 
 Unlike inventory, sending a Run Command creates an OCI command record and
-executes a script on the host; the script is deliberately read-only and has
-no sudo, deployment, SSH, credentials or arbitrary user inputs.
+executes a fixed script on the host; the read-only paths never deploy, SSH,
+read runtime credentials or accept arbitrary caller input. The separately
+approved runtime-control path invokes only its installed root observer.
 """
 from __future__ import annotations
 
 import argparse
-import hashlib
-from pathlib import Path
 import re
 import sys
 import time
 from typing import Any
 
 from oci_control_plane import InventoryError, config_from_env, verified_run_command_host
+from a1_chronicles_wrapper import WRAPPER_COMMAND, local_wrapper_digest, wrapper_verdict
+from a1_runtime_pilot_command import PILOT_COMMAND, PILOT_REVISION
+from a1_runtime_rootless_command import ROOTLESS_COMMAND, DEDICATED_COMMAND, classify as classify_rootless, classify_dedicated
+from a1_runtime_control_command import CONTROL_COMMAND, classify as classify_control
 
 HOST_READY = "SHADOWOPS_EXISTING_A1_HOST_PROBE_OK"
 HOST_COMMAND = """set -eu
@@ -28,34 +31,6 @@ systemctl is-active --quiet docker
 curl --fail --silent --show-error --max-time 8 http://127.0.0.1:4000/api/ready >/dev/null
 printf '%s\\n' 'SHADOWOPS_EXISTING_A1_HOST_PROBE_OK'
 """
-
-# A second *fixed*, non-privileged host read: one installed root-owned file.
-# Never send a caller-controlled path, command, or trusted expected SHA to A1.
-WRAPPER_COMMAND = """set -eu
-helper=/usr/local/sbin/shadowops-chronicles-api
-if [ ! -e "$helper" ] && [ ! -L "$helper" ]; then
-  printf '%s\n' 'CHRONICLES_API_WRAPPER_MISSING'
-  exit 0
-fi
-if [ ! -f "$helper" ] || [ -L "$helper" ] || [ ! -x "$helper" ] ||
-   [ "$(stat -c %u -- "$helper")" != 0 ]; then
-  printf '%s\n' 'CHRONICLES_API_WRAPPER_UNSAFE'
-  exit 0
-fi
-mode="$(stat -c %a -- "$helper")"
-case "$mode" in
-  [0-7][0-7][0-7]|[0-7][0-7][0-7][0-7]) ;;
-  *) printf '%s\n' 'CHRONICLES_API_WRAPPER_UNSAFE'; exit 0 ;;
-esac
-if [ "$((0$mode & 022))" -ne 0 ]; then
-  printf '%s\n' 'CHRONICLES_API_WRAPPER_UNSAFE'
-  exit 0
-fi
-hash="$(sha256sum -- "$helper")"
-printf 'CHRONICLES_API_WRAPPER_SHA256 %s\n' "${hash%% *}"
-"""
-WRAPPER_HASH = re.compile(r"CHRONICLES_API_WRAPPER_SHA256 ([0-9a-f]{64})")
-WRAPPER_ABSENT = {"CHRONICLES_API_WRAPPER_MISSING", "CHRONICLES_API_WRAPPER_UNSAFE"}
 
 # Fixed read-only shared A1 capacity observation, not production admission.
 # No Docker socket, identity material, caller-controlled path or raw command
@@ -105,36 +80,133 @@ def capacity_verdict(output: str) -> str:
 
 
 
-def local_wrapper_digest() -> str:
-    """Hash trusted checkout bytes, not a remote-supplied path."""
-    source = Path(__file__).resolve().parents[1] / "host/chronicles-api-deploy.py"
-    if not source.is_file() or source.is_symlink():
-        raise InventoryError("Trusted Chronicles wrapper source missing or unsafe")
-    return hashlib.sha256(source.read_bytes()).hexdigest()
+# Fixed non-privileged shadow observation for the first reviewed staging
+# backend. No caller path/port/SHA, no Docker socket or new host installation.
+# Only readiness and release metadata on the already assigned loopback port.
+RUNTIME_OBSERVE_COMMAND = """set -eu
+/usr/bin/python3 -I - <<'PY'
+import json, os, re, stat, urllib.request
+class DenyRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+def unique(pairs):
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError()
+        out[key] = value
+    return out
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), DenyRedirect())
+def fetch(path):
+    request = urllib.request.Request('http://127.0.0.1:18083' + path, method='GET', headers={'Accept':'application/json','Cache-Control':'no-cache'})
+    with opener.open(request,timeout=3) as response:
+        raw=response.read(4097)
+        if response.status != 200 or len(raw)>4096:
+            raise ValueError()
+        return json.loads(raw,object_pairs_hook=unique)
+def observe():
+    ready=fetch('/api/ready')
+    if ready != {'ok':True} or ready.get('ok') is not True:
+        raise ValueError()
+    r=fetch('/api/release')
+    if not isinstance(r,dict) or set(r)!={'service','environment','source_sha'} or r['service']!='tactics-api' or r['environment']!='staging' or not isinstance(r['source_sha'],str) or not re.fullmatch('[a-f0-9]{40}',r['source_sha']):
+        raise ValueError()
+    return r['source_sha']
+def executable(name):
+    return 'yes' if any(os.path.isfile(d+'/'+name) and os.access(d+'/'+name,os.X_OK) for d in ('/usr/bin','/bin')) else 'no'
+def owned_socket(uid,parts):
+    root='/run/user/'+str(uid)
+    try:
+        info=os.lstat(root)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid!=uid or info.st_mode&0o077:
+            return 'unsafe'
+        for part in parts[:-1]:
+            root+='/'+part
+            info=os.lstat(root)
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid!=uid or info.st_mode&0o022:
+                return 'unsafe'
+        info=os.lstat(root+'/'+parts[-1])
+        return 'present' if stat.S_ISSOCK(info.st_mode) and info.st_uid==uid else 'unsafe'
+    except FileNotFoundError:
+        return 'absent'
+    except OSError:
+        return 'unknown'
+def namespaces():
+    try:
+        with open('/proc/sys/user/max_user_namespaces','r') as f:
+            return 'yes' if int(f.read(32))>0 else 'no'
+    except (OSError,ValueError):
+        return 'unknown'
+def capability():
+    uid=os.geteuid()
+    if uid==0:
+        raise ValueError()
+    return ('SHADOWOPS_A1_ROOTLESS_METADATA operator=nonroot docker='+executable('docker')+
+        ' rootlesskit='+executable('rootlesskit')+' podman='+executable('podman')+
+        ' uidmap='+('yes' if executable('newuidmap')==executable('newgidmap')=='yes' else 'no')+
+        ' userns='+namespaces()+' docker_socket='+owned_socket(uid,('docker.sock',))+
+        ' podman_socket='+owned_socket(uid,('podman','podman.sock')))
+try:
+    first=observe()
+    if first != observe():
+        raise ValueError()
+    caps=capability()
+    print('SHADOWOPS_A1_STAGING_RUNTIME_OBSERVED service=tactics-api source_sha='+first+' ready=true')
+    print(caps)
+except Exception:
+    raise SystemExit(1) from None
+PY
+"""
+RUNTIME_OBSERVE_OUTPUT = re.compile(r"SHADOWOPS_A1_STAGING_RUNTIME_OBSERVED service=tactics-api source_sha=([a-f0-9]{40}) ready=true")
 
 
-def wrapper_verdict(output: str, expected_digest: str) -> str:
-    """Convert an exact one-line host observation to a safe finite verdict."""
-    if not re.fullmatch(r"[0-9a-f]{64}", expected_digest):
-        raise InventoryError("Invalid expected wrapper digest")
+def runtime_observation(output: str) -> str:
+    lines=output.splitlines()
+    match=RUNTIME_OBSERVE_OUTPUT.fullmatch(lines[0]) if len(lines)==1 else None
+    if not match:
+        raise InventoryError("Untrusted staging runtime observation")
+    return ("SHADOWOPS_A1_STAGING_RUNTIME_OBSERVED service=tactics-api "
+            f"source_sha={match.group(1)} ready=true image_attestation=not-verified "
+            "authenticated_gameplay=not-verified host_mutations=none")
+
+ROOTLESS_OUTPUT = re.compile(
+    r"SHADOWOPS_A1_ROOTLESS_METADATA operator=nonroot docker=(yes|no) rootlesskit=(yes|no) "
+    r"podman=(yes|no) uidmap=(yes|no) userns=(yes|no|unknown) "
+    r"docker_socket=(present|absent|unsafe|unknown) podman_socket=(present|absent|unsafe|unknown)"
+)
+
+def observed_runtime_with_capability(output: str) -> str:
     lines = output.splitlines()
-    if len(lines) != 1:
-        raise InventoryError("Untrusted wrapper observation")
-    if lines[0] in WRAPPER_ABSENT:
-        return lines[0]
-    match = WRAPPER_HASH.fullmatch(lines[0])
-    if match is None:
-        raise InventoryError("Untrusted wrapper observation")
-    return ("CHRONICLES_API_WRAPPER_CURRENT" if match.group(1) == expected_digest
-            else "CHRONICLES_API_WRAPPER_OUTDATED")
+    if len(lines) != 2 or not ROOTLESS_OUTPUT.fullmatch(lines[1]):
+        raise InventoryError("Untrusted staging runtime capability observation")
+    match = ROOTLESS_OUTPUT.fullmatch(lines[1])
+    docker, rootlesskit, podman, uidmap, userns, ds, ps = match.groups()
+    if (docker == 'yes' and ds == 'present') or (podman == 'yes' and ps == 'present'):
+        candidate = "owned-socket-observed"
+    elif 'unsafe' in (ds, ps) or 'unknown' in (ds, ps, userns):
+        candidate = "unverified"
+    elif userns == 'yes' and uidmap == 'yes' and (podman == 'yes' or docker == rootlesskit == 'yes'):
+        candidate = "tools-only"
+    else:
+        candidate = "not-observed"
+    return (runtime_observation(lines[0]) + "\n" + lines[1] +
+            " candidate=" + candidate + " runtime_use=not-verified host_mutations=none")
+
+def runtime_pilot_verdict(output: str) -> str:
+    expected = f"SHADOWOPS_A1_RUNTIME_PILOT_OK revision={PILOT_REVISION} tests=26 nonroot=true temp_cleanup=true"
+    if output.splitlines() != [expected]:
+        raise InventoryError("Untrusted disposable runtime pilot result")
+    return expected + " existing_services=not-modified host_mutations=temporary-fixture-only"
 
 
 TERMINAL = {"SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELED"}
 
 
 def assert_command_safe(command: str) -> None:
-    if command not in (HOST_COMMAND, WRAPPER_COMMAND, CAPACITY_COMMAND) or len(command.encode()) > 4096:
+    if command not in (HOST_COMMAND, WRAPPER_COMMAND, CAPACITY_COMMAND, RUNTIME_OBSERVE_COMMAND, PILOT_COMMAND, ROOTLESS_COMMAND, DEDICATED_COMMAND, CONTROL_COMMAND) or len(command.encode()) > 4096:
         raise InventoryError("Only the fixed host observation command is permitted")
+    if command in (DEDICATED_COMMAND, CONTROL_COMMAND):
+        return
     for forbidden in ("sudo ", "docker run", "docker compose up", "docker compose down",
                       "docker rm", "systemctl restart", "terraform", "ssh ", "git fetch",
                       "curl -X", "https://api.", "PRIVATE_KEY", "JWT_SECRET"):
@@ -144,13 +216,13 @@ def assert_command_safe(command: str) -> None:
 
 def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
             clock=time.monotonic, probe: str = "host", expected_digest: str = "") -> None:
-    if probe not in ("host", "wrapper", "capacity"):
+    if probe not in ("host", "wrapper", "capacity", "runtime-observe", "runtime-pilot", "runtime-rootless", "runtime-dedicated", "runtime-control"):
         raise InventoryError("Unknown host probe")
     if probe == "wrapper" and not re.fullmatch(r"[0-9a-f]{64}", expected_digest):
         raise InventoryError("Missing trusted wrapper digest")
     if probe != "wrapper" and expected_digest:
         raise InventoryError("Host readiness probe does not accept a digest")
-    fixed = {"host": HOST_COMMAND, "wrapper": WRAPPER_COMMAND, "capacity": CAPACITY_COMMAND}[probe]
+    fixed = {"host": HOST_COMMAND, "wrapper": WRAPPER_COMMAND, "capacity": CAPACITY_COMMAND, "runtime-observe": RUNTIME_OBSERVE_COMMAND, "runtime-pilot": PILOT_COMMAND, "runtime-rootless": ROOTLESS_COMMAND, "runtime-dedicated": DEDICATED_COMMAND, "runtime-control": CONTROL_COMMAND}[probe]
     assert_command_safe(fixed)
     # Fixed host identity, shape and plugin health validated before any command.
     compartment_id, instance_id = verified_run_command_host(sdk, config)
@@ -161,12 +233,17 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
     )
     details = models.CreateInstanceAgentCommandDetails(
         compartment_id=compartment_id,
-        execution_time_out_in_seconds=120,
+        execution_time_out_in_seconds=340 if probe in ("runtime-rootless", "runtime-dedicated") else 120,
         target=models.InstanceAgentCommandTarget(instance_id=instance_id),
         content=command,
         display_name={"host": "shadowops-existing-a1-read-only-probe",
                       "wrapper": "shadowops-chronicles-wrapper-read-only-probe",
-                      "capacity": "shadowops-a1-capacity-read-only-probe"}[probe],
+                      "capacity": "shadowops-a1-capacity-read-only-probe",
+                      "runtime-observe": "shadowops-a1-staging-runtime-read-only-probe",
+                      "runtime-pilot": "shadowops-a1-staging-disposable-runtime-pilot",
+                      "runtime-rootless": "shadowops-a1-staging-rootless-signed-fixture-pilot",
+                      "runtime-dedicated": "shadowops-a1-staging-dedicated-signed-fixture-pilot",
+                      "runtime-control": "shadowops-a1-staging-runtime-control-observe"}[probe],
     )
     client = sdk.compute_instance_agent.ComputeInstanceAgentClient(config)
     created = client.create_instance_agent_command(create_instance_agent_command_details=details).data
@@ -184,11 +261,28 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
             content = getattr(execution, "content", None)
             code = getattr(content, "exit_code", None)
             output = str(getattr(content, "text", "") or "")
+            if probe == "runtime-control":
+                try:
+                    verdict, passed = classify_control(output,state,code)
+                except ValueError:
+                    raise InventoryError("Untrusted runtime control observation") from None
+                print(verdict,flush=True)
+                if not passed:raise InventoryError("Runtime control observation blocked")
+                return
+            if probe in ("runtime-rootless", "runtime-dedicated"):
+                try:
+                    verdict, passed = (classify_dedicated if probe == "runtime-dedicated" else classify_rootless)(output, state, code)
+                except ValueError:
+                    raise InventoryError("Untrusted rootless fixture result") from None
+                print(verdict, flush=True)
+                if not passed:
+                    raise InventoryError("Rootless fixture pilot blocked")
+                return
             # The legacy host-readiness observation historically tolerated
             # missing exit_code. A wrapper CURRENT verdict is a stronger claim:
             # require OCI to attest an actual integer zero, not None, False,
             # a string or a partial/malformed execution response.
-            valid_exit = (type(code) is int and code == 0) if probe in ("wrapper", "capacity") else code in (0, None)
+            valid_exit = (type(code) is int and code == 0) if probe in ("wrapper", "capacity", "runtime-observe", "runtime-pilot") else code in (0, None)
             if state != "SUCCEEDED" or not valid_exit:
                 raise InventoryError("OCI host probe execution failed")
             if probe == "wrapper":
@@ -198,6 +292,10 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
                     raise InventoryError("Installed Chronicles wrapper not current")
             elif probe == "capacity":
                 print(capacity_verdict(output), flush=True)
+            elif probe == "runtime-observe":
+                print(observed_runtime_with_capability(output), flush=True)
+            elif probe == "runtime-pilot":
+                print(runtime_pilot_verdict(output), flush=True)
             else:
                 if HOST_READY not in {line.strip() for line in output.splitlines()}:
                     raise InventoryError("OCI host probe success marker missing")
@@ -218,6 +316,11 @@ def self_test() -> None:
         raise AssertionError("Arbitrary command accepted")
     assert_command_safe(WRAPPER_COMMAND)
     assert_command_safe(CAPACITY_COMMAND)
+    assert_command_safe(RUNTIME_OBSERVE_COMMAND)
+    assert_command_safe(PILOT_COMMAND)
+    assert_command_safe(ROOTLESS_COMMAND)
+    assert_command_safe(DEDICATED_COMMAND)
+    assert_command_safe(CONTROL_COMMAND)
     digest = "a" * 64
     assert wrapper_verdict("CHRONICLES_API_WRAPPER_SHA256 " + digest, digest) == "CHRONICLES_API_WRAPPER_CURRENT"
     print("SHADOWOPS_OCI_HOST_PROBE_SELF_TEST_OK")
@@ -225,7 +328,7 @@ def self_test() -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=("run", "self-test", "wrapper", "capacity"))
+    parser.add_argument("operation", choices=("run", "self-test", "wrapper", "capacity", "runtime-observe", "runtime-pilot", "runtime-rootless", "runtime-dedicated", "runtime-control"))
     args = parser.parse_args()
     if args.operation == "self-test":
         self_test()
@@ -235,7 +338,7 @@ def main() -> int:
         import os
         digest = local_wrapper_digest() if args.operation == "wrapper" else ""
         execute(oci, config_from_env(oci, os.environ),
-                probe={"wrapper": "wrapper", "capacity": "capacity", "run": "host"}[args.operation],
+                probe={"wrapper": "wrapper", "capacity": "capacity", "runtime-observe": "runtime-observe", "runtime-pilot": "runtime-pilot", "runtime-rootless": "runtime-rootless", "runtime-dedicated": "runtime-dedicated", "runtime-control": "runtime-control", "run": "host"}[args.operation],
                 expected_digest=digest)
     except (InventoryError, Exception) as exc:
         # Fail closed without logging SDK exception details or remote output.

@@ -369,11 +369,11 @@ class CutoverTests(unittest.TestCase):
         self.assertIn("--expect-deployment-id", block)
         self.assertIn("--replaced-deployment-id", block)
         self.assertIn("pawn_action_private_r2.py require-private", block)
-        self.assertIn("PAWN_ACTION_PAGES_DEPLOY_TOKEN", block)
+        self.assertEqual(block.count("secrets.CLOUDFLARE_API_TOKEN"), 1)
         self.assertEqual(block.count("pages deploy "), 1)
         for forbidden in ("PAWN_ACTION_PAGES_PROVISION_TOKEN", "OCI_PRIVATE_KEY",
                           "PAWN_ACTION_R2_USE_CF_TOKEN", "private_r2_publish.py apply",
-                          "first_cutover.py bind", "secrets.CLOUDFLARE_API_TOKEN"):
+                          "first_cutover.py bind"):
             self.assertNotIn(forbidden, block)
 
     def test_verify_workflow_is_read_only_and_requires_private_bucket(self):

@@ -63,6 +63,7 @@ class ActiveIdentityBackupTests(unittest.TestCase):
         state = pathlib.Path('/private/identity-fixture')
         metadata = SimpleNamespace(st_mode=0o100600, st_uid=0)
         with patch.object(pathlib.Path, 'lstat', return_value=metadata), \
+                patch.object(api, 'identity_lifecycle_exposed', return_value=False), \
                 patch.object(api, 'check_root_file') as trusted, \
                 patch.object(api, 'verify_identity_backup') as local:
             def run(args, **kwargs):
@@ -82,10 +83,60 @@ class ActiveIdentityBackupTests(unittest.TestCase):
         from types import SimpleNamespace
         for mode, uid in [(0o120777, 0), (0o100644, 0), (0o100600, 1000)]:
             with patch.object(pathlib.Path, 'lstat', return_value=SimpleNamespace(st_mode=mode, st_uid=uid)), \
+                    patch.object(api, 'identity_lifecycle_exposed', return_value=False), \
                     patch.object(api, 'verify_identity_backup') as local:
                 with self.assertRaises(api.ReleaseError):
                     api.verify_active_identity_backup(runner=lambda *a, **k: self.fail('unsafe marker reached verifier'))
                 local.assert_not_called()
+
+    def test_exposed_v3_requires_exact_receipt_and_never_uses_legacy(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        marker='IDENTITY_ATLAS_LIFECYCLE_V3_VERIFIED reader_sha='+'a'*40+' backup_sha256='+'b'*64
+        with patch.object(api,'identity_lifecycle_exposed',return_value=True), \
+                patch.object(pathlib.Path,'lstat',return_value=SimpleNamespace(st_mode=0o100600,st_uid=0)), \
+                patch.object(api,'check_root_file') as trusted, patch.object(api,'verify_identity_backup') as legacy:
+            def run(args,**kwargs):
+                self.assertEqual(args,['/usr/local/sbin/shadowops-identity-atlas-backup-v3','verify'])
+                self.assertEqual(kwargs['env'],{'PATH':'/usr/sbin:/usr/bin:/sbin:/bin'})
+                return subprocess.CompletedProcess(args,0,marker+'\n','')
+            api.verify_active_identity_backup(runner=run)
+            trusted.assert_called_once_with(pathlib.Path('/usr/local/sbin/shadowops-identity-atlas-backup-v3'))
+            for code,stdout in [(1,marker),(0,'IDENTITY_ATLAS_STAGING_BACKUP_VERIFIED'),(0,marker+' extra'),(0,marker.replace('b'*64,'b'*63))]:
+                with self.assertRaises(api.ReleaseError): api.verify_active_identity_backup(runner=lambda *a,**k:subprocess.CompletedProcess([],code,stdout,''))
+            legacy.assert_not_called()
+
+    def test_exposed_marker_missing_atlas_or_unsafe_never_falls_back(self):
+        from unittest.mock import patch
+        with patch.object(api,'identity_lifecycle_exposed',return_value=True), patch.object(pathlib.Path,'lstat',side_effect=FileNotFoundError), patch.object(api,'verify_identity_backup') as legacy:
+            with self.assertRaises(api.ReleaseError): api.verify_active_identity_backup(runner=lambda *a,**k:self.fail('unexpected verifier'))
+            legacy.assert_not_called()
+        with patch.object(api,'identity_lifecycle_exposed',side_effect=api.ReleaseError('unsafe marker')), patch.object(api,'verify_identity_backup') as legacy:
+            with self.assertRaises(api.ReleaseError): api.verify_active_identity_backup(runner=lambda *a,**k:self.fail('unexpected verifier'))
+            legacy.assert_not_called()
+
+    def test_shared_lifecycle_marker_guard_is_fail_closed(self):
+        from unittest.mock import patch
+        from identity_staging_backup import BackupError
+        import identity_staging_atlas_admission as admission
+        with tempfile.TemporaryDirectory() as temp:
+            state=pathlib.Path(temp)
+            self.assertFalse(api.identity_lifecycle_exposed(state))
+            (state/'lifecycle-v3-exposed').write_text('fixture')
+            with patch.object(api,'check_root_file'), patch.object(admission,'lifecycle_exposed',return_value=True):
+                self.assertTrue(api.identity_lifecycle_exposed(state))
+            for result in (False,BackupError('unsafe')):
+                with patch.object(api,'check_root_file'), patch.object(admission,'lifecycle_exposed',side_effect=result if isinstance(result,Exception) else None,return_value=result):
+                    with self.assertRaises(api.ReleaseError): api.identity_lifecycle_exposed(state)
+
+    def test_backup_reader_bootstrap_changes_only_existing_wrapper(self):
+        installer = ROOT / 'host/install-chronicles-api-backup-reader.sh'
+        self.assertEqual(subprocess.run(['bash','-n',str(installer)],capture_output=True).returncode,0)
+        text=installer.read_text()
+        for required in ('git -C "$repo" rev-parse HEAD','git -C "$repo" status --porcelain','/usr/local/sbin/shadowops-chronicles-api','cmp -s "$source" "$dest"','mv -T -- "$tmp" "$dest"'):
+            self.assertIn(required,text)
+        for forbidden in ('systemctl','docker ','compose.api.production','/etc/sudoers','oci secrets','pip install'):
+            self.assertNotIn(forbidden,text)
 
 
 class Runner:
@@ -410,7 +461,7 @@ class ChroniclesApiProductionTests(unittest.TestCase):
 
 class ReleaseEnvironmentContracts(unittest.TestCase):
     def test_staging_keeps_two_arguments_production_adds_environment(self):
-        self.assertIn("deploy " + DIGEST + " " + VAULT + " 2>&1", release.command_for(DIGEST, VAULT))
+        self.assertIn("args=(/usr/local/sbin/shadowops-chronicles-api deploy " + DIGEST + " " + VAULT + ")", release.command_for(DIGEST, VAULT))
         self.assertIn("deploy " + DIGEST + " " + VAULT + " production 2>&1", release.command_for(DIGEST, VAULT, "production"))
         with self.assertRaises(Exception):
             release.command_for(DIGEST, VAULT, "prod; reboot")
