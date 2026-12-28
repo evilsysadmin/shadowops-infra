@@ -24,6 +24,8 @@ EXACT={
     "scripts/project_onboarding.py",
     "config/identity/platform-contract.json",
     "scripts/project_registered_identity.py",
+    "scripts/identity_staging_live_admission.py",
+    "scripts/staging_dispatch.py",
     "services/identity/issuance/applications.go",
 }
 
