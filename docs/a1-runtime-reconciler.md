@@ -231,3 +231,31 @@ main source and SLSA predicate before reporting the candidate. A partial pair
 or superseded source cannot establish admission. There is no live deployment,
 registry visibility change, provider token, or host installation in this step.
 Only the four explicitly allowlisted fixture files are in the Docker context.
+
+## Bounded rootless pilot executor
+
+The actual A1 probe returned `candidate=tools-only` (Docker, rootlesskit,
+uidmap and positive user-namespace maximum; no per-user socket). Both exact
+signed ARM64 synthetic fixture manifests are anonymously readable. The next
+executor uses only those immutable images, revalidating their provenance,
+repository and owner IDs, ARM64/non-root/variant labels and exact manifest
+binding. It is not a general container launcher.
+
+`a1_runtime_rootless_pilot.py` will refuse to start if a safe existing per-user
+systemd manager or required trusted executable is unavailable, or if fresh
+host memory/disk is below 3 GiB/4 GiB. It creates a single transient user unit
+with hard memory 1 GiB, CPU 50%, 128 tasks and 240-second deadline. Inside the
+unit it verifies real cgroup-v2 files before starting its private rootless
+daemon. The daemon uses only its temporary socket and data root, rootless
+security options, cgroupfs, no bridge, no published ports, and the fixture
+containers have network none. The same journal and journey harness from the
+hosted Docker lab is used; only its image acquisition and Docker endpoint
+differ. The only image cleanup is exact fixture IDs. The outer user unit must
+be terminal/unpopulated and its private temporary tree removed before an
+overall success receipt. It never uses the existing Docker socket, sudo,
+a persistent user unit, group changes, or a real service.
+
+This slice is code and offline boundary tests; it is not the remote admission
+path or evidence that these prerequisites are satisfied on A1. A separate
+exact-source owner-fenced command must pin the reviewed code and execute it
+non-root. Refusal does not imply authorization to install or change privileges.

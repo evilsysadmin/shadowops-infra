@@ -124,8 +124,8 @@ def release(variant,image):
 
 def receipt(release,result='pass'):return {'release':release,'result':result}
 
-def run():
-    lab=Lab()
+def run(lab=None):
+    lab=Lab() if lab is None else lab
     journal_store=None
     try:
         a,b=release('a',lab.build('a')),release('b',lab.build('b'))
