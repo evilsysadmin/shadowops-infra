@@ -219,6 +219,24 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaises(d.Blocked):verify(context={**env,"GITHUB_ACTOR":"evilsysadmin"})
         with self.assertRaises(d.Blocked):verify(comment={**self.current_comment,"body":body+" extra"})
 
+    def test_runtime_control_v2_owner_only_fixed_child(self):
+        body=f"/shadowops staging a1-staging-runtime-control-v2 {INFRA}"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.CAPACITY_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[probe]=staging-runtime-control-v2")
+        env={**self.env,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_ACTOR":"github-actions[bot]",
+             "GITHUB_TRIGGERING_ACTOR":"github-actions[bot]","REQUEST_ID":"456","INFRA_SHA":INFRA}
+        def verify(comment,head=INFRA):
+            return d.admit_exact_main_owner_request(env,NOW,Mock(side_effect=[self.event["issue"],comment,{"object":{"sha":head}}]),
+                       operation="a1-staging-runtime-control-v2")
+        self.assertEqual(verify(self.current_comment),("456",INFRA))
+        for bad in ({**self.current_comment,"body":body+" extra"},{**self.current_comment,"user":{**USER,"id":1}},
+                    {**self.current_comment,"body":body.replace("staging","production")}):
+            with self.assertRaises(d.Blocked):verify(bad)
+        with self.assertRaises(d.Blocked):verify(self.current_comment,IDENTITY)
+
     def test_fleet_census_dispatch_fixed_no_mutation(self):
         body=f"/shadowops staging a1-staging-fleet-census {INFRA}"
         self.event["comment"]["body"]=body;self.current_comment["body"]=body

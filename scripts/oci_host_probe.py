@@ -212,6 +212,12 @@ def runtime_pilot_verdict(output: str) -> str:
 TERMINAL = {"SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELED"}
 
 
+def assert_v2_command_safe(command, proof):
+    from a1_runtime_control_v2_probe import command as approved
+    if len(command.encode())>4096 or command!=approved(proof):
+        raise InventoryError("Only exact V2 observation command is permitted")
+
+
 def assert_command_safe(command: str) -> None:
     if command not in (HOST_COMMAND, WRAPPER_COMMAND, CAPACITY_COMMAND, RUNTIME_OBSERVE_COMMAND, PILOT_COMMAND, ROOTLESS_COMMAND, DEDICATED_COMMAND, CONTROL_COMMAND, COMPONENT_STATUS_COMMAND, FLEET_CENSUS_COMMAND, SHARED_GATE_COMMAND) or len(command.encode()) > 4096:
         raise InventoryError("Only the fixed host observation command is permitted")
@@ -225,15 +231,21 @@ def assert_command_safe(command: str) -> None:
 
 
 def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
-            clock=time.monotonic, probe: str = "host", expected_digest: str = "") -> None:
-    if probe not in ("host", "wrapper", "capacity", "runtime-observe", "runtime-pilot", "runtime-rootless", "runtime-dedicated", "runtime-control", "component-status", "fleet-census", "shared-gate-pilot"):
+            clock=time.monotonic, probe: str = "host", expected_digest: str = "", v2_proof=None) -> None:
+    if probe not in ("host", "wrapper", "capacity", "runtime-observe", "runtime-pilot", "runtime-rootless", "runtime-dedicated", "runtime-control", "component-status", "fleet-census", "shared-gate-pilot", "runtime-control-v2"):
         raise InventoryError("Unknown host probe")
     if probe in ("wrapper","component-status") and not re.fullmatch(r"[0-9a-f]{64}", expected_digest):
         raise InventoryError("Missing trusted wrapper digest")
     if probe not in ("wrapper","component-status") and expected_digest:
         raise InventoryError("Host readiness probe does not accept a digest")
-    fixed = {"host": HOST_COMMAND, "wrapper": WRAPPER_COMMAND, "capacity": CAPACITY_COMMAND, "runtime-observe": RUNTIME_OBSERVE_COMMAND, "runtime-pilot": PILOT_COMMAND, "runtime-rootless": ROOTLESS_COMMAND, "runtime-dedicated": DEDICATED_COMMAND, "runtime-control": CONTROL_COMMAND, "component-status": COMPONENT_STATUS_COMMAND, "fleet-census": FLEET_CENSUS_COMMAND, "shared-gate-pilot": SHARED_GATE_COMMAND}[probe]
-    assert_command_safe(fixed)
+    if probe=="runtime-control-v2":
+        from a1_runtime_control_v2_probe import command as v2_command
+        fixed=v2_command(v2_proof)
+        assert_v2_command_safe(fixed,v2_proof)
+    else:
+        if v2_proof is not None:raise InventoryError("Unexpected V2 evidence")
+        fixed = {"host": HOST_COMMAND, "wrapper": WRAPPER_COMMAND, "capacity": CAPACITY_COMMAND, "runtime-observe": RUNTIME_OBSERVE_COMMAND, "runtime-pilot": PILOT_COMMAND, "runtime-rootless": ROOTLESS_COMMAND, "runtime-dedicated": DEDICATED_COMMAND, "runtime-control": CONTROL_COMMAND, "component-status": COMPONENT_STATUS_COMMAND, "fleet-census": FLEET_CENSUS_COMMAND, "shared-gate-pilot": SHARED_GATE_COMMAND}[probe]
+        assert_command_safe(fixed)
     # Fixed host identity, shape and plugin health validated before any command.
     compartment_id, instance_id = verified_run_command_host(sdk, config)
     models = sdk.compute_instance_agent.models
@@ -243,7 +255,7 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
     )
     details = models.CreateInstanceAgentCommandDetails(
         compartment_id=compartment_id,
-        execution_time_out_in_seconds=340 if probe in ("runtime-rootless", "runtime-dedicated") else 120,
+        execution_time_out_in_seconds=340 if probe in ("runtime-rootless", "runtime-dedicated", "runtime-control-v2") else 120,
         target=models.InstanceAgentCommandTarget(instance_id=instance_id),
         content=command,
         display_name={"host": "shadowops-existing-a1-read-only-probe",
@@ -256,7 +268,8 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
                       "runtime-control": "shadowops-a1-staging-runtime-control-observe",
                       "component-status": "shadowops-a1-staging-component-status",
                       "fleet-census": "shadowops-a1-staging-fleet-census",
-                      "shared-gate-pilot":"shadowops-a1-staging-shared-gate-pilot"}[probe],
+                      "shared-gate-pilot":"shadowops-a1-staging-shared-gate-pilot",
+                      "runtime-control-v2":"shadowops-a1-runtime-control-v2-read-only"}[probe],
     )
     client = sdk.compute_instance_agent.ComputeInstanceAgentClient(config)
     created = client.create_instance_agent_command(create_instance_agent_command_details=details).data
@@ -295,7 +308,7 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
             # missing exit_code. A wrapper CURRENT verdict is a stronger claim:
             # require OCI to attest an actual integer zero, not None, False,
             # a string or a partial/malformed execution response.
-            valid_exit = (type(code) is int and code == 0) if probe in ("wrapper", "capacity", "runtime-observe", "runtime-pilot", "component-status", "fleet-census", "shared-gate-pilot") else code in (0, None)
+            valid_exit = (type(code) is int and code == 0) if probe in ("wrapper", "capacity", "runtime-observe", "runtime-pilot", "component-status", "fleet-census", "shared-gate-pilot", "runtime-control-v2") else code in (0, None)
             if state != "SUCCEEDED" or not valid_exit:
                 raise InventoryError("OCI host probe execution failed")
             if probe == "wrapper":
@@ -310,6 +323,9 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
                     raise InventoryError("Untrusted component status") from None
                 print(verdict,flush=True)
                 if not passed:raise InventoryError("Component status not current")
+            elif probe == "runtime-control-v2":
+                from a1_runtime_control_v2_probe import classify
+                print(classify(output,v2_proof),flush=True)
             elif probe == "fleet-census":
                 try:
                     verdict = classify_fleet_census(output)
@@ -358,7 +374,7 @@ def self_test() -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=("run", "self-test", "wrapper", "capacity", "runtime-observe", "runtime-pilot", "runtime-rootless", "runtime-dedicated", "runtime-control", "component-status", "fleet-census", "shared-gate-pilot"))
+    parser.add_argument("operation", choices=("run", "self-test", "wrapper", "capacity", "runtime-observe", "runtime-pilot", "runtime-rootless", "runtime-dedicated", "runtime-control", "component-status", "fleet-census", "shared-gate-pilot", "runtime-control-v2"))
     args = parser.parse_args()
     if args.operation == "self-test":
         self_test()
@@ -367,9 +383,13 @@ def main() -> int:
         import oci
         import os
         digest = local_wrapper_digest() if args.operation in ("wrapper","component-status") else ""
+        v2_proof=None
+        if args.operation=="runtime-control-v2":
+            from a1_runtime_control_v2_probe import discover
+            v2_proof=discover(os.environ["INFRA_SHA"])
         execute(oci, config_from_env(oci, os.environ),
-                probe={"wrapper": "wrapper", "capacity": "capacity", "runtime-observe": "runtime-observe", "runtime-pilot": "runtime-pilot", "runtime-rootless": "runtime-rootless", "runtime-dedicated": "runtime-dedicated", "runtime-control": "runtime-control", "component-status":"component-status", "fleet-census":"fleet-census", "shared-gate-pilot":"shared-gate-pilot", "run": "host"}[args.operation],
-                expected_digest=digest)
+                probe={"wrapper": "wrapper", "capacity": "capacity", "runtime-observe": "runtime-observe", "runtime-pilot": "runtime-pilot", "runtime-rootless": "runtime-rootless", "runtime-dedicated": "runtime-dedicated", "runtime-control": "runtime-control", "component-status":"component-status", "fleet-census":"fleet-census", "shared-gate-pilot":"shared-gate-pilot", "runtime-control-v2":"runtime-control-v2", "run": "host"}[args.operation],
+                expected_digest=digest,v2_proof=v2_proof)
     except (InventoryError, Exception) as exc:
         # Fail closed without logging SDK exception details or remote output.
         print("SHADOWOPS_OCI_HOST_PROBE_BLOCKED type=" + type(exc).__name__, file=sys.stderr)
