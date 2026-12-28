@@ -259,3 +259,57 @@ This slice is code and offline boundary tests; it is not the remote admission
 path or evidence that these prerequisites are satisfied on A1. A separate
 exact-source owner-fenced command must pin the reviewed code and execute it
 non-root. Refusal does not imply authorization to install or change privileges.
+
+## First real-service adoption: decision record (28 Dec 2026)
+
+**NO-GO for cutover. Expand only.** The current publisher remains the sole
+writer for Tactics. The following evidence identifies the next actual gate,
+rather than adding another synthetic rollout:
+
+| Gate | Evidence / result |
+|---|---|
+| A1 native rootless isolation, capacity, rollback, cleanup | [52263547525](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52263547525): signed fixture A/B, dedicated constrained Podman user, no existing service modified |
+| Real Tactics binary with authenticated persistent checkpoint | [52269235977](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52269235977): native ARM64, signed source `c8b826d`, TLS Mongo/SCRAM, synthetic JWT/HMAC, failed authenticated freshness despite readiness, same session/checkpoint after rollback, clean private store |
+| Existing predecessor source observed | [52189747062](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52189747062): source and catalog matched, zero writes; **not** observed loaded digest, ownership, custody or live authenticated journey |
+| Existing predecessor Docker identity and non-secret runtime contract | Pending real host observation: `a1_runtime_adoption_observer.py` projects only fixed metadata for the exact registered API/tunnel and all reserved binds, including stopped containers. Verifies visible digest binding, non-root/read-only constraints, memory/CPU/pids, network, loopback and no mounts, anchored to the existing catalog. Repeat census after readiness. No new CLI, root grant, executor or installed host reader. |
+| Two independently signed deployable game versions | Pending: older signed source `f2ba66b` predates the required authenticated origin proof; not an acceptable rollback. Lab B is a distinct local image of the **same binary**, not a second signed release. |
+| Real staging publication and authenticated journey | Pending first private R2 publication. The existing common staging provision credential is not yet verified. No broad fallback from other games' credentials. |
+| Actual staging canary and rollback before contract | Pending. Needs scoped synthetic player account on real staging Identity (never a normal player's account), fresh existing custody/backup proof, distinct signed candidate, exact live predecessor and admission, bounded capacity and safe rollback. |
+
+The old installed registered backend inspector is *first-only*: it deliberately
+rejects an existing runtime. The dedicated A1 pilot entry accepts only a fixed
+synthetic fixture with no arguments. Neither should be widened into a general
+root command. The new observer helper is only a library; even exact digest
+projection does not prove signed provenance, authenticated gameplay or
+authority to mutate. Do not copy it to A1 or invoke it with elevated privileges
+as a workaround.
+
+### Cutover protocol to review before any installation
+
+1. Preserve the existing catalog, Vault custody, tunnel, protected edge and
+   sole writer. An exact first-release record and actual loaded digest become
+   the immutable predecessor; report drift rather than importing it.
+2. Install **one reviewed bounded runtime boundary** after the scope is
+   authorized, not a new root installer per game. Its API accepts only fixed
+   verbs and references against the staging registry. The fixed observer
+   adapter above is separate from the writer; no arbitrary commands, paths,
+   ports, Docker flags, env values or Compose templates are accepted. Use the
+   existing owner dispatcher and shared lock. Neither Git writes nor public
+   issue text alone confer host permissions.
+3. Qualify a second independently signed game revision; verify both provenance,
+   rollback compatibility, actual staged custody and available CPU/RAM/disk.
+   A rootless candidate must use distinct private resources and must not
+   borrow the production or existing player database credentials during this
+   rehearsal. Do not replace the live tunnel or route with a candidate.
+4. Exercise an explicitly approved disposable staging account and checkpoint
+   through the existing protected edge, including guest denial, candidate
+   auth/freshness failure, exact predecessor and same session/checkpoint
+   recovery. Keep artifacts limited to redacted fixed evidence and SHA/digest.
+5. Freeze writer ownership under the shared lock. Only after the audit
+   verdict admits a verified real-game cutover may a reviewed transaction
+   change which publisher controls the service. First prove rollback and
+   recovery on staging; contract away legacy credentials/operators only
+   after the new sole writer has been measured. No production changes.
+
+This is a plan for the shortest next gates, not an authorization to deploy
+or evidence that any of the pending gates have passed.
