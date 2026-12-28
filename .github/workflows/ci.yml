@@ -13,6 +13,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: A1 installed components and affected services (advisory)
+        shell: bash
+        env:
+          A1_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          A1_HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$A1_BASE_SHA" =~ ^[0-9a-f]{40}$ && "$A1_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          if ! git cat-file -e "$A1_BASE_SHA^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$A1_BASE_SHA"
+          fi
+          python3 -B -m unittest discover -s tests -p test_a1_component_manifest.py -v
+          python3 -B scripts/a1_component_manifest.py --base "$A1_BASE_SHA" --head "$A1_HEAD_SHA"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

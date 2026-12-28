@@ -1,0 +1,893 @@
+{
+  "schema": 1,
+  "environment": "staging",
+  "mode": "inventory-only",
+  "owner": {
+    "uid": 0,
+    "gid": 0
+  },
+  "components": [
+    {
+      "id": "a1-runtime-control",
+      "stage": "inventory-only",
+      "services": [
+        "a1-runtime-control"
+      ],
+      "depends_on": [],
+      "files": [
+        {
+          "source": "host/a1-runtime-control.sudoers",
+          "target": "/etc/sudoers.d/108-shadowops-runtime-control",
+          "mode": "0440"
+        },
+        {
+          "source": "config/identity/platform-contract.json",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control/config/identity/platform-contract.json",
+          "mode": "0644"
+        },
+        {
+          "source": "config/projects/football-of-matthias.json",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control/config/projects/football-of-matthias.json",
+          "mode": "0644"
+        },
+        {
+          "source": "config/projects/pawn-action.json",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control/config/projects/pawn-action.json",
+          "mode": "0644"
+        },
+        {
+          "source": "config/projects/shadowops-black-protocol.json",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control/config/projects/shadowops-black-protocol.json",
+          "mode": "0644"
+        },
+        {
+          "source": "config/projects/tactical-shadowops.json",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control/config/projects/tactical-shadowops.json",
+          "mode": "0644"
+        },
+        {
+          "source": "config/projects/tactics-of-matthias.json",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control/config/projects/tactics-of-matthias.json",
+          "mode": "0644"
+        },
+        {
+          "source": "config/registered-backends/tactical-shadowops.json",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control/config/registered-backends/tactical-shadowops.json",
+          "mode": "0644"
+        },
+        {
+          "source": "config/registered-backends/tactics-of-matthias.json",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control/config/registered-backends/tactics-of-matthias.json",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_runtime_adoption_observer.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control/scripts/a1_runtime_adoption_observer.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_runtime_shadow.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control/scripts/a1_runtime_shadow.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/github_evidence_retry.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control/scripts/github_evidence_retry.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_onboarding.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control/scripts/project_onboarding.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_pages_inventory.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control/scripts/project_pages_inventory.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_pages_provision.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control/scripts/project_pages_provision.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_registered_backend.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control/scripts/project_registered_backend.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_registered_backend_host_plan.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control/scripts/project_registered_backend_host_plan.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_registered_backend_snapshot.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control/scripts/project_registered_backend_snapshot.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_release_admission.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control/scripts/project_release_admission.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_staging_protection.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control/scripts/project_staging_protection.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/shared_a1_host_guard.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-control/scripts/shared_a1_host_guard.py",
+          "mode": "0644"
+        },
+        {
+          "source": "host/a1-runtime-control.py",
+          "target": "/usr/local/sbin/shadowops-runtime-control",
+          "mode": "0755"
+        }
+      ]
+    },
+    {
+      "id": "a1-runtime-pilot",
+      "stage": "inventory-only",
+      "services": [
+        "a1-runtime-pilot"
+      ],
+      "depends_on": [],
+      "files": [
+        {
+          "source": "host/a1-runtime-pilot.sudoers",
+          "target": "/etc/sudoers.d/107-shadowops-a1-runtime-pilot",
+          "mode": "0440"
+        },
+        {
+          "source": "scripts/a1_runtime_container_lab.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-pilot/a1_runtime_container_lab.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_runtime_podman_pilot.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-pilot/a1_runtime_podman_pilot.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_runtime_reconcile.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-pilot/a1_runtime_reconcile.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_runtime_rehearsal.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-pilot/a1_runtime_rehearsal.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_runtime_rootless_pilot.py",
+          "target": "/usr/local/lib/shadowops/a1-runtime-pilot/a1_runtime_rootless_pilot.py",
+          "mode": "0644"
+        },
+        {
+          "source": "tests/fixtures/a1-runtime-attestation/a-bundle.json",
+          "target": "/usr/local/lib/shadowops/a1-runtime-pilot/attestation/a-bundle.json",
+          "mode": "0644"
+        },
+        {
+          "source": "tests/fixtures/a1-runtime-attestation/a-manifest.json",
+          "target": "/usr/local/lib/shadowops/a1-runtime-pilot/attestation/a-manifest.json",
+          "mode": "0644"
+        },
+        {
+          "source": "tests/fixtures/a1-runtime-attestation/b-bundle.json",
+          "target": "/usr/local/lib/shadowops/a1-runtime-pilot/attestation/b-bundle.json",
+          "mode": "0644"
+        },
+        {
+          "source": "tests/fixtures/a1-runtime-attestation/b-manifest.json",
+          "target": "/usr/local/lib/shadowops/a1-runtime-pilot/attestation/b-manifest.json",
+          "mode": "0644"
+        },
+        {
+          "source": "host/a1-runtime-pilot-entry.py",
+          "target": "/usr/local/sbin/shadowops-a1-runtime-pilot",
+          "mode": "0755"
+        }
+      ]
+    },
+    {
+      "id": "chronicles-api-policy",
+      "stage": "inventory-only",
+      "services": [
+        "chronicles-api"
+      ],
+      "depends_on": [
+        "shared-host-guard"
+      ],
+      "files": [
+        {
+          "source": "compose.api.staging.yaml",
+          "target": "/etc/shadowops/chronicles-api-staging/compose.yaml",
+          "mode": "0644"
+        },
+        {
+          "source": "host/chronicles-api.sudoers",
+          "target": "/etc/sudoers.d/103-shadowops-chronicles-api",
+          "mode": "0440"
+        }
+      ]
+    },
+    {
+      "id": "chronicles-api-wrapper",
+      "stage": "pilot-observe",
+      "services": [
+        "chronicles-api"
+      ],
+      "depends_on": [
+        "shared-host-guard"
+      ],
+      "files": [
+        {
+          "source": "host/chronicles-api-deploy.py",
+          "target": "/usr/local/sbin/shadowops-chronicles-api",
+          "mode": "0755"
+        }
+      ]
+    },
+    {
+      "id": "chronicles-web",
+      "stage": "inventory-only",
+      "services": [
+        "chronicles-web"
+      ],
+      "depends_on": [
+        "shared-host-guard"
+      ],
+      "files": [
+        {
+          "source": "compose.web.staging.yaml",
+          "target": "/etc/shadowops/chronicles-web-staging/compose.yaml",
+          "mode": "0644"
+        },
+        {
+          "source": "host/chronicles-web.sudoers",
+          "target": "/etc/sudoers.d/102-shadowops-chronicles-web",
+          "mode": "0440"
+        },
+        {
+          "source": "host/chronicles-web-deploy.py",
+          "target": "/usr/local/sbin/shadowops-chronicles-web",
+          "mode": "0755"
+        }
+      ]
+    },
+    {
+      "id": "cka-account-staging",
+      "stage": "inventory-only",
+      "services": [
+        "cka-account-staging"
+      ],
+      "depends_on": [],
+      "files": [
+        {
+          "source": "compose.cka-account.staging.yaml",
+          "target": "/etc/shadowops/cka-account-staging/compose.yaml",
+          "mode": "0644"
+        },
+        {
+          "source": "host/cka-account-staging.sudoers",
+          "target": "/etc/sudoers.d/106-shadowops-cka-account-staging",
+          "mode": "0440"
+        },
+        {
+          "source": "scripts/cka_account_contract.py",
+          "target": "/usr/local/lib/shadowops/cka_account_contract.py",
+          "mode": "0644"
+        },
+        {
+          "source": "host/cka-account-staging-deploy.py",
+          "target": "/usr/local/sbin/shadowops-cka-account-staging",
+          "mode": "0755"
+        }
+      ]
+    },
+    {
+      "id": "cka-factory-staging",
+      "stage": "inventory-only",
+      "services": [
+        "shadowops-cka-factory-staging.service"
+      ],
+      "depends_on": [],
+      "files": [
+        {
+          "source": "host/cka-factory-staging.service",
+          "target": "/etc/systemd/system/shadowops-cka-factory-staging.service",
+          "mode": "0644"
+        }
+      ]
+    },
+    {
+      "id": "cka-lab-staging",
+      "stage": "inventory-only",
+      "services": [
+        "cka-lab-rootless-docker.service"
+      ],
+      "depends_on": [],
+      "files": [
+        {
+          "source": "host/cka-lab-rootless.sudoers",
+          "target": "/etc/sudoers.d/107-shadowops-cka-lab-staging",
+          "mode": "0440"
+        },
+        {
+          "source": "host/cka-lab-rootless-docker.service",
+          "target": "/etc/systemd/user/cka-lab-rootless-docker.service",
+          "mode": "0644"
+        },
+        {
+          "source": "host/vendor/MOBY-LICENSE",
+          "target": "/usr/local/libexec/cka-lab-staging/MOBY-LICENSE",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/cka_lab_rootless_policy.py",
+          "target": "/usr/local/libexec/cka-lab-staging/cka_lab_rootless_policy.py",
+          "mode": "0644"
+        },
+        {
+          "source": "host/vendor/dockerd-rootless.sh",
+          "target": "/usr/local/libexec/cka-lab-staging/dockerd-rootless.sh",
+          "mode": "0755"
+        },
+        {
+          "source": "host/cka-lab-enable-rootless.py",
+          "target": "/usr/local/libexec/cka-lab-staging/enable-rootless.py",
+          "mode": "0644"
+        },
+        {
+          "source": "host/cka-lab-runc-rootless.sh",
+          "target": "/usr/local/libexec/cka-lab-staging/runc-rootless.sh",
+          "mode": "0755"
+        },
+        {
+          "source": "host/cka-lab-staging-runtime.py",
+          "target": "/usr/local/sbin/shadowops-cka-lab-staging",
+          "mode": "0755"
+        }
+      ]
+    },
+    {
+      "id": "identity-staging",
+      "stage": "inventory-only",
+      "services": [
+        "identity-staging",
+        "identity-atlas-staging-backup-v3.timer",
+        "chronicles-api"
+      ],
+      "depends_on": [
+        "shared-host-guard"
+      ],
+      "files": [
+        {
+          "source": "compose.identity.atlas.staging.yaml",
+          "target": "/etc/shadowops/identity-staging/atlas-compose.yaml",
+          "mode": "0644"
+        },
+        {
+          "source": "compose.identity.staging.yaml",
+          "target": "/etc/shadowops/identity-staging/compose.yaml",
+          "mode": "0644"
+        },
+        {
+          "source": "host/identity-staging.sudoers",
+          "target": "/etc/sudoers.d/105-shadowops-identity-staging",
+          "mode": "0440"
+        },
+        {
+          "source": "host/identity-staging-lifecycle-v3.sudoers",
+          "target": "/etc/sudoers.d/106-shadowops-identity-staging-lifecycle-v3",
+          "mode": "0440"
+        },
+        {
+          "source": "host/identity-atlas-staging-backup-v3.service",
+          "target": "/etc/systemd/system/identity-atlas-staging-backup-v3.service",
+          "mode": "0644"
+        },
+        {
+          "source": "host/identity-atlas-staging-backup-v3.timer",
+          "target": "/etc/systemd/system/identity-atlas-staging-backup-v3.timer",
+          "mode": "0644"
+        },
+        {
+          "source": "host/identity-atlas-staging-backup.service",
+          "target": "/etc/systemd/system/identity-atlas-staging-backup.service",
+          "mode": "0644"
+        },
+        {
+          "source": "host/identity-atlas-staging-backup.timer",
+          "target": "/etc/systemd/system/identity-atlas-staging-backup.timer",
+          "mode": "0644"
+        },
+        {
+          "source": "host/identity-staging-backup.service",
+          "target": "/etc/systemd/system/shadowops-identity-staging-backup.service",
+          "mode": "0644"
+        },
+        {
+          "source": "host/identity-staging-backup.timer",
+          "target": "/etc/systemd/system/shadowops-identity-staging-backup.timer",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/github_evidence_retry.py",
+          "target": "/usr/local/lib/shadowops/github_evidence_retry.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_atlas.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_atlas.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_atlas_activation.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_atlas_activation.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_atlas_admission.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_atlas_admission.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_atlas_backup.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_atlas_backup.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_atlas_backup_v3.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_atlas_backup_v3.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_atlas_bridgesquad_release.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_atlas_bridgesquad_release.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_atlas_consumer_config.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_atlas_consumer_config.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_atlas_custody.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_atlas_custody.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_atlas_cyberradar_config.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_atlas_cyberradar_config.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_atlas_journey.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_atlas_journey.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_atlas_lock.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_atlas_lock.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_atlas_pawn_action_release.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_atlas_pawn_action_release.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_atlas_policy.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_atlas_policy.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_atlas_release_pair.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_atlas_release_pair.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_atlas_restore.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_atlas_restore.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_atlas_snooker_config.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_atlas_snooker_config.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_atlas_staradvs_config.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_atlas_staradvs_config.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_atlas_transition.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_atlas_transition.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_backup.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_backup.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_bundle.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_bundle.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_host_catalog.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_host_catalog.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_invite_activation.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_invite_activation.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_lifecycle_activation.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_lifecycle_activation.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_lifecycle_candidate_bundle.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_lifecycle_candidate_bundle.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_lifecycle_host_candidate.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_lifecycle_host_candidate.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_lifecycle_writer_bundle.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_lifecycle_writer_bundle.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/identity_staging_registered_reader_policy.py",
+          "target": "/usr/local/lib/shadowops/identity_staging_registered_reader_policy.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/portal_registered_host_readiness.py",
+          "target": "/usr/local/lib/shadowops/portal_registered_host_readiness.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_onboarding.py",
+          "target": "/usr/local/lib/shadowops/project_onboarding.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_pages_inventory.py",
+          "target": "/usr/local/lib/shadowops/project_pages_inventory.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_pages_provision.py",
+          "target": "/usr/local/lib/shadowops/project_pages_provision.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_registered_identity.py",
+          "target": "/usr/local/lib/shadowops/project_registered_identity.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_registered_identity_transition.py",
+          "target": "/usr/local/lib/shadowops/project_registered_identity_transition.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_release_admission.py",
+          "target": "/usr/local/lib/shadowops/project_release_admission.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_staging_protection.py",
+          "target": "/usr/local/lib/shadowops/project_staging_protection.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/radar_atlas_activation.py",
+          "target": "/usr/local/lib/shadowops/radar_atlas_activation.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/radar_atlas_connectivity.py",
+          "target": "/usr/local/lib/shadowops/radar_atlas_connectivity.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/radar_atlas_host_observation.py",
+          "target": "/usr/local/lib/shadowops/radar_atlas_host_observation.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/radar_atlas_host_operator.py",
+          "target": "/usr/local/lib/shadowops/radar_atlas_host_operator.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/radar_atlas_private_config.py",
+          "target": "/usr/local/lib/shadowops/radar_atlas_private_config.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/radar_atlas_release_pair.py",
+          "target": "/usr/local/lib/shadowops/radar_atlas_release_pair.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/radar_identity_image_admission.py",
+          "target": "/usr/local/lib/shadowops/radar_identity_image_admission.py",
+          "mode": "0644"
+        },
+        {
+          "source": "host/identity-atlas-staging-backup.py",
+          "target": "/usr/local/sbin/shadowops-identity-atlas-backup",
+          "mode": "0755"
+        },
+        {
+          "source": "host/identity-atlas-staging-backup-v3.py",
+          "target": "/usr/local/sbin/shadowops-identity-atlas-backup-v3",
+          "mode": "0755"
+        },
+        {
+          "source": "host/identity-atlas-staging-canary.py",
+          "target": "/usr/local/sbin/shadowops-identity-atlas-canary",
+          "mode": "0755"
+        },
+        {
+          "source": "host/identity-atlas-staging-cyberradar.py",
+          "target": "/usr/local/sbin/shadowops-identity-atlas-cyberradar",
+          "mode": "0700"
+        },
+        {
+          "source": "host/identity-atlas-staging-deploy.py",
+          "target": "/usr/local/sbin/shadowops-identity-atlas-deploy",
+          "mode": "0755"
+        },
+        {
+          "source": "host/identity-atlas-staging-lifecycle-prepare.py",
+          "target": "/usr/local/sbin/shadowops-identity-atlas-lifecycle-prepare",
+          "mode": "0755"
+        },
+        {
+          "source": "host/identity-atlas-staging-lock.py",
+          "target": "/usr/local/sbin/shadowops-identity-atlas-lock",
+          "mode": "0755"
+        },
+        {
+          "source": "host/identity-atlas-staging-preflight.py",
+          "target": "/usr/local/sbin/shadowops-identity-atlas-preflight",
+          "mode": "0755"
+        },
+        {
+          "source": "host/identity-atlas-staging-prepare.py",
+          "target": "/usr/local/sbin/shadowops-identity-atlas-prepare",
+          "mode": "0755"
+        },
+        {
+          "source": "host/identity-atlas-staging-cyberradar.py",
+          "target": "/usr/local/sbin/shadowops-identity-atlas-project",
+          "mode": "0700"
+        },
+        {
+          "source": "host/identity-atlas-staging-snooker-config.py",
+          "target": "/usr/local/sbin/shadowops-identity-atlas-snooker-config",
+          "mode": "0755"
+        },
+        {
+          "source": "host/identity-atlas-staging-staradvs.py",
+          "target": "/usr/local/sbin/shadowops-identity-atlas-staradvs",
+          "mode": "0755"
+        },
+        {
+          "source": "host/identity-atlas-staging-lifecycle-activate.py",
+          "target": "/usr/local/sbin/shadowops-identity-lifecycle-activate",
+          "mode": "0755"
+        },
+        {
+          "source": "host/identity-staging-registered-upgrade.py",
+          "target": "/usr/local/sbin/shadowops-identity-registered-upgrade",
+          "mode": "0755"
+        },
+        {
+          "source": "host/identity-staging-deploy.py",
+          "target": "/usr/local/sbin/shadowops-identity-staging",
+          "mode": "0755"
+        },
+        {
+          "source": "host/identity-staging-backup.py",
+          "target": "/usr/local/sbin/shadowops-identity-staging-backup",
+          "mode": "0755"
+        }
+      ]
+    },
+    {
+      "id": "registered-backend",
+      "stage": "inventory-only",
+      "services": [
+        "registered-backend",
+        "tactics-of-matthias",
+        "tactical-shadowops"
+      ],
+      "depends_on": [],
+      "files": [
+        {
+          "source": "host/registered-backend-staging.sudoers",
+          "target": "/etc/sudoers.d/106-shadowops-registered-backend",
+          "mode": "0440"
+        },
+        {
+          "source": "scripts/github_evidence_retry.py",
+          "target": "/usr/local/lib/shadowops/registered-backend/github_evidence_retry.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_onboarding.py",
+          "target": "/usr/local/lib/shadowops/registered-backend/project_onboarding.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_pages_inventory.py",
+          "target": "/usr/local/lib/shadowops/registered-backend/project_pages_inventory.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_pages_provision.py",
+          "target": "/usr/local/lib/shadowops/registered-backend/project_pages_provision.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_registered_backend.py",
+          "target": "/usr/local/lib/shadowops/registered-backend/project_registered_backend.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_registered_backend_first.py",
+          "target": "/usr/local/lib/shadowops/registered-backend/project_registered_backend_first.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_registered_backend_host_admission.py",
+          "target": "/usr/local/lib/shadowops/registered-backend/project_registered_backend_host_admission.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_registered_backend_host_custody.py",
+          "target": "/usr/local/lib/shadowops/registered-backend/project_registered_backend_host_custody.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_registered_backend_host_plan.py",
+          "target": "/usr/local/lib/shadowops/registered-backend/project_registered_backend_host_plan.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_registered_backend_snapshot.py",
+          "target": "/usr/local/lib/shadowops/registered-backend/project_registered_backend_snapshot.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_release_admission.py",
+          "target": "/usr/local/lib/shadowops/registered-backend/project_release_admission.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_staging_protection.py",
+          "target": "/usr/local/lib/shadowops/registered-backend/project_staging_protection.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/shared_a1_host_guard.py",
+          "target": "/usr/local/lib/shadowops/registered-backend/shared_a1_host_guard.py",
+          "mode": "0644"
+        },
+        {
+          "source": "host/registered-backend-staging.py",
+          "target": "/usr/local/sbin/shadowops-registered-backend",
+          "mode": "0755"
+        }
+      ]
+    },
+    {
+      "id": "shared-host-guard",
+      "stage": "inventory-only",
+      "services": [
+        "chronicles-api",
+        "chronicles-web",
+        "identity-staging",
+        "registered-backend"
+      ],
+      "depends_on": [],
+      "files": [
+        {
+          "source": "scripts/shared_a1_host_guard.py",
+          "target": "/usr/local/lib/shadowops/shared_a1_host_guard.py",
+          "mode": "0644"
+        }
+      ]
+    }
+  ],
+  "installers": [
+    {
+      "source": "host/install-a1-runtime-control.py",
+      "component": "a1-runtime-control",
+      "scope": "generated policy manifest excluded"
+    },
+    {
+      "source": "host/install-a1-runtime-pilot.sh",
+      "component": "a1-runtime-pilot",
+      "scope": "account, user slice and generated receipt excluded"
+    },
+    {
+      "source": "host/install-chess-staging-ssh-recovery.sh",
+      "component": null,
+      "scope": "local SSH recovery credentials and generated unit excluded"
+    },
+    {
+      "source": "host/install-chronicles-api-backup-reader.sh",
+      "component": "chronicles-api-wrapper",
+      "scope": "same wrapper as original installer"
+    },
+    {
+      "source": "host/install-chronicles-api.sh",
+      "component": "chronicles-api-policy",
+      "scope": "shared guard and wrapper mapped separately; production compose and packages excluded"
+    },
+    {
+      "source": "host/install-chronicles-web.sh",
+      "component": "chronicles-web",
+      "scope": "shared guard mapped separately"
+    },
+    {
+      "source": "host/install-cka-account-staging.sh",
+      "component": "cka-account-staging",
+      "scope": "runtime secrets and state excluded"
+    },
+    {
+      "source": "host/install-cka-factory-staging.py",
+      "component": "cka-factory-staging",
+      "scope": "foreign checkout and runtime account excluded"
+    },
+    {
+      "source": "host/install-cka-lab-staging.py",
+      "component": "cka-lab-staging",
+      "scope": "generated state, account, disk and systemd drop-ins excluded"
+    },
+    {
+      "source": "host/install-identity-staging-lifecycle-v3.sh",
+      "component": "identity-staging",
+      "scope": "activation and backup data excluded"
+    },
+    {
+      "source": "host/install-identity-staging.sh",
+      "component": "identity-staging",
+      "scope": "shared guard, packages and runtime state excluded"
+    },
+    {
+      "source": "host/install-registered-backend-staging.sh",
+      "component": "registered-backend",
+      "scope": "generated library manifest and custody excluded"
+    },
+    {
+      "source": "host/install-shadowops-staging-operators.sh",
+      "component": null,
+      "scope": "delegates to registered backend and identity installers; no independent file"
+    },
+    {
+      "source": "host/install-shared-identity-staging.sh",
+      "component": null,
+      "scope": "delegates to identity and chronicles wrapper; no independent file"
+    }
+  ]
+}
