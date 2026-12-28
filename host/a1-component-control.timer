@@ -1,0 +1,11 @@
+[Unit]
+Description=Reconcile reviewed ShadowOps staging component data without SSH
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=15min
+RandomizedDelaySec=1min
+Unit=shadowops-a1-components.service
+
+[Install]
+WantedBy=timers.target

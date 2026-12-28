@@ -123,3 +123,35 @@ It requires only the ephemeral workflow token, no Cloudflare, OCI or new
 static secret. An A1 reader will be able to fetch both files anonymously
 and verify their bundle offline against fresh Sigstore trust roots. No
 host write is authorized by the transport itself.
+
+### Common pull reconciler (owner bootstrap only)
+
+The same public protocol is consumed by one bounded component control
+service and timer, not a workflow-provided root shell or a new installer per
+game. The initial allowlist admits one component. It fetches the exact
+protected-main desired bytes anonymously, selects a signed public package
+with matching bytes (unrelated main commits do not invalidate it), verifies
+the Sigstore bundle and canonical repository/owner identity, then stores
+an immutable content-addressed slot. The single atomic pointer is the
+commit point. A crash before it changes leaves the prior generation in
+service; a crash afterward observes the committed generation. Unknown
+bytes, invalid signature, drift or changed desired bytes fail closed.
+Rollback can select only the verified immediate predecessor and holds
+the failed generation against replay. This rollback primitive is not yet
+a live game rollback authorization.
+
+The reviewed owner bootstrap installs this fixed common receiver and one
+hardened systemd timer. It also installs one stable, narrowly parsed staging-only publication
+entry for the existing OCI user, without arbitrary execution. The timer
+writes only two dedicated state directories, publishes bounded nonsecret
+status metadata for unprivileged observation, and never starts/restarts a
+game. The publication entry is not called by the timer; it verifies the
+exact current signed slot and forces the original wrapper's staging target.
+The legacy shared Chronicles wrapper (including production) remains
+unchanged. The next controlled publishing integration must preserve the
+existing source/image admission, backup, health and rollback gates. A new component or runtime
+capability still needs reviewed policy admission; routine updates do not.
+
+The main-only CI proof uses the actual public release/signature without
+credentials and a disposable nonroot store; it is not evidence that the
+timer, component or game has been activated on A1.

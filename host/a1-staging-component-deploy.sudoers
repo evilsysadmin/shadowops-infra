@@ -1,0 +1,3 @@
+# Fixed stable entry; the program accepts only the reviewed staging selector,
+# exact component/image SHA256 and Vault identifier. No shell or production verb.
+ocarun ALL=(root) NOPASSWD: /usr/local/sbin/shadowops-staging-component-deploy ^[a-z0-9.-]+ sha256\:[0-9a-f]{64} sha256\:[0-9a-f]{64} ocid1[.]vault[.][A-Za-z0-9._-]+$

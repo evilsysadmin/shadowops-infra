@@ -1,0 +1,69 @@
+name: A1 staging · reconcile signed component data
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/a1-component-consumer.yml'
+      - 'scripts/a1_component_consumer.py'
+      - 'scripts/a1_component_package.py'
+      - 'host/a1-component-control.*'
+      - 'host/a1-staging-component-deploy.*'
+      - 'host/install-a1-component-control.py'
+      - 'tests/test_a1_component_consumer.py'
+      - 'tests/test_a1_component_bootstrap.py'
+      - 'config/a1-installed/components.json'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/a1-component-consumer.yml'
+      - 'scripts/a1_component_consumer.py'
+      - 'scripts/a1_component_package.py'
+      - 'host/a1-component-control.*'
+      - 'host/a1-staging-component-deploy.*'
+      - 'host/install-a1-component-control.py'
+      - 'tests/test_a1_component_consumer.py'
+      - 'tests/test_a1_component_bootstrap.py'
+      - 'config/a1-installed/components.json'
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s tests -p test_a1_component_consumer.py -v
+      - run: python3 -B -m unittest discover -s tests -p test_a1_component_bootstrap.py -v
+      - run: python3 -B -m unittest discover -s tests -p test_a1_component_manifest.py -v
+      - name: Validate only the proposed argument-restricted sudoers syntax
+        run: sudo /usr/sbin/visudo -cf host/a1-staging-component-deploy.sudoers
+  public-proof:
+    name: Verify actual signed public transport and reconcile a disposable nonroot store
+    needs: contracts
+    if: github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch and verify public package without any GitHub token
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          export PYTHONPATH=scripts
+          python3 -B - <<'PY'
+          import os, tempfile
+          from pathlib import Path
+          import a1_component_consumer as c
+          import a1_component_package as p
+          with tempfile.TemporaryDirectory(dir="/tmp") as work:
+              store=c.Store(Path(work),os.geteuid())
+              status,digest=c.reconcile(store,p.COMPONENT)
+              assert status=="activated"
+              assert store.slot(store.current()["current"])["payload_sha256"]==digest
+              assert c.reconcile(store,p.COMPONENT)==("already-current",digest)
+              print("A1_COMPONENT_PUBLIC_CONSUMER_OK payload="+digest+" writes=disposable-only runtime_mutation=false")
+          PY
