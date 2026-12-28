@@ -52,7 +52,7 @@ class FixedPilotTests(unittest.TestCase):
         with self.assertRaises(InventoryError):hp.assert_command_safe(changed)
         self.exercise_mirror(changed,{"/"+path:raw})
 
-    def exercise_mirror(self,payload,files):
+    def exercise_mirror(self,payload,files,expected_tests=26):
         class Handler(BaseHTTPRequestHandler):
             def log_message(self,*_):pass
             def do_GET(self):
@@ -75,7 +75,7 @@ class FixedPilotTests(unittest.TestCase):
                     p=subprocess.run(["sh","-c",command],capture_output=True,text=True,timeout=60)
                     if mode=="ok":
                         self.assertEqual(p.returncode,0,p.stderr)
-                        self.assertIn("tests=26 nonroot=true temp_cleanup=true",p.stdout)
+                        self.assertIn(f"tests={expected_tests} nonroot=true temp_cleanup=true",p.stdout)
                         self.assertEqual(server.count,len(files))
                     else:
                         self.assertNotEqual(p.returncode,0)

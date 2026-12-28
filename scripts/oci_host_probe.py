@@ -17,6 +17,7 @@ from typing import Any
 from oci_control_plane import InventoryError, config_from_env, verified_run_command_host
 from a1_chronicles_wrapper import WRAPPER_COMMAND, local_wrapper_digest, wrapper_verdict
 from a1_runtime_pilot_command import PILOT_COMMAND, PILOT_REVISION
+from a1_shared_gate_pilot_command import SHARED_GATE_COMMAND, SHARED_GATE_REVISION, MARKER as SHARED_GATE_MARKER
 from a1_runtime_rootless_command import ROOTLESS_COMMAND, DEDICATED_COMMAND, classify as classify_rootless, classify_dedicated
 from a1_runtime_control_command import CONTROL_COMMAND, classify as classify_control
 from a1_component_status_probe import COMMAND as COMPONENT_STATUS_COMMAND, classify as classify_component_status
@@ -194,6 +195,13 @@ def observed_runtime_with_capability(output: str) -> str:
     return (runtime_observation(lines[0]) + "\n" + lines[1] +
             " candidate=" + candidate + " runtime_use=not-verified host_mutations=none")
 
+def shared_gate_verdict(output: str) -> str:
+    expected=f"{SHARED_GATE_MARKER} revision={SHARED_GATE_REVISION} tests=6 nonroot=true temp_cleanup=true"
+    if output.splitlines()!=[expected]:
+        raise InventoryError("Untrusted shared gate pilot result")
+    return expected+" existing_services=not-modified host_mutations=temporary-fixture-only runtime_admission=not-verified"
+
+
 def runtime_pilot_verdict(output: str) -> str:
     expected = f"SHADOWOPS_A1_RUNTIME_PILOT_OK revision={PILOT_REVISION} tests=26 nonroot=true temp_cleanup=true"
     if output.splitlines() != [expected]:
@@ -205,7 +213,7 @@ TERMINAL = {"SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELED"}
 
 
 def assert_command_safe(command: str) -> None:
-    if command not in (HOST_COMMAND, WRAPPER_COMMAND, CAPACITY_COMMAND, RUNTIME_OBSERVE_COMMAND, PILOT_COMMAND, ROOTLESS_COMMAND, DEDICATED_COMMAND, CONTROL_COMMAND, COMPONENT_STATUS_COMMAND, FLEET_CENSUS_COMMAND) or len(command.encode()) > 4096:
+    if command not in (HOST_COMMAND, WRAPPER_COMMAND, CAPACITY_COMMAND, RUNTIME_OBSERVE_COMMAND, PILOT_COMMAND, ROOTLESS_COMMAND, DEDICATED_COMMAND, CONTROL_COMMAND, COMPONENT_STATUS_COMMAND, FLEET_CENSUS_COMMAND, SHARED_GATE_COMMAND) or len(command.encode()) > 4096:
         raise InventoryError("Only the fixed host observation command is permitted")
     if command in (DEDICATED_COMMAND, CONTROL_COMMAND):
         return
@@ -218,13 +226,13 @@ def assert_command_safe(command: str) -> None:
 
 def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
             clock=time.monotonic, probe: str = "host", expected_digest: str = "") -> None:
-    if probe not in ("host", "wrapper", "capacity", "runtime-observe", "runtime-pilot", "runtime-rootless", "runtime-dedicated", "runtime-control", "component-status", "fleet-census"):
+    if probe not in ("host", "wrapper", "capacity", "runtime-observe", "runtime-pilot", "runtime-rootless", "runtime-dedicated", "runtime-control", "component-status", "fleet-census", "shared-gate-pilot"):
         raise InventoryError("Unknown host probe")
     if probe in ("wrapper","component-status") and not re.fullmatch(r"[0-9a-f]{64}", expected_digest):
         raise InventoryError("Missing trusted wrapper digest")
     if probe not in ("wrapper","component-status") and expected_digest:
         raise InventoryError("Host readiness probe does not accept a digest")
-    fixed = {"host": HOST_COMMAND, "wrapper": WRAPPER_COMMAND, "capacity": CAPACITY_COMMAND, "runtime-observe": RUNTIME_OBSERVE_COMMAND, "runtime-pilot": PILOT_COMMAND, "runtime-rootless": ROOTLESS_COMMAND, "runtime-dedicated": DEDICATED_COMMAND, "runtime-control": CONTROL_COMMAND, "component-status": COMPONENT_STATUS_COMMAND, "fleet-census": FLEET_CENSUS_COMMAND}[probe]
+    fixed = {"host": HOST_COMMAND, "wrapper": WRAPPER_COMMAND, "capacity": CAPACITY_COMMAND, "runtime-observe": RUNTIME_OBSERVE_COMMAND, "runtime-pilot": PILOT_COMMAND, "runtime-rootless": ROOTLESS_COMMAND, "runtime-dedicated": DEDICATED_COMMAND, "runtime-control": CONTROL_COMMAND, "component-status": COMPONENT_STATUS_COMMAND, "fleet-census": FLEET_CENSUS_COMMAND, "shared-gate-pilot": SHARED_GATE_COMMAND}[probe]
     assert_command_safe(fixed)
     # Fixed host identity, shape and plugin health validated before any command.
     compartment_id, instance_id = verified_run_command_host(sdk, config)
@@ -247,7 +255,8 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
                       "runtime-dedicated": "shadowops-a1-staging-dedicated-signed-fixture-pilot",
                       "runtime-control": "shadowops-a1-staging-runtime-control-observe",
                       "component-status": "shadowops-a1-staging-component-status",
-                      "fleet-census": "shadowops-a1-staging-fleet-census"}[probe],
+                      "fleet-census": "shadowops-a1-staging-fleet-census",
+                      "shared-gate-pilot":"shadowops-a1-staging-shared-gate-pilot"}[probe],
     )
     client = sdk.compute_instance_agent.ComputeInstanceAgentClient(config)
     created = client.create_instance_agent_command(create_instance_agent_command_details=details).data
@@ -286,7 +295,7 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
             # missing exit_code. A wrapper CURRENT verdict is a stronger claim:
             # require OCI to attest an actual integer zero, not None, False,
             # a string or a partial/malformed execution response.
-            valid_exit = (type(code) is int and code == 0) if probe in ("wrapper", "capacity", "runtime-observe", "runtime-pilot", "component-status", "fleet-census") else code in (0, None)
+            valid_exit = (type(code) is int and code == 0) if probe in ("wrapper", "capacity", "runtime-observe", "runtime-pilot", "component-status", "fleet-census", "shared-gate-pilot") else code in (0, None)
             if state != "SUCCEEDED" or not valid_exit:
                 raise InventoryError("OCI host probe execution failed")
             if probe == "wrapper":
@@ -311,6 +320,8 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
                 print(capacity_verdict(output), flush=True)
             elif probe == "runtime-observe":
                 print(observed_runtime_with_capability(output), flush=True)
+            elif probe == "shared-gate-pilot":
+                print(shared_gate_verdict(output),flush=True)
             elif probe == "runtime-pilot":
                 print(runtime_pilot_verdict(output), flush=True)
             else:
@@ -339,6 +350,7 @@ def self_test() -> None:
     assert_command_safe(DEDICATED_COMMAND)
     assert_command_safe(CONTROL_COMMAND)
     assert_command_safe(FLEET_CENSUS_COMMAND)
+    assert_command_safe(SHARED_GATE_COMMAND)
     digest = "a" * 64
     assert wrapper_verdict("CHRONICLES_API_WRAPPER_SHA256 " + digest, digest) == "CHRONICLES_API_WRAPPER_CURRENT"
     print("SHADOWOPS_OCI_HOST_PROBE_SELF_TEST_OK")
@@ -346,7 +358,7 @@ def self_test() -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=("run", "self-test", "wrapper", "capacity", "runtime-observe", "runtime-pilot", "runtime-rootless", "runtime-dedicated", "runtime-control", "component-status", "fleet-census"))
+    parser.add_argument("operation", choices=("run", "self-test", "wrapper", "capacity", "runtime-observe", "runtime-pilot", "runtime-rootless", "runtime-dedicated", "runtime-control", "component-status", "fleet-census", "shared-gate-pilot"))
     args = parser.parse_args()
     if args.operation == "self-test":
         self_test()
@@ -356,7 +368,7 @@ def main() -> int:
         import os
         digest = local_wrapper_digest() if args.operation in ("wrapper","component-status") else ""
         execute(oci, config_from_env(oci, os.environ),
-                probe={"wrapper": "wrapper", "capacity": "capacity", "runtime-observe": "runtime-observe", "runtime-pilot": "runtime-pilot", "runtime-rootless": "runtime-rootless", "runtime-dedicated": "runtime-dedicated", "runtime-control": "runtime-control", "component-status":"component-status", "fleet-census":"fleet-census", "run": "host"}[args.operation],
+                probe={"wrapper": "wrapper", "capacity": "capacity", "runtime-observe": "runtime-observe", "runtime-pilot": "runtime-pilot", "runtime-rootless": "runtime-rootless", "runtime-dedicated": "runtime-dedicated", "runtime-control": "runtime-control", "component-status":"component-status", "fleet-census":"fleet-census", "shared-gate-pilot":"shared-gate-pilot", "run": "host"}[args.operation],
                 expected_digest=digest)
     except (InventoryError, Exception) as exc:
         # Fail closed without logging SDK exception details or remote output.

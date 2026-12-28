@@ -170,3 +170,42 @@ input blocks it. The Tactics path remains exact-main. All existing mutation
 and deployment gates retain their exact-main requirements. The result is
 planning evidence only, not permission to provision or activate Tactical's
 deferred save backend.
+
+## End-to-end ShadowOps delivery contract
+
+One source CI, one immutable candidate identity per actual component, one
+Infra-owned admission/publisher/receipt protocol. A game's descriptor owns
+its project, environment, audience, build-input closure, publisher profile,
+resource budget, health and persistence contract; no bespoke host installer
+or broad credential is part of adding a game.
+
+1. Source CI independently produces test/provenance evidence and an immutable
+   signed image or digest-bound frontend package. An unrelated frontend merge
+   must not invalidate an unchanged backend; exact compatible ancestor
+   evidence is distinct from an unauthorized moving-main deploy.
+2. Infra re-admits the exact candidate, immutable lineage, protected identity,
+   exact verified predecessor, custody and resource budget. Queue per game;
+   shared A1 mutation resources additionally use the durable common gate.
+3. Persist intent before a sole protected update. Uncertain outcomes are
+   observed, not replayed; a newer main cannot silently replace an admitted
+   candidate or evict an in-flight release.
+4. Verify actual protected HTTPS, exact source/digest, guest denial and real
+   authenticated checkpoint/health checks as appropriate. Record only bounded
+   receipts; no secrets, real player data or protected packages in public
+   logs/artifacts. Failed verification restores the exact reviewed predecessor
+   and proves recovery, not just an acknowledgement. Missing evidence blocks.
+5. Reconciliation and observation are owned by Infra/Git and the fixed host
+   boundary, not operator SSH. Production remains separate; legacy publishers
+   retain sole ownership until each real cutover and recovery are proved.
+
+The shared mutation gate is now tested in native hosted AMD64/ARM64 fixtures.
+For additional native evidence on the *existing A1*, the owner may invoke
+`/shadowops staging a1-staging-shared-gate-pilot <exact-infra-main-sha>`.
+This reuses the bounded non-root rehearsal transport with two files pinned to
+merged `b0a0dc9`, six tests, a memory/disk preflight, process limits and exact
+temporary cleanup. It does not acquire any live service lock or access
+Docker, Vault, a real database, existing runtime, or root permissions. A
+passing receipt proves the kernel/filesystem behaviour on A1, not that the
+legacy wrappers already use the gate. The one future host policy extension
+must explicitly admit a fixed shared gate component and bounded staging
+operations; never use arbitrary root commands or a generic installation path.
