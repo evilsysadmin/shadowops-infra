@@ -157,3 +157,18 @@ capability still needs reviewed policy admission; routine updates do not.
 The main-only CI proof uses the actual public release/signature without
 credentials and a disposable nonroot store; it is not evidence that the
 timer, component or game has been activated on A1.
+
+### Connect the existing staging publisher
+
+Chronicles' current OCI command selects the common staging entry only when
+the owner-installed executable exists and its root ownership, safe mode
+and exact reviewed entry hash match. It passes only the fixed component
+selector, expected public component hash, existing admitted immutable image
+digest and existing Vault identifier. The entry reconciles exact signed
+component data on demand under its private lock, then invokes the original
+staging-only wrapper (including the active authenticated backup gate).
+There is exactly one sudo per delivery. An absent new entry retains the
+old path during expand; a present but outdated/unsafe entry fails early
+and never downgrades to legacy. The production command is byte identical.
+Neither this route nor a green check proves a live A1 install or a successful
+game deployment.

@@ -461,7 +461,7 @@ class ChroniclesApiProductionTests(unittest.TestCase):
 
 class ReleaseEnvironmentContracts(unittest.TestCase):
     def test_staging_keeps_two_arguments_production_adds_environment(self):
-        self.assertIn("deploy " + DIGEST + " " + VAULT + " 2>&1", release.command_for(DIGEST, VAULT))
+        self.assertIn("args=(/usr/local/sbin/shadowops-chronicles-api deploy " + DIGEST + " " + VAULT + ")", release.command_for(DIGEST, VAULT))
         self.assertIn("deploy " + DIGEST + " " + VAULT + " production 2>&1", release.command_for(DIGEST, VAULT, "production"))
         with self.assertRaises(Exception):
             release.command_for(DIGEST, VAULT, "prod; reboot")

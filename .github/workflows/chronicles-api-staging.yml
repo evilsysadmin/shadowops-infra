@@ -8,6 +8,7 @@ on:
       - 'compose.api.staging.yaml'
       - 'compose.api.production.yaml'
       - 'host/chronicles-api*'
+      - 'host/a1-staging-component-deploy.py'
       - 'host/install-chronicles-api.sh'
       - 'host/install-chronicles-api-backup-reader.sh'
       - 'host/bootstrap-chronicles-api-over-ssh.sh'
