@@ -355,3 +355,36 @@ admission and fixed Chronicle-only read capability, not generic privilege
 or repeated per-game bootstraps. The signed controller does not allow
 self-extension of its trusted root policy. No actual runtime mutation or
 production change is authorized by this library.
+
+
+## Proposed single common-reader policy expansion (owner bootstrap only)
+
+V2 is a versioned expansion of the **existing** runtime reader, not another
+per-game operator. V1 and its exact Tactics operation remain installed and
+untouched until V2 is verified. V2 admits only:
+
+* `observe-registered tactics-of-matthias` via the same read-only predecessor
+  observer and exact semantic contract.
+* `observe-chronicles <generation> <source-sha> <image-digest> <contract-digest>`
+  via the fixed read-only runtime projection. Every argument is validated;
+  no general execution, other games, production, Vault, or write route.
+
+Reuse `host/install-a1-runtime-control.py --v2 <reviewed-main-sha>` as the
+existing owner installer, not a second installer. It verifies the current
+protected main checkout and all public source bytes, requires the existing
+V1 policy and scope valid, installs the fixed versioned library and entry
+beside V1, and validates complete policy bytes before installing only the
+new exact read-only sudoers rule. The existing installer refuses replacing
+any unknown existing file; a failed scope check removes only the newly
+installed rule and preserves V1. No service is restarted. The V2 manifest
+is included in the common installed inventory; its fingerprint includes the
+exact code closure and Tactics semantic contract.
+
+This is a proposed owner-authorized expansion, not a self-updating root
+operator. CI rehearses side-by-side installation, exact scope and refusal
+on disposable native ARM64; no real A1 command is issued by the PR. After
+reviewed code and owner approval, install once, verify both read-only
+observations through exact owner-fenced Git workflows, keep V1 until
+successful verification, and only then contract. Gate mutation and
+authenticated rollback remain **disabled**; this step only permits
+bounded observation of the two staging runtimes.
