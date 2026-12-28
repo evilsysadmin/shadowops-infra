@@ -456,3 +456,27 @@ than implicitly change production or unrelated lab semantics. The group
 is repository-local and is not the durable host lock or proof that
 Chess's separate watcher participates. Live stateful cutover still NO-GO
 until actual shared mutation/rollback evidence.
+
+
+## Registered backend first-host admission without reinstalling
+
+The registered backend control already has an explicitly reviewed
+`inspect` operation and first-only release for Tactical and Tactics.
+The old `backend-plan` reported custody metadata and signed candidate
+only; it could not establish the installed wrapper/capacity/port in the
+actual A1 without invoking the prepare path. Reuse the **existing**
+fixed read-only host inspector from the same plan, now in the shared
+host operations queue. Exact current source and signed digest, installed
+wrapper hash and policy, available RAM/disk, port/network ownership
+are checked before/after. Never pass a compatible ancestor into the
+existing stricter root boundary: for that case, retain the read-only
+source/custody evidence and explicitly report `source-not-exact-main`.
+A bounded blocked receipt is diagnostic, not permission to bypass or
+retry a different operation. No prepare, provider writes, image pull,
+runtime start, DNS, production or additional root capability.
+
+Tactical's source candidate remains distinct from frontend delivery.
+The server-only encrypted backup PR is refreshed against current
+protected main separately; its source/image CI must pass before any
+actual host admission. Backend activation is still separate and
+requires real custody, runtime and recovery proof.
