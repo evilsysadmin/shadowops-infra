@@ -1,5 +1,23 @@
 [
   {
+    "file": ".github/workflows/a1-component-package.yml",
+    "job": "sign",
+    "kind": "upload",
+    "job_if": "github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')",
+    "environment": null,
+    "step": {
+      "name": "Publish only public source and its public provenance",
+      "uses": "actions/upload-artifact@v4",
+      "with": {
+        "name": "a1-public-component-${{ github.sha }}",
+        "path": "${{ runner.temp }}/a1-component/component.json\n${{ runner.temp }}/a1-component/component.sigstore.jsonl\n",
+        "retention-days": 7,
+        "if-no-files-found": "error"
+      }
+    },
+    "classification": "public-source-package"
+  },
+  {
     "file": ".github/workflows/bridgesquad-production-release.yml",
     "job": "prepare",
     "kind": "upload",
