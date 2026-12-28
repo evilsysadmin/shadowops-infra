@@ -5,6 +5,9 @@ on:
       - '.github/workflows/a1-component-consumer.yml'
       - 'scripts/a1_component_consumer.py'
       - 'scripts/a1_release_gate.py'
+      - 'scripts/chronicles_a1_release_evidence.py'
+      - 'scripts/chronicles_staging_receipt.py'
+      - 'tests/test_chronicles_a1_release_evidence.py'
       - 'tests/test_a1_release_gate.py'
       - 'scripts/a1_component_package.py'
       - 'host/a1-component-control.*'
@@ -19,6 +22,9 @@ on:
       - '.github/workflows/a1-component-consumer.yml'
       - 'scripts/a1_component_consumer.py'
       - 'scripts/a1_release_gate.py'
+      - 'scripts/chronicles_a1_release_evidence.py'
+      - 'scripts/chronicles_staging_receipt.py'
+      - 'tests/test_chronicles_a1_release_evidence.py'
       - 'tests/test_a1_release_gate.py'
       - 'scripts/a1_component_package.py'
       - 'host/a1-component-control.*'
@@ -39,6 +45,7 @@ jobs:
           persist-credentials: false
       - run: python3 -B -m unittest discover -s tests -p test_a1_component_consumer.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_release_gate.py -v
+      - run: python3 -B -m unittest discover -s tests -p test_chronicles_a1_release_evidence.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_component_bootstrap.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_component_manifest.py -v
       - name: Verify the exact sudo argument scope on a disposable runner

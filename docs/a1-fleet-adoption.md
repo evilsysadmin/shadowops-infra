@@ -285,3 +285,39 @@ authenticated/predecessor/custody verifiers and ensure every conflicting
 legacy path participates or is disjoint. Only then enable the fixed entry
 point through a narrowly reviewed policy transition. No staged deployment
 is redirected until that proof, no production is touched.
+
+
+## Reuse the existing authenticated Chronicles delivery receipt
+
+The existing staging API workflow already runs the full synthetic player
+path (register ordinary account, start run, save/reload checkpoint,
+progression, delete account). Its existing public artifact includes only
+`generation.txt`: exact source SHA and immutable image digest.
+[Run 52356757824 attempt 2](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52356757824)
+has six successful ordered deployment/smoke/receipt steps. Artifact
+18077133871 is 225 bytes; archive SHA-256 verified against GitHub metadata,
+exact source `ff8b47e`, image `sha256:d485271f…`. Expected wrapper from its
+immutable Infra source `50df523d` is `sha256:ee53e6f8…`; public API still
+reported that source and healthy/ready at 21:37 UTC. This is a verified
+historical authenticated journey and current public health, not a fresh
+same-session rollback or current host image digest proof.
+
+`chronicles_a1_release_evidence.py` consumes the **same** existing receipt:
+fixed repository/workflow IDs, exact run and attempt, protected-main
+ancestry, unique successful staging job, ordered mandatory steps, archive
+digest/size and sole two-line file, artifact creation within that attempt's
+upload step. The generation is run-id × 1000 + attempt, so a rerun or old
+artifact cannot settle another transaction. It reconstructs the exact
+reviewed wrapper hash from the immutable Infra revision and observes
+public build before/after health. It returns evidence only, not a write
+permit. To construct the gate's candidate-terminal receipt, the eventual
+trusted integration must independently observe the exact running image
+and contract before and after the read; a public build alone is insufficient.
+An older successful run can never produce a rollback receipt.
+
+The real artifact bytes, GitHub attempt/job metadata and current public
+read-only check were exercised during development. CI uses synthetic
+corrupt/old-attempt/skipped-step/production/incorrect-image examples. No
+new artifact, gameplay test, secret, workflow or host permission is needed;
+reuse the existing authenticated source runner and fixed reader when the
+reviewed admission and runtime-observer integration is complete.
