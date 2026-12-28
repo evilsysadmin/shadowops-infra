@@ -30,11 +30,21 @@ require policy review; an unclassified legacy installer fails validation.
 Affected services include dependency consumers; unrelated documentation/token
 workflow changes do not falsely require the Chronicle wrapper to be installed.
 
-This is **advisory**: source-release queues, existing publisher gates and
-main-push recovery remain unchanged. Do not introduce a blanket `paths:`
-filter on Chronicles API push. An unrelated Infra change can have superseded
-an already-admitted source delivery, so a future selective trigger must
-also reconcile unresolved exact release receipts, not only changed paths.
+The inventory remains **advisory**: it cannot authorize a host write.
+The Chronicles API pilot now also consumes this impact report in a cheap
+protected-main push plan. It retains **every** main push (no blanket
+`paths:` filter); the original candidate selector still observes exact source
+CI and an existing live release receipt first. Only both a successful
+no-candidate observation and complete unaffected-service comparison skip
+the full contracts/admission jobs. A pending release, service dependency,
+reviewed PR path, changed manifest/inventory, missing comparison history,
+unsupported pattern or inconclusive observation takes the existing full path.
+That path repeats candidate selection and all exact existing admission,
+serialization and live receipt checks. PR and manual (including production)
+contracts are unchanged. The planner uses no environment secrets or host
+access. Future adopters must declare their own service and reviewed path
+coverage, reuse their existing receipt gate, and prove a real no-op as well
+as recovery of a previously interrupted candidate before retiring old paths.
 
 Local/offline reproduction in a checked-out Git repository:
 
