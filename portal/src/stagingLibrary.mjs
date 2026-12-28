@@ -73,8 +73,7 @@ const GAMES = Object.freeze([
     "ESTRATEGIA · FANTASÍA",
     "Combate por casillas y progresión táctica en el universo de Matthias.",
     "#bfa58d",
-    null,
-    "Juego independiente en desarrollo"
+    "tactics"
   ],
   [
     "black-protocol",
@@ -86,10 +85,10 @@ const GAMES = Object.freeze([
   ]
 ].map(([id,title,genre,description,tone,subdomain,availability]) =>
   Object.freeze({id,title,genre,description,tone,
-    // Chronicles still supports the legacy Chess issuer. Select its existing
-    // central-staging bootstrap explicitly when coming from this protected
-    // catalogue; this marker is not a token or proof of authentication.
-    destination: subdomain ? `https://staging.${subdomain}.shadowops.dpdns.org/${id === 'chronicles' ? '?shadowops=central' : ''}` : null,
+    // Chronicles selects its central issuer explicitly; Tactics uses the
+    // protected Worker callback for silent SSO on a fresh game origin.
+    // This marker is not a token or proof of authentication.
+    destination: subdomain ? `https://staging.${subdomain}.shadowops.dpdns.org/${['chronicles','tactics'].includes(id) ? '?shadowops=central' : ''}` : null,
     availability: subdomain ? 'Jugar' : availability,
   })
 ));
