@@ -329,18 +329,23 @@ class Store:
         return "rolled-back"
 
 
+def reconcile_locked(store, component, observe, select, expected=None):
+    old = store.current()
+    _, wanted = observe(component)
+    pkg.require(expected is None or expected==wanted,"component-source-superseded")
+    if old and "sha256:"+old["current"] == wanted:
+        return "already-current", wanted
+    pkg.require(not old or not old["blocked"] or "sha256:"+old["blocked"]!=wanted,
+                "failed-component-generation-held")
+    built = select(wanted)
+    pkg.require(built[0]["payload_sha256"] == wanted and
+                observe(component)[1] == wanted,"desired-component-changed")
+    return store.install(*built), wanted
+
+
 def reconcile(store, component, observe=desired, select=candidate):
     with store.lock():
-        old = store.current()
-        _, wanted = observe(component)
-        if old and "sha256:"+old["current"] == wanted:
-            return "already-current", wanted
-        pkg.require(not old or not old["blocked"] or "sha256:"+old["blocked"]!=wanted,
-                    "failed-component-generation-held")
-        built = select(wanted)
-        pkg.require(built[0]["payload_sha256"] == wanted and
-                    observe(component)[1] == wanted,"desired-component-changed")
-        return store.install(*built), wanted
+        return reconcile_locked(store,component,observe,select)
 
 
 class DeploymentBlocked(pkg.Blocked):
@@ -350,7 +355,7 @@ class DeploymentBlocked(pkg.Blocked):
         super().__init__("legacy-staging-gate-blocked")
 
 
-def deploy_staging(store,component,expected,image,vault,observe=desired,runner=subprocess.run):
+def deploy_staging(store,component,expected,image,vault,observe=desired,runner=subprocess.run,select=candidate):
     """Fixed staging-only deploy adapter; keeps the same legacy wrapper gates.
     Not called by the timer. The caller must pass the exact admitted digest
     and component; no arbitrary command/path/production argument is accepted.
@@ -358,9 +363,13 @@ def deploy_staging(store,component,expected,image,vault,observe=desired,runner=s
     pkg.require(component==pkg.COMPONENT and pkg.HASH.fullmatch(expected) and
                 pkg.HASH.fullmatch(image) and VAULT.fullmatch(vault),"deploy-arguments-invalid")
     with store.lock():
+        # A normal protected source delivery need not wait for the timer.
+        # Only the exact admitted current component can be pulled on demand;
+        # unavailable/signature-invalid packages stop before any game code.
+        reconcile_locked(store,component,observe,select,expected)
         pointer=store.current()
-        pkg.require(pointer and "sha256:"+pointer["current"]==expected and
-                    observe(component)[1]==expected,"signed-component-not-current")
+        pkg.require(pointer and "sha256:"+pointer["current"]==expected,
+                    "signed-component-not-current")
         receipt=store.slot(pointer["current"])
         pkg.require(receipt["payload_sha256"]==expected,"signed-component-not-current")
         script=store.path/pointer["current"]/"source.py"

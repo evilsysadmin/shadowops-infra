@@ -146,7 +146,9 @@ entry for the existing OCI user, without arbitrary execution. The timer
 writes only two dedicated state directories, publishes bounded nonsecret
 status metadata for unprivileged observation, and never starts/restarts a
 game. The publication entry is not called by the timer; it verifies the
-exact current signed slot and forces the original wrapper's staging target.
+exact current signed slot, reconciles it on demand if the timer has not
+yet converged, and forces the original wrapper's staging target. A missing
+or invalid package stops before game code runs.
 The legacy shared Chronicles wrapper (including production) remains
 unchanged. The next controlled publishing integration must preserve the
 existing source/image admission, backup, health and rollback gates. A new component or runtime

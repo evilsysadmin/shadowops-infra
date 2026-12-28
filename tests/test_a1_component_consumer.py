@@ -156,6 +156,31 @@ class ConsumerTests(unittest.TestCase):
                              observe=lambda _:(SHA,expected),runner=fail)
         self.assertEqual(cm.exception.line,message)
 
+    def test_deploy_reconciles_exact_package_without_waiting_for_timer(self):
+        image="sha256:"+"a"*64
+        vault="ocid1.vault.oc1.eu-frankfurt-1.example"
+        self.install(DATA)
+        expected=p.digest(OTHER)
+        calls=[]
+        marker="CHRONICLES_API_OCI_STAGING_SMOKE_OK digest="+image
+        def select(wanted):
+            self.assertEqual(wanted,expected)
+            calls.append("verified-download")
+            return fixture(OTHER)
+        def run(args,**kwargs):
+            self.assertEqual(self.store.current()["current"],expected[7:])
+            calls.append("staging-deploy")
+            return subprocess.CompletedProcess(args,0,marker+"\n","")
+        self.assertEqual(c.deploy_staging(self.store,p.COMPONENT,expected,image,vault,
+                            observe=lambda _:(SHA,expected),runner=run,select=select),marker)
+        self.assertEqual(calls,["verified-download","staging-deploy"])
+        def blocked(wanted):
+            raise p.Blocked("desired-signed-package-unavailable")
+        with self.assertRaises(p.Blocked):
+            c.deploy_staging(self.store,p.COMPONENT,p.digest(DATA),image,vault,
+                              observe=lambda _:(SHA,p.digest(DATA)),runner=run,select=blocked)
+        self.assertEqual(calls,["verified-download","staging-deploy"])
+
     def test_unknown_pointer_and_symlink_are_not_replaced(self):
         self.install(DATA)
         pointer=self.path/"current.json"
