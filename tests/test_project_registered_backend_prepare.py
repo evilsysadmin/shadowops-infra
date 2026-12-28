@@ -35,8 +35,12 @@ class PrepareTests(unittest.TestCase):
     def test_public_identity_hard_failure_or_supersession_never_retries(self):
         import ssl, urllib.error
         from io import BytesIO
-        for failure in (urllib.error.HTTPError('https://fixture.invalid',401,'fixture',{},BytesIO()),
-                        urllib.error.URLError(ssl.SSLCertVerificationError('fixture')),
+        for status in (401,403,404):
+            read=Mock(side_effect=urllib.error.HTTPError('https://fixture.invalid',status,'PRIVATE_RESPONSE',{},BytesIO()))
+            with self.assertRaisesRegex(p.Blocked,'^public-identity-release-http-'+str(status)+'$'):
+                p.read_public_identity(read,pause=Mock(),recheck=Mock())
+            self.assertEqual(read.call_count,1)
+        for failure in (urllib.error.URLError(ssl.SSLCertVerificationError('fixture')),
                         ValueError('invalid JSON')):
             read=Mock(side_effect=failure);fence=Mock();pause=Mock()
             with self.assertRaises(type(failure)):

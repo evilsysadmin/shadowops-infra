@@ -87,12 +87,20 @@ def read_public_identity(public, *, recheck=lambda:None, pause=time.sleep):
         try:
             return public()
         except urllib.error.HTTPError as exc:
-            if exc.code not in IDENTITY_TRANSIENT_HTTP:raise
+            status=exc.code
             exc.close()
+            # Status alone is safe; never print the response, URL or headers.
+            if status not in IDENTITY_TRANSIENT_HTTP:
+                require(type(status) is int and 100<=status<=599,'public-identity-release-unverified')
+                raise Blocked('public-identity-release-http-'+str(status)) from None
+            reason='http-'+str(status)
         except urllib.error.URLError as exc:
             if not isinstance(exc.reason,(TimeoutError,ConnectionError)):raise
+            reason='transport'
         except (TimeoutError,ConnectionError):
-            pass
+            reason='transport'
+        if attempt<len(IDENTITY_READ_RETRY_DELAYS):
+            print('REGISTERED_BACKEND_IDENTITY_READ_RETRY reason='+reason+' attempt='+str(attempt+1),flush=True)
     raise Blocked('public-identity-release-unavailable')
 
 
