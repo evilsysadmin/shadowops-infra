@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""CI-only authenticated rehearsal of the exact signed Tactics image.
+"""CI-only authenticated rehearsal of two actual signed Tactics images.
 
-A is the admitted public digest; B is an isolated local image derived from A
-with a lab-only label (same application binary and security contract). This
-proves container replacement/rollback and real server save/session checks,
-not a new signed game revision or live staging publication. The older real
-f2ba66b candidate is deliberately excluded: it predates the private HMAC gate.
+A is the admitted live predecessor; B is a distinct source-compatible signed
+candidate. Both prove provenance and native package integrity independently.
+Only disposable fixture Mongo and authority are used; no live cutover. The
+older f2ba66b candidate is explicitly excluded: it predates the HMAC gate.
 """
 from __future__ import annotations
 import base64
@@ -27,6 +26,9 @@ SOURCE="c8b826d3bbcfa6cd9edc86f8b7d0e40e5dc3a66d"
 DIGEST="sha256:6013f5f141703d043aa0cde150d24423793ba91e113f64e387a8e53ef6c8dddf"
 IMAGE="ghcr.io/evilsysadmin/tactics-api"
 BUNDLE_SHA="b7c2ecdc0e4fec75819bb4febc5c868c4d4376765deba1cefa37e80fe4ac12fc"
+CANDIDATE_SOURCE="4f8aa4b706f3c65dd417494d2df0c75a4ea4c955"
+CANDIDATE_DIGEST="sha256:1427d53e9732ab003a9ea058b8ee4dbd16f806271b1b6919fcfc5bdb6d9e3e5f"
+CANDIDATE_BUNDLE_SHA="dd140cf9c0f0c74804ae415d0ffb5c459419eb6346438252274f082e675cdae6"
 MONGO="docker.io/library/mongo@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208"
 PYTHON="docker.io/library/python@sha256:281d39ff02e3b389401586134ff9e6572954687822a58055ec07a60ded4e0b7f"
 FIXTURES=Path(__file__).resolve().parents[1]/"tests/fixtures/a1-tactics-lab"
@@ -54,7 +56,6 @@ class Lab:
         self.mongo="tactics-mongo-"+self.key
         self.api="tactics-api-"+self.key
         self.volume="tactics-mongo-"+self.key+"-data"
-        self.copy="tactics-copy-"+self.key
         self.created=set()
         self.owned_image_ids=[]
         self.stage="init"
@@ -83,59 +84,54 @@ class Lab:
         self.cli("pull","--platform=linux/arm64",ref,timeout=timeout)
         return self.record_image(ref)
 
-    def verify_image(self):
-        manifest=FIXTURES/"api-manifest.json";bundle=FIXTURES/"api-bundle.json"
-        require(hashlib.sha256(manifest.read_bytes()).hexdigest()==DIGEST[7:] and
-                hashlib.sha256(bundle.read_bytes()).hexdigest()==BUNDLE_SHA,"exact-public-image-evidence")
-        gh=common.trusted_executable("gh")
-        trust=self.root/"trusted-root.jsonl"
-        trust.write_text(self.run([gh,"attestation","trusted-root"],45).stdout)
+    def verify_signed_image(self,source,digest,bundle_sha,stem,trust,gh):
+        manifest=FIXTURES/(stem+"-manifest.json");bundle=FIXTURES/(stem+"-bundle.json")
+        require(hashlib.sha256(manifest.read_bytes()).hexdigest()==digest[7:] and
+                hashlib.sha256(bundle.read_bytes()).hexdigest()==bundle_sha,"exact-public-image-evidence")
         output=self.run([gh,"attestation","verify",str(manifest),"--bundle",str(bundle),"--custom-trusted-root",str(trust),
             "--repo","evilsysadmin/tactics-of-matthias","--signer-workflow","evilsysadmin/tactics-of-matthias/.github/workflows/api.yml",
-            "--source-ref","refs/heads/main","--source-digest",SOURCE,"--predicate-type","https://slsa.dev/provenance/v1","--format","json"],45).stdout
+            "--source-ref","refs/heads/main","--source-digest",source,"--predicate-type","https://slsa.dev/provenance/v1","--format","json"],45).stdout
         records=json.loads(output)
         found=False
         for record in records:
             verification=record["verificationResult"];cert=verification["signature"]["certificate"];statement=verification["statement"]
             if str(cert.get("sourceRepositoryIdentifier"))=="1440965182" and str(cert.get("sourceRepositoryOwnerIdentifier"))=="12677236":
                 found |= statement.get("predicateType")=="https://slsa.dev/provenance/v1" and any(
-                    subject.get("name")==IMAGE and subject.get("digest",{}).get("sha256")==DIGEST[7:] for subject in statement["subject"])
+                    subject.get("name")==IMAGE and subject.get("digest",{}).get("sha256")==digest[7:] for subject in statement["subject"])
         require(found,"exact-source-signer-subject-unverified")
-        self.ref=IMAGE+"@"+DIGEST
-        self.pull(self.ref,timeout=120)
+        ref=IMAGE+"@"+digest
+        self.pull(ref,timeout=120)
         out=self.cli("image","inspect","--format",
-            '{{.Id}}|{{.Os}}/{{.Architecture}}|{{.Config.User}}|{{index .Config.Labels "org.opencontainers.image.revision"}}|{{join .RepoDigests ","}}',self.ref).stdout.strip()
+            '{{.Id}}|{{.Os}}/{{.Architecture}}|{{.Config.User}}|{{index .Config.Labels "org.opencontainers.image.revision"}}|{{join .RepoDigests ","}}',ref).stdout.strip()
         iid,*labels,digests=out.split("|")
-        require(labels==["linux/arm64","65532:65532",SOURCE] and self.ref in digests.split(","),"signed-image-readback")
-        self.a=pod.image_id(iid).removeprefix("sha256:")
-        print("TACTICS_LAB_SIGNED_NATIVE_IMAGE_VERIFIED source_sha="+SOURCE,flush=True)
+        require(labels==["linux/arm64","65532:65532",source] and ref in digests.split(","),"signed-image-readback")
+        print("TACTICS_LAB_SIGNED_NATIVE_IMAGE_VERIFIED source_sha="+source+" digest="+digest,flush=True)
+        return pod.image_id(iid).removeprefix("sha256:")
+
+    def verify_image(self):
+        require(SOURCE!=CANDIDATE_SOURCE and DIGEST!=CANDIDATE_DIGEST,"distinct-signed-source")
+        gh=common.trusted_executable("gh")
+        trust=self.root/"trusted-root.jsonl"
+        trust.write_text(self.run([gh,"attestation","trusted-root"],45).stdout)
+        self.a=self.verify_signed_image(SOURCE,DIGEST,BUNDLE_SHA,"api",trust,gh)
+        self.b=self.verify_signed_image(CANDIDATE_SOURCE,CANDIDATE_DIGEST,CANDIDATE_BUNDLE_SHA,"candidate",trust,gh)
+        require(self.a!=self.b,"distinct-signed-native-image")
 
     def package(self):
         flags=["run","--rm","--image-volume=ignore","--network=none","--pull=never","--read-only","--cap-drop=ALL","--security-opt=no-new-privileges",
                "--memory=128m","--pids-limit=32","--cpus=0.25"]
-        good=self.cli(*flags,self.a,"check-package")
-        require("TACTICS_IMAGE_CONTENT_OK source_sha="+SOURCE in good.stderr+good.stdout,"actual-package-check")
-        bad=self.cli(*flags,self.a,ok=False)
-        require(bad.returncode!=0 and "invalid or absent staging runtime configuration" in bad.stderr+bad.stdout,"missing-credentials-fail-closed")
-        print("TACTICS_LAB_SIGNED_PACKAGE_FAIL_CLOSED_OK",flush=True)
-        # Create without an argv override; check-package is only the earlier
-        # inspection command and must not become the candidate's default CMD.
-        self.cli("create","--name",self.copy,"--image-volume=ignore","--network=none","--pull=never",self.a)
-        self.created.add(self.copy)
-        self.cli("commit","--change","LABEL io.shadowops.lab=rollback-only",self.copy,"localhost/tactics-rehearsal-b:"+self.key,timeout=90)
-        self.bref="localhost/tactics-rehearsal-b:"+self.key
-        self.b=self.record_image(self.bref)
-        require(self.a!=self.b,"distinct-local-candidate")
-        def config(iid):
+        for iid,source in ((self.a,SOURCE),(self.b,CANDIDATE_SOURCE)):
+            good=self.cli(*flags,iid,"check-package")
+            require("TACTICS_IMAGE_CONTENT_OK source_sha="+source in good.stderr+good.stdout,"actual-package-check")
+            bad=self.cli(*flags,iid,ok=False)
+            require(bad.returncode!=0 and "invalid or absent staging runtime configuration" in bad.stderr+bad.stdout,"missing-credentials-fail-closed")
+            print("TACTICS_LAB_SIGNED_PACKAGE_FAIL_CLOSED_OK source_sha="+source,flush=True)
             data=json.loads(self.cli("image","inspect",iid).stdout)[0]["Config"]
             env={v.split("=",1)[0]:v.split("=",1)[1] for v in data.get("Env",[]) if "=" in v}
-            return {"entrypoint":data.get("Entrypoint") or [],"cmd":data.get("Cmd") or [],
-                    "user":data.get("User"),"environment":{key:env.get(key) for key in
-                    ("ENVIRONMENT","TACTICS_BUILD_SHA","TACTICS_CONTENT_ROOT")}}
-        expected=config(self.a)
-        require(expected==config(self.b) and expected["entrypoint"]==["/app/tactics-api"]
-                and expected["cmd"]==[] and expected["user"]=="65532:65532","candidate-launch-contract")
-        self.remove(self.copy)
+            require((data.get("Entrypoint") or [])==["/app/tactics-api"] and (data.get("Cmd") or [])==[]
+                    and data.get("User")=="65532:65532" and env.get("ENVIRONMENT")=="staging"
+                    and env.get("TACTICS_BUILD_SHA")==source and env.get("TACTICS_CONTENT_ROOT")=="/app/content/archivo-sellado",
+                    "candidate-launch-contract")
 
     def prepare_fixture(self):
         # Only disposable CI-generated private CA, test account and dummy DNS.
@@ -255,8 +251,8 @@ class Lab:
         print(first.stdout.strip(),flush=True)
         self.remove(self.api)
         self.stage="candidate-B";self.start_api(self.b)
-        candidate=self.exec(self.authority,"python3","-I","-B","/fixture/authority.py","candidate",SOURCE)
-        require(candidate.stdout.splitlines()==["TACTICS_LAB_CANDIDATE_FRESHNESS_FAILURE_OK"],"candidate-failure-receipt")
+        candidate=self.exec(self.authority,"python3","-I","-B","/fixture/authority.py","candidate",CANDIDATE_SOURCE)
+        require(candidate.stdout.splitlines()==["TACTICS_LAB_CANDIDATE_NEW_CHECKPOINT_OK","TACTICS_LAB_CANDIDATE_FRESHNESS_FAILURE_OK"],"candidate-failure-receipt")
         print(candidate.stdout.strip(),flush=True)
         self.remove(self.api)
         self.stage="rollback-A";self.start_api(self.a)
@@ -265,7 +261,7 @@ class Lab:
         print(result.stdout.strip(),flush=True)
 
     def cleanup(self):
-        for name in (self.api,self.mongo,self.authority,self.copy):self.remove(name)
+        for name in (self.api,self.mongo,self.authority):self.remove(name)
         if self.cli("volume","exists",self.volume,ok=False).returncode==0:self.cli("volume","rm",self.volume)
         containers=self.cli("ps","-aq").stdout.split()
         volumes=self.cli("volume","ls","-q").stdout.split()
@@ -297,4 +293,4 @@ if __name__=="__main__":
         reason=str(exc) if isinstance(exc,RuntimeError) and str(exc).replace("-","").isalnum() and len(str(exc))<80 else type(exc).__name__
         print("TACTICS_LAB_BLOCKED stage="+lab.stage+" reason="+reason,file=sys.stderr)
         raise SystemExit(1) from None
-    print("TACTICS_LAB_OK signed_baseline=true lab_candidate_same_binary=true rollback=verified synthetic_auth=verified checkpoint=preserved no_live_service=true cleanup=verified",flush=True)
+    print("TACTICS_LAB_OK signed_baseline=true signed_candidate=true distinct_source=true rollback=verified synthetic_auth=verified candidate_checkpoint=preserved no_live_service=true cleanup=verified",flush=True)

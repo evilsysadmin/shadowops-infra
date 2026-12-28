@@ -188,6 +188,10 @@ def candidate(source):
     actual=status("GET",path,tokens["owner"])
     assert actual["worldVersion"]==saved["worldVersion"] and actual["state"]==saved["state"]
     status("GET",path,tokens["other"],want=404)
+    status("GET",path,tokens["owner"],want=403,proof=False)
+    updated=move(actual,tokens["owner"])
+    CHECKPOINT.write_text(json.dumps(updated))
+    print("TACTICS_LAB_CANDIDATE_NEW_CHECKPOINT_OK")
     OUTAGE.touch()
     status("GET",path,tokens["owner"],want=503)
     print("TACTICS_LAB_CANDIDATE_FRESHNESS_FAILURE_OK")
