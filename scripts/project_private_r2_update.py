@@ -4,6 +4,7 @@ The runtime comes from an admitted immutable export. Create-only R2 upload
 happens before one Worker-only Pages deploy. Previous runtime/deployment are
 retained. A failed or ambiguous operation has no automatic mutation retry.
 """
+import datetime as dt
 import json
 import os
 from pathlib import Path
@@ -28,6 +29,8 @@ import project_registered_pages_provision as provision
 import project_release_admission as admission
 import project_staging_protection as protection
 import tactical_infra_revision as infra
+import project_tactics_private_r2_admission as tactics
+import staging_dispatch as dispatch
 
 CONFIRM = "UPDATE_PRIVATE_R2_STAGING"
 TAG = re.compile(r"shadowops-private-r2-v1:[a-f0-9]{64}\Z")
@@ -36,11 +39,23 @@ Blocked = first.PublicationBlocked
 
 def require_context(env, *, previous_required=True):
     expected = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REPOSITORY": first.evidence.REPO,
-                "GITHUB_REF": "refs/heads/main", "GITHUB_ACTOR": "evilsysadmin",
+                "GITHUB_REF": "refs/heads/main",
                 "GITHUB_RUN_ATTEMPT": "1", "PRIVATE_R2_UPDATE_CONFIRM": CONFIRM,
-                "REGISTERED_PAGES_APPLY_ENABLED": "enabled", "PROJECT": "shadowops-black-protocol"}
+                "REGISTERED_PAGES_APPLY_ENABLED": "enabled"}
     if any(env.get(k) != v for k, v in expected.items()):
         raise Blocked("Explicit private staging update context required")
+    project=env.get("PROJECT")
+    if project == "shadowops-black-protocol":
+        if env.get("GITHUB_ACTOR") != "evilsysadmin":
+            raise Blocked("Explicit Black Protocol owner required")
+    elif project == tactics.PROJECT:
+        if (env.get("GITHUB_ACTOR") != "github-actions[bot]"
+                or env.get("GITHUB_TRIGGERING_ACTOR") != "github-actions[bot]"
+                or env.get("INFRA_SHA") != env.get("GITHUB_SHA")
+                or not admission.SHA.fullmatch(env.get("PREVIOUS_SHA",""))):
+            raise Blocked("Exact owner-dispatched Tactics update required")
+    else:
+        raise Blocked("Unknown staging update project")
     sha = env.get("GITHUB_SHA", "")
     if not admission.SHA.fullmatch(sha) or env.get("REVIEWED_INFRA_SHA") != sha:
         raise Blocked("Exact Infra revision required")
@@ -121,7 +136,8 @@ def update(project, prior_sha, sha, candidate, edge, *, client, bucket, s3, fenc
            root=onboarding.ROOT, ready=registered_first.identity_ready,
            observe=first.guest_verified, prepare=objects.admitted_candidate,
            upload=publisher._run_plan, store_objects=objects.publish, sleep=time.sleep,
-           snapshot=protected_snapshot, retire=retention.retire):
+           snapshot=protected_snapshot, retire=retention.retire,
+           guest_api=tactics.guest_frontend_api, backend_probe=tactics.dns.probe):
     require_context(env)
     if (project, prior_sha, sha) != (env["PROJECT"], env["PREVIOUS_SHA"], env["SOURCE_SHA"]):
         raise Blocked("Inputs differ from reviewed dispatch")
@@ -139,8 +155,11 @@ def update(project, prior_sha, sha, candidate, edge, *, client, bucket, s3, fenc
     prior_aliases = protection.alias_hosts(prior, target)
     # Every name the profile can deliver must be denied anonymously, including
     # paths absent from the previous package. No credential or R2 object read.
-    if not observe(prior, target, host, package.CONTENT_TYPES, prior_aliases):
+    paths = package.CONTENT_TYPES if project != tactics.PROJECT else ("index.html",)
+    if not observe(prior, target, host, paths, prior_aliases):
         raise Blocked("Previous canonical guest protection not proven")
+    if project == tactics.PROJECT and not (backend_probe(tactics.ORIGIN) and guest_api()):
+        raise Blocked("Tactics backend or protected relay guest denial unverified")
     print("PRIVATE_R2_UPDATE_PRIOR source_sha=" + pair[0] + " deployment_id=" + pair[1], flush=True)
 
     def pin():
@@ -157,7 +176,9 @@ def update(project, prior_sha, sha, candidate, edge, *, client, bucket, s3, fenc
     plan = first.plan_worker(project, candidate, edge, sha, root=root)
     fence()
     pin()
-    retired = retire(s3, bucket, manifest, entries, prior_sha, guard=lambda: (fence(), pin()))
+    # Vite has no legacy Godot live-source retirement marker. Keep all
+    # Tactics generations; the create-only uploader already bounds capacity.
+    retired = [] if project == tactics.PROJECT else retire(s3, bucket, manifest, entries, prior_sha, guard=lambda: (fence(), pin()))
     if retired:
         print("PRIVATE_R2_UPDATE_RETIRED releases=" + ",".join(retired), flush=True)
     print("PRIVATE_R2_UPDATE_PHASE create-only-objects", flush=True)
@@ -179,6 +200,8 @@ def update(project, prior_sha, sha, candidate, edge, *, client, bucket, s3, fenc
                     or current["latest_deployment"]["id"] != current_pair[1]):
                 raise Blocked("New canonical composite differs")
             if observe(current, target, host, manifest["files"], prior_aliases):
+                if project == tactics.PROJECT and not (backend_probe(tactics.ORIGIN) and guest_api()):
+                    raise Blocked("Tactics backend or protected relay guest denial unverified")
                 objects.require_private(bucket)
                 ready(policy)
                 return {"project": project, "source_sha": sha, "release": manifest["release"],
@@ -197,6 +220,9 @@ def main():
     try:
         require_context(env, previous_required=bool(env.get("PREVIOUS_SHA")))
         project = env["PROJECT"]
+        if project == tactics.PROJECT:
+            if not dispatch.admit_registered_r2_update(env, dt.datetime.now(dt.timezone.utc)):
+                raise Blocked("Tactics owner request not admitted")
         spec = private_r2.target(project)
         policy, private = onboarding.release_registration(project)
         source = admission.GithubEvidenceReader(policy, env.get("SOURCE_READ_TOKEN", ""), private=private)
@@ -207,11 +233,11 @@ def main():
         if nothing_to_do:
             print("PRIVATE_R2_UPDATE_NOOP reason=" + nothing_to_do + " source_sha=" + env["SOURCE_SHA"])
             return 0
-        expected = admission.admit(source, env["SOURCE_SHA"], policy, allow_ancestor=True)
+        expected = admission.admit(source, env["SOURCE_SHA"], policy, allow_ancestor=project != tactics.PROJECT)
         def fence():
             if infra.head(infra.read_api) != env["REVIEWED_INFRA_SHA"]:
                 raise Blocked("Infra main advanced")
-            if admission.admit(source, env["SOURCE_SHA"], policy, allow_ancestor=True) != expected:
+            if admission.admit(source, env["SOURCE_SHA"], policy, allow_ancestor=project != tactics.PROJECT) != expected:
                 raise Blocked("Source evidence changed")
             require_forward(source, policy, env["PREVIOUS_SHA"], env["SOURCE_SHA"])
         bucket = private_r2.Client(env, spec["bucket"])

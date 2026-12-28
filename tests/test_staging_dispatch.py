@@ -203,6 +203,34 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaises(d.Blocked):verify(main=IDENTITY)
         with self.assertRaises(d.Blocked):verify(source=INFRA)
 
+    def test_registered_r2_update_is_exact_owner_and_distinct_predecessor(self):
+        previous="c"*40
+        body=f"/shadowops staging backend-r2-update tactics-of-matthias {INFRA} {IDENTITY} {previous}"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.REGISTERED_R2_UPDATE_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[project]=tactics-of-matthias","-f",f"inputs[source_sha]={IDENTITY}",
+            "-f",f"inputs[previous_sha]={previous}","-f","inputs[confirm]=UPDATE_PRIVATE_R2_STAGING")
+        env={**self.env,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_ACTOR":"github-actions[bot]",
+             "GITHUB_TRIGGERING_ACTOR":"github-actions[bot]","REQUEST_ID":"456","INFRA_SHA":INFRA,
+             "REVIEWED_INFRA_SHA":INFRA,"PROJECT":"tactics-of-matthias","SOURCE_SHA":IDENTITY,
+             "PREVIOUS_SHA":previous,"PRIVATE_R2_UPDATE_CONFIRM":"UPDATE_PRIVATE_R2_STAGING"}
+        import project_registered_backend as backend
+        repo={"id":backend.target("tactics-of-matthias")["source_repository_id"],"full_name":"evilsysadmin/tactics-of-matthias","private":False,"default_branch":"main"}
+        def verify(e=env,comment=self.current_comment,main=INFRA,source=IDENTITY):
+            return d.admit_registered_r2_update(e,NOW,Mock(side_effect=[self.event["issue"],comment,{"object":{"sha":main}},repo,{"object":{"sha":source}}]))
+        self.assertTrue(verify())
+        for patch in ({"PREVIOUS_SHA":IDENTITY},{"PROJECT":"pawn-action"},{"SOURCE_SHA":"d"*40},
+                      {"PRIVATE_R2_UPDATE_CONFIRM":"REVIEW_ONLY"},{"GITHUB_TRIGGERING_ACTOR":"evilsysadmin"}):
+            with self.assertRaises(d.Blocked):verify({**env,**patch})
+        with self.assertRaises(d.Blocked):verify(main=IDENTITY)
+        with self.assertRaises(d.Blocked):verify(source=INFRA)
+        with self.assertRaises(d.Blocked):verify(comment={**self.current_comment,"updated_at":"2026-12-23T21:24:01Z"})
+        for invalid in (body+" extra",body.replace(previous,IDENTITY),body.replace("staging","production")):
+            self.event["comment"]["body"]=invalid
+            with self.assertRaises(d.Blocked):d.authorize(self.event,self.env,NOW)
+
     def test_registered_r2_first_dispatch_binds_dns_and_holding(self):
         holding="c"*40; request="d"*32; release="releases/"+"e"*16
         body=f"/shadowops staging backend-r2-first tactics-of-matthias {INFRA} {IDENTITY} {holding} {request} {release} 12345"
