@@ -133,9 +133,9 @@ jobs:
         env:
           SOURCE_READ_TOKEN: ${{ github.token }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          # One reviewed line per private-r2-godot-v1 project, so the runner
-          # only ever receives that project's provisioning token.
-          PAGES_PROVISION_TOKEN: ${{ (inputs.project == 'shadowops-black-protocol' && secrets.CLOUDFLARE_API_TOKEN) || (inputs.project == 'tactics-of-matthias' && secrets.SHADOWOPS_STAGING_R2_PROVISION_TOKEN) || '' }}
+          # Shared writer, finite registered-project mapping and exact
+          # owner admission remain mandatory for the Tactics release.
+          PAGES_PROVISION_TOKEN: ${{ (inputs.project == 'shadowops-black-protocol' && secrets.CLOUDFLARE_API_TOKEN) || (inputs.project == 'tactics-of-matthias' && secrets.CLOUDFLARE_API_TOKEN) || '' }}
         run: |
           set -euo pipefail
           if [[ "$PROJECT" == tactics-of-matthias ]]; then

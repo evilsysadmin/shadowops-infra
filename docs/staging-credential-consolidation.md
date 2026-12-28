@@ -37,9 +37,12 @@ Contract (later, with the owner's approval): move the operator to the shared
 name, delete those secrets and revoke their tokens once Football, Pawn Action and Black Protocol have each published
 with the shared writer and one rollback has been proven.
 
-Not changed here: `SHADOWOPS_STAGING_R2_PROVISION_TOKEN` (Tactics), which does
-not exist yet and belongs to its pending first publication, and the Chess
-repository, whose cache rules need grants this token does not have.
+The separate reviewed Tactics first-publication adapter uses the same shared
+writer for exact bucket inventory/create, private release upload and first
+Pages binding/publication. No additional R2 secret is required. Its owner
+admission, exact source and holding/DNS evidence, separate inventory reader
+and canonical guest denial remain mandatory. No change to Chess, whose cache
+rules need grants this token does not have.
 
 ## Reproduce the inventory
 
@@ -92,7 +95,10 @@ provider-side metadata/installation review. Prefer short-lived GitHub App
 installation tokens where the existing reviewed source-read/dispatch capability
 supports them; do not combine read-only and actions-write App privileges.
 
-## Credential roles instead of project names
+## Credential roles instead of project names (original audit proposal)
+
+The table below records the pre-expand proposal; the explicit owner decision
+and current implemented mapping above supersede the proposed writer split.
 
 These are target *roles*, not instructions to mint one new token per row. First
 reuse a suitable existing credential under a common staging-only alias only if
@@ -132,10 +138,10 @@ provider-side metadata-only receipt or owner-reviewed scope check is necessary.
   `project-private-r2-update.yml` reference its legacy provisioner; first,
   update and onboarding workflows also reference its deploy token. Routine
   update still receives the provisioner; separate that data-plane path first.
-- Tactics: the common R2 name is already wired in bucket and release workflows;
-  the first protected frontend publication still requires its reviewed
-  owner-dispatch admission. Do not advance the exact first candidate or add
-  generic token fallback to make it work.
+- Tactics: the shared writer is wired into the exact bucket/release paths
+  and reviewed first protected frontend workflow; owner-dispatch admission
+  remains required. Do not advance the exact first candidate or admit any
+  additional project through a generic fallback.
 - General Cloudflare legacy token: referenced in staging, production, dynamic
   and jobs without a declared environment. Analyze per job and environment
   binding before replacement; a name alone is not provenance.

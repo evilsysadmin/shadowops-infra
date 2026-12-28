@@ -224,7 +224,7 @@ class CliAndWorkflowTests(unittest.TestCase):
         self.assertNotIn(" CLOUDFLARE_API_TOKEN:", text)
         pairs = re.findall(r"inputs\.project == '([a-z0-9-]+)' && secrets\.([A-Z0-9_]+)\)", text)
         self.assertEqual(pairs, [(PROJECT, "CLOUDFLARE_API_TOKEN"),
-                                 ("tactics-of-matthias","SHADOWOPS_STAGING_R2_PROVISION_TOKEN")])
+                                 ("tactics-of-matthias","CLOUDFLARE_API_TOKEN")])
         self.assertEqual(text.count("registered-r2-release-admission"),2)
         self.assertIn("inputs.infra_sha == github.sha",text)
         self.assertNotIn("${{ inputs.", text.split("run: |", 1)[1])

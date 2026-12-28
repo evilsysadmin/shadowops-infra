@@ -205,10 +205,10 @@ class CliAndWorkflowTests(unittest.TestCase):
         import re
         pairs = re.findall(r"inputs\.project == '([a-z0-9-]+)' && secrets\.([A-Z0-9_]+)\)", text)
         expected=[(name, "CLOUDFLARE_API_TOKEN") for name in profile]
-        expected.append(("tactics-of-matthias","SHADOWOPS_STAGING_R2_PROVISION_TOKEN"))
+        expected.append(("tactics-of-matthias","CLOUDFLARE_API_TOKEN"))
         self.assertEqual(pairs, expected)
-        self.assertEqual(text.count("secrets.CLOUDFLARE_API_TOKEN"), len(profile))
-        self.assertEqual(text.count("secrets.SHADOWOPS_"), 1)
+        self.assertEqual(text.count("secrets.CLOUDFLARE_API_TOKEN"), len(expected))
+        self.assertEqual(text.count("secrets.SHADOWOPS_"), 0)
         self.assertEqual(text.count("registered-r2-bucket-admission"),2)
         self.assertIn("github.actor == 'github-actions[bot]'",text)
         self.assertIn("inputs.infra_sha == github.sha",text)
