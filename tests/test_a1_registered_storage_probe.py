@@ -257,4 +257,36 @@ class IAMScope(unittest.TestCase):
         self.assertEqual(self.plan(),"unverified")
 
 
+class RetentionDiagnostic(unittest.TestCase):
+    def setUp(self):
+        self.client=Mock()
+    def verify(self,rows,headers=None):
+        self.client.list_retention_rules.return_value=response(NS(items=rows),headers)
+        return p.retention_shape(self.client,NAMESPACE)
+    def test_exact_or_unverifiable_retention(self):
+        self.assertEqual(self.verify([]),"empty-no-rule")
+        self.assertEqual(self.verify(None),"retention-list-null")
+        self.assertEqual(self.verify({}),"retention-list-malformed")
+        self.assertEqual(self.verify([],{"opc-next-page":"private"}),"retention-list-incomplete")
+        rule=NS(display_name=p.RULE,duration=NS(time_amount=8,time_unit="DAYS"),time_rule_locked=None)
+        self.assertEqual(self.verify([rule]),"empty-exact")
+        rule.time_rule_locked="locked"
+        self.assertEqual(self.verify([rule]),"retention-rule-mismatch")
+        self.assertEqual(self.verify([rule,rule]),"retention-rule-mismatch")
+    def test_error_codes_and_default_query_not_used_to_bypass_limit(self):
+        class ServiceError(Exception):pass
+        err=ServiceError("private provider response")
+        err.status=403
+        self.client.list_retention_rules.side_effect=err
+        self.assertEqual(p.retention_shape(self.client,NAMESPACE),"retention-http-403")
+        self.client.list_retention_rules.assert_called_once_with(NAMESPACE,p.BUCKET,limit=2)
+        err.status=400
+        self.client.list_retention_rules.side_effect=[err,response(NS(items=[]))]
+        self.assertEqual(p.retention_shape(self.client,NAMESPACE),"retention-no-limit-empty-but-limited-failed")
+        self.client.list_retention_rules.assert_called_with(NAMESPACE,p.BUCKET)
+        err.status=404
+        self.client.list_retention_rules.side_effect=err
+        self.assertEqual(p.retention_shape(self.client,NAMESPACE),"retention-http-404")
+
+
 if __name__=='__main__':unittest.main()

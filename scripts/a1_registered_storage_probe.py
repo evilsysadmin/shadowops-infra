@@ -84,10 +84,50 @@ def observed_size(client,namespace,bucket):
     return 0
 
 
+RETENTION_HTTP=(400,401,403,404,409,422,429,500,502,503,504)
+RETENTION_SHAPES=frozenset({"empty-no-rule","empty-exact","retention-list-null",
+    "retention-list-malformed","retention-list-incomplete","retention-rule-mismatch",
+    "retention-no-limit-empty-but-limited-failed","retention-no-limit-exact-but-limited-failed",
+    "retention-transport-unverified"} | {f"retention-http-{status}" for status in RETENTION_HTTP})
+
+
+def retention_shape(client,namespace,*,limited=True):
+    """Fixed finite read-only diagnosis. A null/404 is never absence.
+
+    Use the installed operator's exact limited request. If OCI rejects that
+    limit with an input error, observe the default request once for diagnosis
+    only; never use its result to bypass the installed limited contract.
+    """
+    try:
+        kwargs={"limit":2} if limited else {}
+        reply=client.list_retention_rules(namespace,BUCKET,**kwargs)
+    except Exception as exc:
+        status=getattr(exc,"status",None)
+        if limited and type(status) is int and status in (400,422):
+            fallback=retention_shape(client,namespace,limited=False)
+            if fallback=="empty-no-rule":return "retention-no-limit-empty-but-limited-failed"
+            if fallback=="empty-exact":return "retention-no-limit-exact-but-limited-failed"
+        return ("retention-http-"+str(status) if type(status) is int and status in RETENTION_HTTP
+                else "retention-transport-unverified")
+    try:
+        if reply.headers.get("opc-next-page"):return "retention-list-incomplete"
+        rows=reply.data.items
+        if rows is None:return "retention-list-null"
+        if not isinstance(rows,list):return "retention-list-malformed"
+        if len(rows)>2:return "retention-list-incomplete"
+        if not rows:return "empty-no-rule"
+        if (len(rows)==1 and rows[0].display_name==RULE and rows[0].duration is not None
+            and type(rows[0].duration.time_amount) is int and rows[0].duration.time_amount==8
+            and rows[0].duration.time_unit=="DAYS" and rows[0].time_rule_locked is None):
+            return "empty-exact"
+        return "retention-rule-mismatch"
+    except Exception:return "retention-list-malformed"
+
+
 BUCKET_SHAPES=frozenset({"absent","empty-no-rule","empty-exact","metadata-unverified","not-private",
     "wrong-tier-or-version","tag-mismatch","auto-tiering-unverified","auto-tiering-enabled","replication-or-readonly-unverified",
     "lifecycle-events-key-unverified","nonempty-or-size-unverified","public-link-unverified",
-    "object-inventory-unverified","retention-unverified","observation-unverified"})
+    "object-inventory-unverified","observation-unverified"} | RETENTION_SHAPES)
 
 
 def reserved_shape(client,namespace,bucket):
@@ -118,15 +158,7 @@ def reserved_shape(client,namespace,bucket):
     except Exception:return "public-link-unverified"
     try:exact_empty_inventory(client,namespace)
     except Exception:return "object-inventory-unverified"
-    try:
-        rules=complete(client.list_retention_rules(namespace,BUCKET,limit=2),2,field="items")
-        if not rules:return "empty-no-rule"
-        if (len(rules)==1 and rules[0].display_name==RULE and rules[0].duration is not None
-            and type(rules[0].duration.time_amount) is int and rules[0].duration.time_amount==8
-            and rules[0].duration.time_unit=="DAYS" and rules[0].time_rule_locked is None):
-            return "empty-exact"
-        return "retention-unverified"
-    except Exception:return "retention-unverified"
+    return retention_shape(client,namespace)
 
 
 def account_band(sdk,config,identity,root,regions,staging):
