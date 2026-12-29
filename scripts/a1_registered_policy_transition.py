@@ -6,6 +6,8 @@ and fixed root paths before invoking this primitive. Reuse the current
 registered release guard; never change the workload, journal or backup state.
 """
 import ctypes
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import json
 import os
@@ -89,6 +91,25 @@ def trusted(path,uid,mode,directory=False):
     require(st.st_uid==uid and stat.S_IMODE(st.st_mode)==mode and
             (stat.S_ISDIR(st.st_mode) if directory else stat.S_ISREG(st.st_mode) and st.st_nlink==1),
             "unsafe-generation-path")
+
+@contextmanager
+def generation_guard(path,uid,*,exclusive):
+    """Fixed lease also held shared by the independent root entrypoint.
+
+    This is outside the release journal lock so no import crosses a swap.
+    Caller must take it before the existing journal and host guards.
+    """
+    trusted(path.parent,uid,0o700,True)
+    fd=os.open(path,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
+    try:
+        trusted(path,uid,0o600)
+        info=os.fstat(fd)
+        require(info.st_uid==uid and info.st_nlink==1 and stat.S_ISREG(info.st_mode)
+                and stat.S_IMODE(info.st_mode)==0o600,"unsafe-generation-lock")
+        fcntl.flock(fd,(fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)|fcntl.LOCK_NB)
+        yield
+    finally:os.close(fd)
+
 
 def read_generation(path,uid):
     trusted(path,uid,0o755,True)

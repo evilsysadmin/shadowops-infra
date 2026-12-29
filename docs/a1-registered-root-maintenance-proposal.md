@@ -49,6 +49,45 @@ existing Run Command or use of an unrelated sudo wrapper is acceptable. Choose a
 operator route; do not make manual SSH part of routine releases. This exact root compatibility
 fix can be combined with the transition, so the owner does not install individual files.
 
+## Concrete candidate boundary (still DRAFT)
+
+The package verifier reconstructs the exact installed generation manifest from the fixed
+module inventory and immutable public commit, not a caller path or archive. It verifies
+GitHub's signed authorization against the exact old and new manifest digests, pinned signer
+workflow bytes, and source lineage. Unrelated later main changes may proceed; a change to any
+module, wrapper, dependency or signer supersedes the authorization. The signer is a fixed
+inline workflow with no checkout or provider credentials. It is not a generic root command.
+
+Routine Git comments are not independent human root approval. Before the signer can be
+considered usable, the owner must explicitly configure a separate public-repo GitHub environment
+`staging-root-policy`: only the owner as required reviewer, prevent self-review enabled,
+administrator bypass disabled, and only the branch `main` as custom deployment branch rule.
+The candidate verifies those exact public provider settings and requires a bot-dispatched
+job with the pinned workflow source; it fails closed if the environment is missing or weaker.
+No runtime credential or paid plan is needed, but no environment has been created and no
+signer run has been launched. The owner must see and approve the exact manifest before signing.
+
+A concurrency issue matters before any real exchange: the old installed wrapper imports the
+library before obtaining its journal lock. Atomic rename alone cannot prevent a Python process
+from importing modules across two generations. The candidate wrapper therefore takes a shared
+local generation lease before verification/import and retains it through the entire invocation.
+The maintenance launcher takes the same lease exclusively, then the existing journal and host
+guards, and checks active state; it does not place a global lock on Git or other games. This
+means the original wrapper cannot be safely self-upgraded by a directory-only exchange. The
+one-time owner-authorized bridge install must quiesce the old registered entrypoint and migrate
+both wrapper and manifest together with durable rollback; the subsequent generation updates
+keep that new wrapper byte-identical. An installer for that initial bridge is not yet provided.
+
+The candidate maintenance entry has fixed `apply <source> <old manifest> <new manifest>` and
+`status <new manifest>` forms only. The independently installed root-owned code reconstructs
+candidate bytes, performs the review/signature check before the lease, rechecks source/review
+and journal inside the lease, and retains the old exact policy. It never directly touches
+containers, data, backups, Identity, provider credentials or the journal. Crash state remains
+observable; a pending intent is not silently replayed. A native disposable ARM64 lab and
+offline negative contracts exercise the real generation switch and concurrent import lease.
+A separate reviewed recovery and initial installation procedure are required before enabling
+any privileged invocation or adding sudoers. Do not merge this draft into main before that.
+
 ## Truthful Always Free backup admission
 
 The existing root v1 budget receipt requires complete usage and must remain fail-closed.

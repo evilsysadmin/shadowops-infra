@@ -39,6 +39,15 @@ class Transition(unittest.TestCase):
                   idle=self.idle,fence=self.fence,verify=self.verify)
         return p.transition(self.live,self.stage,self.intent,self.uid,**{**args,**params})
     def state(self):return p.recovery_state(self.live,self.stage,self.intent,self.uid)
+    def test_shared_import_lease_excludes_policy_exchange(self):
+        lock=self.intent.parent/"policy-generation.lock"
+        with p.generation_guard(lock,self.uid,exclusive=False):
+            with p.generation_guard(lock,self.uid,exclusive=False):
+                with self.assertRaises(BlockingIOError):
+                    with p.generation_guard(lock,self.uid,exclusive=True):self.fail("exclusive admitted")
+        with p.generation_guard(lock,self.uid,exclusive=True):
+            with self.assertRaises(BlockingIOError):
+                with p.generation_guard(lock,self.uid,exclusive=False):self.fail("import admitted")
     def test_exact_owner_signer_and_boundary(self):
         signer=Mock(return_value=True)
         self.assertEqual(self.admit(verify_bundle=signer),(self.od,self.nd))
