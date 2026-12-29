@@ -23,11 +23,32 @@ def checked_invoke(args, **kwargs):
 
 
 class FixtureRestorer(restore.Restorer):
+    def cli(self,*args,**kwargs):
+        # Fixture only: retain startup diagnostics for the disposable synthetic
+        # Mongo. The installed restorer continues to use --log-driver=none.
+        if args and args[0]=="run":
+            args=tuple("--log-driver=k8s-file" if x=="--log-driver=none" else x for x in args)
+        return super().cli(*args,**kwargs)
+
     def not_running(self,row):
         state=row.get("State",{})
         code=state.get("ExitCode")
         print("REGISTERED_RESTORE_FIXTURE_EXIT oom="+str(state.get("OOMKilled") is True).lower()
               +" exit="+(str(code) if type(code) is int and 0<=code<=255 else "unknown"),flush=True)
+        # No BSON has been provided when this method runs. Classify startup
+        # diagnostics without relaying raw logs or identifiers.
+        logs=self.invoke(("logs","--tail","100",row["Id"]),uid=self.uid,gid=self.gid,env=self.env,timeout=10)
+        value=(logs.stdout+logs.stderr).lower()
+        patterns={"no-space":(b"no space left",b"enospc"),
+                  "wiredtiger":(b"wiredtiger error",b"wiredtiger panic"),
+                  "assertion":(b"fatal assertion",b"fassert",b"fatal error"),
+                  "permission":(b"permission denied",b"operation not permitted"),
+                  "allocation":(b"cannot allocate memory",b"out of memory"),
+                  "journal":(b"pre-alloc",b"prealloc",b"journal"),
+                  "cpu":(b"illegal instruction",b"unsupported cpu"),
+                  "signal":(b"signal 5",b"sigtrap",b"trace/breakpoint")}
+        print("REGISTERED_RESTORE_FIXTURE_STARTUP classifications="+
+              ",".join(k for k,phrases in patterns.items() if any(p in value for p in phrases)),flush=True)
         super().not_running(row)
 
     def isolate(self,row,name):
