@@ -1,0 +1,135 @@
+name: A1 staging · registered backup Free Tier budget evidence
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/a1-registered-backup-budget.yml'
+      - '.github/actions/setup-oci-sdk/**'
+      - 'scripts/a1_registered_budget*.py'
+      - 'scripts/a1_registered_storage_probe.py'
+      - 'scripts/staging_dispatch.py'
+      - 'tests/test_a1_registered_budget*.py'
+      - 'tests/test_staging_dispatch.py'
+  workflow_dispatch:
+    inputs:
+      request_id:
+        required: true
+        type: string
+      infra_sha:
+        required: true
+        type: string
+      lane:
+        required: true
+        type: choice
+        options: [registered-tactical, registered-tactics]
+      transaction:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -B -m unittest discover -s tests -p 'test_a1_registered_budget*.py' -v
+          python3 -B -m unittest discover -s tests -p test_staging_dispatch.py -v
+
+  observe:
+    needs: contracts
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.repository_id == '1421049151' &&
+      github.ref == 'refs/heads/main' && github.actor == 'github-actions[bot]' &&
+      github.triggering_actor == 'github-actions[bot]' && github.run_attempt == '1' &&
+      inputs.infra_sha == github.sha &&
+      vars.SHADOWOPS_REGISTERED_FREE_TIER_BUDGET_ENABLED == 'enabled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: staging
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      verified: ${{ steps.result.outputs.verified }}
+      token: ${{ steps.result.outputs.token }}
+    env:
+      REQUEST_ID: ${{ inputs.request_id }}
+      INFRA_SHA: ${{ inputs.infra_sha }}
+      LANE: ${{ inputs.lane }}
+      TRANSACTION: ${{ inputs.transaction }}
+      DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-oci-sdk
+      - name: Observe actual exact free-plan staging budget; read only
+        id: result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
+        run: python3 -B scripts/a1_registered_budget_publish.py observe
+  sign:
+    needs: [contracts, observe]
+    if: >-
+      needs.observe.result == 'success' && needs.observe.outputs.verified == 'true' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.repository_id == '1421049151' &&
+      github.ref == 'refs/heads/main' && github.actor == 'github-actions[bot]' &&
+      github.triggering_actor == 'github-actions[bot]' && github.run_attempt == '1' &&
+      inputs.infra_sha == github.sha && vars.SHADOWOPS_REGISTERED_FREE_TIER_BUDGET_ENABLED == 'enabled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      id-token: write
+      attestations: write
+    env:
+      REQUEST_ID: ${{ inputs.request_id }}
+      INFRA_SHA: ${{ inputs.infra_sha }}
+      LANE: ${{ inputs.lane }}
+      TRANSACTION: ${{ inputs.transaction }}
+      DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+      BUDGET_PROVIDER_VERIFIED: ${{ needs.observe.outputs.verified }}
+      BUDGET_EVIDENCE_TOKEN: ${{ needs.observe.outputs.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate exact canonical observed receipt without provider credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/a1_registered_budget_publish.py sign
+      - name: Attest only bounded cost metadata
+        id: attestation
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ${{ runner.temp }}/registered-budget/receipt.json
+      - name: Verify the exact signer and receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.attestation.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          test -f "$BUNDLE"
+          gh attestation verify "$RUNNER_TEMP/registered-budget/receipt.json" \
+            --bundle "$BUNDLE" --repo evilsysadmin/shadowops-infra \
+            --signer-workflow evilsysadmin/shadowops-infra/.github/workflows/a1-registered-backup-budget.yml \
+            --source-ref refs/heads/main --source-digest "$GITHUB_SHA" \
+            --predicate-type https://slsa.dev/provenance/v1 >/dev/null
+          python3 -B scripts/a1_registered_budget_publish.py recheck

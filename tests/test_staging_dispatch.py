@@ -315,6 +315,36 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaises(d.Blocked):verify(context={**env,"GITHUB_ACTOR":"evilsysadmin"})
         with self.assertRaises(d.Blocked):verify(comment={**self.current_comment,"body":body+" extra"})
 
+    def test_registered_budget_exact_fixed_owner_dispatch(self):
+        tx="c"*64
+        body=f"/shadowops staging a1-registered-backup-budget {INFRA} registered-tactical {tx}"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.REGISTERED_BUDGET_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[lane]=registered-tactical","-f",f"inputs[transaction]={tx}")
+        for bad in (body+" extra",body.replace("staging","production"),body.replace("registered-tactical","arbitrary")):
+            self.event["comment"]["body"]=bad
+            call=Mock()
+            with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
+    def test_backup_access_dispatch_read_only_exact_main_owner_only(self):
+        body=f"/shadowops staging a1-staging-backup-access {INFRA}"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.CAPACITY_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[probe]=staging-backup-access")
+        env={**self.env,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_ACTOR":"github-actions[bot]",
+             "GITHUB_TRIGGERING_ACTOR":"github-actions[bot]","REQUEST_ID":"456","INFRA_SHA":INFRA}
+        def verify(comment=self.current_comment,main=INFRA,context=env):
+            return d.admit_exact_main_owner_request(context,NOW,Mock(side_effect=[self.event["issue"],comment,{"object":{"sha":main}}]),operation="a1-staging-backup-access")
+        self.assertEqual(verify(),("456",INFRA))
+        with self.assertRaises(d.Blocked):verify(main=IDENTITY)
+        with self.assertRaises(d.Blocked):verify(context={**env,"GITHUB_ACTOR":"evilsysadmin"})
+        with self.assertRaises(d.Blocked):verify(comment={**self.current_comment,"body":body.replace("access","custody")})
+
     def test_backup_custody_dispatch_exact_main_owner_only(self):
         body=f"/shadowops staging a1-staging-backup-custody {INFRA}"
         self.event["comment"]["body"]=body

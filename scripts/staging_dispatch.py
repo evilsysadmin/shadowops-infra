@@ -22,6 +22,7 @@ RUNTIME_OBSERVE_COMMAND = re.compile(r"/shadowops staging a1-staging-runtime-obs
 RUNTIME_PILOT_COMMAND = re.compile(r"/shadowops staging a1-staging-runtime-pilot ([0-9a-f]{40})")
 RUNTIME_ROOTLESS_COMMAND = re.compile(r"/shadowops staging a1-staging-runtime-rootless ([0-9a-f]{40})")
 SHARED_GATE_PILOT_COMMAND = re.compile(r"/shadowops staging a1-staging-shared-gate-pilot ([0-9a-f]{40})")
+BACKUP_ACCESS_COMMAND = re.compile(r"/shadowops staging a1-staging-backup-access ([0-9a-f]{40})")
 BACKUP_CUSTODY_COMMAND = re.compile(r"/shadowops staging a1-staging-backup-custody ([0-9a-f]{40})")
 BACKUP_CUSTODY_WORKFLOW = "a1-registered-backup-custody.yml"
 BACKUP_INVENTORY_COMMAND = re.compile(r"/shadowops staging a1-staging-backup-inventory ([0-9a-f]{40})")
@@ -47,6 +48,8 @@ REGISTERED_EDGE_BIND_WORKFLOW = "tactical-staging.yml"
 REGISTERED_EDGE_BIND_COMMAND = re.compile(r"/shadowops staging backend-edge-bind (tactical-shadowops) ([0-9a-f]{40}) ([0-9a-f]{40}) ([1-9][0-9]{0,18})")
 REGISTERED_RELEASE_CONTROL_WORKFLOW = "a1-registered-release-control.yml"
 REGISTERED_RELEASE_CONTROL_COMMAND = re.compile(r"/shadowops staging a1-registered-release ([0-9a-f]{40}) ((?:status|(?:plan|rollback) registered-(?:tactics|tactical)|apply registered-(?:tactics|tactical) [A-Za-z0-9_-]{1,950}|settle registered-(?:tactics|tactical) (?:committed|rolled-back)|challenge registered-(?:tactics|tactical) (?:predecessor-verified|committed|rolled-back) [0-9a-f]{40} (?:[0-9a-f]{16}|[0-9a-f]{40})))")
+REGISTERED_BUDGET_WORKFLOW = "a1-registered-backup-budget.yml"
+REGISTERED_BUDGET_COMMAND = re.compile(r"/shadowops staging a1-registered-backup-budget ([0-9a-f]{40}) (registered-tactical|registered-tactics) ([0-9a-f]{64})")
 REGISTERED_AUTH_WORKFLOW = "a1-registered-auth-evidence.yml"
 REGISTERED_AUTH_COMMAND = re.compile(r"/shadowops staging a1-registered-auth ([0-9a-f]{40}) ([A-Za-z0-9_-]{1,950})")
 BACKEND_DNS_RECOVERY_COMMAND = re.compile(r"/shadowops staging backend-dns-recover (tactical-shadowops) ([0-9a-f]{40}) ([0-9a-f]{40}) ([1-9][0-9]{0,18})")
@@ -138,6 +141,11 @@ def authorize(event, env, now):
         infra=shared_gate.group(1)
         require(infra==env["GITHUB_SHA"])
         return issue_number,str(comment["id"]),"a1-staging-shared-gate-pilot",infra,None
+    backup_access=BACKUP_ACCESS_COMMAND.fullmatch(comment["body"])
+    if backup_access is not None:
+        infra=backup_access.group(1)
+        require(infra==env["GITHUB_SHA"])
+        return issue_number,str(comment["id"]),"a1-staging-backup-access",infra,None
     backup_custody=BACKUP_CUSTODY_COMMAND.fullmatch(comment["body"])
     if backup_custody is not None:
         infra=backup_custody.group(1)
@@ -240,6 +248,11 @@ def authorize(event, env, now):
         # Exact lane-specific frontend identity is rechecked in the child
         # and the installed host operator, before any root command.
         return issue_number,str(comment["id"]),"a1-registered-release",infra,operation
+    budget=REGISTERED_BUDGET_COMMAND.fullmatch(comment["body"])
+    if budget is not None:
+        infra,lane,transaction=budget.groups()
+        require(infra==env["GITHUB_SHA"])
+        return issue_number,str(comment["id"]),"a1-registered-backup-budget",infra,(lane,transaction)
     auth=REGISTERED_AUTH_COMMAND.fullmatch(comment["body"])
     if auth is not None:
         infra,token=auth.groups()
@@ -327,7 +340,7 @@ def dispatch(event, env, now, call=gh):
     # never a blind POST retry. The child verifies its own exact main SHA.
     fields = ["-f", "ref=main", "-f", f"inputs[request_id]={request_id}",
               "-f", f"inputs[infra_sha]={infra}"]
-    if operation not in ("identity-image-build", "identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "a1-staging-runtime-observe", "a1-staging-runtime-pilot", "a1-staging-runtime-rootless", "a1-staging-runtime-dedicated", "a1-staging-runtime-control", "a1-staging-runtime-control-v2", "a1-staging-component-status", "a1-staging-fleet-census", "a1-staging-backup-inventory", "a1-staging-backup-custody", "a1-staging-shared-gate-pilot", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan", "backend-mongo-prepare", "backend-backup-prepare", "identity-consumer-inspect", "identity-consumer-reconcile", "backend-prepare", "backend-first", "backend-first-observe", "backend-tunnel-inspect", "backend-dns", "backend-dns-recover", "backend-edge-bind", "a1-registered-auth", "a1-registered-release", "backend-r2-bucket", "backend-r2-release", "backend-r2-update", "tactics-browser-verify", "bridge-release", "bridge-release-audit", "backend-r2-first"):
+    if operation not in ("identity-image-build", "identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "a1-staging-runtime-observe", "a1-staging-runtime-pilot", "a1-staging-runtime-rootless", "a1-staging-runtime-dedicated", "a1-staging-runtime-control", "a1-staging-runtime-control-v2", "a1-staging-component-status", "a1-staging-fleet-census", "a1-staging-backup-inventory", "a1-staging-backup-access", "a1-staging-backup-custody", "a1-staging-shared-gate-pilot", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan", "backend-mongo-prepare", "backend-backup-prepare", "identity-consumer-inspect", "identity-consumer-reconcile", "backend-prepare", "backend-first", "backend-first-observe", "backend-tunnel-inspect", "backend-dns", "backend-dns-recover", "backend-edge-bind", "a1-registered-auth", "a1-registered-backup-budget", "a1-registered-release", "backend-r2-bucket", "backend-r2-release", "backend-r2-update", "tactics-browser-verify", "bridge-release", "bridge-release-audit", "backend-r2-first"):
         fields.extend(["-f", f"inputs[identity_sha]={identity}"])
     if operation == "identity-probe":
         target = WORKFLOW
@@ -343,7 +356,7 @@ def dispatch(event, env, now, call=gh):
                        "-f", "inputs[confirm]=VERIFY_PAWN_STAGING_PRESENCE"])
     elif operation == "a1-staging-backup-custody":
         target = BACKUP_CUSTODY_WORKFLOW
-    elif operation in ("a1-staging-runtime-observe", "a1-staging-runtime-pilot", "a1-staging-runtime-rootless", "a1-staging-runtime-dedicated", "a1-staging-runtime-control", "a1-staging-runtime-control-v2", "a1-staging-component-status", "a1-staging-fleet-census", "a1-staging-backup-inventory", "a1-staging-shared-gate-pilot"):
+    elif operation in ("a1-staging-runtime-observe", "a1-staging-runtime-pilot", "a1-staging-runtime-rootless", "a1-staging-runtime-dedicated", "a1-staging-runtime-control", "a1-staging-runtime-control-v2", "a1-staging-component-status", "a1-staging-fleet-census", "a1-staging-backup-inventory", "a1-staging-backup-access", "a1-staging-shared-gate-pilot"):
         target = CAPACITY_WORKFLOW
         fields.extend(["-f", f"inputs[probe]={operation.removeprefix('a1-')}"])
     elif operation in ("a1-production-capacity", "a1-production-candidate", "a1-production-load"):
@@ -389,6 +402,9 @@ def dispatch(event, env, now, call=gh):
     elif operation=="a1-registered-release":
         target=REGISTERED_RELEASE_CONTROL_WORKFLOW
         fields.extend(["-f",f"inputs[operation]={identity}"])
+    elif operation=="a1-registered-backup-budget":
+        target=REGISTERED_BUDGET_WORKFLOW
+        fields.extend(["-f",f"inputs[lane]={identity[0]}","-f",f"inputs[transaction]={identity[1]}"])
     elif operation=="a1-registered-auth":
         target=REGISTERED_AUTH_WORKFLOW
         fields.extend(["-f",f"inputs[challenge]={identity}"])
@@ -458,7 +474,7 @@ def dispatch(event, env, now, call=gh):
 
 def admit_exact_main_owner_request(env, now, call=gh, *, operation):
     """Only a reviewed, fixed, exact-main owner request; no arbitrary operation."""
-    require(operation in ("identity-image-build", "a1-staging-runtime-observe", "a1-staging-runtime-pilot", "a1-staging-runtime-rootless", "a1-staging-runtime-dedicated", "a1-staging-runtime-control", "a1-staging-runtime-control-v2", "a1-staging-component-status", "a1-staging-fleet-census", "a1-staging-backup-inventory", "a1-staging-backup-custody", "a1-staging-shared-gate-pilot"))
+    require(operation in ("identity-image-build", "a1-staging-runtime-observe", "a1-staging-runtime-pilot", "a1-staging-runtime-rootless", "a1-staging-runtime-dedicated", "a1-staging-runtime-control", "a1-staging-runtime-control-v2", "a1-staging-component-status", "a1-staging-fleet-census", "a1-staging-backup-inventory", "a1-staging-backup-access", "a1-staging-backup-custody", "a1-staging-shared-gate-pilot"))
     check_context(env, "workflow_dispatch")
     request, issue, infra = (env.get(key, "") for key in ("REQUEST_ID", "DISPATCH_ISSUE", "INFRA_SHA"))
     require(NUMBER.fullmatch(request) and NUMBER.fullmatch(issue) and infra == env["GITHUB_SHA"])
