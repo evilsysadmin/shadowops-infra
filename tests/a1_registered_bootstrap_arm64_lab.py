@@ -24,7 +24,7 @@ def run():
         # Everything remains in this private, newly created runner directory.
         source=root/"source";source.mkdir(mode=0o700)
         for name in ("a1-registered-release-control.py","install-a1-registered-release-control.py",
-                     "repair-registered-backend-snapshot.py","upgrade-registered-backend.py"):
+                     "repair-registered-backend-snapshot.py","upgrade-registered-backend.py","install-a1-runtime-control.py"):
             (source/name).write_bytes((ROOT/"host"/name).read_bytes())
             (source/name).chmod(0o644)
         c=load("fixture_control",source/"a1-registered-release-control.py")
@@ -55,6 +55,26 @@ def run():
         try:c.verify_policy()
         except c.Blocked:pass
         else:raise AssertionError("policy drift accepted")
+        # Actual renameat2 exchange of two root-owned disposable policies;
+        # provoke a post-exchange failure and prove byte-exact rollback.
+        helper=load("fixture_legacy_installer",source/"install-a1-runtime-control.py")
+        legacy1=root/"legacy1";legacy2=root/"legacy2"
+        before={"scripts/fixture.py":b"old"};after={"scripts/fixture.py":b"new"}
+        helper.build_library(legacy1,before);helper.build_library(legacy2,before)
+        replacements=[(legacy1,before,after),(legacy2,before,after)]
+        try:
+            with installer.exact_library_transition(helper,replacements):
+                helper.same_library(legacy1,after,helper.trusted)
+                helper.same_library(legacy2,after,helper.trusted)
+                raise RuntimeError("fixture-rollback")
+        except RuntimeError as error:
+            assert str(error)=="fixture-rollback"
+        helper.same_library(legacy1,before,helper.trusted)
+        helper.same_library(legacy2,before,helper.trusted)
+        with installer.exact_library_transition(helper,replacements):
+            helper.same_library(legacy2,after,helper.trusted)
+        helper.same_library(legacy1,after,helper.trusted)
+        print("REGISTERED_BOOTSTRAP_LEGACY_EXCHANGE_OK root_fixture=true atomic_exchange=true exact_rollback=true actual_a1=false")
         print("REGISTERED_BOOTSTRAP_NATIVE_OK arm64=true root_fixture=true pinned_dependencies=true idempotent=true drift_denied=true empty_journal=true actual_a1=false")
     finally:shutil.rmtree(root)
 

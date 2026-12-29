@@ -62,7 +62,7 @@ class Bootstrap(unittest.TestCase):
                 self.assertEqual(wrapper.read_bytes(),program)
                 self.assertEqual(rules.stat().st_mode&0o777,0o440)
                 (library/"a1_registered_operator.py").write_bytes(b"tamper")
-                with self.assertRaises(c.Blocked):installer.install_new(c,"a"*40,expected,valid_sudoers=Mock(return_value=True))
+                with self.assertRaises(installer.r.Blocked):installer.install_new(c,"a"*40,expected,valid_sudoers=Mock(return_value=True))
 
     def test_failed_install_keeps_prior_state_and_removes_only_new_policy(self):
         with tempfile.TemporaryDirectory() as work:
@@ -76,6 +76,52 @@ class Bootstrap(unittest.TestCase):
                 with self.assertRaises(RuntimeError):installer.install_new(c,"a"*40,(files,b"w",b"s",b"l",manifest),valid_sudoers=Mock(return_value=True))
             self.assertFalse(library.exists());self.assertFalse(wrapper.exists());self.assertFalse(rules.exists())
             self.assertEqual(sentinel.read_text(),"unchanged")
+
+    def test_exact_partial_install_resumes_without_replacing_library(self):
+        with tempfile.TemporaryDirectory() as work:
+            root=Path(work);library=root/"lib";wrapper=root/"wrapper";rules=root/"sudoers"
+            files={name:b"fixture" for name in c.MODULES}
+            manifest={"source_sha":"a"*40,"files":{name:c.digest(raw) for name,raw in files.items()},
+                      "wrapper_sha256":c.digest(b"w"),"sudoers_sha256":c.digest(b"s"),"dependency_sha256":c.digest(b"l")}
+            expected=(files,b"w",b"s",b"l",manifest)
+            library.mkdir()
+            for name,raw in files.items():(library/name).write_bytes(raw)
+            (library/c.LOCKFILE).write_bytes(b"l")
+            (library/"manifest.json").write_text(json.dumps(manifest,sort_keys=True)+"\n")
+            inode=library.stat().st_ino;actual=c.verify_policy
+            with patch.object(c,"LIB",library),patch.object(c,"WRAPPER",wrapper),patch.object(c,"SUDOERS",rules), \
+                 patch.object(c,"verify_policy",side_effect=lambda:actual(library,wrapper,rules,check=Mock())), \
+                 patch.object(installer.r,"trusted"),patch.object(installer,"prepare_state"):
+                self.assertEqual(installer.install_new(c,"a"*40,expected,valid_sudoers=Mock(return_value=True)),[wrapper,rules])
+                self.assertEqual(library.stat().st_ino,inode)
+                self.assertEqual(installer.install_new(c,"a"*40,expected,valid_sudoers=Mock(return_value=True)),[])
+
+    def test_existing_library_exchange_rolls_back_both_exact_predecessors(self):
+        class Helper:
+            trusted=Mock()
+            @staticmethod
+            def same_library(path,files,check):
+                observed={str(p.relative_to(path)):p.read_bytes() for p in path.rglob("*") if p.is_file()}
+                installer.require(observed==files,"fixture-drift")
+            @staticmethod
+            def build_library(path,files):
+                path.mkdir()
+                for name,raw in files.items():
+                    target=path/name;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(raw)
+        with tempfile.TemporaryDirectory() as work:
+            root=Path(work);a=root/"a";b=root/"b";old={"scripts/a.py":b"old"};new={"scripts/a.py":b"new"}
+            for path in (a,b):Helper.build_library(path,old)
+            rows=[(a,old,new),(b,old,new)]
+            with self.assertRaises(RuntimeError):
+                with installer.exact_library_transition(Helper,rows):
+                    Helper.same_library(a,new,Helper.trusted)
+                    Helper.same_library(b,new,Helper.trusted)
+                    raise RuntimeError("fixture")
+            self.assertEqual((a/"scripts/a.py").read_bytes(),b"old")
+            self.assertEqual((b/"scripts/a.py").read_bytes(),b"old")
+            with installer.exact_library_transition(Helper,rows):
+                Helper.same_library(b,new,Helper.trusted)
+            self.assertEqual((a/"scripts/a.py").read_bytes(),b"new")
 
     def test_bootstrap_unrelated_main_advances_without_policy_freeze(self):
         old="a"*40;new="b"*40

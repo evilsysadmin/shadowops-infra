@@ -744,6 +744,13 @@ dependency environment, checks every installed dependency path, verifies the
 actual OCI SDK/PyMongo/AES-GCM imports, initializes only the new private empty
 journal/directories, and atomically installs the exact policy. It upgrades the
 existing registered first/read-only wrapper under the same known host guard.
+The installed-file inventory also identified unchanged-scope code drift in
+the V1/V2 readers and existing Chronicle component receiver. The same owner
+bootstrap exchanges those three exact verified predecessor libraries under
+their existing guards, rolling all exchanged directories back on failure;
+their existing entrypoints, sudoers, units and timers must remain byte-identical.
+This avoids breaking the existing read-only fleet evidence or requiring another
+SSH command for each affected component.
 An existing different policy fails closed; no old state, game service, backup,
 Vault secret, tunnel or DNS is deleted or modified by installation.
 
