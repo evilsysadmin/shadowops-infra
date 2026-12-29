@@ -83,4 +83,22 @@ class BudgetPublisher(unittest.TestCase):
         self.clock.side_effect=[NOW,NOW+dt.timedelta(days=1)]
         with self.assertRaises(ValueError):self.receipt()
 
+    def test_environment_enablement_is_checked_inside_staging_before_provider_credentials(self):
+        workflow=(Path(__file__).resolve().parents[1]/".github/workflows/a1-registered-backup-budget.yml").read_text()
+        observe, signer=workflow.split("\n  sign:\n", 1)
+        observe=observe.split("\n  observe:\n", 1)[1]
+        job_header, steps=observe.split("\n    steps:\n", 1)
+        self.assertIn("environment: staging",job_header)
+        self.assertNotIn("SHADOWOPS_REGISTERED_FREE_TIER_BUDGET_ENABLED",job_header)
+        self.assertIn("BUDGET_ENABLED: ${{ vars.SHADOWOPS_REGISTERED_FREE_TIER_BUDGET_ENABLED }}",steps)
+        self.assertIn('if [[ "$BUDGET_ENABLED" != enabled ]]; then',steps)
+        self.assertIn("REGISTERED_BACKUP_BUDGET_DISABLED",steps)
+        self.assertIn("exit 65",steps)
+        self.assertLess(steps.index("exit 65"),steps.index("uses: actions/checkout"))
+        self.assertLess(steps.index("exit 65"),steps.index("OCI_PRIVATE_KEY:"))
+        self.assertIn("needs.observe.result == 'success'",signer)
+        self.assertIn("needs.observe.outputs.verified == 'true'",signer)
+        self.assertNotIn("SHADOWOPS_REGISTERED_FREE_TIER_BUDGET_ENABLED",signer)
+        self.assertNotIn("OCI_PRIVATE_KEY:",signer)
+
 if __name__=="__main__":unittest.main()
