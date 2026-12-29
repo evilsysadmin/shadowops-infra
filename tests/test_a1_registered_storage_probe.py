@@ -55,6 +55,44 @@ class Inventory(unittest.TestCase):
         bucket.public_access_type='ObjectRead'
         self.assertFalse(self.verify()['bucket']['policy_exact'])
 
+    def test_reserved_missing_approximate_size_requires_complete_empty_inventory(self):
+        bucket=NS(name=p.BUCKET,namespace=NAMESPACE,compartment_id=STAGING,approximate_size=None,
+                  public_access_type="NoPublicAccess",storage_tier="Standard",versioning="Disabled",freeform_tags=p.TAGS,
+                  auto_tiering="Disabled",replication_enabled=False,is_read_only=False,object_lifecycle_policy_etag=None,
+                  object_events_enabled=False,kms_key_id=None)
+        self.client.list_objects.return_value=response(NS(objects=[],next_start_with=None))
+        self.client.list_multipart_uploads.return_value=response([])
+        self.client.list_preauthenticated_requests.return_value=response([])
+        self.client.list_retention_rules.return_value=response(NS(items=[]))
+        self.client.list_buckets.side_effect=lambda n,c,**kw:response([NS(name=p.BUCKET)]) if c==STAGING else response([])
+        self.client.get_bucket.side_effect=None
+        self.client.get_bucket.return_value=response(bucket)
+        out=self.verify()
+        self.assertEqual(out["bucket_shape"],"empty-no-rule")
+        self.assertEqual(out["aggregate_approximate_storage"],"under-1GiB")
+        self.assertTrue(out["bucket"]["below_dedicated_cap"])
+        self.assertFalse(out["account_budget_verified"])
+        self.client.list_objects.return_value=response(NS(objects=[NS(name="secret-object")],next_start_with=None))
+        out=self.verify()
+        self.assertEqual(out["bucket_shape"],"nonempty-or-size-unverified")
+        self.assertFalse(out["bucket"]["below_dedicated_cap"])
+        self.assertEqual(out["aggregate_approximate_storage"],"unverified")
+        self.assertNotIn("secret-object",str(out))
+        self.client.list_objects.return_value=response(NS(objects=[],next_start_with=None))
+        self.client.list_multipart_uploads.return_value=response([],{"opc-next-page":"page"})
+        self.assertFalse(self.verify()["bucket"]["below_dedicated_cap"])
+        bucket.name="unrelated"
+        with self.assertRaises(p.Blocked):p.observed_size(self.client,NAMESPACE,bucket)
+
+    def test_reserved_observation_failure_stays_visible_without_fabricated_size(self):
+        self.client.list_buckets.side_effect=lambda n,c,**kw:response([NS(name=p.BUCKET)]) if c==STAGING else response([])
+        self.client.get_bucket.side_effect=RuntimeError("private diagnostic")
+        out=self.verify()
+        self.assertEqual(out["bucket_shape"],"observation-unverified")
+        self.assertTrue(out["bucket"]["present"])
+        self.assertFalse(out["bucket"]["below_dedicated_cap"])
+        self.assertNotIn("private diagnostic",str(out))
+
     def test_partial_account_inventory_never_claims_headroom(self):
         self.identity.list_compartments.return_value=response([NS(id=STAGING)],{'opc-next-page':'more'})
         out=self.verify()
