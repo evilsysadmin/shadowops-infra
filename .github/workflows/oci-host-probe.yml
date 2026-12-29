@@ -13,6 +13,8 @@ on:
       - 'tests/test_a1_shared_gate_pilot_command.py'
       - 'scripts/a1_fleet_census.py'
       - 'scripts/a1_registered_storage_probe.py'
+      - 'scripts/a1_registered_custody_host_probe.py'
+      - 'tests/test_a1_registered_custody_host_probe.py'
       - 'tests/test_a1_registered_storage_probe.py'
       - 'config/a1-installed/components.json'
       - 'host/a1-staging-component-deploy.py'
@@ -63,6 +65,8 @@ on:
       - 'tests/test_a1_shared_gate_pilot_command.py'
       - 'scripts/a1_fleet_census.py'
       - 'scripts/a1_registered_storage_probe.py'
+      - 'scripts/a1_registered_custody_host_probe.py'
+      - 'tests/test_a1_registered_custody_host_probe.py'
       - 'tests/test_a1_registered_storage_probe.py'
       - 'config/a1-installed/components.json'
       - 'host/a1-staging-component-deploy.py'
@@ -104,7 +108,7 @@ on:
       probe:
         description: Fixed A1 observation (never installs or deploys anything)
         type: choice
-        options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe, staging-runtime-pilot, staging-runtime-rootless, staging-runtime-dedicated, staging-runtime-control, staging-component-status, staging-fleet-census, staging-backup-inventory, staging-shared-gate-pilot, staging-runtime-control-v2]
+        options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe, staging-runtime-pilot, staging-runtime-rootless, staging-runtime-dedicated, staging-runtime-control, staging-component-status, staging-fleet-census, staging-backup-inventory, staging-backup-access, staging-shared-gate-pilot, staging-runtime-control-v2]
         default: host
         required: true
       request_id:
@@ -132,6 +136,7 @@ jobs:
           python3 -B -m unittest discover -s tests -p 'test_a1_shared_gate_pilot_command.py' -v
           python3 -B -m unittest discover -s tests -p 'test_a1_fleet_census.py' -v
           python3 -B -m unittest discover -s tests -p 'test_a1_registered_storage_probe.py' -v
+          python3 -B -m unittest discover -s tests -p 'test_a1_registered_custody_host_probe.py' -v
           python3 -B -m unittest discover -s tests -p 'test_a1_component_status_probe.py' -v
           python3 -B -m unittest discover -s tests -p 'test_a1_runtime_control.py' -v
           python3 -m unittest discover -s tests -p 'test_a1_runtime_shadow.py' -v
@@ -422,6 +427,15 @@ jobs:
           INFRA_SHA: ${{ inputs.infra_sha }}
           DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
         run: python3 -B scripts/a1_registered_storage_probe.py
+
+      - name: Verify the exact empty backup custody using the A1 instance principal (read-only)
+        if: inputs.probe == 'staging-backup-access'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+        run: python3 -B scripts/a1_registered_custody_host_probe.py
 
       - name: Observe fixed public A1 component receipt unprivileged
         if: inputs.probe == 'staging-component-status'

@@ -17,6 +17,7 @@ from typing import Any
 from oci_control_plane import InventoryError, config_from_env, verified_run_command_host
 from a1_chronicles_wrapper import WRAPPER_COMMAND, local_wrapper_digest, wrapper_verdict
 from a1_runtime_pilot_command import PILOT_COMMAND, PILOT_REVISION
+from a1_registered_custody_host_probe import COMMAND as BACKUP_ACCESS_COMMAND, classify as classify_backup_access
 from a1_shared_gate_pilot_command import SHARED_GATE_COMMAND, SHARED_GATE_REVISION, MARKER as SHARED_GATE_MARKER
 from a1_runtime_rootless_command import ROOTLESS_COMMAND, DEDICATED_COMMAND, classify as classify_rootless, classify_dedicated
 from a1_runtime_control_command import CONTROL_COMMAND, classify as classify_control
@@ -219,7 +220,7 @@ def assert_v2_command_safe(command, proof):
 
 
 def assert_command_safe(command: str) -> None:
-    if command not in (HOST_COMMAND, WRAPPER_COMMAND, CAPACITY_COMMAND, RUNTIME_OBSERVE_COMMAND, PILOT_COMMAND, ROOTLESS_COMMAND, DEDICATED_COMMAND, CONTROL_COMMAND, COMPONENT_STATUS_COMMAND, FLEET_CENSUS_COMMAND, SHARED_GATE_COMMAND) or len(command.encode()) > 4096:
+    if command not in (HOST_COMMAND, WRAPPER_COMMAND, CAPACITY_COMMAND, RUNTIME_OBSERVE_COMMAND, PILOT_COMMAND, ROOTLESS_COMMAND, DEDICATED_COMMAND, CONTROL_COMMAND, COMPONENT_STATUS_COMMAND, FLEET_CENSUS_COMMAND, SHARED_GATE_COMMAND, BACKUP_ACCESS_COMMAND) or len(command.encode()) > 4096:
         raise InventoryError("Only the fixed host observation command is permitted")
     if command in (DEDICATED_COMMAND, CONTROL_COMMAND):
         return
@@ -232,7 +233,7 @@ def assert_command_safe(command: str) -> None:
 
 def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
             clock=time.monotonic, probe: str = "host", expected_digest: str = "", v2_proof=None) -> None:
-    if probe not in ("host", "wrapper", "capacity", "runtime-observe", "runtime-pilot", "runtime-rootless", "runtime-dedicated", "runtime-control", "component-status", "fleet-census", "shared-gate-pilot", "runtime-control-v2"):
+    if probe not in ("host", "wrapper", "capacity", "runtime-observe", "runtime-pilot", "runtime-rootless", "runtime-dedicated", "runtime-control", "component-status", "fleet-census", "shared-gate-pilot", "runtime-control-v2", "registered-backup-access"):
         raise InventoryError("Unknown host probe")
     if probe in ("wrapper","component-status") and not re.fullmatch(r"[0-9a-f]{64}", expected_digest):
         raise InventoryError("Missing trusted wrapper digest")
@@ -244,7 +245,7 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
         assert_v2_command_safe(fixed,v2_proof)
     else:
         if v2_proof is not None:raise InventoryError("Unexpected V2 evidence")
-        fixed = {"host": HOST_COMMAND, "wrapper": WRAPPER_COMMAND, "capacity": CAPACITY_COMMAND, "runtime-observe": RUNTIME_OBSERVE_COMMAND, "runtime-pilot": PILOT_COMMAND, "runtime-rootless": ROOTLESS_COMMAND, "runtime-dedicated": DEDICATED_COMMAND, "runtime-control": CONTROL_COMMAND, "component-status": COMPONENT_STATUS_COMMAND, "fleet-census": FLEET_CENSUS_COMMAND, "shared-gate-pilot": SHARED_GATE_COMMAND}[probe]
+        fixed = {"host": HOST_COMMAND, "wrapper": WRAPPER_COMMAND, "capacity": CAPACITY_COMMAND, "runtime-observe": RUNTIME_OBSERVE_COMMAND, "runtime-pilot": PILOT_COMMAND, "runtime-rootless": ROOTLESS_COMMAND, "runtime-dedicated": DEDICATED_COMMAND, "runtime-control": CONTROL_COMMAND, "component-status": COMPONENT_STATUS_COMMAND, "fleet-census": FLEET_CENSUS_COMMAND, "shared-gate-pilot": SHARED_GATE_COMMAND, "registered-backup-access": BACKUP_ACCESS_COMMAND}[probe]
         assert_command_safe(fixed)
     # Fixed host identity, shape and plugin health validated before any command.
     compartment_id, instance_id = verified_run_command_host(sdk, config)
@@ -269,7 +270,8 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
                       "component-status": "shadowops-a1-staging-component-status",
                       "fleet-census": "shadowops-a1-staging-fleet-census",
                       "shared-gate-pilot":"shadowops-a1-staging-shared-gate-pilot",
-                      "runtime-control-v2":"shadowops-a1-runtime-control-v2-read-only"}[probe],
+                      "runtime-control-v2":"shadowops-a1-runtime-control-v2-read-only",
+                      "registered-backup-access":"shadowops-a1-registered-backup-access-read-only"}[probe],
     )
     client = sdk.compute_instance_agent.ComputeInstanceAgentClient(config)
     created = client.create_instance_agent_command(create_instance_agent_command_details=details).data
@@ -287,6 +289,14 @@ def execute(sdk: Any, config: dict[str, str], *, pause=time.sleep,
             content = getattr(execution, "content", None)
             code = getattr(content, "exit_code", None)
             output = str(getattr(content, "text", "") or "")
+            if probe == "registered-backup-access":
+                try:
+                    verdict, passed=classify_backup_access(output,state,code)
+                except ValueError:
+                    raise InventoryError("Untrusted backup access observation") from None
+                print(verdict,flush=True)
+                if not passed:raise InventoryError("Backup access observation blocked")
+                return
             if probe == "runtime-control":
                 try:
                     verdict, passed = classify_control(output,state,code)
@@ -367,6 +377,7 @@ def self_test() -> None:
     assert_command_safe(CONTROL_COMMAND)
     assert_command_safe(FLEET_CENSUS_COMMAND)
     assert_command_safe(SHARED_GATE_COMMAND)
+    assert_command_safe(BACKUP_ACCESS_COMMAND)
     digest = "a" * 64
     assert wrapper_verdict("CHRONICLES_API_WRAPPER_SHA256 " + digest, digest) == "CHRONICLES_API_WRAPPER_CURRENT"
     print("SHADOWOPS_OCI_HOST_PROBE_SELF_TEST_OK")
