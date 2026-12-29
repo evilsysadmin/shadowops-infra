@@ -70,6 +70,17 @@ class ObserveTests(unittest.TestCase):
         client.list_instance_agent_command_executions.return_value=N(data=[],headers={'opc-next-page':'repeated'})
         with self.assertRaisesRegex(p.Blocked,'command-pagination-unverified'):self.read(client)
 
+    def test_public_projection_never_serializes_secret_bearing_identifiers_or_unknown_fields(self):
+        value={'request_id':'PRIVATE_FIXTURE','first_run_id':'PRIVATE_FIXTURE','first_request_id':'PRIVATE_FIXTURE',
+               'infra_sha':'PRIVATE_FIXTURE','source_sha':'PRIVATE_FIXTURE','project':p.PROJECT,'environment':'staging',
+               'state':'FAILED','exit_code':1,'text_present':False,'root_receipt':'unverified','reason':'not-verified',
+               'writes':0,'runtime_current_verified':False,'publication_authorized':False}
+        result=o.public_observation(value)
+        self.assertNotIn('PRIVATE_FIXTURE',str(result));self.assertNotIn('request_id',result)
+        self.assertEqual(result['state'],'FAILED');self.assertEqual(result['exit_code'],1)
+        for bad in ({'extra':'PRIVATE_FIXTURE'},{'state':'PRIVATE_FIXTURE'},{'reason':'PRIVATE_FIXTURE'},{'exit_code':True},{'publication_authorized':True}):
+            with self.assertRaises(p.Blocked):o.public_observation({**value,**bad})
+
     def test_owner_and_original_run_bound(self):
         project=p.PROJECT;url=f'https://api.github.com/repos/{d.REPO}/issues/8'
         env={'GITHUB_REPOSITORY':d.REPO,'GITHUB_REPOSITORY_ID':str(d.REPO_ID),'GITHUB_REF':'refs/heads/main',

@@ -166,10 +166,36 @@ def observe(env,*,sdk=None,admit=admitted,image=prepare.plan.image_observation,h
             'project':PROJECT,'environment':'staging',**result,'writes':0,'runtime_current_verified':False,'publication_authorized':False}
 
 
+def public_observation(result):
+    # The controller receives OCI credentials. Never serialize its result or
+    # environment-derived identifiers. Output exclusively selected constants,
+    # after checking the exact finite schema and non-mutation flags.
+    expected={'request_id','first_run_id','first_request_id','infra_sha','source_sha','project','environment',
+              'state','exit_code','text_present','root_receipt','reason','writes','runtime_current_verified','publication_authorized'}
+    require(isinstance(result,dict) and set(result)==expected and result['project']==PROJECT
+        and result['environment']=='staging' and type(result['writes']) is int and result['writes']==0
+        and result['runtime_current_verified'] is False and result['publication_authorized'] is False,
+        'first-observe-receipt-unverified')
+    state=next((v for v in RECEIPT_STATES if v==result['state']),None)
+    receipt=next((v for v in ('unverified','blocked','verified-at-execution') if v==result['root_receipt']),None)
+    reason=next((v for v in ('not-verified','none',*prepare.FIRST_BLOCK_REASONS) if v==result['reason']),None)
+    require(state is not None and receipt is not None and reason is not None
+        and type(result['text_present']) is bool,'first-observe-receipt-unverified')
+    exit_code=None
+    if result['exit_code'] is not None:
+        require(type(result['exit_code']) is int,'first-observe-receipt-unverified')
+        exit_code=next((v for v in range(256) if v==result['exit_code']),None)
+        require(exit_code is not None,'first-observe-receipt-unverified')
+    project='tactical-shadowops' if PROJECT=='tactical-shadowops' else 'tactics-of-matthias'
+    return {'project':project,'environment':'staging','state':state,'exit_code':exit_code,
+            'text_present':True if result['text_present'] else False,'root_receipt':receipt,'reason':reason,
+            'writes':0,'runtime_current_verified':False,'publication_authorized':False}
+
+
 def main():
     try:
         result=observe(os.environ)
-        print('REGISTERED_BACKEND_FIRST_OBSERVED '+json.dumps(result,sort_keys=True));return 0
+        print('REGISTERED_BACKEND_FIRST_OBSERVED '+json.dumps(public_observation(result),sort_keys=True));return 0
     except prepare.Blocked as exc:
         print('REGISTERED_BACKEND_FIRST_OBSERVE_BLOCKED phase='+str(exc),file=sys.stderr)
     except Exception:
