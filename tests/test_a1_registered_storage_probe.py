@@ -88,6 +88,8 @@ class Usage(unittest.TestCase):
         self.assertEqual(self.verify([row]),"reported-under-25k")
         args=self.sdk.usage_api.models.RequestSummarizedUsagesDetails.call_args.kwargs
         self.assertEqual(args["query_type"],"USAGE_ONLY")
+        self.assertEqual(args["granularity"],"DAILY")
+        self.assertIs(args["is_aggregate_by_time"],True)
         self.assertEqual(args["group_by"],["skuPartNumber","unit"])
         self.assertEqual({x.kwargs["value"] for x in self.sdk.usage_api.models.Dimension.call_args_list},{"B91627","B88323"})
         self.assertEqual(self.verify([]),"no-meter-rows")
