@@ -100,6 +100,7 @@ class Reconcile(unittest.TestCase):
         self.identity.create_policy.side_effect=lambda *a,**kw:setattr(self,"scope","exact-no-broad-runtime-grant")
         self.identity.list_dynamic_groups.return_value=response([NS(name=p.GROUP,compartment_id=ROOT,
             lifecycle_state="ACTIVE",matching_rule=p.matching_rule(INSTANCE),id=GROUP)])
+        self.identity.get_dynamic_group.side_effect=lambda ident:response(self.identity.list_dynamic_groups.return_value.data[0])
     def observe(self,*args):
         return {"subscription_plan":self.plan,"home_region_verified":True,
                 "aggregate_approximate_storage":self.band,"reported_request_meter":self.meter,
