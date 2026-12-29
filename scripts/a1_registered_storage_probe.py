@@ -111,7 +111,8 @@ METER_RESULTS=frozenset({"no-complete-day","no-meter-rows","unrecognized-meter",
 def request_usage(sdk,config,*,now=None):
     """Bounded current-month Usage API observation, not an authorization.
 
-    Query only the documented Object Storage request SKUs. Billing lag and the
+    Query only the documented Object Storage request SKUs. OCI does not support
+    TOTAL granularity; use DAILY with is_aggregate_by_time=True. Billing lag and the
     remainder of today are deliberately not counted as reviewed headroom.
     Multiply even an ambiguous request-like unit by 10k conservatively;
     missing/unknown/partial values stay unverified. Never print raw usage.
@@ -126,7 +127,7 @@ def request_usage(sdk,config,*,now=None):
             models.Dimension(key="skuPartNumber",value=sku) for sku in sorted(REQUEST_SKUS)])
         details=models.RequestSummarizedUsagesDetails(
             tenant_id=config["tenancy"],time_usage_started=start,time_usage_ended=end,
-            granularity="TOTAL",query_type="USAGE_ONLY",group_by=["skuPartNumber","unit"],
+            granularity="DAILY",query_type="USAGE_ONLY",group_by=["skuPartNumber","unit"],
             filter=filters,is_aggregate_by_time=True)
     except Exception:
         return "request-model-unverified"
