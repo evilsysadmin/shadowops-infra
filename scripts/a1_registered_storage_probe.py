@@ -44,7 +44,7 @@ def bucket_policy(client,namespace,compartment,bucket):
              and bucket.versioning=='Disabled' and bucket.freeform_tags==TAGS)
     if not matches:return False
     pars=complete(client.list_preauthenticated_requests(namespace,BUCKET,limit=1),1)
-    rules=complete(client.list_retention_rules(namespace,BUCKET,limit=2),2,field='items')
+    rules=complete(client.list_retention_rules(namespace,BUCKET),2,field='items')
     return (not pars and len(rules)==1 and rules[0].display_name==RULE
             and rules[0].duration is not None and type(rules[0].duration.time_amount) is int
             and rules[0].duration.time_amount==8 and rules[0].duration.time_unit=='DAYS')
@@ -87,26 +87,20 @@ def observed_size(client,namespace,bucket):
 RETENTION_HTTP=(400,401,403,404,409,422,429,500,502,503,504)
 RETENTION_SHAPES=frozenset({"empty-no-rule","empty-exact","retention-list-null",
     "retention-list-malformed","retention-list-incomplete","retention-rule-mismatch",
-    "retention-no-limit-empty-but-limited-failed","retention-no-limit-exact-but-limited-failed",
     "retention-transport-unverified"} | {f"retention-http-{status}" for status in RETENTION_HTTP})
 
 
-def retention_shape(client,namespace,*,limited=True):
-    """Fixed finite read-only diagnosis. A null/404 is never absence.
+def retention_shape(client,namespace):
+    """Finite safe read-only diagnosis with a bounded complete first page.
 
-    Use the installed operator's exact limited request. If OCI rejects that
-    limit with an input error, observe the default request once for diagnosis
-    only; never use its result to bypass the installed limited contract.
+    OCI SDK 2.185.2 ListRetentionRules does not accept a limit parameter.
+    The service allows at most 100 rules per bucket. Reject any next page
+    or more than two returned rows locally; no null/404 absence inference.
     """
     try:
-        kwargs={"limit":2} if limited else {}
-        reply=client.list_retention_rules(namespace,BUCKET,**kwargs)
+        reply=client.list_retention_rules(namespace,BUCKET)
     except Exception as exc:
         status=getattr(exc,"status",None)
-        if limited and type(status) is int and status in (400,422):
-            fallback=retention_shape(client,namespace,limited=False)
-            if fallback=="empty-no-rule":return "retention-no-limit-empty-but-limited-failed"
-            if fallback=="empty-exact":return "retention-no-limit-exact-but-limited-failed"
         return ("retention-http-"+str(status) if type(status) is int and status in RETENTION_HTTP
                 else "retention-transport-unverified")
     try:
