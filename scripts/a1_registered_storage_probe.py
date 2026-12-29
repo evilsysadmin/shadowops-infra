@@ -86,8 +86,8 @@ def account_band(sdk,config,identity,root,regions,staging):
                 names.add(name)
                 value=scoped_bucket(client,namespace,compartment,name)
                 total+=value.approximate_size
-                if name==BUCKET:
-                    require(region.region_name==config['region'] and compartment==staging)
+                if name.casefold()==BUCKET.casefold():
+                    require(name==BUCKET and region.region_name==config['region'] and compartment==staging)
     # Coarse aggregate only; no provider IDs, bucket sizes or cost information.
     return ('under-1GiB' if total<1024**3 else 'under-10GiB' if total<10*1024**3
           else 'under-19GB' if total<19_000_000_000 else 'at-or-above-19GB')
@@ -203,6 +203,97 @@ def subscription_plan(sdk,config):
                 else "unverified")
 
 
+# The only IAM resources this inventory can identify for future adoption.
+GROUP='shadowops-staging-registered-backup-a1'
+POLICY='shadowops-staging-registered-backup-a1-access'
+INSTANCE_ID=re.compile(r'ocid1\.instance\.oc1\.[A-Za-z0-9._-]{10,200}\Z')
+GROUP_ID=re.compile(r'ocid1\.dynamicgroup\.oc1\.[A-Za-z0-9._-]{10,200}\Z')
+SCOPE_RESULTS=frozenset({'absent-no-broad-runtime-grant','exact-no-broad-runtime-grant',
+                         'partial-no-broad-runtime-grant','conflicting-reserved-resource',
+                         'potential-broad-runtime-grant','unverified'})
+
+def matching_rule(instance):
+    require(isinstance(instance,str) and INSTANCE_ID.fullmatch(instance))
+    return f"instance.id = '{instance}'"
+
+def policy_statements(group,compartment):
+    require(isinstance(group,str) and GROUP_ID.fullmatch(group) and isinstance(compartment,str) and ID.fullmatch(compartment))
+    scope=f"in compartment id {compartment} where"
+    subject=f"Allow dynamic-group id {group} to"
+    return [
+        f"{subject} read buckets {scope} target.bucket.name='{BUCKET}'",
+        f"{subject} manage objects {scope} all {{target.bucket.name='{BUCKET}', any {{request.permission='OBJECT_CREATE',request.permission='OBJECT_READ',request.permission='OBJECT_INSPECT'}}}}",
+    ]
+
+def possible_runtime_object_grant(statement):
+    """Conservative conflict indicator, not a general IAM policy evaluator.
+
+    Existing human IAM administrative group grants are not modified. Any
+    resource-principal or cross-tenancy object grant is treated as potentially
+    overlapping unless it is clearly for a single different exact bucket.
+    """
+    require(isinstance(statement,str) and 0<len(statement)<=8192)
+    s=' '.join(statement.lower().split())
+    if s.startswith(('define ','endorse ','allow group ')):
+        return False
+    if not s.startswith(('allow ','admit ')):
+        return True
+    resource=re.search(r'\bto\s+(?:inspect|read|use|manage)\s+(?:all-resources|object-family|buckets|objects|objectstorage-namespaces)\b',s)
+    permissions=re.search(r'\bto\s*\{[^}]*\b(?:object_|bucket_|par_|objectstorage_)[a-z_]+',s)
+    if not resource and not permissions:
+        # Recognized verb/resource syntax for a non-object service, or explicit
+        # named permissions with no object/bucket/PAR scope.
+        return not bool(re.search(r'\bto\s+(?:inspect|read|use|manage)\s+[a-z0-9-]+\s+in\b|\bto\s*\{[a-z0-9_, ]+\}\s+in\b',s))
+    # A single unconditional exact name equality excludes this fixed bucket.
+    m=re.search(r"\bwhere\s+target\.bucket\.name\s*=\s*'([a-z0-9._-]+)'\s*$",s)
+    return not (m and m.group(1)!=BUCKET.lower())
+
+def iam_scope(sdk,config,identity,root,staging,instance):
+    """Observe only reserved group and the policy inheritance path, no writes."""
+    try:
+        require(INSTANCE_ID.fullmatch(instance))
+        groups=complete(identity.list_dynamic_groups(root,name=GROUP,limit=2),2)
+        require(len(groups)<=1)
+        group=groups[0] if groups else None
+        if group is not None and (group.name!=GROUP or group.compartment_id!=root or
+             group.lifecycle_state!='ACTIVE' or group.matching_rule!=matching_rule(instance)
+             or not GROUP_ID.fullmatch(group.id)):
+            return 'conflicting-reserved-resource'
+        # Inherited IAM policies live in parent compartments. Refuse an
+        # ambiguous hierarchy or incomplete results rather than claim isolation.
+        chain=[staging]
+        while chain[-1]!=root:
+            require(len(chain)<=16)
+            row=identity.get_compartment(chain[-1]).data
+            require(row.id==chain[-1] and row.lifecycle_state=='ACTIVE' and
+                    ID.fullmatch(row.compartment_id) and row.compartment_id not in chain)
+            chain.append(row.compartment_id)
+        owned=None
+        broad=False
+        for compartment in chain:
+            rows=complete(identity.list_policies(compartment,limit=101),100)
+            for row in rows:
+                require(isinstance(row.name,str) and row.compartment_id==compartment and
+                        isinstance(row.statements,list) and len(row.statements)<=200)
+                if row.name.casefold()==POLICY.casefold():
+                    if (owned is not None or not group or compartment!=staging or row.name!=POLICY
+                        or row.lifecycle_state!='ACTIVE' or row.statements!=policy_statements(group.id,staging)):
+                        return 'conflicting-reserved-resource'
+                    owned=row
+                elif row.lifecycle_state=='ACTIVE':
+                    broad=broad or any(possible_runtime_object_grant(s) for s in row.statements)
+                else:
+                    # An in-flight IAM policy could become active while we're
+                    # applying. Do not ignore it.
+                    require(row.lifecycle_state in ('DELETED','INACTIVE'))
+        if broad:return 'potential-broad-runtime-grant'
+        if owned:return 'exact-no-broad-runtime-grant'
+        if group:return 'partial-no-broad-runtime-grant'
+        return 'absent-no-broad-runtime-grant'
+    except Exception:
+        return 'unverified'
+
+
 def observe(sdk,config):
     require(config.get('region')==control.DEFAULT_REGION)
     identity=sdk.identity.IdentityClient(config)
@@ -211,7 +302,7 @@ def observe(sdk,config):
     home=[r for r in regions if getattr(r,'is_home_region',False) is True]
     require(len(home)==1 and home[0].region_name==config['region'] and home[0].status=='READY')
     # Resolve exact adopted host via existing inventory; no SSH or Run Command.
-    staging,_=control.resolve_existing_host(sdk,config)
+    staging,instance=control.resolve_existing_host(sdk,config)
     require(ID.fullmatch(staging))
     client=sdk.object_storage.ObjectStorageClient(config)
     namespace=namespace_for(client)
@@ -228,6 +319,7 @@ def observe(sdk,config):
     return {'bucket':reserved,'aggregate_approximate_storage':band,'home_region_verified':True,
             'account_budget_verified':False,'monthly_requests_verified':False,
             'subscription_plan':subscription_plan(sdk,config),
+            'iam_scope':iam_scope(sdk,config,identity,root,staging,instance),
             'reported_request_meter':request_usage(sdk,config),'instance_principal_verified':False,'writes':0,'allocation_performed':False}
 
 
@@ -254,6 +346,7 @@ def main():
                 'home_region_verified':value['home_region_verified'] is True,
                 'account_budget_verified':False,'monthly_requests_verified':False,
                 'subscription_plan':next((x for x in PLAN_RESULTS if value['subscription_plan']==x),'unverified'),
+                'iam_scope':next((x for x in SCOPE_RESULTS if value['iam_scope']==x),'unverified'),
                 'reported_request_meter':next((x for x in METER_RESULTS if value['reported_request_meter']==x),'unverified'),
                 'instance_principal_verified':False,'writes':0,'allocation_performed':False}
         print('REGISTERED_STORAGE_INVENTORY '+json.dumps(public,sort_keys=True))
