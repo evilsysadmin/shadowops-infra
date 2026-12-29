@@ -118,7 +118,7 @@ def bind(client, *, source, credential, custody, fence, origin=verify_origin):
         require(observed == predecessor, "pages-canonical-changed")
         config = fresh["deployment_configs"]["production"]["env_vars"]
         if pages.SAVE_KEY in config:
-            return {"binding": "present", "writes": 0, "authenticated_verified": False}
+            return {"binding": "present", "writes": 0, "authenticated_verified": False, "canonical_id":predecessor}
         require(set(config) == {pages.KEY}, "pages-binding-unverified")
         client.write("PATCH", pages.project_path(client), {
             "deployment_configs": {"production": {"env_vars": {
@@ -131,7 +131,7 @@ def bind(client, *, source, credential, custody, fence, origin=verify_origin):
                 == {pages.KEY, pages.SAVE_KEY}, "pages-readback-unverified")
         require(hmac.compare_digest(credential, custody()), "custody-changed")
         fence()
-        return {"binding": "created", "writes": 1, "authenticated_verified": False}
+        return {"binding": "created", "writes": 1, "authenticated_verified": False, "canonical_id":predecessor}
     except Blocked:
         raise
     except Exception:
@@ -224,9 +224,11 @@ def admitted(env, *, call=None, now=None, ancestry=None):
     game = call("repos/evilsysadmin/"+PROJECT)
     require(game.get("id") == backend.target(PROJECT)["source_repository_id"] and
             game.get("full_name") == "evilsysadmin/"+PROJECT and game.get("private") is False
-            and game.get("default_branch") == "main" and
-            call("repos/evilsysadmin/"+PROJECT+"/git/ref/heads/main")["object"]["sha"] == source,
-            "source-superseded")
+            and game.get("default_branch") == "main", "source-unverified")
+    newest = call("repos/evilsysadmin/"+PROJECT+"/git/ref/heads/main")["object"]["sha"]
+    # A queued/current *deployed* frontend can remain safe while newer art or
+    # UX revisions enter main. Never allow a changed backend contract.
+    require(backend_lineage(call,source,newest) is True,"source-superseded")
     run = call(prefix+"/actions/runs/"+dns_run)
     match = re.fullmatch(r"Registered backend DNS tactical-shadowops ([1-9][0-9]{0,18})",run.get("display_title",""))
     old = run.get("head_sha","")
@@ -292,7 +294,38 @@ def operate(env):
     require(owned is not None,"custody-unverified")
     def custody():return read_credential(vault,owned,fence)
     credential = custody()
-    return bind(pages.Client(env),source=source,credential=credential,custody=custody,fence=fence)
+    result=bind(pages.Client(env),source=source,credential=credential,custody=custody,fence=fence)
+    return result,expected
+
+
+def save_pin(env, result, expected):
+    """Only deployment metadata in the private job directory, never a secret."""
+    import os
+    from pathlib import Path
+    path=Path(env["RUNNER_TEMP"])/"tactical-relay-admission.json"
+    require(pages_inventory_id(result.get("canonical_id")),"pages-canonical-unverified")
+    with path.open("x",encoding="utf-8") as file:
+        os.chmod(path,0o400)
+        json.dump({"canonical_id":result["canonical_id"],"request":list(expected)},file)
+
+
+def recheck_publish(env, *, admit=admitted, make_client=pages.Client):
+    """The same canonical deployment still owns the pinned source: no downgrade."""
+    from pathlib import Path
+    path=Path(env["RUNNER_TEMP"])/"tactical-relay-admission.json"
+    require(path.is_file() and not path.is_symlink() and path.stat().st_size<=1024,"relay-pin-unverified")
+    pin=json.loads(path.read_bytes(),object_pairs_hook=unique)
+    expected=admit(env)
+    require(isinstance(pin,dict) and set(pin)=={"canonical_id","request"} and
+            pin["request"]==list(expected) and pages_inventory_id(pin["canonical_id"]),"relay-pin-unverified")
+    client=make_client(env)
+    project=pages.require_existing_binding(pages.require_private(client))
+    pages.audit_canonical_release(client,expected[2])
+    require(project.get("canonical_deployment",{}).get("id")==pin["canonical_id"] and
+            set(project["deployment_configs"]["production"]["env_vars"])=={pages.KEY,pages.SAVE_KEY},
+            "pages-canonical-changed")
+    require(admit(env)==expected,"admission-changed")
+    return True
 
 
 if __name__ == "__main__":
@@ -305,10 +338,14 @@ if __name__ == "__main__":
             admitted(os.environ)
             print("REGISTERED_EDGE_BIND_ADMITTED staging=true writes=0")
         elif sys.argv[1:] == ["bind"]:
-            result = operate(os.environ)
+            result,expected = operate(os.environ)
+            save_pin(os.environ,result,expected)
             state=result["binding"]
             require(state in ("created","present"),"binding-unverified")
             print("REGISTERED_EDGE_BIND_OK binding="+state+" staging=true authenticated_verified=false")
+        elif sys.argv[1:] == ["publish-fence"]:
+            require(recheck_publish(os.environ) is True,"pages-canonical-changed")
+            print("REGISTERED_EDGE_BIND_PUBLISH_FENCED")
         else:
             raise Blocked("owner-admission")
     except Exception:
