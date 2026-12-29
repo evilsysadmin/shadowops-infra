@@ -26,7 +26,9 @@ HOME = Path("/var/lib/shadowops-a1-runtime")
 LABEL = "io.shadowops.registered-offline-restore"
 CID = re.compile(r"[a-f0-9]{64}\Z")
 MEM = 768 * 1024**2
-TMPFS = {"/data/db": "rw,size=192m,uid=999,gid=999,mode=0700", "/data/configdb": "rw,size=8m,uid=999,gid=999,mode=0700", "/tmp": "rw,size=32m,uid=999,gid=999,mode=0700"}
+# Podman 4.9 rejects uid/gid tmpfs options. Sticky, private namespace-only
+# tmpfs lets the mapped non-root Mongo user create files without host binds.
+TMPFS = {"/data/db": "rw,noexec,nosuid,nodev,notmpcopyup,size=192m,mode=1777", "/data/configdb": "rw,noexec,nosuid,nodev,notmpcopyup,size=8m,mode=1777", "/tmp": "rw,noexec,nosuid,nodev,notmpcopyup,size=32m,mode=1777"}
 
 
 def require(ok, reason="registered-offline-restore-unverified"):
@@ -91,9 +93,9 @@ class Restorer:
         self.limits(row["State"]["Pid"],self.uid)
         # Observe the actual mount types in the container before sending BSON.
         mounts=self.cli("exec",name,"cat","/proc/self/mountinfo").decode().splitlines()
-        found={fields[4]: tail.split()[0] for line in mounts for prefix,tail in [line.split(" - ",1)] for fields in [prefix.split()]}
-        require(all(found.get(p)=="tmpfs" for p in TMPFS), "registered-restore-tmpfs-unverified")
-        require(found.get("/")=="overlay" or found.get("/")=="fuse-overlayfs" or found.get("/")=="fuse.fuse-overlayfs" or found.get("/")=="ext4", "registered-restore-root-unverified")
+        found={fields[4]: (tail.split()[0],fields[5].split(",")) for line in mounts for prefix,tail in [line.split(" - ",1)] for fields in [prefix.split()]}
+        require(all(found.get(p,(None,[]))[0]=="tmpfs" and set(("rw","nosuid","nodev","noexec"))<=set(found[p][1]) for p in TMPFS), "registered-restore-tmpfs-unverified")
+        require(found.get("/",(None,[]))[0] in ("overlay","fuse-overlayfs","fuse.fuse-overlayfs","ext4") and "ro" in found["/"][1], "registered-restore-root-unverified")
 
     def __call__(self, tx, rows):
         _,_,collection=backup.target(tx)
@@ -113,7 +115,7 @@ class Restorer:
         try:
             args=["run","-d","--pull=never","--name",name,"--label",LABEL+"="+nonce,"--network=none",
                   "--read-only","--read-only-tmpfs=false","--image-volume=ignore","--cap-drop=ALL","--security-opt=no-new-privileges",
-                  "--user=999:999","--memory=768m","--memory-swap=768m","--cpus=0.4","--pids-limit=96","--ulimit=core=0:0",
+                  "--user=999:999","--env=HOME=/tmp","--env=MONGOSH_DISABLE_TELEMETRY=1","--memory=768m","--memory-swap=768m","--cpus=0.4","--pids-limit=96","--ulimit=core=0:0",
                   "--log-driver=none","--timeout=180","--no-hosts","--entrypoint=mongod"]
             for path,opts in TMPFS.items():args += ["--tmpfs",path+":"+opts]
             self.cli(*args,iid,"--bind_ip","127.0.0.1","--port","27017","--dbpath","/data/db","--wiredTigerCacheSizeGB","0.25","--nounixsocket","--quiet")

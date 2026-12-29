@@ -10,7 +10,7 @@ import a1_component_package as pkg
 class Isolation(unittest.TestCase):
     def setUp(self):
         self.engine=restore.Restorer(1000,1000,"/home/runner",limits=Mock())
-        self.engine.cli=Mock(return_value=b"1 0 0:1 / / rw - overlay overlay rw\n2 1 0:2 / /tmp rw - tmpfs tmpfs rw\n3 1 0:3 / /data/db rw - tmpfs tmpfs rw\n4 1 0:4 / /data/configdb rw - tmpfs tmpfs rw\n")
+        self.engine.cli=Mock(return_value=b"1 0 0:1 / / ro - overlay overlay rw\n2 1 0:2 / /tmp rw,nosuid,nodev,noexec - tmpfs tmpfs rw\n3 1 0:3 / /data/db rw,nosuid,nodev,noexec - tmpfs tmpfs rw\n4 1 0:4 / /data/configdb rw,nosuid,nodev,noexec - tmpfs tmpfs rw\n")
         self.row={"HostConfig":{"NetworkMode":"none","ReadonlyRootfs":True,"Privileged":False},"NetworkSettings":{},"State":{"Running":True,"Pid":42},"Mounts":[]}
     def test_exact_isolated_tmpfs(self):
         self.engine.isolate(self.row,"fixture")
@@ -24,7 +24,7 @@ class Isolation(unittest.TestCase):
     def test_deny_unexpected_mount_or_disk(self):
         row={**self.row,"Mounts":[{"Type":"volume","Destination":"/data/db"}]}
         with self.assertRaises(pkg.Blocked):self.engine.isolate(row,"fixture")
-        self.engine.cli.return_value=self.engine.cli.return_value.replace(b"/data/db rw - tmpfs",b"/data/db rw - ext4")
+        self.engine.cli.return_value=self.engine.cli.return_value.replace(b"/data/db rw,nosuid,nodev,noexec - tmpfs",b"/data/db rw,nosuid,nodev,noexec - ext4")
         with self.assertRaises(pkg.Blocked):self.engine.isolate(self.row,"fixture")
 
 if __name__=="__main__":unittest.main()
