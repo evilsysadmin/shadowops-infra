@@ -160,8 +160,27 @@ class Admission(unittest.TestCase):
             run[key]=bad
             with self.assertRaises(edge.Blocked):self.admit()
             run[key]=before
-        self.rows[self.pre+"/issues/comments/777"]["body"]=self.rows[self.pre+"/issues/comments/777"]["body"].replace(SOURCE,"f"*40)
+        foreign="f"*40
+        self.rows[self.pre+"/issues/comments/777"]["body"]=self.rows[self.pre+"/issues/comments/777"]["body"].replace(SOURCE,foreign)
+        self.rows["repos/evilsysadmin/"+edge.PROJECT+"/compare/"+foreign+"..."+SOURCE+"?per_page=1"]={"status":"diverged"}
         with self.assertRaises(edge.Blocked):self.admit()
+    def test_frontend_descendant_requires_unchanged_complete_backend_tree(self):
+        old="3"*40
+        self.rows[self.pre+"/issues/comments/777"]["body"]=self.rows[self.pre+"/issues/comments/777"]["body"].replace(SOURCE,old)
+        pre="repos/evilsysadmin/"+edge.PROJECT
+        self.rows[pre+"/compare/"+old+"..."+SOURCE+"?per_page=1"]={
+            "status":"ahead","ahead_by":7,"behind_by":0,"base_commit":{"sha":old},"merge_base_commit":{"sha":old}}
+        fixture=[{"path":p,"mode":m,"type":kind,"sha":str(i+1)*40}
+                 for i,(p,(m,kind)) in enumerate(edge.API_TREE_PATHS.items())]
+        self.rows[pre+"/git/trees/"+old+"?recursive=1"]={"tree":fixture,"truncated":False}
+        current={"tree":[dict(r) for r in fixture]+[{"path":"public/new.webp","type":"blob","mode":"100644","sha":"f"*40}],"truncated":False}
+        self.rows[pre+"/git/trees/"+SOURCE+"?recursive=1"]=current
+        self.assertEqual(self.admit(),("456",self.infra,SOURCE,"555"))
+        current["truncated"]=True
+        with self.assertRaises(edge.Blocked):self.admit()
+        current["truncated"]=False
+        current["tree"][0]["sha"]="a"*40
+        with self.assertRaisesRegex(edge.Blocked,"backend-contract-changed"):self.admit()
     def test_disabled_gate_or_advanced_game_stops(self):
         self.env["SHADOWOPS_LOCKED_ONBOARDING_ENABLED"]=""
         with self.assertRaises(edge.Blocked):self.admit()

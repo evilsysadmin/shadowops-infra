@@ -145,6 +145,49 @@ def pages_inventory_id(value):
         return False
 
 
+# Exact Docker build inputs from the signed server Dockerfile and workflow.
+# The complete server subtree also captures Dockerfile-specific ignore rules,
+# additions/deletions and future changed runtime dependencies.
+API_TREE_PATHS={"server":("040000","tree"),".dockerignore":("100644","blob"),
+                "src/operativeRoster.js":("100644","blob"),
+                "src/operativeIdentity.js":("100644","blob"),
+                ".github/workflows/api.yml":("100644","blob")}
+
+
+def backend_lineage(call, backend_source, frontend_source):
+    """Allow front-end progress without an unverified backend revision change."""
+    import re
+    from staging_dispatch import SHA
+    require(all(isinstance(x,str) and SHA.fullmatch(x) for x in
+                (backend_source,frontend_source)),"backend-lineage-unverified")
+    if backend_source==frontend_source:return True
+    prefix="repos/evilsysadmin/"+PROJECT
+    compare=call(prefix+"/compare/"+backend_source+"..."+frontend_source+"?per_page=1")
+    require(compare.get("status")=="ahead" and type(compare.get("ahead_by")) is int
+            and compare["ahead_by"]>0 and compare.get("behind_by")==0
+            and compare.get("base_commit",{}).get("sha")==backend_source
+            and compare.get("merge_base_commit",{}).get("sha")==backend_source,
+            "backend-lineage-unverified")
+    def projection(source):
+        result=call(prefix+"/git/trees/"+source+"?recursive=1")
+        rows=result.get("tree")
+        require(result.get("truncated") is False and isinstance(rows,list) and len(rows)<=15000,
+                "backend-tree-unverified")
+        seen={}
+        for row in rows:
+            require(isinstance(row,dict) and isinstance(row.get("path"),str),"backend-tree-unverified")
+            path=row["path"]
+            if path not in API_TREE_PATHS:continue
+            require(path not in seen and (row.get("mode"),row.get("type"))==API_TREE_PATHS[path]
+                    and isinstance(row.get("sha"),str) and re.fullmatch(r"[a-f0-9]{40}",row["sha"]),
+                    "backend-tree-unverified")
+            seen[path]=row["sha"]
+        require(set(seen)==set(API_TREE_PATHS),"backend-tree-unverified")
+        return seen
+    require(projection(backend_source)==projection(frontend_source),"backend-contract-changed")
+    return True
+
+
 def admitted(env, *, call=None, now=None, ancestry=None):
     """Owner-only staging command, exact current main and prior DNS success."""
     import datetime as dt
@@ -196,8 +239,9 @@ def admitted(env, *, call=None, now=None, ancestry=None):
             and run.get("head_repository",{}).get("id") == dispatch.REPO_ID
             and journal.bot(run.get("actor")) and journal.bot(run.get("triggering_actor")), "dns-run-unverified")
     prior = owner_comment(match.group(1))
-    pattern = re.escape(f"/shadowops staging backend-dns-recover {PROJECT} {old} {source} ")+r"[1-9][0-9]{0,18}"
-    require(re.fullmatch(pattern,prior["body"]) is not None
+    pattern = re.escape(f"/shadowops staging backend-dns-recover {PROJECT} {old} ")+r"([0-9a-f]{40}) [1-9][0-9]{0,18}"
+    original = re.fullmatch(pattern,prior["body"])
+    require(original is not None
             and journal.moment(prior["created_at"]) <= journal.moment(run["created_at"])
             <= journal.moment(run["updated_at"]) <= instant
             and instant-journal.moment(run["updated_at"]) <= dt.timedelta(days=7), "dns-request-unverified")
@@ -210,6 +254,7 @@ def admitted(env, *, call=None, now=None, ancestry=None):
                     and row.get("base_commit",{}).get("sha")==a
                     and row.get("merge_base_commit",{}).get("sha")==a)
     require(ancestry(old,infra) is True,"dns-source-unverified")
+    require(backend_lineage(call,original.group(1),source) is True,"backend-lineage-unverified")
     jobs = call(prefix+"/actions/runs/"+dns_run+"/jobs?per_page=100")
     rows = jobs.get("jobs")
     require(isinstance(rows,list) and jobs.get("total_count") == len(rows) and len(rows)<100,
