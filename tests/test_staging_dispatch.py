@@ -139,6 +139,21 @@ class DispatchTests(unittest.TestCase):
                 d.dispatch(self.event,self.env,NOW,call)
             call.assert_not_called()
 
+    def test_registered_edge_bind_dispatch_owner_only_exact_dns_run(self):
+        body=f"/shadowops staging backend-edge-bind tactical-shadowops {INFRA} {IDENTITY} 12345"
+        self.event["comment"]["body"]=body
+        self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.REGISTERED_EDGE_BIND_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[mode]=save-bind","-f",f"inputs[source_sha]={IDENTITY}","-f","inputs[dns_run_id]=12345")
+        for bad in (body+" extra",body.replace("12345","abc"),body.replace("staging","production"),body.replace("tactical-shadowops","tactics-of-matthias")):
+            self.event["comment"]["body"]=bad
+            call=Mock()
+            with self.assertRaises(d.Blocked):
+                d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
     def test_registered_release_control_dispatch_only_fixed_operations(self):
         operation="challenge registered-tactics committed "+IDENTITY+" "+"a"*16
         body=f"/shadowops staging a1-registered-release {INFRA} {operation}"

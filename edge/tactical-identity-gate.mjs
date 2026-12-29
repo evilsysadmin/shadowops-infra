@@ -111,8 +111,10 @@ function seeOther(pathname,cookie){
 // answers 404 and the session never advertises the capability.
 export const SAVE_ORIGIN='https://tactical-api-staging.shadowops.dpdns.org';
 const SAVE_PATH='/api/tactical/save',SAVE_LIMIT=512*1024,SAVE_PROOF=/^tsc1_[A-Za-z0-9_-]{43}$/;
+// Initial activation is a read-only canary until real backup and restore are proven.
+const SAVE_WRITES_ENABLED=false;
 const saveReady=env=>typeof env.TACTICAL_SAVE_SERVICE_CREDENTIAL==='string'&&SAVE_PROOF.test(env.TACTICAL_SAVE_SERVICE_CREDENTIAL);
-const sessionBody=(claims,env)=>({subject:claims.sub,expires_at:claims.exp,identity:'tactical',...(saveReady(env)?{cloud_save:true}:{})});
+const sessionBody=(claims,env)=>({subject:claims.sub,expires_at:claims.exp,identity:'tactical',...(saveReady(env)?(SAVE_WRITES_ENABLED?{cloud_save:true}:{cloud_save_probe:true}):{})});
 async function relaySave(request,url,env,options){
  if(!['GET','PUT'].includes(request.method))throw new Denied(405);
  if(url.search)throw new Denied(400);
@@ -122,6 +124,7 @@ async function relaySave(request,url,env,options){
  if(!saveReady(env))return json({error:'not_found'},404);
  // The page says whose save it holds: another account's tab must not write here.
  if(request.headers.get('X-Tactical-Expected-Subject')!==claims.sub)throw new Denied(403);
+ if(put&&!SAVE_WRITES_ENABLED)throw new Denied(403);
  if(put&&request.headers.get('Content-Type')!=='application/json')throw new Denied(415);
  let body;
  if(put)try{body=await limitedBody(request.body,SAVE_LIMIT,413);}catch(error){throw error instanceof Denied?error:new Denied(400);}

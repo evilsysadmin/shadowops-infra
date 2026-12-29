@@ -1,5 +1,5 @@
 name: Tactical ShadowOps · protected staging delivery
-run-name: ${{ (inputs.mode == 'reconcile' || inputs.mode == 'verify') && inputs.request_id && format('Tactical {0} {1}', inputs.mode, inputs.request_id) || github.workflow }}
+run-name: ${{ (inputs.mode == 'reconcile' || inputs.mode == 'verify' || inputs.mode == 'save-bind') && inputs.request_id && format('Tactical {0} {1}', inputs.mode, inputs.request_id) || github.workflow }}
 on:
   pull_request:
     paths: ['.github/workflows/tactical-staging.yml', 'scripts/tactical_*.py', 'scripts/project_release_admission.py', 'scripts/project_release_manifest.py', 'scripts/project_protected_web_package.py', 'scripts/project_player_release_notes.py', 'scripts/project_pages_publish.py', 'tests/test_project_pages_publish.py', 'scripts/github_evidence_retry.py', 'tests/test_project_release_admission.py', 'scripts/project_release_promotion.py', 'tests/test_project_release_promotion.py', 'scripts/project_onboarding.py', 'config/projects/**', 'config/release-sources/**', 'config/identity/platform-contract.json', 'scripts/project_pages_inventory.py', 'scripts/project_pages_provision.py', 'edge/tactical-identity-gate.mjs', 'edge/tactical-save-relay.fragment.mjs', 'edge/protected-web-identity-gate.template.mjs', 'scripts/project_identity_worker.py', 'tests/project-identity-worker.test.mjs', 'tests/*tactical*', 'docs/tactical-staging.md']
@@ -12,7 +12,7 @@ on:
       mode:
         description: Release to existing staging, explicit activation/reconcile, force publish, or read-only verify
         type: choice
-        options: [publish, verify, reconcile, release]
+        options: [publish, verify, reconcile, release, save-bind]
         default: release
         required: true
       expected_sha:
@@ -25,6 +25,14 @@ on:
         required: false
       request_id:
         description: Optional correlation ID for the local onboarding operator
+        type: string
+        required: false
+      infra_sha:
+        description: Exact Infra SHA for owner-only save relay activation
+        type: string
+        required: false
+      dns_run_id:
+        description: Exact successful registered DNS recovery run for save relay activation
         type: string
         required: false
       recovery_from:
@@ -61,15 +69,20 @@ jobs:
       - run: python3 -m unittest discover -s tests -p 'test_tactical*.py' -v
       - run: python3 -m unittest discover -s tests -p test_project_release_promotion.py -v
       - run: python3 -m unittest discover -s tests -p test_project_pages_publish.py -v
-      - run: node --test tests/tactical-identity-gate.test.mjs tests/project-identity-worker.test.mjs
+      - run: node --test tests/tactical-identity-gate.test.mjs tests/project-identity-worker.test.mjs portal/tests/registered-auth-browser.test.mjs
   publish:
     needs: contracts
     outputs:
       recovery_candidate: ${{ steps.infra_fence.outputs.fresh_infra_sha }}
       recovery_source: ${{ steps.source.outputs.sha }}
+      relay_source: ${{ steps.admit.outputs.source_sha }}
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      issues: read
     environment:
       name: staging
       url: https://staging.tactical.shadowops.dpdns.org/
@@ -100,8 +113,17 @@ jobs:
           RECOVERY_SOURCE_SHA: ${{ inputs.recovery_source_sha }}
           QUEUED_SOURCE_SHA: ${{ inputs.source_sha }}
           MODE: ${{ inputs.mode }}
+          RELAY_INFRA_SHA: ${{ inputs.infra_sha }}
+          DNS_RUN_ID: ${{ inputs.dns_run_id }}
         run: |
           set -euo pipefail
+          if [[ "$MODE" == save-bind ]]; then
+            [[ "$REQUEST_ID" =~ ^[1-9][0-9]{0,18}$ && "$RELAY_INFRA_SHA" == "$GITHUB_SHA" && "$DNS_RUN_ID" =~ ^[1-9][0-9]{0,18}$ ]]
+            [[ "$GITHUB_ACTOR" == 'github-actions[bot]' && "$GITHUB_TRIGGERING_ACTOR" == 'github-actions[bot]' && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+            [[ "$QUEUED_SOURCE_SHA" =~ ^[a-f0-9]{40}$ && -z "$RECOVERY_FROM$RECOVERY_INFRA_SHA$RECOVERY_SOURCE_SHA" ]]
+            exit 0
+          fi
+          [[ -z "${DNS_RUN_ID:-}${RELAY_INFRA_SHA:-}" ]]
           [[ -z "$REQUEST_ID" || "$REQUEST_ID" =~ ^[a-f0-9]{32}$ ]]
           [[ -z "$QUEUED_SOURCE_SHA" || ( "$MODE" == release && "$QUEUED_SOURCE_SHA" =~ ^[a-f0-9]{40}$ ) ]]
           if [[ -n "$RECOVERY_FROM" || -n "$RECOVERY_INFRA_SHA" || -n "$RECOVERY_SOURCE_SHA" ]]; then
@@ -117,6 +139,7 @@ jobs:
           GH_TOKEN: ${{ secrets.TACTICAL_SOURCE_READ_TOKEN }}
           RECOVERY_SOURCE_SHA: ${{ inputs.recovery_source_sha }}
           QUEUED_SOURCE_SHA: ${{ inputs.source_sha }}
+          MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
           test -n "$GH_TOKEN" || { echo "TACTICAL_SOURCE_READ_TOKEN missing (private repository)"; exit 1; }
@@ -128,12 +151,25 @@ jobs:
           }
           if [[ -n "$QUEUED_SOURCE_SHA" ]]; then
             if [[ "$QUEUED_SOURCE_SHA" != "$sha" ]]; then
+              [[ "${MODE:-}" != save-bind ]] || { echo 'TACTICAL_SAVE_BIND_SOURCE_SUPERSEDED' >&2; exit 1; }
               ancestor="$(gh api "repos/evilsysadmin/tactical-shadowops/compare/$QUEUED_SOURCE_SHA...$sha?per_page=1" --jq ".status == \"ahead\" and .ahead_by > 0 and .behind_by == 0 and .base_commit.sha == \"$QUEUED_SOURCE_SHA\" and .merge_base_commit.sha == \"$QUEUED_SOURCE_SHA\"")"
               [[ "$ancestor" == true ]] || { echo 'TACTICAL_QUEUED_SOURCE_NOT_IN_MAIN' >&2; exit 1; }
             fi
             sha="$QUEUED_SOURCE_SHA"
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Admit exact owner staging relay activation after DNS recovery
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'save-bind'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          DNS_RUN_ID: ${{ inputs.dns_run_id }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+          PROJECT: tactical-shadowops
+          SHADOWOPS_LOCKED_ONBOARDING_ENABLED: ${{ vars.SHADOWOPS_LOCKED_ONBOARDING_ENABLED }}
+        run: python3 -B scripts/tactical_registered_edge_binding.py admit
       - id: decide
         name: Reconcile current staging or dedicated first activation
         env:
@@ -143,6 +179,10 @@ jobs:
         run: |
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$MODE" == "verify" ]]; then
             echo 'publish=false' >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$MODE" == "save-bind" ]]; then
+            test -z "$EXPECTED_SHA"
+            echo 'publish=true' >> "$GITHUB_OUTPUT"
+            echo 'reason=relay' >> "$GITHUB_OUTPUT"
           elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$MODE" == "publish" ]]; then
             test -z "$EXPECTED_SHA" || { echo "expected_sha is verify-only"; exit 1; }
             echo 'publish=true' >> "$GITHUB_OUTPUT"
@@ -231,7 +271,7 @@ jobs:
           try:
               proof = shared.admit(reader, os.environ["SOURCE_SHA"], policy)
           except shared.AdmissionDeferred as exc:
-              if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and os.environ.get("MODE") == "publish":
+              if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and os.environ.get("MODE") in ("publish","save-bind"):
                   raise
               print("TACTICAL_RELEASE_DEFERRED " + type(exc).__name__ + ": " + str(exc))
               with open(os.environ["GITHUB_OUTPUT"], "a") as out:
@@ -240,7 +280,7 @@ jobs:
           keys = ("source_sha", "run_id", "artifact_id", "artifact_digest")
           outputs = "".join(f"{key}={proof[key]}\n" for key in keys)
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              out.write("admitted=true\npromotion=false\n" + outputs)
+              out.write("admitted=true\npromotion=" + ("relay" if os.environ.get("MODE") == "save-bind" else "false") + "\n" + outputs)
           print("TACTICAL_STRICT_RELEASE_ADMITTED " + " ".join(f"{key}={proof[key]}" for key in keys))
           PY
       - if: steps.admit.outputs.admitted == 'true'
@@ -250,7 +290,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$PROMOTION" in
-            true|refresh) python3 scripts/tactical_staging_publish.py existing-ready ;;
+            true|refresh|relay) python3 scripts/tactical_staging_publish.py existing-ready ;;
             false)
               python3 -m pip install --disable-pip-version-check 'oci==2.185.2'
               python3 scripts/tactical_staging_publish.py identity-ready
@@ -273,7 +313,7 @@ jobs:
           case "$PROMOTION" in
             true) python3 scripts/tactical_promotion_publish.py fence ;;
             refresh) python3 scripts/tactical_worker_refresh_publish.py fence ;;
-            false) test "$(gh api repos/evilsysadmin/tactical-shadowops/commits/main --jq .sha)" = "$SOURCE_SHA" ;;
+            false|relay) test "$(gh api repos/evilsysadmin/tactical-shadowops/commits/main --jq .sha)" = "$SOURCE_SHA" ;;
             *) exit 1 ;;
           esac
       - if: steps.admit.outputs.admitted == 'true'
@@ -297,6 +337,20 @@ jobs:
           if [[ "$PROMOTION" == "false" ]]; then
             python3 scripts/tactical_staging_publish.py bind
           fi
+      - if: steps.admit.outputs.admitted == 'true' && steps.admit.outputs.promotion == 'relay'
+        name: Bind only existing registered staging Vault save credential
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          SOURCE_SHA: ${{ steps.admit.outputs.source_sha }}
+          DNS_RUN_ID: ${{ inputs.dns_run_id }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+          PROJECT: tactical-shadowops
+          SHADOWOPS_LOCKED_ONBOARDING_ENABLED: ${{ vars.SHADOWOPS_LOCKED_ONBOARDING_ENABLED }}
+        run: |
+          python3 -m pip install --disable-pip-version-check 'oci==2.185.2'
+          python3 -B scripts/tactical_registered_edge_binding.py bind
       - if: steps.admit.outputs.admitted == 'true'
         name: Publish reviewed protected candidate
         env:
@@ -311,7 +365,7 @@ jobs:
           case "$PROMOTION" in
             true) python3 scripts/tactical_promotion_publish.py fence ;;
             refresh) python3 scripts/tactical_worker_refresh_publish.py fence ;;
-            false) test "$(gh api repos/evilsysadmin/tactical-shadowops/commits/main --jq .sha)" = "$SOURCE_SHA" ;;
+            false|relay) test "$(gh api repos/evilsysadmin/tactical-shadowops/commits/main --jq .sha)" = "$SOURCE_SHA" ;;
             *) exit 1 ;;
           esac
           GH_TOKEN="$INFRA_GH_TOKEN" python3 scripts/tactical_infra_revision.py
@@ -331,7 +385,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$PROMOTION" in
-            true|refresh) python3 scripts/tactical_staging_publish.py existing-ready ;;
+            true|refresh|relay) python3 scripts/tactical_staging_publish.py existing-ready ;;
             false) python3 scripts/tactical_staging_publish.py identity-probe ;;
             *) exit 1 ;;
           esac
@@ -394,6 +448,34 @@ jobs:
           python3 scripts/tactical_staging_publish.py smoke-guest
           python3 scripts/tactical_staging_publish.py release-verify "$expected"
           printf 'TACTICAL_ONBOARD_VERIFIED source_sha=%s\n' "$expected"
+
+  relay-browser:
+    needs: publish
+    if: >-
+      needs.publish.result == 'success' && github.event_name == 'workflow_dispatch' &&
+      inputs.mode == 'save-bind' && needs.publish.outputs.relay_source == inputs.source_sha &&
+      github.repository == 'evilsysadmin/shadowops-infra' && github.repository_id == '1421049151' &&
+      github.ref == 'refs/heads/main' && github.actor == 'github-actions[bot]' &&
+      github.triggering_actor == 'github-actions[bot]' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: staging
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: bash scripts/install_pawn_presence_browser.sh browser
+      - name: Verify the fixed synthetic account with the new relay (GET only)
+        env:
+          PORTAL_TEST_USERNAME: ${{ secrets.PORTAL_E2E_USERNAME }}
+          PORTAL_TEST_PASSWORD: ${{ secrets.PORTAL_E2E_PASSWORD }}
+          SOURCE_SHA: ${{ needs.publish.outputs.relay_source }}
+        run: node portal/scripts/tactical-relay-browser.mjs
 
   recover-infra-revision:
     name: Request one fresh Tactical release after Infra contention

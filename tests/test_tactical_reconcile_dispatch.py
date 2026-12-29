@@ -28,7 +28,7 @@ class ReconcileDispatchTests(unittest.TestCase):
             return result.returncode, out.read_text() if out.exists() else ""
 
     def test_reconcile_uses_idempotent_plan(self):
-        self.assertIn("options: [publish, verify, reconcile, release]", WORKFLOW.read_text())
+        self.assertIn("options: [publish, verify, reconcile, release, save-bind]", WORKFLOW.read_text())
         self.assertEqual(self.decision("workflow_dispatch", "reconcile"), (0, "auto-plan\n"))
         self.assertEqual(self.decision("workflow_dispatch", "release"), (0, "existing-only\n"))
         self.assertEqual(self.decision("schedule", ""), (0, "existing-only\n"))
@@ -121,7 +121,9 @@ class ReconcileDispatchTests(unittest.TestCase):
             "      - name: Verify reconciled protected Tactical release", 1)
         steps = [line.strip() for line in downstream.splitlines() if line.startswith("      - ")]
         self.assertTrue(steps)
-        self.assertTrue(all(step == "- if: steps.admit.outputs.admitted == 'true'" for step in steps))
+        self.assertTrue(all(step in ("- if: steps.admit.outputs.admitted == 'true'",
+                "- if: steps.admit.outputs.admitted == 'true' && steps.admit.outputs.promotion == 'relay'") for step in steps))
+        self.assertIn("- if: steps.admit.outputs.admitted == 'true' && steps.admit.outputs.promotion == 'relay'",steps)
         audit, _ = audit.split("\n  recover-infra-revision:", 1)
         self.assertIn("inputs.mode == 'reconcile' && inputs.request_id != ''", audit)
         self.assertIn("tactical_staging_publish.py smoke-guest", audit)
