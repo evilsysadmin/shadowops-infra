@@ -3,7 +3,8 @@
 
 No command submission, provider change, secret fetch, runtime mutation or DNS.
 The instance, command name, original run/request, source and exact command
-text are bound independently before its finite result can cross the log.
+text are bound independently before a root receipt is trusted. When only
+authenticated command metadata matches, report finite diagnostics, not proof.
 """
 import datetime as dt
 import base64
@@ -134,9 +135,11 @@ def read_result(client,host,original,prior_infra,source,digest,lower,upper,*,has
     # Accept only equivalent encodings of the exact fixed bytes (or their
     # cryptographic checksum when text is absent). Never accept a mismatch
     # just because the command name and instance match.
-    if text not in candidates and text not in encoded and not (not text and isinstance(digest_value,str) and digest_value in hashes):
+    verified=text in candidates or text in encoded or (not text and isinstance(digest_value,str) and digest_value in hashes)
+    binding='exact'
+    if not verified:
         form='missing' if not digest_value else 'hex' if isinstance(digest_value,str) and re.fullmatch(r'[0-9a-f]{64}',digest_value) else 'base64' if isinstance(digest_value,str) and re.fullmatch(r'[A-Za-z0-9+/]{43}=',digest_value) else 'other'
-        raise prepare.Blocked('command-text-unverified-'+('present' if text else 'absent')+'-hash-'+form)
+        binding=('present' if text else 'absent')+'-hash-'+form
     execution=client.get_instance_agent_command_execution(instance_agent_command_id=identifier,instance_id=instance).data
     require(getattr(execution,'instance_agent_command_id',None)==identifier and getattr(execution,'instance_id',None)==instance
         and getattr(execution,'display_name',None)=='registered-backend-first-'+original
@@ -147,17 +150,19 @@ def read_result(client,host,original,prior_infra,source,digest,lower,upper,*,has
     # Never emit raw provider content, command ID, secret, or arbitrary error.
     # A prior root receipt is historical, not permission to publish DNS.
     result={'state':state,'exit_code':exit_code if type(exit_code) is int and 0<=exit_code<=255 else None,
-            'text_present':isinstance(raw,str) and bool(raw.strip()),'root_receipt':'unverified','reason':'not-verified'}
+            'text_present':isinstance(raw,str) and bool(raw.strip()),'command_text_verified':bool(verified),
+            'command_binding':binding,'root_receipt':'unverified','reason':'not-verified'}
     if state in prepare.TERMINAL:
         try:
             start.exact_receipt(state,content,prior_infra,source,digest)
         except prepare.Blocked as exc:
             if str(exc) in prepare.FIRST_BLOCK_REASONS:
-                result.update(root_receipt='blocked',reason=str(exc))
+                result.update(root_receipt='blocked' if verified else 'diagnostic-blocked',reason=str(exc))
         except (ValueError,TypeError):
             pass
         else:
-            result.update(root_receipt='verified-at-execution',reason='none')
+            result.update(root_receipt='verified-at-execution' if verified else 'matching-output-unverified-command',
+                          reason='none' if verified else 'not-verified')
     return result
 
 
@@ -181,15 +186,20 @@ def public_observation(result):
     # environment-derived identifiers. Output exclusively selected constants,
     # after checking the exact finite schema and non-mutation flags.
     expected={'request_id','first_run_id','first_request_id','infra_sha','source_sha','project','environment',
-              'state','exit_code','text_present','root_receipt','reason','writes','runtime_current_verified','publication_authorized'}
+              'state','exit_code','text_present','command_text_verified','command_binding','root_receipt','reason','writes','runtime_current_verified','publication_authorized'}
     require(isinstance(result,dict) and set(result)==expected and result['project']==PROJECT
         and result['environment']=='staging' and type(result['writes']) is int and result['writes']==0
         and result['runtime_current_verified'] is False and result['publication_authorized'] is False,
         'first-observe-receipt-unverified')
     state=next((v for v in RECEIPT_STATES if v==result['state']),None)
-    receipt=next((v for v in ('unverified','blocked','verified-at-execution') if v==result['root_receipt']),None)
+    receipt=next((v for v in ('unverified','blocked','verified-at-execution','diagnostic-blocked','matching-output-unverified-command') if v==result['root_receipt']),None)
     reason=next((v for v in ('not-verified','none',*prepare.FIRST_BLOCK_REASONS) if v==result['reason']),None)
-    require(state is not None and receipt is not None and reason is not None
+    binding=next((v for v in ('exact',*(a+'-hash-'+b for a in ('present','absent') for b in ('missing','hex','base64','other')))
+                  if v==result['command_binding']),None)
+    require(state is not None and receipt is not None and reason is not None and binding is not None
+        and type(result['command_text_verified']) is bool and result['command_text_verified']==(binding=='exact')
+        and (receipt not in ('blocked','verified-at-execution') or binding=='exact')
+        and (receipt not in ('diagnostic-blocked','matching-output-unverified-command') or binding!='exact')
         and type(result['text_present']) is bool,'first-observe-receipt-unverified')
     exit_code=None
     if result['exit_code'] is not None:
@@ -198,7 +208,8 @@ def public_observation(result):
         require(exit_code is not None,'first-observe-receipt-unverified')
     project='tactical-shadowops' if PROJECT=='tactical-shadowops' else 'tactics-of-matthias'
     return {'project':project,'environment':'staging','state':state,'exit_code':exit_code,
-            'text_present':True if result['text_present'] else False,'root_receipt':receipt,'reason':reason,
+            'text_present':True if result['text_present'] else False,'command_text_verified':binding=='exact',
+            'command_binding':binding,'root_receipt':receipt,'reason':reason,
             'writes':0,'runtime_current_verified':False,'publication_authorized':False}
 
 
