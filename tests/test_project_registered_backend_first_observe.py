@@ -42,7 +42,7 @@ class ObserveTests(unittest.TestCase):
 
     def test_empty_output_is_unknown_not_replay_authorization(self):
         client,_,_,_=self.fixture()
-        self.assertEqual(self.read(client),{'state':'FAILED','exit_code':1,'text_present':False,'root_receipt':'unverified','reason':'not-verified'})
+        self.assertEqual(self.read(client),{'state':'FAILED','exit_code':1,'text_present':False,'command_text_verified':True,'command_binding':'exact','root_receipt':'unverified','reason':'not-verified'})
 
     def test_only_exact_known_marker_passes(self):
         client,_,_,_=self.fixture(raw=p.FIRST_BLOCK_PREFIX+'runtime-bundle-unverified')
@@ -57,13 +57,14 @@ class ObserveTests(unittest.TestCase):
         self.assertEqual(self.read(client)['root_receipt'],'verified-at-execution')
 
     def test_wrong_command_or_duplicate_or_unknown_pagination_never_reads_output(self):
-        for kind in ('wrong-text','wrong-host','duplicate','wrong-name','wrong-time'):
+        for kind in ('wrong-host','duplicate','wrong-name','wrong-time','wrong-command-time','wrong-compartment'):
             client,cmd,exe,summary=self.fixture()
-            if kind=='wrong-text':cmd.content.source.text='PRIVATE_FIXTURE'
             if kind=='wrong-host':cmd.target.instance_id='foreign'
             if kind=='duplicate':client.list_instance_agent_command_executions.return_value.data=[summary,summary]
             if kind=='wrong-name':summary.display_name='registered-backend-first-82'
             if kind=='wrong-time':summary.time_created=HIGH+dt.timedelta(seconds=1)
+            if kind=='wrong-command-time':cmd.time_created=HIGH+dt.timedelta(seconds=1)
+            if kind=='wrong-compartment':cmd.compartment_id='foreign'
             with self.assertRaises(p.Blocked):self.read(client)
             client.get_instance_agent_command_execution.assert_not_called()
         client,_,_,_=self.fixture()
@@ -73,12 +74,12 @@ class ObserveTests(unittest.TestCase):
     def test_public_projection_never_serializes_secret_bearing_identifiers_or_unknown_fields(self):
         value={'request_id':'PRIVATE_FIXTURE','first_run_id':'PRIVATE_FIXTURE','first_request_id':'PRIVATE_FIXTURE',
                'infra_sha':'PRIVATE_FIXTURE','source_sha':'PRIVATE_FIXTURE','project':p.PROJECT,'environment':'staging',
-               'state':'FAILED','exit_code':1,'text_present':False,'root_receipt':'unverified','reason':'not-verified',
+               'state':'FAILED','exit_code':1,'text_present':False,'command_text_verified':True,'command_binding':'exact','root_receipt':'unverified','reason':'not-verified',
                'writes':0,'runtime_current_verified':False,'publication_authorized':False}
         result=o.public_observation(value)
         self.assertNotIn('PRIVATE_FIXTURE',str(result));self.assertNotIn('request_id',result)
         self.assertEqual(result['state'],'FAILED');self.assertEqual(result['exit_code'],1)
-        for bad in ({'extra':'PRIVATE_FIXTURE'},{'state':'PRIVATE_FIXTURE'},{'reason':'PRIVATE_FIXTURE'},{'exit_code':True},{'publication_authorized':True}):
+        for bad in ({'extra':'PRIVATE_FIXTURE'},{'state':'PRIVATE_FIXTURE'},{'reason':'PRIVATE_FIXTURE'},{'exit_code':True},{'publication_authorized':True},{'command_binding':'PRIVATE_FIXTURE'},{'command_text_verified':False},{'root_receipt':'diagnostic-blocked'}):
             with self.assertRaises(p.Blocked):o.public_observation({**value,**bad})
 
     def test_exact_base64_transport_and_checksum_encodings(self):
@@ -93,9 +94,28 @@ class ObserveTests(unittest.TestCase):
                 cmd.content.source.text_sha256=checksum.hexdigest() if form=='sha256-hex' else base64.b64encode(checksum.digest()).decode('ascii')
             self.assertEqual(self.read(client)['state'],'FAILED')
         client,cmd,_,_=self.fixture();cmd.content.source.text='PRIVATE_FIXTURE';cmd.content.source.text_sha256='f'*64
-        with self.assertRaisesRegex(p.Blocked,'^command-text-unverified-present-hash-hex$'):
-            self.read(client)
-        client.get_instance_agent_command_execution.assert_not_called()
+        result=self.read(client)
+        self.assertEqual(result['command_binding'],'present-hash-hex')
+        self.assertFalse(result['command_text_verified'])
+        self.assertEqual(result['root_receipt'],'unverified')
+
+    def test_metadata_only_diagnostics_do_not_verify_root_receipt(self):
+        receipt={'schema_version':1,'project':p.PROJECT,'environment':'staging','infra_sha':OLD,'source_sha':SOURCE,
+                 'digest':DIGEST,'api_ready':True,'tunnel_running':True,'publication_verified':False}
+        client,cmd,_,_=self.fixture(state='SUCCEEDED',raw='REGISTERED_BACKEND_FIRST_RECEIPT '+json.dumps(receipt),exit_code=0)
+        cmd.content.source.text='PRIVATE_FIXTURE'
+        result=self.read(client)
+        self.assertEqual(result['command_binding'],'present-hash-missing')
+        self.assertFalse(result['command_text_verified'])
+        self.assertEqual(result['root_receipt'],'matching-output-unverified-command')
+        client,cmd,_,_=self.fixture(raw=p.FIRST_BLOCK_PREFIX+'runtime-bundle-unverified')
+        cmd.content.source.text='PRIVATE_FIXTURE'
+        result=self.read(client)
+        self.assertEqual(result['root_receipt'],'diagnostic-blocked')
+        self.assertEqual(result['reason'],'runtime-bundle-unverified')
+        client,cmd,_,_=self.fixture(raw='PRIVATE_FIXTURE')
+        cmd.content.source.text='PRIVATE_FIXTURE'
+        self.assertEqual(self.read(client)['root_receipt'],'unverified')
 
     def test_owner_and_original_run_bound(self):
         project=p.PROJECT;url=f'https://api.github.com/repos/{d.REPO}/issues/8'

@@ -122,7 +122,10 @@ completed first run, resolves the fixed A1, lists only bounded command
 execution metadata in the original run's time interval, and requires exactly
 one matching command. It fetches that command and checks its instance,
 original immutable source/digest, reviewed script bytes (legacy or bounded
-transport) and wrapper hash before reading the execution result. See the
+transport) and wrapper hash before trusting a root receipt. If the unique
+authenticated command metadata matches but OCI cannot prove the script bytes,
+it reads only finite diagnostic status/exit code and known markers. Such a
+result explicitly has command_text_verified=false, never a verified receipt. See the
 [OCI read APIs](https://docs.oracle.com/en-us/iaas/tools/python/latest/api/compute_instance_agent/client/oci.compute_instance_agent.ComputeInstanceAgentClient.html).
 No new OCI command, Atlas/Cloudflare call, DNS, raw output or provider
 identifier is emitted. A historical root receipt does not prove that the
@@ -139,7 +142,11 @@ again against that state. The first historical recovery
 [52415976152](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52415976152)
 found the scoped command but could not verify its returned command text.
 The observer now also recognizes equivalent exact Base64 encodings of the
-fixed bytes and SHA-256 checksum, never a mismatch.
+fixed bytes and SHA-256 checksum, never a mismatch. Recovery
+[52417528615](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52417528615)
+still found present mismatching text without a checksum. The diagnostic-only
+path reports that binding separately, even if the historical output resembles
+a successful receipt. That is not independent image or publication proof.
 
 When the existing registered host plan is blocked specifically by existing
 Tactical state, it can now issue an independently bounded nonprivileged
