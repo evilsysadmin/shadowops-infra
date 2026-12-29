@@ -253,6 +253,21 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaises(d.Blocked):verify(context={**env,"GITHUB_ACTOR":"evilsysadmin"})
         with self.assertRaises(d.Blocked):verify(comment={**self.current_comment,"body":body+" extra"})
 
+    def test_backup_inventory_dispatch_exact_main_only(self):
+        body=f"/shadowops staging a1-staging-backup-inventory {INFRA}"
+        self.event["comment"]["body"]=body
+        self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.CAPACITY_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[probe]=staging-backup-inventory")
+        for bad in (body+" extra",body.replace("staging","production"),body.replace(INFRA,IDENTITY)):
+            self.event["comment"]["body"]=bad
+            call=Mock()
+            with self.assertRaises(d.Blocked):
+                d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
     def test_shared_gate_pilot_dispatch_fixed_no_mutation(self):
         body=f"/shadowops staging a1-staging-shared-gate-pilot {INFRA}"
         self.event["comment"]["body"]=body;self.current_comment["body"]=body
