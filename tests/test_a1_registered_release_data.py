@@ -26,6 +26,7 @@ class DataTest(unittest.TestCase):
         self.raw=data.encode(self.tx)
         self.backup={"transaction":self.tx["id"],"release":self.tx["predecessor"],
             "scope":"tactical-shadowops","backup_sha256":DIGEST,"restored_sha256":DIGEST,
+            "ciphertext_sha256":"sha256:"+"e"*64,"remote_readback_verified":True,"retention_rule_observed":True,
             "created_at":(NOW-timedelta(hours=1)).isoformat().replace("+00:00","Z"),
             "retained_until":(NOW+timedelta(days=8)).isoformat().replace("+00:00","Z"),
             "custody_verified":True,"restore_verified":True,"scope_isolated":True}
@@ -86,7 +87,7 @@ class DataTest(unittest.TestCase):
                             ("created_at","2026-12-29T00:01:00Z"),
                             ("retained_until","2026-12-30T00:00:00Z"),
                             ("restore_verified",1),("scope_isolated",False),
-                            ("custody_verified",False),("scope","synthetic")):
+                            ("custody_verified",False),("remote_readback_verified",False),("retention_rule_observed",False),("ciphertext_sha256","invalid"),("scope","synthetic")):
             with self.subTest(field=field):
                 with self.assertRaises(pkg.Blocked):self.admit(read_backup=lambda _: {**self.backup,field:value})
         with self.assertRaises(pkg.Blocked):self.admit(read_backup=lambda _:True)

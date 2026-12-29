@@ -119,14 +119,17 @@ def backup_matches(row, tx, now):
     by the actual private reader; no fixture evidence may be admitted here.
     """
     if not gate.keys(row, ("transaction", "release", "scope", "backup_sha256",
-                           "created_at", "retained_until", "restored_sha256",
-                           "custody_verified", "restore_verified", "scope_isolated")):
+                           "created_at", "retained_until", "restored_sha256", "ciphertext_sha256",
+                           "custody_verified", "restore_verified", "scope_isolated",
+                           "remote_readback_verified", "retention_rule_observed")):
         return False
     if not (row["transaction"] == tx["id"] and row["release"] == tx["predecessor"]
             and row["scope"] == registered.LANES[tx["lane"]]
             and isinstance(row["backup_sha256"], str) and pkg.HASH.fullmatch(row["backup_sha256"])
             and row["restored_sha256"] == row["backup_sha256"]
-            and all(row[k] is True for k in ("custody_verified", "restore_verified", "scope_isolated"))
+            and isinstance(row["ciphertext_sha256"], str) and pkg.HASH.fullmatch(row["ciphertext_sha256"])
+            and all(row[k] is True for k in ("custody_verified", "restore_verified", "scope_isolated",
+                                               "remote_readback_verified", "retention_rule_observed"))
             and isinstance(now, datetime) and now.tzinfo == timezone.utc):
         return False
     try:

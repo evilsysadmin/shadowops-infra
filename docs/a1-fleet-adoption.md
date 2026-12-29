@@ -610,3 +610,29 @@ only provider metadata, not effective privileges, snapshot/restore, external
 retention, or authorization to deploy. No live preparation or backup is
 performed by this draft. The common operator must still perform authenticated
 scope, private restore and retention verification before any stateful switch.
+
+### Registered backup remote custody (candidate, not installed)
+
+The fixed private OCI bucket reserved for this contract is
+`shadowops-staging-registered-backups`. Its existence, compartment, IAM scope
+and account free capacity **are not established**. The operator must first
+verify those facts using its existing instance principal. The adapter does not
+create a bucket, create or lock a retention rule, create public links, delete
+objects, or use a production bucket. It checks private Standard storage,
+disabled versioning, exact ownership labels and no pre-authenticated links;
+a bounded complete inventory must fit a 256 MiB/256 object dedicated budget.
+This local cap alone is not proof of account-wide Always Free eligibility.
+A separately verified account budget is mandatory for each new PUT.
+
+Only authenticated ciphertext for an exact staging transaction can be uploaded
+to its fixed lane/transaction name. The PUT uses If-None-Match: * and no
+automatic retries; an ambiguous response stops and a later check may recover
+only the exact existing object. A full bounded GET compares the ciphertext,
+not merely metadata. The provider's object last-modified timestamp and an
+observed eight-day retention rule must support the backup's claimed expiry
+(at least seven days remaining); both policy and inventory are rechecked.
+No permanently locked retention policy is introduced by this work.
+The common release gate now requires remote readback and observed retention,
+as well as the independently isolated local restore with matching ciphertext
+and logical digest. Local-only or metadata-only evidence cannot admit a live
+stateful release. No real backup has left the A1 in this draft.
