@@ -36,7 +36,7 @@ def require(ok,reason="root-policy-control-unverified"):
 
 def parse(args):
     require(isinstance(args,(list,tuple)) and 2<=len(args)<=4 and all(isinstance(a,str) for a in args),"bad-root-policy-command")
-    if args[0]=="status":require(len(args)==2 and HASH.fullmatch(args[1]),"bad-root-policy-command")
+    if args[0] in ("status","recover"):require(len(args)==2 and HASH.fullmatch(args[1]),"bad-root-policy-command")
     else:require(args[0]=="apply" and len(args)==4 and SHA.fullmatch(args[1]) and HASH.fullmatch(args[2])
                  and HASH.fullmatch(args[3]) and args[2]!=args[3],"bad-root-policy-command")
     return tuple(args)
@@ -114,6 +114,14 @@ def run(args,transition,package):
                         "installed_manifest_sha256":transition.digest(previous["manifest.json"])}
             return {"status":transition.recovery_state(LIB,stage,intent,0),
                     "installed_manifest_sha256":transition.digest(previous["manifest.json"])}
+    if action=="recover":
+        # Only root-created, previously admitted pending intent may be
+        # recovered. Always roll back; a committed policy cannot be reverted
+        # with this command. No signature or source fetch can promote here.
+        with transition.generation_guard(lock,0,exclusive=True),exclusive_existing(STATE/"lock"),exclusive_existing(GUARD):
+            result=transition.recover_prepared(LIB,stage,intent,0,idle=lambda:idle(transition))
+            previous=transition.read_generation(LIB,0)
+            return {"status":result,"installed_manifest_sha256":transition.digest(previous["manifest.json"])}
     source,old,new=parts
     # Expensive public read/signature checks before entering the narrow lease.
     # A second exact previous generation and source/review fence occur inside.

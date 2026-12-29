@@ -32,6 +32,18 @@ class Dispatch(unittest.TestCase):
                         "plan  registered-tactics","plan registered-tactics\n"):
             with self.assertRaises(p.Blocked):p.parse(command)
 
+    def test_root_policy_commands_are_separate_and_receipts_bound(self):
+        old="b"*64;new="c"*64
+        for command in (f"root-policy status {new}",f"root-policy recover {new}",f"root-policy apply {INFRA} {old} {new}"):
+            args=p.parse(command)
+            script=p.host_command(args,"d"*64)
+            self.assertIn("sudo --non-interactive "+p.ROOT_POLICY_WRAPPER+" "+command.removeprefix("root-policy "),script)
+        for command in ("root-policy shell /bin/sh",f"root-policy recover {new} --force",f"root-policy apply {INFRA} {new} {new}"):
+            with self.assertRaises(p.Blocked):p.parse(command)
+        row={"status":"committed","installed_manifest_sha256":new}
+        self.assertEqual(p.receipt("SUCCEEDED",content("REGISTERED_ROOT_POLICY "+json.dumps(row)),INFRA,p.parse(f"root-policy apply {INFRA} {old} {new}")),row)
+        with self.assertRaises(p.Blocked):p.receipt("SUCCEEDED",content("REGISTERED_ROOT_POLICY "+json.dumps(dict(row,installed_manifest_sha256=old))),INFRA,p.parse(f"root-policy apply {INFRA} {old} {new}"))
+
     def test_owner_request_current_main_only(self):
         owner={"id":dispatch.OWNER_ID,"login":dispatch.OWNER,"type":"User"}
         date="2026-12-29T06:59:30Z"

@@ -19,6 +19,8 @@ import oci_control_plane as control
 import project_registered_backend_journal as journal
 
 WRAPPER="/usr/local/sbin/shadowops-registered-release"
+ROOT_POLICY_WRAPPER="/usr/local/sbin/shadowops-registered-root-policy"
+ROOT_POLICY_SOURCE=Path(__file__).resolve().parents[1]/"host/a1-registered-root-policy-control.py"
 SOURCE=Path(__file__).resolve().parents[1]/"host/a1-registered-release-control.py"
 LANES=("registered-tactics","registered-tactical")
 PHASES=("predecessor-verified","committed","rolled-back")
@@ -41,7 +43,11 @@ def parse(value):
     args=value.split(" ")
     require(len(args)<=5 and all(WORD.fullmatch(a) for a in args) and " ".join(args)==value)
     action=args[0]
-    if action=="status":require(len(args)==1)
+    if action=="root-policy":
+        require(len(args)>=2)
+        if args[1] in ("status","recover"):require(len(args)==3 and HEX.fullmatch(args[2]))
+        else:require(args[1]=="apply" and len(args)==5 and SHA.fullmatch(args[2]) and HEX.fullmatch(args[3]) and HEX.fullmatch(args[4]) and args[3]!=args[4])
+    elif action=="status":require(len(args)==1)
     else:
         require(len(args)>=2 and args[1] in LANES)
         if action in ("plan","rollback"):require(len(args)==2)
@@ -78,13 +84,15 @@ def host_command(args,wrapper_sha):
     require(parse(" ".join(args))==args and HEX.fullmatch(wrapper_sha))
     # Tokens/arguments are ASCII data only. No shell metacharacter can pass
     # parse(), and neither a caller command nor an alternate path is accepted.
+    wrapper=ROOT_POLICY_WRAPPER if args[0]=="root-policy" else WRAPPER
+    command_args=args[1:] if args[0]=="root-policy" else args
     command=("set -eu\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\nexport PATH\n"
-             +f'if ! (test -f {WRAPPER} && test ! -L {WRAPPER} && test "$(stat -c %u:%a {WRAPPER})" = 0:755); then '
+             +f'if ! (test -f {wrapper} && test ! -L {wrapper} && test "$(stat -c %u:%a {wrapper})" = 0:755); then '
              +"printf '%s\\n' 'REGISTERED_CONTROL_HOST_BLOCKED wrapper-absent-or-unsafe'; exit 1; fi\n"
-             +f"if ! printf '%s  %s\\n' {wrapper_sha} {WRAPPER} | sha256sum --check --status; then "
+             +f"if ! printf '%s  %s\\n' {wrapper_sha} {wrapper} | sha256sum --check --status; then "
              +"printf '%s\\n' 'REGISTERED_CONTROL_HOST_BLOCKED wrapper-hash-mismatch'; exit 1; fi\n"
-             +f"if result=$(sudo --non-interactive {WRAPPER} {' '.join(args)} 2>&1); then\n"
-             +"  case \"$result\" in\n  'REGISTERED_RELEASE_CONTROL '*|'REGISTERED_AUTH_CHALLENGE '*) printf '%s\\n' \"$result\" ;;\n"
+             +f"if result=$(sudo --non-interactive {wrapper} {' '.join(command_args)} 2>&1); then\n"
+             +"  case \"$result\" in\n  'REGISTERED_RELEASE_CONTROL '*|'REGISTERED_AUTH_CHALLENGE '*|'REGISTERED_ROOT_POLICY '*) printf '%s\\n' \"$result\" ;;\n"
              +"  *) printf '%s\\n' 'REGISTERED_CONTROL_HOST_BLOCKED receipt-unverified'; exit 1 ;;\n  esac\n"
              +"else printf '%s\\n' 'REGISTERED_CONTROL_HOST_BLOCKED inspect-durable-state-before-retry'; exit 1; fi\n")
     require(len(command.encode("ascii"))<=4096)
@@ -97,6 +105,14 @@ def receipt(state,content,infra,args):
         and isinstance(raw,str) and 0<len(raw.encode())<=1024,"host-outcome-unverified-inspect")
     raw=raw.strip()
     action=args[0]
+    if action=="root-policy":
+        require(raw.startswith("REGISTERED_ROOT_POLICY "))
+        row=json.loads(raw.removeprefix("REGISTERED_ROOT_POLICY "),object_pairs_hook=auth.pkg.unique)
+        require(isinstance(row,dict) and set(row)=={"status","installed_manifest_sha256"} and isinstance(row["installed_manifest_sha256"],str) and HEX.fullmatch(row["installed_manifest_sha256"]))
+        if args[1]=="apply":require(row["status"]=="committed" and row["installed_manifest_sha256"]==args[4])
+        elif args[1]=="recover":require(row["status"]=="rolled-back" and row["installed_manifest_sha256"]!=args[2])
+        else:require(row["status"] in ("not-started","candidate-staged","committed","rolled-back","prepared-before-swap","swapped-awaiting-verification"))
+        return row
     if action=="challenge":
         require(raw.startswith("REGISTERED_AUTH_CHALLENGE "))
         token=raw.split(" ",1)[1]
@@ -177,7 +193,7 @@ def main():
         def fence():require(admit(env)==expected,"infra-superseded")
         config=control.config_from_env(oci,env)
         require(config["region"]=="eu-frankfurt-1")
-        wrapper_sha=hashlib.sha256(SOURCE.read_bytes()).hexdigest()
+        wrapper_sha=hashlib.sha256((ROOT_POLICY_SOURCE if args[0]=="root-policy" else SOURCE).read_bytes()).hexdigest()
         result=invoke(oci,config,request,infra,args,wrapper_sha,fence=fence)
         # Reconstruct a finite public literal projection. No provider data
         # or credentials can enter output; challenge is intentionally public.

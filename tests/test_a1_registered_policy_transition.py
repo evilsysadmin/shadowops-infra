@@ -94,6 +94,19 @@ class Transition(unittest.TestCase):
         with self.assertRaises(SystemExit):self.apply(checkpoint=crash)
         self.assertEqual(self.state(),"swapped-awaiting-verification")
         self.assertEqual(p.read_generation(self.stage,self.uid),self.old)
+    def test_explicit_recovery_restores_only_prepared_predecessor(self):
+        for phase in ("prepared","exchanged"):
+            with self.subTest(phase=phase),tempfile.TemporaryDirectory() as name:
+                base=Path(name);live=base/"live";stage=base/"stage";state=base/"state";state.mkdir(mode=0o700);intent=state/"intent.json"
+                p.write_generation(live,self.old,self.uid);p.write_generation(stage,self.new,self.uid)
+                def crash(at):
+                    if at==phase:raise SystemExit(77)
+                with self.assertRaises(SystemExit):p.transition(live,stage,intent,self.uid,previous=self.old,candidate=self.new,old_digest=self.od,new_digest=self.nd,idle=self.idle,fence=self.fence,verify=self.verify,checkpoint=crash)
+                self.assertEqual(p.recover_prepared(live,stage,intent,self.uid,idle=self.idle),"rolled-back")
+                self.assertEqual(p.read_generation(live,self.uid),self.old)
+                self.assertEqual(p.recover_prepared(live,stage,intent,self.uid,idle=self.idle),"rolled-back")
+        self.apply()
+        with self.assertRaises(p.Blocked):p.recover_prepared(self.live,self.stage,self.intent,self.uid,idle=self.idle)
     def test_crash_after_verification_does_not_infer_commit(self):
         def crash(phase):
             if phase=="verified":raise SystemExit(77)

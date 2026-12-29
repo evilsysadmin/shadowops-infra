@@ -217,3 +217,26 @@ def recovery_state(live,stage,intent,uid):
     if phase=="committed" and actual==after:return "committed"
     if phase=="rolled-back" and actual==before:return "rolled-back"
     raise Blocked("ambiguous-generation-state")
+
+
+def recover_prepared(live,stage,intent,uid,*,idle):
+    """Deterministic recovery of only a previously authorized pending intent.
+
+    Never promote a candidate on recovery. If its exchange happened, restore
+    the exact retained predecessor; otherwise simply settle the failed intent.
+    Caller holds exclusive generation, journal and host guards. No new source,
+    code, network, credential, or game state is admitted here.
+    """
+    require(idle() is True,"active-recovery-blocked")
+    state=recovery_state(live,stage,intent,uid)
+    if state=="rolled-back":return state
+    require(state in ("prepared-before-swap","swapped-awaiting-verification"),"nonpending-recovery-blocked")
+    raw=intent.read_bytes();row=json.loads(raw,object_pairs_hook=pairs)
+    require(row["phase"]=="prepared" and raw==intent_bytes(row["old"],row["new"],"prepared"),"recovery-intent-drift")
+    before=(row["old"],row["new"]);after=before[::-1]
+    actual=observed(live,stage,uid)
+    require(actual==(after if state=="swapped-awaiting-verification" else before) and idle() is True,"recovery-generation-drift")
+    if actual==after:exchange(live,stage)
+    require(observed(live,stage,uid)==before,"recovery-predecessor-unverified")
+    save_intent(intent,intent_bytes(*before,"rolled-back"),uid,expected=raw)
+    return "rolled-back"

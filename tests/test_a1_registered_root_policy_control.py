@@ -10,6 +10,7 @@ c=importlib.util.module_from_spec(spec);spec.loader.exec_module(c)
 class Control(unittest.TestCase):
     def test_exact_arguments_no_shell_paths_or_production(self):
         self.assertEqual(c.parse(["status","f"*64]),("status","f"*64))
+        self.assertEqual(c.parse(["recover","f"*64]),("recover","f"*64))
         self.assertEqual(c.parse(["apply","a"*40,"b"*64,"c"*64]),("apply","a"*40,"b"*64,"c"*64))
         for args in ([],["status"],["status","/etc/passwd"],["apply","main","b"*64,"c"*64],
                      ["rollback","a"*40,"b"*64,"c"*64],["apply","a"*40,"b"*64,"b"*64],
@@ -27,5 +28,15 @@ class Control(unittest.TestCase):
         text=(ROOT/"host/a1-registered-release-control.py").read_text().split("def main(argv):",1)[1]
         self.assertLess(text.index("with generation_guard()"),text.index("manifest=verify_policy()"))
         self.assertLess(text.index("with generation_guard()"),text.index("sys.path.insert"))
+
+    def test_owner_bridge_is_not_delegated_and_exact_parser(self):
+        spec=importlib.util.spec_from_file_location("bridge",ROOT/"host/install-a1-registered-root-policy-control.py")
+        b=importlib.util.module_from_spec(spec);spec.loader.exec_module(b)
+        self.assertEqual(b.parse(["plan","a"*40,"b"*64]),("plan","a"*40,"b"*64))
+        for args in (["install","main","b"*64],["install","a"*40,"b"*64,"--force"],["shell","a"*40,"b"*64]):
+            with self.assertRaises(ValueError):b.parse(args)
+        rule=(ROOT/"host/a1-registered-root-policy-control.sudoers").read_text()
+        self.assertNotIn("install-a1",rule);self.assertNotIn("/bin/sh",rule)
+        self.assertIn("shadowops-registered-root-policy apply *",rule)
 
 if __name__=="__main__":unittest.main()

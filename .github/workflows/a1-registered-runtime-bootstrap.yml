@@ -5,6 +5,8 @@ on:
       - '.github/workflows/a1-registered-runtime-bootstrap.yml'
       - 'host/a1-registered-release-control.py'
       - 'host/a1-registered-root-policy-control.py'
+      - 'host/a1-registered-root-policy-control.sudoers'
+      - 'host/install-a1-registered-root-policy-control.py'
       - '.github/workflows/a1-registered-root-policy-sign.yml'
       - 'tests/test_a1_registered_policy_*.py'
       - 'tests/test_a1_registered_root_policy_control.py'
@@ -25,6 +27,8 @@ on:
       - '.github/workflows/a1-registered-runtime-bootstrap.yml'
       - 'host/a1-registered-release-control.py'
       - 'host/a1-registered-root-policy-control.py'
+      - 'host/a1-registered-root-policy-control.sudoers'
+      - 'host/install-a1-registered-root-policy-control.py'
       - '.github/workflows/a1-registered-root-policy-sign.yml'
       - 'tests/test_a1_registered_policy_*.py'
       - 'tests/test_a1_registered_root_policy_control.py'
@@ -75,3 +79,4 @@ jobs:
           # in /etc or service operations.
           sudo env GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted /usr/bin/python3 -I -B tests/a1_registered_bootstrap_arm64_lab.py
           sudo env GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted /usr/bin/python3 -I -B tests/a1_registered_policy_maintenance_lab.py
+          sudo visudo -cf host/a1-registered-root-policy-control.sudoers

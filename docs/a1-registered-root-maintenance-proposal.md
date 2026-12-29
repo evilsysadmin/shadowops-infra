@@ -76,17 +76,34 @@ guards, and checks active state; it does not place a global lock on Git or other
 means the original wrapper cannot be safely self-upgraded by a directory-only exchange. The
 one-time owner-authorized bridge install must quiesce the old registered entrypoint and migrate
 both wrapper and manifest together with durable rollback; the subsequent generation updates
-keep that new wrapper byte-identical. An installer for that initial bridge is not yet provided.
+keep that new wrapper byte-identical. The draft's one-time owner-only installer
+`host/install-a1-registered-root-policy-control.py` accepts exact `plan`, `install` and `rollback`
+forms with protected source SHA and candidate manifest digest. It verifies the previous
+f86d238a4818357de6179ca162a99fa79ec8c08c generation (reconstructed manifest SHA-256
+`e901508ff37b70954665db65a5b374f6efb0533c6b30eab1ac40d09b1c798258`), exact existing
+sudoers and dependencies; requires idle journal and a quiet owner maintenance window, stages
+complete root libraries and durable recovery metadata, suspends only the existing registered
+entrypoint, observes old invocations without killing, swaps the exact library, and installs
+new narrow maintenance sudoers last. A failed operation restores the old exact entry and
+library where verified; explicit rollback retains root-owned evidence and removes only new
+maintenance delegation. Initial bridge still requires native review and real owner approval;
+never call this installer via the ordinary GitHub/OCI operator.
 
 The candidate maintenance entry has fixed `apply <source> <old manifest> <new manifest>` and
-`status <new manifest>` forms only. The independently installed root-owned code reconstructs
+`status <new manifest>` and `recover <new manifest>` forms only. The independently installed root-owned code reconstructs
 candidate bytes, performs the review/signature check before the lease, rechecks source/review
 and journal inside the lease, and retains the old exact policy. It never directly touches
 containers, data, backups, Identity, provider credentials or the journal. Crash state remains
 observable; a pending intent is not silently replayed. A native disposable ARM64 lab and
 offline negative contracts exercise the real generation switch and concurrent import lease.
-A separate reviewed recovery and initial installation procedure are required before enabling
-any privileged invocation or adding sudoers. Do not merge this draft into main before that.
+Recovery only rolls back a previously admitted pending intent using its exact retained
+predecessor; it does not promote or undo an already committed generation. A repeated recovery
+is read-only idempotent. Exact signed root policy requests use the established staging owner
+dispatcher; the independent signer still requires human environment approval, and no new
+root operation is effective before the one-time owner bridge. Hosted native tests are not
+actual A1 install proof. Do not merge this draft until explicit owner approval of the reviewed
+bridge and verified plan, and never enable the backup budget or sign a live receipt until the
+root transition is actually observed. No paid plan, tokens or SSH are part of routine operation.
 
 ## Truthful Always Free backup admission
 

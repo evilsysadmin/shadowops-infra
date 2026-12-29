@@ -2,6 +2,12 @@ name: A1 staging · owner-reviewed registered root policy authorization
 on:
   workflow_dispatch:
     inputs:
+      request_id:
+        type: string
+        required: true
+      infra_sha:
+        type: string
+        required: true
       previous_source:
         type: string
         required: true
@@ -23,7 +29,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       github.actor == 'github-actions[bot]' &&
       github.triggering_actor == 'github-actions[bot]' &&
-      github.run_attempt == '1'
+      github.run_attempt == '1' && inputs.infra_sha == github.sha
     # Must be configured by the owner with independent required review,
     # prevent self-review, no admin bypass, and main-only deployment policy.
     # The A1 verifier separately rejects missing or weakened protection.

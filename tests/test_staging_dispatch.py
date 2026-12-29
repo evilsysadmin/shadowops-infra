@@ -329,6 +329,23 @@ class DispatchTests(unittest.TestCase):
             with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
             call.assert_not_called()
 
+    def test_root_policy_sign_dispatch_and_exact_control(self):
+        previous="f"*40;old="b"*64;new="c"*64
+        body=f"/shadowops staging a1-registered-root-policy-sign {INFRA} {previous} {old} {new}"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.REGISTERED_ROOT_POLICY_SIGN_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f",f"inputs[previous_source]={previous}","-f",f"inputs[previous_manifest]={old}","-f",f"inputs[candidate_manifest]={new}")
+        self.setUp()
+        body=f"/shadowops staging a1-registered-release {INFRA} root-policy recover {new}"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.REGISTERED_RELEASE_CONTROL_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}","-f",f"inputs[operation]=root-policy recover {new}")
+        self.event["comment"]["body"]=body+" --force"
+        with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,Mock())
+
     def test_backup_access_dispatch_read_only_exact_main_owner_only(self):
         body=f"/shadowops staging a1-staging-backup-access {INFRA}"
         self.event["comment"]["body"]=body;self.current_comment["body"]=body
