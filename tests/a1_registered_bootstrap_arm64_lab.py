@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 import tempfile
 import shutil
+import traceback
+import re
 
 ROOT=Path(__file__).resolve().parents[1]
 def load(name,path):
@@ -17,7 +19,7 @@ def load(name,path):
 def run():
     assert os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted"
     assert os.geteuid()==0 and os.uname().machine=="aarch64" and sys.version_info[:2]==(3,12)
-    root=Path(tempfile.mkdtemp(prefix="registered-bootstrap-lab-",dir="/opt"))
+    root=Path(tempfile.mkdtemp(prefix="registered-bootstrap-lab-",dir="/var/lib"))
     try:
         # Everything remains in this private, newly created runner directory.
         source=root/"source";source.mkdir(mode=0o700)
@@ -60,5 +62,9 @@ def run():
 if __name__=="__main__":
     try:run()
     except Exception as error:
-        print("REGISTERED_BOOTSTRAP_NATIVE_BLOCKED kind="+type(error).__name__,file=sys.stderr)
+        frames=[Path(f.filename).name+":"+str(f.lineno) for f in traceback.extract_tb(error.__traceback__)
+                if Path(f.filename).name in {"a1_registered_bootstrap_arm64_lab.py","a1-registered-release-control.py",
+                      "install-a1-registered-release-control.py","repair-registered-backend-snapshot.py","upgrade-registered-backend.py"}]
+        reason=str(error) if type(error).__name__=="Blocked" and re.fullmatch(r"[a-z0-9-]{1,80}",str(error)) else "unverified"
+        print("REGISTERED_BOOTSTRAP_NATIVE_BLOCKED kind="+type(error).__name__+" reason="+reason+" frames="+",".join(frames),file=sys.stderr)
         raise SystemExit(1) from None

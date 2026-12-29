@@ -1,5 +1,6 @@
 """Exercise the exact offline restore implementation with native Podman."""
 from datetime import datetime
+import json
 from pathlib import Path
 import os
 import sys
@@ -49,6 +50,16 @@ class FixtureRestorer(restore.Restorer):
                   "signal":(b"signal 5",b"sigtrap",b"trace/breakpoint")}
         print("REGISTERED_RESTORE_FIXTURE_STARTUP classifications="+
               ",".join(k for k,phrases in patterns.items() if any(p in value for p in phrases)),flush=True)
+        # Numeric Mongo log message IDs only, from this pre-BSON startup;
+        # no raw diagnostic strings, hostnames or environment values.
+        ids=set()
+        for line in (logs.stdout+logs.stderr).splitlines():
+            try:
+                entry=json.loads(line)
+                if entry.get("s") in ("E","F") and type(entry.get("id")) is int and 0<=entry["id"]<=100000000:
+                    ids.add(entry["id"])
+            except (ValueError,TypeError,AttributeError):pass
+        print("REGISTERED_RESTORE_FIXTURE_FATAL_IDS "+",".join(map(str,sorted(ids)[:20])),flush=True)
         super().not_running(row)
 
     def isolate(self,row,name):

@@ -1,0 +1,70 @@
+name: A1 staging · registered release control
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/a1-registered-release-control.yml'
+      - 'scripts/a1_registered_release_dispatch.py'
+      - 'scripts/staging_dispatch.py'
+      - 'tests/test_a1_registered_release_dispatch.py'
+      - 'tests/test_staging_dispatch.py'
+      - 'host/a1-registered-release-control.py'
+  workflow_dispatch:
+    inputs:
+      request_id:
+        required: true
+        type: string
+      infra_sha:
+        required: true
+        type: string
+      operation:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s tests -p test_a1_registered_release_dispatch.py -v
+      - run: python3 -B -m unittest discover -s tests -p test_staging_dispatch.py -v
+  control:
+    needs: contracts
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.repository_id == '1421049151' && github.ref == 'refs/heads/main' &&
+      github.actor == 'github-actions[bot]' && github.triggering_actor == 'github-actions[bot]' &&
+      github.run_attempt == '1' && inputs.infra_sha == github.sha &&
+      vars.SHADOWOPS_LOCKED_ONBOARDING_ENABLED == 'enabled'
+    runs-on: ubuntu-24.04
+    environment: staging
+    timeout-minutes: 26
+    concurrency:
+      group: shadowops-oci-host-operations
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-oci-sdk
+      - name: Admit and invoke the exact installed registered staging operator once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          REGISTERED_OPERATION: ${{ inputs.operation }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
+        run: python3 -B scripts/a1_registered_release_dispatch.py

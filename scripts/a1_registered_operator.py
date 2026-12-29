@@ -33,7 +33,7 @@ def verify_capacity(project, root, *, memory=host.mem_available, disk=host.free_
     # every existing service. No first-deploy or tunnel allocation.
     mem, space = memory(), disk()
     return (arch() in ("aarch64", "arm64") and type(mem) is int and
-            mem >= spec["api_memory_mib"] + host.MIN_REMAINING_MIB + 512
+            mem >= spec["api_memory_mib"] + host.MIN_REMAINING_MIB + 768
             and type(space) is int and space >= host.MIN_DISK_MIB)
 
 

@@ -139,6 +139,21 @@ class DispatchTests(unittest.TestCase):
                 d.dispatch(self.event,self.env,NOW,call)
             call.assert_not_called()
 
+    def test_registered_release_control_dispatch_only_fixed_operations(self):
+        operation="challenge registered-tactics committed "+IDENTITY+" "+"a"*16
+        body=f"/shadowops staging a1-registered-release {INFRA} {operation}"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.REGISTERED_RELEASE_CONTROL_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f",f"inputs[operation]={operation}")
+        for bad in (body+" extra",body.replace("staging","production"),body.replace("registered-tactics","other"),
+                    body.replace(operation,"bash -c id"),body.replace(operation,"apply registered-tactics "+"a"*951)):
+            self.event["comment"]["body"]=bad
+            call=Mock()
+            with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
     def test_registered_auth_dispatch_only_bounded_data(self):
         token="a"*900
         body=f"/shadowops staging a1-registered-auth {INFRA} {token}"

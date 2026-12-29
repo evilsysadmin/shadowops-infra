@@ -58,7 +58,7 @@ jobs:
           set -euo pipefail
           test "$(uname -m)" = aarch64
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          # Only fixture files under an ephemeral runner's /opt directory.
+          # Only fixture files under an ephemeral runner's /var/lib directory.
           # No OCI, Atlas, Cloudflare, staging secrets, sudoers installation
           # in /etc or service operations.
           sudo env GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted /usr/bin/python3 -I -B tests/a1_registered_bootstrap_arm64_lab.py

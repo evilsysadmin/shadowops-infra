@@ -1003,6 +1003,175 @@
           "mode": "0440"
         }
       ]
+    },
+    {
+      "id": "a1-registered-release",
+      "stage": "inventory-only",
+      "services": [
+        "registered-release-control"
+      ],
+      "depends_on": [
+        "registered-backend",
+        "a1-runtime-pilot",
+        "a1-component-control"
+      ],
+      "files": [
+        {
+          "source": "scripts/a1_component_consumer.py",
+          "target": "/usr/local/lib/shadowops/registered-release/a1_component_consumer.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_component_manifest.py",
+          "target": "/usr/local/lib/shadowops/registered-release/a1_component_manifest.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_component_package.py",
+          "target": "/usr/local/lib/shadowops/registered-release/a1_component_package.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_registered_auth_evidence.py",
+          "target": "/usr/local/lib/shadowops/registered-release/a1_registered_auth_evidence.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_registered_backup.py",
+          "target": "/usr/local/lib/shadowops/registered-release/a1_registered_backup.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_registered_backup_bundle.py",
+          "target": "/usr/local/lib/shadowops/registered-release/a1_registered_backup_bundle.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_registered_backup_host.py",
+          "target": "/usr/local/lib/shadowops/registered-release/a1_registered_backup_host.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_registered_backup_operation.py",
+          "target": "/usr/local/lib/shadowops/registered-release/a1_registered_backup_operation.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_registered_backup_remote.py",
+          "target": "/usr/local/lib/shadowops/registered-release/a1_registered_backup_remote.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_registered_backup_restore.py",
+          "target": "/usr/local/lib/shadowops/registered-release/a1_registered_backup_restore.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_registered_budget.py",
+          "target": "/usr/local/lib/shadowops/registered-release/a1_registered_budget.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_registered_operator.py",
+          "target": "/usr/local/lib/shadowops/registered-release/a1_registered_operator.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_registered_release_adapter.py",
+          "target": "/usr/local/lib/shadowops/registered-release/a1_registered_release_adapter.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_registered_release_data.py",
+          "target": "/usr/local/lib/shadowops/registered-release/a1_registered_release_data.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_release_gate.py",
+          "target": "/usr/local/lib/shadowops/registered-release/a1_release_gate.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/github_evidence_retry.py",
+          "target": "/usr/local/lib/shadowops/registered-release/github_evidence_retry.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_onboarding.py",
+          "target": "/usr/local/lib/shadowops/registered-release/project_onboarding.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_pages_inventory.py",
+          "target": "/usr/local/lib/shadowops/registered-release/project_pages_inventory.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_pages_provision.py",
+          "target": "/usr/local/lib/shadowops/registered-release/project_pages_provision.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_registered_backend.py",
+          "target": "/usr/local/lib/shadowops/registered-release/project_registered_backend.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_registered_backend_first.py",
+          "target": "/usr/local/lib/shadowops/registered-release/project_registered_backend_first.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_registered_backend_host_admission.py",
+          "target": "/usr/local/lib/shadowops/registered-release/project_registered_backend_host_admission.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_registered_backend_host_custody.py",
+          "target": "/usr/local/lib/shadowops/registered-release/project_registered_backend_host_custody.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_registered_backend_host_plan.py",
+          "target": "/usr/local/lib/shadowops/registered-release/project_registered_backend_host_plan.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_registered_backend_snapshot.py",
+          "target": "/usr/local/lib/shadowops/registered-release/project_registered_backend_snapshot.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_release_admission.py",
+          "target": "/usr/local/lib/shadowops/registered-release/project_release_admission.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/project_staging_protection.py",
+          "target": "/usr/local/lib/shadowops/registered-release/project_staging_protection.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/shared_a1_host_guard.py",
+          "target": "/usr/local/lib/shadowops/registered-release/shared_a1_host_guard.py",
+          "mode": "0644"
+        },
+        {
+          "source": "host/a1-registered-runtime-requirements.txt",
+          "target": "/usr/local/lib/shadowops/registered-release/a1-registered-runtime-requirements.txt",
+          "mode": "0644"
+        },
+        {
+          "source": "host/a1-registered-release-control.py",
+          "target": "/usr/local/sbin/shadowops-registered-release",
+          "mode": "0755"
+        },
+        {
+          "source": "host/a1-registered-release-control.sudoers",
+          "target": "/etc/sudoers.d/111-shadowops-registered-release",
+          "mode": "0440"
+        }
+      ]
     }
   ],
   "installers": [
@@ -1080,6 +1249,11 @@
       "source": "host/install-shared-identity-staging.sh",
       "component": null,
       "scope": "delegates to identity and chronicles wrapper; no independent file"
+    },
+    {
+      "source": "host/install-a1-registered-release-control.py",
+      "component": "a1-registered-release",
+      "scope": "owner root bootstrap fixed two staging lanes; reviewed dependency lock; generated venv, journal, backups and legacy reader transition excluded"
     }
   ]
 }

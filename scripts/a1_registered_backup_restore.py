@@ -28,7 +28,9 @@ CID = re.compile(r"[a-f0-9]{64}\Z")
 MEM = 768 * 1024**2
 # Podman 4.9 rejects uid/gid tmpfs options. Sticky, private namespace-only
 # tmpfs lets the mapped non-root Mongo user create files without host binds.
-TMPFS = {"/data/db": "rw,noexec,nosuid,nodev,notmpcopyup,size=192m,mode=1777", "/data/configdb": "rw,noexec,nosuid,nodev,notmpcopyup,size=8m,mode=1777", "/tmp": "rw,noexec,nosuid,nodev,notmpcopyup,size=32m,mode=1777"}
+# WiredTiger can preallocate multiple 100 MiB journal segments during startup.
+# Leave space for that within the same 768 MiB total cgroup, no disk or swap.
+TMPFS = {"/data/db": "rw,noexec,nosuid,nodev,notmpcopyup,size=384m,mode=1777", "/data/configdb": "rw,noexec,nosuid,nodev,notmpcopyup,size=8m,mode=1777", "/tmp": "rw,noexec,nosuid,nodev,notmpcopyup,size=32m,mode=1777"}
 
 
 def require(ok, reason="registered-offline-restore-unverified"):
