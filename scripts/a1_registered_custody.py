@@ -94,8 +94,8 @@ def reconcile(sdk,config,fence,*,observe=probe.observe,resolve=control.resolve_e
     if scope=="partial-no-broad-runtime-grant":
         groups=probe.complete(identity.list_dynamic_groups(root,name=probe.GROUP,limit=2),2)
         require(len(groups)==1)
-        group=groups[0]
-        require(probe.group_shape(group,root,instance)=="exact")
+        shape,group=probe.authoritative_group(identity,groups[0],root,instance)
+        require(shape=="exact" and group is not None)
         statements=probe.policy_statements(group.id,staging)
         require(state()==("exact","partial-no-broad-runtime-grant"))
         progress("create-policy")

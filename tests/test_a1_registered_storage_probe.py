@@ -204,6 +204,7 @@ class IAMScope(unittest.TestCase):
         self.groupid="ocid1.dynamicgroup.oc1."+"e"*32
         self.config={"tenancy":ROOT,"region":REGION}
         self.identity.list_dynamic_groups.return_value=response([])
+        self.identity.get_dynamic_group.side_effect=lambda ident:response(self.identity.list_dynamic_groups.return_value.data[0])
         self.identity.get_compartment.return_value=response(NS(id=STAGING,compartment_id=ROOT,lifecycle_state="ACTIVE"))
         self.policies={ROOT:[],STAGING:[]}
         self.identity.list_policies.side_effect=lambda c,**kw:response(self.policies[c])
@@ -244,7 +245,7 @@ class IAMScope(unittest.TestCase):
                      f"ALL {{instance.id = '{self.instance}', instance.id != 'other'}}",
                      f"instance.id != '{self.instance}'",f"instance.id = '{self.instance}x'"):
             self.group(rule)
-            self.assertEqual(self.plan(),"reserved-group-rule-mismatch")
+            self.assertIn(self.plan(),("reserved-group-rule-mismatch","reserved-group-rule-other-syntax"))
         self.group()
         g=self.identity.list_dynamic_groups.return_value.data[0]
         g.lifecycle_state="CREATING"
@@ -253,6 +254,26 @@ class IAMScope(unittest.TestCase):
         self.assertEqual(self.plan(),"reserved-group-tenancy-conflict")
         g.compartment_id=ROOT;g.id="foreign"
         self.assertEqual(self.plan(),"reserved-group-id-unverified")
+
+    def test_authoritative_get_exact_id_and_finite_rule_diagnostics(self):
+        self.group()
+        listed=self.identity.list_dynamic_groups.return_value.data[0]
+        detail=NS(**vars(listed))
+        listed.matching_rule=None
+        self.identity.get_dynamic_group.side_effect=lambda ident:response(detail)
+        self.assertEqual(self.plan(),"partial-no-broad-runtime-grant")
+        self.identity.get_dynamic_group.assert_called_with(self.groupid)
+        detail.matching_rule=None
+        self.assertEqual(self.plan(),"reserved-group-rule-missing")
+        detail.matching_rule=f'instance.id = "{self.instance}"'
+        self.assertEqual(self.plan(),"reserved-group-rule-doublequote-exact")
+        detail.matching_rule=f"resource.id = '{self.instance}'"
+        self.assertEqual(self.plan(),"reserved-group-rule-resourceid-exact")
+        detail.matching_rule=f"ANY {{instance.id = '{self.instance}', instance.compartment.id = 'other'}}"
+        self.assertEqual(self.plan(),"reserved-group-rule-other-syntax")
+        detail.matching_rule=p.matching_rule(self.instance)
+        detail.id=self.groupid+"x"
+        self.assertEqual(self.plan(),"reserved-group-detail-id-changed")
 
     def test_broad_runtime_grants_block_even_if_reserved_is_absent(self):
         for statement in (

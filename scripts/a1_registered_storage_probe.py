@@ -305,7 +305,10 @@ SCOPE_RESULTS=frozenset({'absent-no-broad-runtime-grant','exact-no-broad-runtime
                          'potential-broad-runtime-grant','unverified',
                          'reserved-group-name-conflict','reserved-group-tenancy-conflict',
                          'reserved-group-state-pending','reserved-group-state-unverified',
-                         'reserved-group-id-unverified','reserved-group-rule-mismatch'})
+                         'reserved-group-id-unverified','reserved-group-rule-mismatch',
+                         'reserved-group-rule-missing','reserved-group-rule-doublequote-exact',
+                         'reserved-group-rule-resourceid-exact','reserved-group-rule-other-syntax',
+                         'reserved-group-detail-unverified','reserved-group-detail-id-changed'})
 
 def matching_rule(instance):
     require(isinstance(instance,str) and INSTANCE_ID.fullmatch(instance))
@@ -324,14 +327,44 @@ def exact_instance_rule(rule,instance):
     return bool(re.fullmatch(r"\s*(?:"+term+r"|(?i:all|any)\s*\{\s*"+term+r"\s*\})\s*",rule))
 
 
-def group_shape(group,root,instance):
+def group_metadata(group,root):
     if group.name!=GROUP:return "reserved-group-name-conflict"
     if group.compartment_id!=root:return "reserved-group-tenancy-conflict"
     if group.lifecycle_state=="CREATING":return "reserved-group-state-pending"
     if group.lifecycle_state!="ACTIVE":return "reserved-group-state-unverified"
     if not isinstance(group.id,str) or not GROUP_ID.fullmatch(group.id):return "reserved-group-id-unverified"
-    if not exact_instance_rule(group.matching_rule,instance):return "reserved-group-rule-mismatch"
     return "exact"
+
+
+def group_shape(group,root,instance):
+    shape=group_metadata(group,root)
+    if shape!="exact":return shape
+    rule=group.matching_rule
+    if exact_instance_rule(rule,instance):return "exact"
+    if not isinstance(rule,str) or not rule.strip():return "reserved-group-rule-missing"
+    # Diagnostic ONLY. Neither alternative syntax nor additional predicates
+    # are accepted. Emit no actual rule, OCID, or provider response.
+    if len(rule)<=512:
+        double=r'instance\.id\s*=\s*"'+re.escape(instance)+r'"'
+        resource=r"resource\.id\s*=\s*'"+re.escape(instance)+r"'"
+        def single(term):
+            return bool(re.fullmatch(r"\s*(?:"+term+r"|(?i:all|any)\s*\{\s*"+term+r"\s*\})\s*",rule))
+        if single(double):return "reserved-group-rule-doublequote-exact"
+        if single(resource):return "reserved-group-rule-resourceid-exact"
+        if instance in rule:return "reserved-group-rule-other-syntax"
+    return "reserved-group-rule-mismatch"
+
+
+def authoritative_group(identity,listed,root,instance):
+    """Use list only to locate the fixed ID, then authoritative GET by ID."""
+    shape=group_metadata(listed,root)
+    if shape!="exact":return shape,None
+    try:
+        detail=identity.get_dynamic_group(listed.id).data
+        if detail.id!=listed.id:return "reserved-group-detail-id-changed",None
+        shape=group_shape(detail,root,instance)
+        return shape,detail if shape=="exact" else None
+    except Exception:return "reserved-group-detail-unverified",None
 
 
 def policy_statements(group,compartment):
@@ -374,7 +407,7 @@ def iam_scope(sdk,config,identity,root,staging,instance):
         require(len(groups)<=1)
         group=groups[0] if groups else None
         if group is not None:
-            shape=group_shape(group,root,instance)
+            shape,group=authoritative_group(identity,group,root,instance)
             if shape!="exact":return shape
         # Inherited IAM policies live in parent compartments. Refuse an
         # ambiguous hierarchy or incomplete results rather than claim isolation.
