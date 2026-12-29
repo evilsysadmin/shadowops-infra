@@ -45,14 +45,14 @@ class Binding(unittest.TestCase):
 
     def test_create_only_exact_secret_and_no_public_auth_claim(self):
         result=self.bind()
-        self.assertEqual(result,{"binding":"created","writes":1,"authenticated_verified":False})
+        self.assertEqual(result,{"binding":"created","writes":1,"authenticated_verified":False,"canonical_id":DEPLOY})
         self.client.write.assert_called_once_with("PATCH","/accounts/fixture/pages/projects/tactical-staging",
            {"deployment_configs":{"production":{"env_vars":{edge.pages.SAVE_KEY:{"type":"secret_text","value":CREDENTIAL}}}}})
         self.assertEqual(self.custody.call_count,2)
 
     def test_existing_binding_is_never_overwritten(self):
         edge.pages.require_private.side_effect=[self.after,self.after]
-        self.assertEqual(self.bind(),{"binding":"present","writes":0,"authenticated_verified":False})
+        self.assertEqual(self.bind(),{"binding":"present","writes":0,"authenticated_verified":False,"canonical_id":DEPLOY})
         self.client.write.assert_not_called()
 
     def test_failed_proof_or_custody_stops_before_write(self):
@@ -185,5 +185,33 @@ class Admission(unittest.TestCase):
         self.env["SHADOWOPS_LOCKED_ONBOARDING_ENABLED"]=""
         with self.assertRaises(edge.Blocked):self.admit()
         self.env["SHADOWOPS_LOCKED_ONBOARDING_ENABLED"]="enabled"
-        self.rows["repos/evilsysadmin/"+edge.PROJECT+"/git/ref/heads/main"]["object"]["sha"]="f"*40
+        prefix="repos/evilsysadmin/"+edge.PROJECT
+        self.rows[prefix+"/git/ref/heads/main"]["object"]["sha"]="f"*40
+        self.rows[prefix+"/compare/"+SOURCE+"..."+("f"*40)+"?per_page=1"]={"status":"diverged"}
         with self.assertRaises(edge.Blocked):self.admit()
+    def test_pinned_frontend_can_stay_deployed_after_compatible_main_advance(self):
+        newest="f"*40;prefix="repos/evilsysadmin/"+edge.PROJECT
+        self.rows[prefix+"/git/ref/heads/main"]["object"]["sha"]=newest
+        self.rows[prefix+"/compare/"+SOURCE+"..."+newest+"?per_page=1"]={"status":"ahead","ahead_by":1,"behind_by":0,
+            "base_commit":{"sha":SOURCE},"merge_base_commit":{"sha":SOURCE}}
+        fixture=[{"path":p,"mode":m,"type":kind,"sha":str(i+1)*40} for i,(p,(m,kind)) in enumerate(edge.API_TREE_PATHS.items())]
+        self.rows[prefix+"/git/trees/"+SOURCE+"?recursive=1"]={"tree":fixture,"truncated":False}
+        self.rows[prefix+"/git/trees/"+newest+"?recursive=1"]={"tree":[dict(r) for r in fixture],"truncated":False}
+        self.assertEqual(self.admit(),("456",self.infra,SOURCE,"555"))
+        self.rows[prefix+"/git/trees/"+newest+"?recursive=1"]["tree"][0]["sha"]="c"*40
+        with self.assertRaises(edge.Blocked):self.admit()
+
+class Pin(unittest.TestCase):
+    def test_exact_canonical_deployment_and_secret_metadata_fence(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            env={"RUNNER_TEMP":tmp}
+            expected=("456","b"*40,SOURCE,"555")
+            edge.save_pin(env,{"canonical_id":DEPLOY},expected)
+            result=fixture([edge.pages.KEY,edge.pages.SAVE_KEY])
+            with patch.object(edge.pages,"require_private",return_value=result), \
+                 patch.object(edge.pages,"require_existing_binding",side_effect=lambda x:x), \
+                 patch.object(edge.pages,"audit_canonical_release",return_value=SOURCE):
+                self.assertTrue(edge.recheck_publish(env,admit=lambda _:expected,make_client=Mock()))
+                result["canonical_deployment"]["id"]="99999999-1234-4234-8234-123456789abc"
+                with self.assertRaises(edge.Blocked):edge.recheck_publish(env,admit=lambda _:expected,make_client=Mock())

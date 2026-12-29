@@ -151,7 +151,6 @@ jobs:
           }
           if [[ -n "$QUEUED_SOURCE_SHA" ]]; then
             if [[ "$QUEUED_SOURCE_SHA" != "$sha" ]]; then
-              [[ "${MODE:-}" != save-bind ]] || { echo 'TACTICAL_SAVE_BIND_SOURCE_SUPERSEDED' >&2; exit 1; }
               ancestor="$(gh api "repos/evilsysadmin/tactical-shadowops/compare/$QUEUED_SOURCE_SHA...$sha?per_page=1" --jq ".status == \"ahead\" and .ahead_by > 0 and .behind_by == 0 and .base_commit.sha == \"$QUEUED_SOURCE_SHA\" and .merge_base_commit.sha == \"$QUEUED_SOURCE_SHA\"")"
               [[ "$ancestor" == true ]] || { echo 'TACTICAL_QUEUED_SOURCE_NOT_IN_MAIN' >&2; exit 1; }
             fi
@@ -269,7 +268,10 @@ jobs:
               raise SystemExit("TACTICAL_RELEASE_BLOCKED: unexpected publisher policy")
           reader = shared.GithubEvidenceReader(policy, os.environ["GH_TOKEN"])
           try:
-              proof = shared.admit(reader, os.environ["SOURCE_SHA"], policy)
+              if os.environ.get("MODE") == "save-bind":
+                  proof = shared.admit(reader, os.environ["SOURCE_SHA"], policy, allow_ancestor=True)
+              else:
+                  proof = shared.admit(reader, os.environ["SOURCE_SHA"], policy)
           except shared.AdmissionDeferred as exc:
               if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and os.environ.get("MODE") in ("publish","save-bind"):
                   raise
@@ -313,7 +315,8 @@ jobs:
           case "$PROMOTION" in
             true) python3 scripts/tactical_promotion_publish.py fence ;;
             refresh) python3 scripts/tactical_worker_refresh_publish.py fence ;;
-            false|relay) test "$(gh api repos/evilsysadmin/tactical-shadowops/commits/main --jq .sha)" = "$SOURCE_SHA" ;;
+            false) test "$(gh api repos/evilsysadmin/tactical-shadowops/commits/main --jq .sha)" = "$SOURCE_SHA" ;;
+            relay) ;;
             *) exit 1 ;;
           esac
       - if: steps.admit.outputs.admitted == 'true'
@@ -359,13 +362,20 @@ jobs:
           DIGEST: ${{ steps.admit.outputs.artifact_digest }}
           PROMOTION: ${{ steps.admit.outputs.promotion }}
           INFRA_GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          DNS_RUN_ID: ${{ inputs.dns_run_id }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+          PROJECT: tactical-shadowops
+          SHADOWOPS_LOCKED_ONBOARDING_ENABLED: ${{ vars.SHADOWOPS_LOCKED_ONBOARDING_ENABLED }}
         run: |
           set -euo pipefail
           python3 scripts/tactical_release_package.py verify "$RUNNER_TEMP/tactical-pages" "$SOURCE_SHA" "$DIGEST"
           case "$PROMOTION" in
             true) python3 scripts/tactical_promotion_publish.py fence ;;
             refresh) python3 scripts/tactical_worker_refresh_publish.py fence ;;
-            false|relay) test "$(gh api repos/evilsysadmin/tactical-shadowops/commits/main --jq .sha)" = "$SOURCE_SHA" ;;
+            false) test "$(gh api repos/evilsysadmin/tactical-shadowops/commits/main --jq .sha)" = "$SOURCE_SHA" ;;
+            relay) GH_TOKEN="$INFRA_GH_TOKEN" python3 -B scripts/tactical_registered_edge_binding.py publish-fence ;;
             *) exit 1 ;;
           esac
           GH_TOKEN="$INFRA_GH_TOKEN" python3 scripts/tactical_infra_revision.py
