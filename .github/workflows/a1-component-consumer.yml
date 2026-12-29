@@ -7,6 +7,9 @@ on:
       - 'scripts/a1_release_gate.py'
       - 'scripts/a1_registered_release_adapter.py'
       - 'scripts/a1_registered_release_data.py'
+      - 'scripts/a1_registered_backup.py'
+      - 'tests/test_a1_registered_backup.py'
+      - 'tests/a1_registered_backup_mongo_lab.py'
       - 'scripts/a1_registered_compose_lab.py'
       - 'scripts/a1_runtime_container_lab.py'
       - 'tests/fixtures/a1-runtime/**'
@@ -39,6 +42,9 @@ on:
       - 'scripts/a1_release_gate.py'
       - 'scripts/a1_registered_release_adapter.py'
       - 'scripts/a1_registered_release_data.py'
+      - 'scripts/a1_registered_backup.py'
+      - 'tests/test_a1_registered_backup.py'
+      - 'tests/a1_registered_backup_mongo_lab.py'
       - 'scripts/a1_registered_compose_lab.py'
       - 'scripts/a1_runtime_container_lab.py'
       - 'tests/fixtures/a1-runtime/**'
@@ -148,3 +154,15 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -B scripts/a1_registered_compose_lab.py
+
+  registered-backup-arm64:
+    name: Registered encrypted Mongo snapshot and isolated restore (ARM64 fixture)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install --disable-pip-version-check 'pymongo==4.16.0' 'cryptography==50.0.2' 'dnspython==2.8.0'
+      - run: python3 -B -m unittest discover -s tests -p test_a1_registered_backup.py -v
+      - run: python3 -B tests/a1_registered_backup_mongo_lab.py

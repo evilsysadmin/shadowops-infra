@@ -565,3 +565,26 @@ image identity, preservation of the unchanged tunnel container across forward
 and rollback, an explicit 503 journey, and persistence of the authenticated
 fixture checkpoint after rollback. It is not a test of the actual registered
 descriptor, real backup custody, or a live A1 mutation.
+
+### Registered private persistence boundary
+
+A common BSON-level backup reader uses a Mongo snapshot session and fixed
+staging database/collection per registered profile. It requires the exact
+dedicated database read role and explicit denial outside its scope; it will
+not accept the existing readWrite runtime principal or fall back to a
+non-snapshot read. The existing per-game runtime bundle currently has only the
+runtime principal. Provisioning reviewed backup-only database access and a
+separate protected AES-256-GCM key under existing private custody remains an
+explicit part of the one-time transition, not a new GitHub token. The reader
+neither provisions credentials nor exports any actual game data.
+
+Private create-only archives are bound to project, collection, exact
+predecessor/transaction and retention; raw BSON is bounded and round-tripped
+before authenticated encryption. The logical snapshot hash differs from the
+ciphertext hash. A restore comparison reopens authenticated private bytes and
+checks the entire canonical BSON sequence, age and retention. It produces no
+public artifact, no automated data restoration and no claim that a target is
+isolated merely because rows match. A real bootstrap needs a trusted separate
+restore destination and independent custody/role evidence; the current CI
+uses two disposable Mongo instances and synthetic credentials/records only.
+The current module is not installed or callable via a live workflow.
