@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import subprocess
 import time
 from unittest.mock import patch
 
@@ -43,7 +44,19 @@ def execute():
         # The existing helper's exact Compose selectors are used, not a local
         # substitute. Its runner only talks to this hosted runner's Docker.
         def compose(_, action):
-            first.compose_call(spec, action)
+            def runner(argv, **kwargs):
+                require(argv[:3]==["docker","compose","--project-name"] and argv[3]==name,
+                        "fixture-compose-selector")
+                # The installed wrapper intentionally sets HOME=/root, which
+                # is inaccessible to this hosted non-root runner. Use the
+                # same isolated local Docker endpoint as the existing lab.
+                result=subprocess.run([lab_module.DOCKER,"--host","unix:///var/run/docker.sock",*argv[1:]],
+                    env={"PATH":"/usr/bin:/bin","HOME":os.environ.get("HOME","/tmp"),"LANG":"C.UTF-8"},**kwargs)
+                if result.returncode:
+                    print("A1_COMPOSE_FIXTURE_FAILURE action="+action+
+                          " stderr="+result.stderr[-500:].replace("\n"," "),flush=True)
+                return result
+            first.compose_call(spec, action, runner=runner)
         def cid(role, release):
             rows = lab.docker("ps", "--all", "--filter",
                               "label=com.docker.compose.project="+name, "--filter",
