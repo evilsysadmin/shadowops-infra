@@ -518,3 +518,50 @@ backup/restore receipt, both signed native images, actual predecessor
 observation, isolated transaction/rollback rehearsal and authenticated
 checkpoint continuity before any real mutation. The current Tactical first
 runtime remains private pending digest/receipt verification and DNS admission.
+
+### Data plane and one-time control-plane transition
+
+The desired release is canonical JSON with only a schema and the existing
+journal transaction (fixed registered lane, environment, exact predecessor and
+candidate generations/source/image/contract digests, deterministic transaction
+ID). No commands, paths, URLs, credentials, database data, permissions, backup
+contents, or caller assertions. The reader uses the existing Sigstore verifier
+with the fixed future Infra release-data workflow identity, repository and
+owner identifiers, protected main ref, exact source SHA and exact subject
+digest; a change to main during verification stops admission. A signature is
+only intent, not authority to replace anything.
+
+The root-controlled evidence reader must independently establish both signed
+images, unchanged contract, exact current runtime, available capacity and
+credential custody. It must also obtain a private backup/restore receipt
+bound to this transaction, predecessor and project, proving an independently
+restored copy matches its digest, isolation from other databases and custody.
+Proposed staging floor: backup <=24 hours old, at least seven days remaining
+retention. The receipt and backup never leave private custody. A synthetic
+receipt, public release artifact, a boolean in a manifest, or a historical
+copy outside this scope cannot authorize a live switch. Authentication
+continuity is checked separately by the journal before and after the switch.
+
+**One-time bootstrap, not yet enabled:** install the reviewed immutable reader,
+fixed registered API switch and journal as one versioned owner-approved
+control-plane generation. Keep the existing registered first/inspect and
+Chronicles legacy publishers during expand. Prove the installed file closure
+and policy before enabling any new mutation verb; do not make a generic
+root-command dispatcher or execute arbitrary downloaded Python. Then
+routine workflows publish only signed data; the installed operator maps a
+closed lane to local trusted descriptors, never caller parameters. The
+existing root-only registered-policy upgrader is not an allowed OCI operation;
+the Chronicle component publisher cannot install this new capability.
+Do not activate, merge the changed installed closure, or retire the previous
+path until the exact coordinated transition is authorized and all live evidence
+is available. A real release-data signer/publisher and private backup reader
+remain to be integrated; the new decoder and admission composition are
+offline validation contracts, not live authorization.
+
+The separate hosted native ARM64 Compose rehearsal exercises the actual
+registered adapter, API-only Compose helper and durable journal with the
+existing disposable synthetic images and a fixture volume. It checks container
+image identity, preservation of the unchanged tunnel container across forward
+and rollback, an explicit 503 journey, and persistence of the authenticated
+fixture checkpoint after rollback. It is not a test of the actual registered
+descriptor, real backup custody, or a live A1 mutation.

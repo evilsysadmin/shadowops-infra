@@ -6,6 +6,11 @@ on:
       - 'scripts/a1_component_consumer.py'
       - 'scripts/a1_release_gate.py'
       - 'scripts/a1_registered_release_adapter.py'
+      - 'scripts/a1_registered_release_data.py'
+      - 'scripts/a1_registered_compose_lab.py'
+      - 'scripts/a1_runtime_container_lab.py'
+      - 'tests/fixtures/a1-runtime/**'
+      - 'tests/test_a1_registered_release_data.py'
       - 'tests/test_a1_registered_release_adapter.py'
       - 'scripts/project_registered_backend_host_plan.py'
       - 'scripts/project_registered_backend_first.py'
@@ -33,6 +38,11 @@ on:
       - 'scripts/a1_component_consumer.py'
       - 'scripts/a1_release_gate.py'
       - 'scripts/a1_registered_release_adapter.py'
+      - 'scripts/a1_registered_release_data.py'
+      - 'scripts/a1_registered_compose_lab.py'
+      - 'scripts/a1_runtime_container_lab.py'
+      - 'tests/fixtures/a1-runtime/**'
+      - 'tests/test_a1_registered_release_data.py'
       - 'tests/test_a1_registered_release_adapter.py'
       - 'scripts/project_registered_backend_host_plan.py'
       - 'scripts/project_registered_backend_first.py'
@@ -66,6 +76,7 @@ jobs:
       - run: python3 -B -m unittest discover -s tests -p test_a1_component_consumer.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_release_gate.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_registered_release_adapter.py -v
+      - run: python3 -B -m unittest discover -s tests -p test_a1_registered_release_data.py -v
       - run: python3 -B -m unittest discover -s tests -p test_chronicles_a1_release_evidence.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_chronicles_runtime_observer.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_component_bootstrap.py -v
@@ -127,3 +138,13 @@ jobs:
               assert c.reconcile(store,p.COMPONENT)==("already-current",digest)
               print("A1_COMPONENT_PUBLIC_CONSUMER_OK payload="+digest+" writes=disposable-only runtime_mutation=false")
           PY
+
+  registered-compose-arm64:
+    name: Registered API-only Compose switch and rollback (ARM64 fixture)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B scripts/a1_registered_compose_lab.py
