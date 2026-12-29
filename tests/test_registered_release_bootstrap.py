@@ -77,6 +77,23 @@ class Bootstrap(unittest.TestCase):
             self.assertFalse(library.exists());self.assertFalse(wrapper.exists());self.assertFalse(rules.exists())
             self.assertEqual(sentinel.read_text(),"unchanged")
 
+    def test_bootstrap_unrelated_main_advances_without_policy_freeze(self):
+        old="a"*40;new="b"*40
+        def read(*args):
+            if args[0]=="ls-remote":return (new+"\trefs/heads/main\n").encode()
+            if args[:2]==("rev-parse","FETCH_HEAD"):return (new+"\n").encode()
+            if args[0] in ("fetch","merge-base"):return b""
+            self.fail(args)
+        expected=Mock(side_effect=lambda sha,path:path.encode())
+        self.assertEqual(installer.fence_policy(old,c.MODULES,read=read,blob=expected),new)
+        paths={args[1] for args,kwargs in expected.call_args_list}
+        self.assertIn("host/a1-registered-runtime-requirements.txt",paths)
+        self.assertIn("host/registered-backend-staging.sudoers",paths)
+        self.assertTrue({"scripts/"+name for name in c.MODULES}<=paths)
+        def changed(sha,path):
+            return b"changed" if sha==new and path=="host/a1-registered-runtime-requirements.txt" else path.encode()
+        with self.assertRaises(installer.r.Blocked):installer.fence_policy(old,c.MODULES,read=read,blob=changed)
+
     def test_dependency_lock_is_exact_binary_hashes(self):
         import re
         rows=[line for line in (ROOT/"host/a1-registered-runtime-requirements.txt").read_text().splitlines() if not line.startswith("#")]

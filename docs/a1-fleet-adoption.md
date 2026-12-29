@@ -733,3 +733,47 @@ public readiness routes. This permits an exact local failure classification;
 the installed executable boundary and actual provider receipts remain
 necessary before enabling live writes. Tactical requires its previously
 unpublished owned DNS and save credential binding first.
+
+### One coordinated registered runtime bootstrap (owner-only)
+
+The fixed installed inventory now includes the registered release controller,
+its exact 28-module repo closure, dedicated hash-pinned ARM64 Python 3.12
+requirements, wrapper and narrowly scoped sudoers entry. The existing Identity
+OCI venv remains untouched. The installer provisions a separate root-owned
+dependency environment, checks every installed dependency path, verifies the
+actual OCI SDK/PyMongo/AES-GCM imports, initializes only the new private empty
+journal/directories, and atomically installs the exact policy. It upgrades the
+existing registered first/read-only wrapper under the same known host guard.
+An existing different policy fails closed; no old state, game service, backup,
+Vault secret, tunnel or DNS is deleted or modified by installation.
+
+The final owner-only bootstrap command uses the exact *reviewed, merged*
+Infra SHA, not a feature branch or a mutable remote script:
+
+```sh
+sha=<reviewed-exact-merged-sha>
+cd /opt/shadowops-infra
+sudo git fetch origin main
+sudo git checkout --detach "$sha"
+sudo /usr/bin/python3 -I -B host/install-a1-registered-release-control.py "$sha"
+sudo /usr/local/sbin/shadowops-registered-release status
+```
+
+Unrelated protected main advances are permitted only after the current main
+is independently fetched and proven a descendant containing byte-identical
+privileged modules, both wrappers/sudoers, dependency lock, installer and
+helpers. A changed privileged byte blocks. No manual freeze or arbitrary
+automatic root upgrade is introduced.
+
+Subsequent owner-only GitHub issue operations accept only exact
+`a1-registered-release <infra-sha> status|plan|challenge|apply|settle|rollback ...`
+with two fixed registered staging lanes, data-only arguments and exact wrapper
+hash. OCI sends the admitted command once; missing/ambiguous state requires
+inspection, never replay. The controller will not capture a new save backup
+or apply an image unless a freshness-bounded budget token from the future
+fixed provider signer is verified, an exact authenticated predecessor
+challenge is attested, and the scoped Mongo reader, remote private storage,
+retention and actual isolated restore all pass. Rollback uses an existing
+verified backup only and exact definite local failure. The separate budget
+signer is not yet enabled; the observed approximate account storage is not
+spend authorization. No game or production writes follow from bootstrap alone.

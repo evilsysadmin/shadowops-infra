@@ -72,4 +72,34 @@ class Inventory(unittest.TestCase):
         self.client.get_namespace.assert_not_called()
 
 
+
+class Usage(unittest.TestCase):
+    def setUp(self):
+        import datetime as dt
+        self.sdk=Mock()
+        self.client=self.sdk.usage_api.UsageapiClient.return_value
+        self.config={"tenancy":ROOT,"region":REGION}
+        self.now=dt.datetime(2026,12,29,tzinfo=dt.timezone.utc)
+    def verify(self,rows,headers=None):
+        self.client.request_summarized_usages.return_value=response(NS(items=rows),headers)
+        return p.request_usage(self.sdk,self.config,now=self.now)
+    def test_scoped_known_request_meter_and_no_zero_inference(self):
+        row=NS(sku_part_number="B91627",unit="REQUESTS",computed_quantity=1.1)
+        self.assertEqual(self.verify([row]),"reported-under-25k")
+        args=self.sdk.usage_api.models.RequestSummarizedUsagesDetails.call_args.kwargs
+        self.assertEqual(args["query_type"],"USAGE_ONLY")
+        self.assertEqual(args["group_by"],["skuPartNumber","unit"])
+        self.assertEqual({x.kwargs["value"] for x in self.sdk.usage_api.models.Dimension.call_args_list},{"B91627","B88323"})
+        self.assertEqual(self.verify([]),"no-meter-rows")
+        row.computed_quantity=2.5
+        self.assertEqual(self.verify([row]),"reported-at-or-above-25k")
+    def test_deny_partial_unknown_and_negative_values(self):
+        row=NS(sku_part_number="B91627",unit="REQUESTS",computed_quantity=1)
+        self.assertEqual(self.verify([row],{"opc-next-page":"more"}),"unverified")
+        self.assertEqual(self.verify([row,row]),"unverified")
+        row.unit="USD"
+        self.assertEqual(self.verify([row]),"unrecognized-meter")
+        row.unit="REQUESTS";row.computed_quantity=-2
+        self.assertEqual(self.verify([row]),"unverified")
+
 if __name__=='__main__':unittest.main()

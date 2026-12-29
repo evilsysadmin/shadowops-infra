@@ -52,11 +52,41 @@ def verified_checkout(revision):
     r.trusted(REPO,directory=True);r.trusted(REPO/".git",directory=True)
     require(r.git("rev-parse","HEAD").decode().strip()==revision,"checkout-unverified")
     require(not r.git("status","--porcelain","--untracked-files=no"),"checkout-dirty")
-    require(r.git("ls-remote","--exit-code",r.REMOTE,"refs/heads/main")==f"{revision}\trefs/heads/main\n".encode(),
-            "main-revision-changed")
     for path in (SELF,CONTROL,RULES,LOCKFILE,HELPER,UPGRADE):
         r.trusted(REPO/path,0o644)
         require((REPO/path).read_bytes()==r.blob(revision,path),"checkout-unverified")
+
+
+def exact_main(read=r.git):
+    row=read("ls-remote","--exit-code",r.REMOTE,"refs/heads/main")
+    require(isinstance(row,bytes) and len(row)==57 and row.endswith(b"\trefs/heads/main\n"),
+            "main-revision-unverified")
+    revision=row[:40].decode("ascii")
+    require(r.SHA.fullmatch(revision),"main-revision-unverified")
+    return revision
+
+
+def fence_policy(revision,modules,*,read=r.git,blob=r.blob):
+    """Allow unrelated main advances, never a changed privileged byte.
+
+    The owner installs only the exact reviewed detached checkout. A newer
+    protected main is acceptable solely if the complete old/new privileged
+    source closure, dependency lock, installer and helpers remain identical.
+    """
+    paths={SELF,CONTROL,RULES,LOCKFILE,HELPER,UPGRADE,
+           "host/registered-backend-staging.py","host/registered-backend-staging.sudoers"}|{
+               "scripts/"+name for name in set(modules)|set(r.MODULES)}
+    for _ in range(2):
+        current=exact_main(read)
+        if current!=revision:
+            read("fetch","--no-tags","--no-recurse-submodules",r.REMOTE,"refs/heads/main")
+            if read("rev-parse","FETCH_HEAD").decode().strip()!=current:
+                continue
+        read("merge-base","--is-ancestor",revision,current)
+        require(all(blob(revision,path)==blob(current,path) for path in sorted(paths)),
+                "reviewed-root-policy-changed")
+        if exact_main(read)==current:return current
+    raise r.Blocked("main-revision-changed")
 
 
 def write(path,raw,mode):
@@ -195,6 +225,7 @@ def main(argv):
     revision=argv[0];verified_checkout(revision)
     control=load("registered_release_control",HERE/"a1-registered-release-control.py")
     upgrade=load("registered_backend_upgrade",HERE/"upgrade-registered-backend.py")
+    fence_policy(revision,control.MODULES)
     expected=expected_policy(control,revision)
     ensure_venv(control,expected[3])
     # Prove existing registered reader bytes under the same real host guard.
@@ -206,6 +237,7 @@ def main(argv):
                 "unsafe-host-guard")
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         verified_checkout(revision)
+        fence_policy(revision,control.MODULES)
         old,_=r.read_library(r.LIB)
         old_sha=old.get("source_sha","")
         require(isinstance(old_sha,str) and r.SHA.fullmatch(old_sha),"registered-reader-predecessor-unverified")
@@ -214,6 +246,7 @@ def main(argv):
         installed=install_new(control,revision,expected,valid_sudoers=upgrade.valid_sudoers)
         try:
             verified_checkout(revision)
+            current=fence_policy(revision,control.MODULES)
             result=upgrade.upgrade((r.LIB,r.WRAPPER,r.SUDOERS),old_policy,new_policy)
         except Exception:
             # Upgrade itself restores the verified predecessor if possible.
@@ -226,7 +259,7 @@ def main(argv):
                     sync(path.parent)
             raise
     finally:os.close(fd)
-    print("REGISTERED_RELEASE_BOOTSTRAP_INSTALLED source_sha="+revision+" scope=registered-staging-only reader="+result)
+    print("REGISTERED_RELEASE_BOOTSTRAP_INSTALLED source_sha="+revision+" current_main_sha="+current+" scope=registered-staging-only reader="+result)
 
 
 if __name__=="__main__":
