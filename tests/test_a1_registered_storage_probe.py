@@ -158,4 +158,65 @@ class SubscriptionPlan(unittest.TestCase):
         self.assertEqual(p.subscription_plan(self.sdk,self.config),"plan-http-403")
 
 
+class IAMScope(unittest.TestCase):
+    def setUp(self):
+        self.sdk=Mock()
+        self.identity=Mock()
+        self.instance="ocid1.instance.oc1.eu-frankfurt-1."+"d"*32
+        self.groupid="ocid1.dynamicgroup.oc1."+"e"*32
+        self.config={"tenancy":ROOT,"region":REGION}
+        self.identity.list_dynamic_groups.return_value=response([])
+        self.identity.get_compartment.return_value=response(NS(id=STAGING,compartment_id=ROOT,lifecycle_state="ACTIVE"))
+        self.policies={ROOT:[],STAGING:[]}
+        self.identity.list_policies.side_effect=lambda c,**kw:response(self.policies[c])
+    def plan(self):
+        return p.iam_scope(self.sdk,self.config,self.identity,ROOT,STAGING,self.instance)
+    def row(self,c,name,statements):
+        return NS(compartment_id=c,name=name,statements=statements,lifecycle_state="ACTIVE")
+    def group(self,rule=None):
+        self.identity.list_dynamic_groups.return_value=response([NS(name=p.GROUP,compartment_id=ROOT,
+             id=self.groupid,lifecycle_state="ACTIVE",matching_rule=rule or p.matching_rule(self.instance))])
+    def test_absence_partial_and_exact(self):
+        self.policies[ROOT]=[self.row(ROOT,"human-admin",["Allow group Administrators to manage all-resources in tenancy"])]
+        self.assertEqual(self.plan(),"absent-no-broad-runtime-grant")
+        self.group()
+        self.assertEqual(self.plan(),"partial-no-broad-runtime-grant")
+        statements=p.policy_statements(self.groupid,STAGING)
+        self.assertIn("OBJECT_CREATE",statements[1])
+        self.assertIn("OBJECT_READ",statements[1])
+        self.assertNotIn("OBJECT_OVERWRITE",str(statements))
+        self.assertNotIn("OBJECT_DELETE",str(statements))
+        self.assertNotIn("PAR_MANAGE",str(statements))
+        self.policies[STAGING]=[self.row(STAGING,p.POLICY,statements)]
+        self.assertEqual(self.plan(),"exact-no-broad-runtime-grant")
+        for mutation in ("create_dynamic_group","create_policy","update_policy","update_dynamic_group","delete_policy"):
+            getattr(self.identity,mutation).assert_not_called()
+    def test_conflicting_reserved_group_or_policy(self):
+        self.group("instance.compartment.id = 'broad'")
+        self.assertEqual(self.plan(),"conflicting-reserved-resource")
+        self.group()
+        self.policies[STAGING]=[self.row(STAGING,p.POLICY,["Allow dynamic-group x to manage all-resources in tenancy"])]
+        self.assertEqual(self.plan(),"conflicting-reserved-resource")
+    def test_broad_runtime_grants_block_even_if_reserved_is_absent(self):
+        for statement in (
+            "Allow dynamic-group other to manage object-family in tenancy",
+            "Allow any-user to read buckets in tenancy",
+            "Allow any-group to {OBJECT_READ} in tenancy",
+            "Admit any-user of tenancy foreign to manage objects in tenancy",
+            "Allow service example to manage all-resources in tenancy",
+            "Allow dynamic-group other to read objects in tenancy where target.bucket.name='SHADOWOPS-STAGING-REGISTERED-BACKUPS'",
+        ):
+            self.policies[ROOT]=[self.row(ROOT,"fixture",[statement])]
+            self.assertEqual(self.plan(),"potential-broad-runtime-grant",statement)
+        self.policies[ROOT]=[self.row(ROOT,"fixture",[
+            "Allow dynamic-group other to read objects in tenancy where target.bucket.name='other-bucket'",
+            "Allow dynamic-group other to read secret-family in tenancy"])]
+        self.assertEqual(self.plan(),"absent-no-broad-runtime-grant")
+    def test_incomplete_or_cycle_fails_closed(self):
+        self.identity.list_policies.side_effect=lambda c,**kw:response([],{"opc-next-page":"private"})
+        self.assertEqual(self.plan(),"unverified")
+        self.identity.get_compartment.return_value=response(NS(id=STAGING,compartment_id=STAGING,lifecycle_state="ACTIVE"))
+        self.assertEqual(self.plan(),"unverified")
+
+
 if __name__=='__main__':unittest.main()
