@@ -53,7 +53,7 @@ BACKEND_TUNNEL_INSPECT_COMMAND = re.compile(r"/shadowops staging backend-tunnel-
 BACKEND_PREPARE_WORKFLOW = "project-registered-backend-prepare.yml"
 BACKEND_PREPARE_COMMAND = re.compile(r"/shadowops staging backend-prepare (tactics-of-matthias|tactical-shadowops) ([0-9a-f]{40}) ([0-9a-f]{40})")
 BACKEND_MONGO_WORKFLOW = "project-registered-backend-mongo.yml"
-BACKEND_MONGO_COMMAND = re.compile(r"/shadowops staging backend-mongo-prepare (tactics-of-matthias|tactical-shadowops) ([0-9a-f]{40}) ([0-9a-f]{40})")
+BACKEND_MONGO_COMMAND = re.compile(r"/shadowops staging (backend-mongo-prepare|backend-backup-prepare) (tactics-of-matthias|tactical-shadowops) ([0-9a-f]{40}) ([0-9a-f]{40})")
 BACKEND_PLAN_WORKFLOW = "project-onboarding.yml"
 BACKEND_PLAN_COMMAND = re.compile(r"/shadowops staging backend-plan (tactics-of-matthias|tactical-shadowops) ([0-9a-f]{40}) ([0-9a-f]{40})")
 LIFECYCLE_WRITER_COMMAND = re.compile(r"/shadowops staging identity-lifecycle-role-writer ([0-9a-f]{40}) ([0-9a-f]{40}) ([1-9][0-9]{0,18}) ([0-9a-f]{64})")
@@ -235,9 +235,9 @@ def authorize(event, env, now):
         return issue_number, str(comment["id"]), "backend-prepare", infra, (project, source)
     mongo = BACKEND_MONGO_COMMAND.fullmatch(comment["body"])
     if mongo is not None:
-        project, infra, source = mongo.groups()
+        operation, project, infra, source = mongo.groups()
         require(infra == env["GITHUB_SHA"])
-        return issue_number, str(comment["id"]), "backend-mongo-prepare", infra, (project, source)
+        return issue_number, str(comment["id"]), operation, infra, (project, source)
     backend = BACKEND_PLAN_COMMAND.fullmatch(comment["body"])
     if backend is not None:
         project, infra, source = backend.groups()
@@ -285,7 +285,7 @@ def dispatch(event, env, now, call=gh):
     # never a blind POST retry. The child verifies its own exact main SHA.
     fields = ["-f", "ref=main", "-f", f"inputs[request_id]={request_id}",
               "-f", f"inputs[infra_sha]={infra}"]
-    if operation not in ("identity-image-build", "identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "a1-staging-runtime-observe", "a1-staging-runtime-pilot", "a1-staging-runtime-rootless", "a1-staging-runtime-dedicated", "a1-staging-runtime-control", "a1-staging-runtime-control-v2", "a1-staging-component-status", "a1-staging-fleet-census", "a1-staging-shared-gate-pilot", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan", "backend-mongo-prepare", "identity-consumer-inspect", "identity-consumer-reconcile", "backend-prepare", "backend-first", "backend-first-observe", "backend-tunnel-inspect", "backend-dns", "backend-r2-bucket", "backend-r2-release", "backend-r2-update", "tactics-browser-verify", "bridge-release", "bridge-release-audit", "backend-r2-first"):
+    if operation not in ("identity-image-build", "identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "a1-staging-runtime-observe", "a1-staging-runtime-pilot", "a1-staging-runtime-rootless", "a1-staging-runtime-dedicated", "a1-staging-runtime-control", "a1-staging-runtime-control-v2", "a1-staging-component-status", "a1-staging-fleet-census", "a1-staging-shared-gate-pilot", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan", "backend-mongo-prepare", "backend-backup-prepare", "identity-consumer-inspect", "identity-consumer-reconcile", "backend-prepare", "backend-first", "backend-first-observe", "backend-tunnel-inspect", "backend-dns", "backend-r2-bucket", "backend-r2-release", "backend-r2-update", "tactics-browser-verify", "bridge-release", "bridge-release-audit", "backend-r2-first"):
         fields.extend(["-f", f"inputs[identity_sha]={identity}"])
     if operation == "identity-probe":
         target = WORKFLOW
@@ -366,11 +366,11 @@ def dispatch(event, env, now, call=gh):
         fields.extend(["-f", f"inputs[project]={identity[0]}",
                        "-f", f"inputs[source_sha]={identity[1]}",
                        "-f", "inputs[confirm]=PREPARE_REGISTERED_STAGING_BACKEND"])
-    elif operation == "backend-mongo-prepare":
+    elif operation in ("backend-mongo-prepare","backend-backup-prepare"):
         target = BACKEND_MONGO_WORKFLOW
         fields.extend(["-f", f"inputs[project]={identity[0]}",
                        "-f", f"inputs[source_sha]={identity[1]}",
-                       "-f", "inputs[confirm]=CREATE_REGISTERED_STAGING_MONGO_CANDIDATE"])
+                       "-f", "inputs[confirm]=" + ("CREATE_REGISTERED_STAGING_BACKUP_READER" if operation == "backend-backup-prepare" else "CREATE_REGISTERED_STAGING_MONGO_CANDIDATE")])
     elif operation == "backend-plan":
         target = BACKEND_PLAN_WORKFLOW
         fields.extend(["-f", f"inputs[project]={identity[0]}",

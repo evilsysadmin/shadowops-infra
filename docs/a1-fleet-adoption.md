@@ -588,3 +588,25 @@ isolated merely because rows match. A real bootstrap needs a trusted separate
 restore destination and independent custody/role evidence; the current CI
 uses two disposable Mongo instances and synthetic credentials/records only.
 The current module is not installed or callable via a live workflow.
+
+### Registered backup credential admission (expand, held until reviewed)
+
+The existing registered staging Mongo workflow has a distinct owner-confirmed
+`backend-backup-prepare` mode for the two registered games. It reuses the
+existing Atlas API identity and OCI Vault, verifies the exact signed game source
+and private runtime Mongo candidate, and binds to the same Atlas cluster and
+database. No new GitHub secret or runtime credential is required. The only
+new authority is one separate built-in `read` principal per staging game, with
+its own random AES-256 key in a fixed create-only Vault entry. Vault is committed
+before the Atlas POST; reruns reconcile the same exact username and metadata
+rather than modifying an existing user. Cross-mode owner comments, other
+games, production, nonmatching source or credential drift are rejected.
+
+The host-side reader uses the existing instance principal to read that exact
+private bundle and confirms its database/host against unchanged runtime
+custody, refusing the runtime username. The resulting URI and key remain
+private to the future installed operator. The preparation receipt establishes
+only provider metadata, not effective privileges, snapshot/restore, external
+retention, or authorization to deploy. No live preparation or backup is
+performed by this draft. The common operator must still perform authenticated
+scope, private restore and retention verification before any stateful switch.

@@ -34,6 +34,8 @@ DATABASE,AUDIENCE,PRINCIPAL=TARGETS[PROJECT]
 SAVE=backend.PROFILES[PROJECT]==backend.SAVE_PROFILE
 ACTION="backend-mongo-prepare"
 CONFIRM="CREATE_REGISTERED_STAGING_MONGO_CANDIDATE"
+BACKUP_ACTION="backend-backup-prepare"
+BACKUP_CONFIRM="CREATE_REGISTERED_STAGING_BACKUP_READER"
 
 
 class MongoBlocked(ValueError): pass
@@ -243,12 +245,14 @@ def ensure(client,project_id,anchors,store,*,fence,project=PROJECT,root=onboardi
             "effective_privileges_verified":False,"deployment_authorized":False}
 
 
-def admitted(env,*,now=None,call=dispatch.gh):
+def admitted(env,*,now=None,call=dispatch.gh,backup=False):
+    require(type(backup) is bool)
+    action,confirm=(BACKUP_ACTION,BACKUP_CONFIRM) if backup else (ACTION,CONFIRM)
     dispatch.check_context(env,"workflow_dispatch")
     request,issue,infra,source=(env.get(key,"") for key in ("REQUEST_ID","DISPATCH_ISSUE","INFRA_SHA","SOURCE_SHA"))
     require(dispatch.NUMBER.fullmatch(request) and dispatch.NUMBER.fullmatch(issue)
             and infra==env["GITHUB_SHA"] and dispatch.SHA.fullmatch(source)
-            and env.get("PROJECT")==PROJECT and env.get("CONFIRM")==CONFIRM
+            and env.get("PROJECT")==PROJECT and env.get("CONFIRM")==confirm
             and env.get("GITHUB_ACTOR")=="github-actions[bot]" and env.get("GITHUB_TRIGGERING_ACTOR")=="github-actions[bot]")
     prefix="repos/"+dispatch.REPO
     current=call(prefix+"/issues/"+issue)
@@ -258,7 +262,7 @@ def admitted(env,*,now=None,call=dispatch.gh):
             and comment["id"]==int(request) and dispatch.owner(comment["user"]) and comment["author_association"]=="OWNER"
             and comment["issue_url"]=="https://api.github.com/"+prefix+"/issues/"+issue
             and comment["created_at"]==comment["updated_at"]
-            and comment["body"]==f"/shadowops staging {ACTION} {PROJECT} {infra} {source}")
+            and comment["body"]==f"/shadowops staging {action} {PROJECT} {infra} {source}")
     created=dt.datetime.fromisoformat(comment["created_at"].replace("Z","+00:00"))
     require(dt.timedelta(0)<=(now or dt.datetime.now(dt.timezone.utc))-created<=dt.timedelta(hours=2))
     require(call(prefix+"/git/ref/heads/main")["object"]["sha"]==infra)
