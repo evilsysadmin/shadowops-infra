@@ -68,6 +68,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Fetch exact previously installed public release source
+        run: git fetch --no-tags --depth=1 origin f86d238a4818357de6179ca162a99fa79ec8c08c
       - name: Verify actual native root install in a private disposable directory
         shell: bash
         run: |

@@ -117,39 +117,59 @@ def main(argv):
     require(old["wrapper_sha256"]==OLD_WRAPPER and old["sudoers_sha256"]==OLD_RULE and
             new["sudoers_sha256"]==OLD_RULE and previous[p.LOCKFILE]==candidate[p.LOCKFILE] and
             p.digest(candidate["manifest.json"])==expected,"bridge-exact-generation-unverified")
-    check_bytes(c.SUDOERS,old_rule,0o440,p)
-    # Only reviewed root code files; fixed dependency interpreter stays put.
-    wrapper=c.WRAPPER;library=c.LIB;state=c.MAINT_STATE;maint=c.MAINT
-    stage=library.parent/(".registered-release-bridge-"+expected)
-    suspended=wrapper.parent/(".shadowops-registered-release-bridge-"+expected)
     entry_raw=r.blob(source,MAINT_ENTRY);rule_raw=r.blob(source,MAINT_RULE)
     helpers={Path(name).name:r.blob(source,name) for name in SUPPORT}
     helpers["manifest.json"]=(json.dumps({n:p.digest(v) for n,v in helpers.items()},sort_keys=True)+"\n").encode()
     u=load("bridge_sudoers",REPO/UPGRADE);require(u.valid_sudoers(rule_raw),"bridge-sudoers-invalid")
+    bridge_transaction(action,source,expected,p,c,previous,candidate,old_wrapper,new_wrapper,old_rule,
+                       entry_raw,rule_raw,helpers,entry=ENTRY,rule=RULE,fence=fence,
+                       observe_quiet=quiet,pause=lambda:time.sleep(1),
+                       verify_sudoers=lambda:subprocess.run(["/usr/sbin/visudo","-c"],env=ENV,capture_output=True,timeout=30).returncode==0)
+
+
+def bridge_transaction(action,source,expected,p,c,previous,candidate,old_wrapper,new_wrapper,old_rule,
+                       entry_raw,rule_raw,helpers,*,entry,rule,fence,observe_quiet,pause,verify_sudoers):
+    """Fixed-path transaction after owner/checkout/generation admission in main.
+    Its internal parameters also allow the hosted disposable root fixture.
+    No CLI argument controls paths or verification callbacks.
+    """
+    check_bytes(c.SUDOERS,old_rule,0o440,p)
+    wrapper=c.WRAPPER;library=c.LIB;state=c.MAINT_STATE;maint=c.MAINT
+    stage=library.parent/(".registered-release-bridge-"+expected)
+    suspended=wrapper.parent/(".shadowops-registered-release-bridge-"+expected)
     def generation(which):return p.read_generation(library,0)==which
-    def no_maint():return all(absent(path) for path in (maint,ENTRY,RULE,state,stage,suspended))
+    def no_maint():return all(absent(path) for path in (maint,entry,rule,state,stage,suspended))
     def markers():
         return {"previous_manifest_sha256":p.digest(previous["manifest.json"]),"candidate_manifest_sha256":expected,"source_sha":source}
     if action=="plan":
-        require(fence() and generation(previous) and no_maint() and quiet(wrapper) and c.idle(p),"bridge-predecessor-not-ready")
+        require(fence() and generation(previous) and no_maint() and observe_quiet(wrapper) and c.idle(p),"bridge-predecessor-not-ready")
         check_bytes(wrapper,old_wrapper,0o755,p);print("REGISTERED_ROOT_POLICY_BRIDGE_PLAN "+json.dumps(markers(),sort_keys=True));return
     # Explicit human root action, not an available sudo command. No writes
     # to the release journal, game databases, containers, or cloud providers.
     c.trusted(c.STATE,0o700,directory=True);c.trusted(library.parent,0o755,directory=True)
-    c.trusted(wrapper.parent,0o755,directory=True);c.trusted(ENTRY.parent,0o755,directory=True);c.trusted(RULE.parent,0o755,directory=True)
+    c.trusted(wrapper.parent,0o755,directory=True);c.trusted(entry.parent,0o755,directory=True);c.trusted(rule.parent,0o755,directory=True)
     def undo():
-        # Fail closed: only exact known candidate or predecessor is reversible.
-        if not absent(RULE):check_bytes(RULE,rule_raw,0o440,p);RULE.unlink();p.fsync_dir(RULE.parent)
+        # Validate all live/recovery boundaries before subtracting delegation.
+        # A later maintenance generation must never be damaged by bridge rollback.
+        require({item.name for item in state.iterdir()}=={"bridge.json"},"bridge-later-maintenance")
+        installed=p.read_generation(library,0)
+        require(installed in (previous,candidate),"bridge-unknown-generation")
+        if not absent(rule):check_bytes(rule,rule_raw,0o440,p)
+        raw=None
         if not absent(wrapper):
             p.trusted(wrapper,0,0o755);raw=wrapper.read_bytes()
             require(raw in (old_wrapper,new_wrapper),"bridge-unknown-wrapper")
-            if raw==new_wrapper:wrapper.unlink();p.fsync_dir(wrapper.parent)
-        if generation(candidate):
-            require(quiet(wrapper),"bridge-existing-invocation")
-            require(p.read_generation(stage,0)==previous,"bridge-previous-generation-missing");p.exchange(library,stage)
+        if installed==candidate:
+            require(raw in (None,new_wrapper) and p.read_generation(stage,0)==previous,"bridge-previous-generation-missing")
+        if raw!=old_wrapper:check_bytes(suspended,old_wrapper,0o755,p)
+        if not absent(rule):rule.unlink();p.fsync_dir(rule.parent)
+        if raw==new_wrapper:wrapper.unlink();p.fsync_dir(wrapper.parent)
+        if installed==candidate:
+            require(observe_quiet(wrapper),"bridge-existing-invocation")
+            p.exchange(library,stage)
         require(generation(previous),"bridge-predecessor-recovery-unverified")
         if absent(wrapper):
-            check_bytes(suspended,old_wrapper,0o755,p);os.rename(suspended,wrapper);p.fsync_dir(wrapper.parent)
+            os.rename(suspended,wrapper);p.fsync_dir(wrapper.parent)
         else:check_bytes(wrapper,old_wrapper,0o755,p)
         # Retain exact recovery material and new immutable helper out of sudo.
         return {**markers(),"status":"rolled-back"}
@@ -159,7 +179,7 @@ def main(argv):
             require(not absent(state),"bridge-recovery-state-absent");c.trusted(state,0o700,directory=True)
             check_bytes(state/"bridge.json",(json.dumps(markers(),sort_keys=True)+"\n").encode(),0o600,p)
             print("REGISTERED_ROOT_POLICY_BRIDGE "+json.dumps(undo(),sort_keys=True));return
-        require(fence() and generation(previous) and no_maint() and quiet(wrapper),"bridge-predecessor-not-ready")
+        require(fence() and generation(previous) and no_maint() and observe_quiet(wrapper),"bridge-predecessor-not-ready")
         check_bytes(wrapper,old_wrapper,0o755,p)
         # Prepare exact next policy and durable owner-only rollback evidence.
         state.mkdir(mode=0o700);p.fsync_dir(state.parent)
@@ -167,21 +187,21 @@ def main(argv):
         p.write_generation(stage,candidate,0)
         maint.mkdir(mode=0o755);maint.chmod(0o755)
         for name,raw in helpers.items():write(maint/name,raw,0o644,p)
-        p.fsync_dir(maint.parent);write(ENTRY,entry_raw,0o755,p)
+        p.fsync_dir(maint.parent);write(entry,entry_raw,0o755,p)
         # Remove the old entrypoint before any generation exchange. Already
         # started commands are observed, never killed; no new old invocation
         # can enter by the fixed sudo path while it is suspended.
         os.rename(wrapper,suspended);p.fsync_dir(wrapper.parent)
         try:
-            require(quiet(wrapper),"bridge-existing-invocation");time.sleep(1)
-            require(quiet(wrapper) and fence() and c.idle(p),"bridge-predecessor-contested")
+            require(observe_quiet(wrapper),"bridge-existing-invocation");pause()
+            require(observe_quiet(wrapper) and fence() and c.idle(p),"bridge-predecessor-contested")
             p.exchange(library,stage)
             require(generation(candidate) and p.read_generation(stage,0)==previous,"bridge-exchange-unverified")
             write(wrapper,new_wrapper,0o755,p)
             check_bytes(wrapper,new_wrapper,0o755,p);require(c.idle(p),"bridge-journal-contested")
             # Exact narrow delegation last. No route accepts arbitrary code.
-            require(fence(),"bridge-source-superseded");write(RULE,rule_raw,0o440,p)
-            require(subprocess.run(["/usr/sbin/visudo","-c"],env=ENV,capture_output=True,timeout=30).returncode==0,"bridge-sudoers-unverified")
+            require(fence(),"bridge-source-superseded");write(rule,rule_raw,0o440,p)
+            require(verify_sudoers(),"bridge-sudoers-unverified")
         except Exception:
             undo();raise
         print("REGISTERED_ROOT_POLICY_BRIDGE "+json.dumps({**markers(),"status":"installed"},sort_keys=True))
