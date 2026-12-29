@@ -273,20 +273,34 @@ class RetentionDiagnostic(unittest.TestCase):
         rule.time_rule_locked="locked"
         self.assertEqual(self.verify([rule]),"retention-rule-mismatch")
         self.assertEqual(self.verify([rule,rule]),"retention-rule-mismatch")
-    def test_error_codes_and_default_query_not_used_to_bypass_limit(self):
+    def test_error_codes_never_infer_empty(self):
         class ServiceError(Exception):pass
         err=ServiceError("private provider response")
-        err.status=403
-        self.client.list_retention_rules.side_effect=err
-        self.assertEqual(p.retention_shape(self.client,NAMESPACE),"retention-http-403")
-        self.client.list_retention_rules.assert_called_once_with(NAMESPACE,p.BUCKET,limit=2)
-        err.status=400
-        self.client.list_retention_rules.side_effect=[err,response(NS(items=[]))]
-        self.assertEqual(p.retention_shape(self.client,NAMESPACE),"retention-no-limit-empty-but-limited-failed")
-        self.client.list_retention_rules.assert_called_with(NAMESPACE,p.BUCKET)
-        err.status=404
-        self.client.list_retention_rules.side_effect=err
-        self.assertEqual(p.retention_shape(self.client,NAMESPACE),"retention-http-404")
+        for status in (400,403,404):
+            err.status=status
+            self.client.list_retention_rules.side_effect=err
+            self.assertEqual(p.retention_shape(self.client,NAMESPACE),f"retention-http-{status}")
+            self.client.list_retention_rules.assert_called_with(NAMESPACE,p.BUCKET)
+        self.client.list_retention_rules.side_effect=ValueError("private SDK detail")
+        self.assertEqual(p.retention_shape(self.client,NAMESPACE),"retention-transport-unverified")
+
+    def test_actual_pinned_sdk_argument_contract_without_network(self):
+        import os
+        try:import oci
+        except ImportError:
+            if os.environ.get("REQUIRE_OCI_SDK_CONTRACT")=="1":self.fail("pinned OCI SDK missing")
+            self.skipTest("OCI SDK optional outside pinned contract job")
+        self.assertEqual(oci.__version__,"2.185.2")
+        client=object.__new__(oci.object_storage.ObjectStorageClient)
+        client.base_client=Mock()
+        client.retry_strategy=False
+        client.base_client.get_preferred_retry_strategy.return_value=False
+        client.base_client.call_api.return_value=response(oci.object_storage.models.RetentionRuleCollection(items=[]))
+        with self.assertRaises(ValueError):client.list_retention_rules(NAMESPACE,p.BUCKET,limit=2)
+        client.base_client.call_api.assert_not_called()
+        self.assertEqual(p.retention_shape(client,NAMESPACE),"empty-no-rule")
+        self.assertEqual(client.base_client.call_api.call_args.kwargs["operation_name"],"list_retention_rules")
+        self.assertEqual(client.base_client.call_api.call_args.kwargs["query_params"],{})
 
 
 if __name__=='__main__':unittest.main()
