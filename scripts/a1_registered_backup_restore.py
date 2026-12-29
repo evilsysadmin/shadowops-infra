@@ -85,12 +85,19 @@ class Restorer:
 
     def isolate(self, row, name):
         h = row["HostConfig"]
+        networks=row["NetworkSettings"].get("Networks") or {}
+        # Podman 4.9 reports an inert "none" network record, unlike Docker.
+        require(isinstance(networks,dict) and set(networks)<= {"none"} and
+                all(isinstance(v,dict) and all(not v.get(k) for k in ("IPAddress","Gateway","GlobalIPv6Address","IPv6Gateway","MacAddress")) for v in networks.values()),
+                "registered-restore-network-unverified")
         require(h["NetworkMode"]=="none" and h["ReadonlyRootfs"] is True and h["Privileged"] is False and
                 not h.get("PortBindings") and all(not v for v in (row["NetworkSettings"].get("Ports") or {}).values()) and
-                not row["NetworkSettings"].get("Networks") and not h.get("Binds") and
+                not h.get("Binds") and
                 all(m.get("Type")=="tmpfs" and m.get("Destination") in TMPFS for m in row.get("Mounts",[])) and
                 row["State"]["Running"] is True)
         self.limits(row["State"]["Pid"],self.uid)
+        interfaces=self.cli("exec",name,"cat","/proc/net/dev").decode().splitlines()[2:]
+        require({line.split(":",1)[0].strip() for line in interfaces}=={"lo"},"registered-restore-network-interface-unverified")
         # Observe the actual mount types in the container before sending BSON.
         mounts=self.cli("exec",name,"cat","/proc/self/mountinfo").decode().splitlines()
         found={fields[4]: (tail.split()[0],fields[5].split(",")) for line in mounts for prefix,tail in [line.split(" - ",1)] for fields in [prefix.split()]}
