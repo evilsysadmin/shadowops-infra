@@ -45,12 +45,13 @@ class OperatorTest(unittest.TestCase):
         self.cached=Mock()
         self.custody=Mock(return_value=True)
         self.capacity=Mock(return_value=True)
+        self.equivalent=Mock(return_value=False)
         self.op=o.Operator(self.journal,policy=lambda:self.policy.copy(),host_guard=self.guard,
             read_backup=self.backup,read_existing_backup=self.existing,verify_custody=self.custody,
             authenticated=self.auth,now=lambda:NOW,fetch=lambda lane:(SHA,copy.deepcopy(self.tx)),
             main=lambda repo:self.head if repo==o.INFRA else self.game,attest=self.attest,
             read_snapshot=self.snapshot,initial=self.initial,projection=self.project,
-            capacity=self.capacity,cached=self.cached,pull=self.pull,identity=lambda *a:True)
+            capacity=self.capacity,cached=self.cached,pull=self.pull,identity=lambda *a:True,equivalent=self.equivalent)
         self.switch=Mock(side_effect=self.switcher)
         self.patcher=patch.object(adapter,"switch",self.switch)
         self.patcher.start();self.addCleanup(self.patcher.stop)
@@ -104,6 +105,37 @@ class OperatorTest(unittest.TestCase):
         self.backup.assert_not_called();self.auth.assert_not_called()
         self.pull.assert_not_called();self.switch.assert_not_called()
         self.assertIsNone(self.journal.load()["active"])
+    def test_plan_reuses_only_proven_tactical_component_after_frontend_change(self):
+        self.game="e"*40
+        self.equivalent.return_value=True
+        result=self.op.plan(LANE)
+        self.assertEqual(result["candidate_sha"],self.tx["candidate"]["source_sha"])
+        self.assertEqual(result["writes"],0)
+        self.equivalent.assert_called_once()
+        self.assertEqual(self.equivalent.call_args.args[1:],(self.tx["candidate"]["source_sha"],self.game))
+        self.pull.assert_not_called();self.switch.assert_not_called();self.backup.assert_not_called()
+        self.game="f"*40
+        self.equivalent.return_value=False
+        with self.assertRaisesRegex(pkg.Blocked,"registered-candidate-source-changed"):
+            self.op.plan(LANE)
+        self.assertIsNone(self.journal.load()["active"])
+
+    def test_component_proof_never_authorizes_a_moving_ref_or_other_lane(self):
+        self.game="e"*40
+        def move(*_):
+            self.game="f"*40
+            return True
+        self.equivalent.side_effect=move
+        with self.assertRaisesRegex(pkg.Blocked,"registered-candidate-source-changed"):
+            self.op.plan(LANE)
+        self.assertIsNone(self.journal.load()["active"])
+        self.equivalent.reset_mock()
+        other=copy.deepcopy(self.tx);other["lane"]="registered-tactics"
+        with self.assertRaisesRegex(pkg.Blocked,"registered-candidate-source-changed"):
+            self.op._fence(SHA,self.policy,{"source_repository":"evilsysadmin/tactics-of-matthias"},other)
+        self.equivalent.assert_not_called()
+        self.switch.assert_not_called();self.backup.assert_not_called()
+
     def test_root_challenge_precedes_browser_and_attested_success_is_exact(self):
         import a1_registered_auth_evidence as proof
         front="f"*40

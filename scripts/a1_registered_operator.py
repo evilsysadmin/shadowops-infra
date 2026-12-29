@@ -88,13 +88,15 @@ class Operator:
                  read_snapshot=snapshot.snapshot, contract=adapter.contract_digest,
                  initial=host.observe_existing, projection=host.runtime_projection,
                  capacity=verify_capacity, cached=adapter.verify_cached_images, pull=pull_candidate,
-                 identity=adapter.exact_running_identity):
+                 identity=adapter.exact_running_identity, equivalent=adapter.tactical_backend_equivalent):
         self.journal, self.policy, self.guard = journal, policy, host_guard
         self.backup, self.existing_backup = read_backup, read_existing_backup
         self.custody, self.auth = verify_custody, authenticated
         self.now, self.fetch, self.main, self.attest = now, fetch, main, attest
         self.snapshot, self.contract, self.initial, self.projection = read_snapshot, contract, initial, projection
         self.capacity, self.cached, self.pull, self.identity = capacity, cached, pull, identity
+        self.equivalent = equivalent
+        self._component_proofs = set()
 
     def _request(self, lane):
         require(lane in adapter.LANES, "registered-lane-not-admitted")
@@ -109,8 +111,19 @@ class Operator:
     def _fence(self, sha, policy, spec, tx, *, current_candidate=True):
         require(self.policy() == policy and self.main(INFRA) == sha, "registered-infra-policy-changed")
         if current_candidate:
-            require(self.main(spec["source_repository"]) == tx["candidate"]["source_sha"],
-                    "registered-candidate-source-changed")
+            repository = spec["source_repository"]
+            candidate = tx["candidate"]["source_sha"]
+            current = self.main(repository)
+            if current != candidate:
+                # Only a verified descendant with identical fixed Tactical
+                # backend inputs can reuse a signed candidate. Cache immutable
+                # evidence only for this operator invocation; recheck the ref.
+                key = (repository, candidate, current)
+                require(tx["lane"] == "registered-tactical" and
+                        (key in self._component_proofs or self.equivalent(spec, candidate, current) is True),
+                        "registered-candidate-source-changed")
+                require(self.main(repository) == current, "registered-candidate-source-changed")
+                self._component_proofs.add(key)
 
     def _verify_contract(self, root, tx):
         project = adapter.LANES[tx["lane"]]

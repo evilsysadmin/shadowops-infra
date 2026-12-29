@@ -127,6 +127,57 @@ class SnapshotTests(unittest.TestCase):
         with self.assertRaisesRegex(snapshot.SnapshotBlocked,'installed-policy-source-changed'):
             snapshot.match_installed_policy(self.git,self.sha,expected)
 
+    def test_registered_release_full_bootstrap_manifest_matches_exact_snapshot(self):
+        import ast, hashlib, json
+        import a1_registered_policy_package as policy
+        import a1_registered_policy_transition as transition
+
+        # Generate the same closure as the installed registered root bridge,
+        # rather than maintaining a second fixture-specific module list.
+        wrapper = ROOT / "host/a1-registered-release-control.py"
+        node = next(n for n in ast.parse(wrapper.read_text()).body if isinstance(n, ast.Assign)
+                    and any(isinstance(t, ast.Name) and t.id == "MODULES" for t in n.targets))
+        modules = ast.literal_eval(node.value.args[0])
+        self.assertEqual(set(modules), set(transition.MODULES))
+        revision = "a" * 40
+        generation = policy.generation(revision, lambda _, name: (ROOT / name).read_bytes())
+        manifest = json.loads(generation["manifest.json"])
+        expected = {**{"scripts/" + name: digest for name, digest in manifest["files"].items()},
+                    "host/a1-registered-release-control.py": manifest["wrapper_sha256"],
+                    "host/" + transition.LOCKFILE: manifest["dependency_sha256"]}
+        for name in expected:
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes((ROOT / name).read_bytes())
+        self.commit()
+
+        def substitute(repo, *args):
+            if args[0] in ("init", "fetch"):
+                return b""
+            return self.git(*args)
+
+        for project in ("tactical-shadowops", "tactics-of-matthias"):
+            with self.subTest(project=project):
+                with snapshot.snapshot(project, self.sha, git_call=substitute, installed_hashes=expected) as data:
+                    self.assertFalse((data / "scripts").exists())
+                    self.assertFalse((data / "host").exists())
+                    self.assertTrue(backend.target(project, data))
+
+        # Keep the new numbered module names narrow; unknown names are not
+        # admitted even if a matching normal Git blob is present.
+        unknown = self.repo / "scripts/a1_unreviewed_probe.py"
+        unknown.write_text("fixture")
+        self.commit()
+        with self.assertRaisesRegex(snapshot.SnapshotBlocked, "invalid-installed-policy"):
+            snapshot.match_installed_policy(self.git, self.sha,
+                {"scripts/a1_unreviewed_probe.py": hashlib.sha256(unknown.read_bytes()).hexdigest()})
+
+        path = self.repo / "scripts/a1_registered_auth_evidence.py"
+        path.write_text("changed remote policy")
+        self.commit()
+        with self.assertRaisesRegex(snapshot.SnapshotBlocked, "installed-policy-source-changed"):
+            snapshot.match_installed_policy(self.git, self.sha, expected)
+
     def test_fixed_fetch_and_invalid_request(self):
         calls = []
         def substitute(repo, *args):

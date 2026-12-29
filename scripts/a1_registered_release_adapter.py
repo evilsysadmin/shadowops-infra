@@ -7,6 +7,7 @@ transaction is admissible. It never replays an ambiguous switch.
 """
 from pathlib import Path
 import json
+import hashlib
 
 import a1_component_consumer as component
 import project_registered_backend as backend
@@ -31,6 +32,73 @@ def contract_digest(project, root):
     keys=("schema_version","project","environment","source","identity","backend","persistence")
     values[path]={k:values[path][k] for k in keys}
     return component.pkg.digest(json.dumps(values,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode())
+
+
+# The Tactical image is built from a fixed, reviewed Dockerfile and workflow.
+# Only this precise build shape permits component lineage instead of whole-game
+# SHA equality. A changed build recipe falls back to the exact-main path.
+TACTICAL_REPO = "evilsysadmin/tactical-shadowops"
+TACTICAL_BUILD_RECIPE = {
+    "server/Dockerfile": "56d210db1e0d5a0742aa16488525a32d2058af8324782cee386350d94dc8c840",
+    ".github/workflows/api.yml": "aef68d137e3315c78728a179f63d62cd228f727f1f2b5db6fbb3f5d956d0ada0",
+}
+TACTICAL_INPUTS = {"server", "server/Dockerfile", ".github/workflows/api.yml",
+                   "src/operativeRoster.js", "src/operativeIdentity.js", ".dockerignore"}
+TACTICAL_OPTIONAL_INPUTS = {".gitattributes", "src/.gitattributes", ".gitmodules",
+                            ".github/.gitattributes", ".github/workflows/.gitattributes"}
+
+
+def tactical_backend_equivalent(spec, candidate, current, *, get=component.read_public):
+    """Prove an immutable, signed API candidate still matches protected main.
+
+    This is not a new image verifier or permission to deploy arbitrary history.
+    Caller still verifies both exact image signatures and fences current main.
+    For the fixed Tactical recipe, all copied source, dependency inputs,
+    Docker context filtering and Git attributes must have identical Git objects.
+    Reject non-descendants, unknown recipes, truncated trees or malformed data.
+    """
+    if (spec.get("source_repository") != TACTICAL_REPO or spec.get("audience") != "tactical" or
+            not isinstance(candidate, str) or not backend.SHA.fullmatch(candidate) or
+            not isinstance(current, str) or not backend.SHA.fullmatch(current) or candidate == current):
+        return False
+    api = "https://api.github.com/repos/" + TACTICAL_REPO
+    raw = "https://raw.githubusercontent.com/" + TACTICAL_REPO + "/"
+    def read_json(url, limit):
+        return json.loads(get(url, limit), object_pairs_hook=component.pkg.unique)
+    def inputs(revision):
+        data = read_json(api + "/git/trees/" + revision + "?recursive=1", 2 * 1024 * 1024)
+        rows = data.get("tree")
+        require(data.get("truncated") is False and isinstance(rows, list) and 0 < len(rows) <= 8192,
+                "tactical-component-tree-unverified")
+        found = {}
+        for item in rows:
+            require(isinstance(item, dict) and isinstance(item.get("path"), str),
+                    "tactical-component-tree-unverified")
+            name = item["path"]
+            if name not in TACTICAL_INPUTS | TACTICAL_OPTIONAL_INPUTS:
+                continue
+            mode, kind = ("040000", "tree") if name == "server" else ("100644", "blob")
+            require(name not in found and item.get("mode") == mode and item.get("type") == kind
+                    and isinstance(item.get("sha"), str) and backend.SHA.fullmatch(item["sha"]),
+                    "tactical-component-tree-unverified")
+            found[name] = item["sha"]
+        require(TACTICAL_INPUTS <= set(found), "tactical-component-input-missing")
+        return found
+    try:
+        compare = read_json(api + "/compare/" + candidate + "..." + current + "?per_page=1", 2 * 1024 * 1024)
+        require(compare.get("status") == "ahead" and compare.get("behind_by") == 0
+                and compare.get("base_commit", {}).get("sha") == candidate
+                and compare.get("merge_base_commit", {}).get("sha") == candidate
+                and type(compare.get("total_commits")) is int and 0 < compare["total_commits"] <= 100
+                and compare.get("ahead_by") == compare["total_commits"], "tactical-component-lineage-unverified")
+        require(inputs(candidate) == inputs(current), "tactical-component-input-changed")
+        for name, digest in TACTICAL_BUILD_RECIPE.items():
+            require(hashlib.sha256(get(raw + candidate + "/" + name, 65536)).hexdigest() == digest,
+                    "tactical-component-recipe-changed")
+        return True
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return False
+
 
 
 def compose_bytes(project, release, root):

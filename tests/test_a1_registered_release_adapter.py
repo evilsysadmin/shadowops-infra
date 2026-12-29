@@ -1,6 +1,8 @@
 """Common gate integration in a disposable store; never live Docker or Vault."""
 from contextlib import contextmanager
 import json
+import copy
+import hashlib
 import os
 from pathlib import Path
 import tempfile
@@ -15,11 +17,53 @@ import a1_release_gate as gate
 import a1_component_consumer as component
 import a1_component_package as pkg
 import a1_runtime_shadow as shadow
+import project_registered_backend as backend
 
 
 def release(project,generation,token):
     return {"generation":generation,"source_sha":token*40,"image_digest":"sha256:"+token*64,
             "contract_digest":adapter.contract_digest(project,ROOT)}
+
+
+class ComponentLineageTests(unittest.TestCase):
+    def test_tactical_descendant_proves_exact_fixed_backend_inputs(self):
+        SOURCE = "b"*40
+        SPEC = backend.target("tactics-of-matthias")
+        spec = backend.target("tactical-shadowops")
+        current = "d" * 40
+        api = "https://api.github.com/repos/" + adapter.TACTICAL_REPO
+        raw = "https://raw.githubusercontent.com/" + adapter.TACTICAL_REPO + "/"
+        recipe = {name: name.encode() for name in adapter.TACTICAL_BUILD_RECIPE}
+        hashes = {name: hashlib.sha256(value).hexdigest() for name, value in recipe.items()}
+        compare = {"status": "ahead", "behind_by": 0, "ahead_by": 2, "total_commits": 2,
+                   "base_commit": {"sha": SOURCE}, "merge_base_commit": {"sha": SOURCE}}
+        paths = sorted(adapter.TACTICAL_INPUTS)
+        tree = [{"path": name, "mode": "040000" if name == "server" else "100644",
+                 "type": "tree" if name == "server" else "blob", "sha": f"{i+1:040x}"}
+                for i, name in enumerate(paths)]
+        def fixture(*, change=None, trunc=False, nonancestor=False, bad_recipe=False):
+            other = copy.deepcopy(tree)
+            other.append({"path": "src/new_frontend.js", "mode": "100644", "type": "blob", "sha": "f"*40})
+            if change == ".gitattributes":
+                other.append({"path": ".gitattributes", "mode": "100644", "type": "blob", "sha": "e"*40})
+            elif change:
+                next(row for row in other if row["path"] == change)["sha"] = "e"*40
+            cases = {api + "/compare/" + SOURCE + "..." + current + "?per_page=1": json.dumps(
+                {**compare, "merge_base_commit": {"sha": "a"*40}} if nonancestor else compare).encode(),
+                api + "/git/trees/" + SOURCE + "?recursive=1": json.dumps({"tree": tree, "truncated": False}).encode(),
+                api + "/git/trees/" + current + "?recursive=1": json.dumps({"tree": other, "truncated": trunc}).encode()}
+            cases.update({raw + SOURCE + "/" + name: b"modified" if bad_recipe else value for name, value in recipe.items()})
+            return lambda url, limit: cases[url]
+        with patch.object(adapter, "TACTICAL_BUILD_RECIPE", hashes):
+            self.assertTrue(adapter.tactical_backend_equivalent(spec, SOURCE, current, get=fixture()))
+            for path in ("server", "src/operativeIdentity.js", "src/operativeRoster.js", ".dockerignore", ".gitattributes", ".github/workflows/api.yml"):
+                with self.subTest(path=path):
+                    self.assertFalse(adapter.tactical_backend_equivalent(spec, SOURCE, current, get=fixture(change=path)))
+            for flags in ({"trunc": True}, {"nonancestor": True}, {"bad_recipe": True}):
+                self.assertFalse(adapter.tactical_backend_equivalent(spec, SOURCE, current, get=fixture(**flags)))
+            read = Mock()
+            self.assertFalse(adapter.tactical_backend_equivalent(SPEC, SOURCE, current, get=read))
+            read.assert_not_called()
 
 
 class Fixture:
