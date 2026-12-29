@@ -96,7 +96,7 @@ class LiveProbeAdmission(unittest.TestCase):
 
     def test_chronicles_wrapper_probe_requires_manual_protected_main_and_fresh_sha(self):
         body = (ROOT / ".github/workflows/oci-host-probe.yml").read_text()
-        self.assertIn("options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe, staging-runtime-pilot, staging-runtime-rootless, staging-runtime-dedicated, staging-runtime-control, staging-component-status, staging-fleet-census, staging-backup-inventory, staging-shared-gate-pilot, staging-runtime-control-v2]", body)
+        self.assertIn("options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe, staging-runtime-pilot, staging-runtime-rootless, staging-runtime-dedicated, staging-runtime-control, staging-component-status, staging-fleet-census, staging-backup-inventory, staging-backup-access, staging-shared-gate-pilot, staging-runtime-control-v2]", body)
         self.assertIn("default: host", body)
         self.assertIn("if: inputs.probe == 'host'", body)
         self.assertIn("if: inputs.probe == 'chronicles-wrapper'", body)
@@ -109,6 +109,15 @@ class LiveProbeAdmission(unittest.TestCase):
         self.assertIn("host/chronicles-api-deploy.py", body)
         self.assertNotIn("sudo --non-interactive", body)
         self.assertNotIn("pull_request_target", body)
+
+    def test_backup_access_only_fixed_read_only_workflow_entry(self):
+        body=(ROOT / ".github/workflows/oci-host-probe.yml").read_text()
+        step=body.split("- name: Verify the exact empty backup custody using the A1 instance principal (read-only)",1)[1]
+        step=step.split("- name: Observe fixed public A1 component receipt",1)[0]
+        self.assertIn("if: inputs.probe == 'staging-backup-access'",step)
+        self.assertIn("run: python3 -B scripts/a1_registered_custody_host_probe.py",step)
+        self.assertNotIn("sudo ",step)
+        self.assertNotIn("inputs.command",step)
 
     def test_component_status_requires_fixed_owner_admission_before_and_after(self):
         body=(ROOT / ".github/workflows/oci-host-probe.yml").read_text()
