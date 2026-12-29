@@ -58,9 +58,70 @@ def namespace_for(client):
 
 def scoped_bucket(client,namespace,compartment,name):
     value=client.get_bucket(namespace,name,fields=['approximateSize']).data
-    require(value.name==name and value.namespace==namespace and value.compartment_id==compartment
-            and type(value.approximate_size) is int and value.approximate_size>=0)
+    require(value.name==name and value.namespace==namespace and value.compartment_id==compartment)
     return value
+
+
+def exact_empty_inventory(client,namespace):
+    """A missing approximate counter is NOT zero. Prove the reserved bucket
+    has no current objects or unfinished multipart uploads through complete lists.
+    No object name or data is emitted. Versioning must be checked by the caller.
+    """
+    objects=client.list_objects(namespace,BUCKET,limit=1)
+    require(not objects.headers.get("opc-next-page") and objects.data.objects==[] and
+            not objects.data.next_start_with)
+    require(not complete(client.list_multipart_uploads(namespace,BUCKET,limit=1),1))
+
+
+def observed_size(client,namespace,bucket):
+    size=bucket.approximate_size
+    if type(size) is int and size>=0:return size
+    # OCI approximate size may lag for an empty newly provisioned bucket.
+    # This exception is ONLY for our fixed exact reserved unversioned bucket.
+    require(size is None and bucket.name==BUCKET and bucket.public_access_type=="NoPublicAccess"
+            and bucket.versioning=="Disabled" and bucket.storage_tier=="Standard" and bucket.freeform_tags==TAGS)
+    exact_empty_inventory(client,namespace)
+    return 0
+
+
+BUCKET_SHAPES=frozenset({"absent","empty-no-rule","empty-exact","metadata-unverified","not-private",
+    "wrong-tier-or-version","tag-mismatch","auto-tiering-unverified","replication-or-readonly-unverified",
+    "lifecycle-events-key-unverified","nonempty-or-size-unverified","public-link-unverified",
+    "object-inventory-unverified","retention-unverified","observation-unverified"})
+
+
+def reserved_shape(client,namespace,bucket):
+    """Finite safe diagnosis for the exact proposed EMPTY custody.
+    Do not log provider metadata, IDs, response bodies, object names or exceptions.
+    """
+    try:
+        if bucket.public_access_type!="NoPublicAccess":return "not-private"
+        if bucket.storage_tier!="Standard" or bucket.versioning!="Disabled":return "wrong-tier-or-version"
+        if bucket.freeform_tags!=TAGS:return "tag-mismatch"
+        if bucket.auto_tiering!="Disabled":return "auto-tiering-unverified"
+        if bucket.replication_enabled is not False or bucket.is_read_only is not False:
+            return "replication-or-readonly-unverified"
+        if bucket.object_lifecycle_policy_etag is not None or bucket.object_events_enabled is not False or bucket.kms_key_id is not None:
+            return "lifecycle-events-key-unverified"
+    except Exception:return "metadata-unverified"
+    try:
+        if observed_size(client,namespace,bucket)!=0:return "nonempty-or-size-unverified"
+    except Exception:return "nonempty-or-size-unverified"
+    try:
+        if complete(client.list_preauthenticated_requests(namespace,BUCKET,limit=1),1):
+            return "public-link-unverified"
+    except Exception:return "public-link-unverified"
+    try:exact_empty_inventory(client,namespace)
+    except Exception:return "object-inventory-unverified"
+    try:
+        rules=complete(client.list_retention_rules(namespace,BUCKET,limit=2),2,field="items")
+        if not rules:return "empty-no-rule"
+        if (len(rules)==1 and rules[0].display_name==RULE and rules[0].duration is not None
+            and type(rules[0].duration.time_amount) is int and rules[0].duration.time_amount==8
+            and rules[0].duration.time_unit=="DAYS" and rules[0].time_rule_locked is None):
+            return "empty-exact"
+        return "retention-unverified"
+    except Exception:return "retention-unverified"
 
 
 def account_band(sdk,config,identity,root,regions,staging):
@@ -85,7 +146,7 @@ def account_band(sdk,config,identity,root,regions,staging):
                 require(isinstance(name,str) and len(name)<=256 and name not in names)
                 names.add(name)
                 value=scoped_bucket(client,namespace,compartment,name)
-                total+=value.approximate_size
+                total+=observed_size(client,namespace,value)
                 if name.casefold()==BUCKET.casefold():
                     require(name==BUCKET and region.region_name==config['region'] and compartment==staging)
     # Coarse aggregate only; no provider IDs, bucket sizes or cost information.
@@ -309,14 +370,20 @@ def observe(sdk,config):
     buckets=complete(client.list_buckets(namespace,staging,limit=MAX_BUCKETS+1),MAX_BUCKETS)
     found=[row for row in buckets if row.name==BUCKET]
     require(len(found)<=1)
+    shape="absent"
+    reserved={'present':bool(found),'policy_exact':False,'below_dedicated_cap':False}
     if found:
-        value=scoped_bucket(client,namespace,staging,BUCKET)
-        reserved={'present':True,'policy_exact':bucket_policy(client,namespace,staging,value),
-                  'below_dedicated_cap':value.approximate_size<CAP}
-    else:reserved={'present':False,'policy_exact':False,'below_dedicated_cap':False}
+        try:
+            value=scoped_bucket(client,namespace,staging,BUCKET)
+            shape=reserved_shape(client,namespace,value)
+            try:reserved['policy_exact']=bucket_policy(client,namespace,staging,value)
+            except Exception:pass
+            try:reserved['below_dedicated_cap']=observed_size(client,namespace,value)<CAP
+            except Exception:pass
+        except Exception:shape="observation-unverified"
     try:band=account_band(sdk,config,identity,root,regions,staging)
     except Exception:band='unverified'
-    return {'bucket':reserved,'aggregate_approximate_storage':band,'home_region_verified':True,
+    return {'bucket':reserved,'bucket_shape':shape,'aggregate_approximate_storage':band,'home_region_verified':True,
             'account_budget_verified':False,'monthly_requests_verified':False,
             'subscription_plan':subscription_plan(sdk,config),
             'iam_scope':iam_scope(sdk,config,identity,root,staging,instance),
@@ -341,6 +408,7 @@ def main():
         band=value['aggregate_approximate_storage']
         public={'bucket':{'present':bucket['present'] is True,'policy_exact':bucket['policy_exact'] is True,
                           'below_dedicated_cap':bucket['below_dedicated_cap'] is True},
+                'bucket_shape':next((x for x in BUCKET_SHAPES if value['bucket_shape']==x),'observation-unverified'),
                 'aggregate_approximate_storage':next((x for x in ('under-1GiB','under-10GiB','under-19GB',
                     'at-or-above-19GB','unverified') if band==x),'unverified'),
                 'home_region_verified':value['home_region_verified'] is True,

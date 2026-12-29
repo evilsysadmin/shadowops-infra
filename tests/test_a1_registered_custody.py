@@ -38,6 +38,15 @@ class Bucket(unittest.TestCase):
         with self.assertRaises(p.Blocked):self.state()
         self.client.list_buckets.return_value=response([])
         self.assertEqual(self.state(),"absent")
+    def test_missing_approximate_size_accepted_only_after_exact_empty_proof(self):
+        self.value.approximate_size=None
+        self.assertEqual(self.state(),"empty-no-rule")
+        self.client.list_objects.return_value=response(NS(objects=[NS(name="private")],next_start_with=None))
+        with self.assertRaises(p.Blocked):self.state()
+        self.client.list_objects.return_value=response(NS(objects=[],next_start_with=None))
+        self.client.list_multipart_uploads.return_value=response([NS(id="pending")])
+        with self.assertRaises(p.Blocked):self.state()
+
     def test_nonempty_public_or_collision_refused(self):
         for field,bad in (("approximate_size",1),("public_access_type","ObjectRead"),
                           ("versioning","Enabled"),("auto_tiering","InfrequentAccess"),
