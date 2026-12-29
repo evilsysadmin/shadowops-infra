@@ -1,10 +1,13 @@
 # A1 registered desired releases (staging only)
 
 The two reserved filenames are `registered-tactics.json` and
-`registered-tactical.json`. Both are deliberately absent until the common
-owner-installed operator, independent backup/restore and authenticated
-admission are ready. Absence does not authorize removal or reset. No live
-writer reads this directory yet.
+`registered-tactical.json`. Absence does not authorize removal or reset.
+The first Tactical descriptor is a **staging plan-only pilot** for the
+owner-installed operator. Its signed bytes do not authorize deployment.
+The operator is the sole fixed reader and requires separate owner admission,
+a fresh signed Free Tier budget, authenticated predecessor and independent
+encrypted backup/restore before any API switch. Player saves remain
+read-only until separately verified. Tactics remains absent.
 
 Only canonical schema-1 transaction data validated by
 `scripts/a1_registered_release_data.py` is permitted. The signer attests the
