@@ -114,7 +114,7 @@ class OperatorTest(unittest.TestCase):
         self.backup.assert_not_called();self.pull.assert_not_called();self.switch.assert_not_called()
         fetch=Mock(return_value=b"bundle");signature=Mock(return_value=True)
         self.op.auth=o.signed_authenticator(self.journal,main=self.op.main,projection=self.project,
-                                            clock=lambda:NOW,fetch=fetch,verify_signed=signature)
+                                            clock=lambda:NOW,fetch=fetch,verify_signed=signature,local_failure=Mock(side_effect=pkg.Blocked("no definite failure")))
         self.assertEqual(self.op.apply(LANE),"awaiting-authenticated-verification")
         fetch.assert_called_once_with(proof.receipt(challenge))
         self.game="e"*40

@@ -11,6 +11,11 @@ import datetime as dt
 import json
 import re
 import secrets
+import time
+import urllib.error
+import urllib.request
+
+import project_registered_backend as backend
 
 import a1_component_consumer as component
 import a1_component_package as pkg
@@ -198,3 +203,45 @@ def verify(journal,tx,phase,infra,*,projection,clock=lambda:dt.datetime.now(dt.t
             "registered-auth-projection-changed")
     journal_phase(journal,tx,phase)
     return gate.expected_receipt(tx,phase)
+
+
+def definite_local_failure(project,root,tx,*,identity=adapter.exact_running_identity,
+                           opener=None,pause=time.sleep):
+    """Only explicit repeated refusal from the exact private running candidate.
+
+    A generic edge 503, timeout, DNS error, crash/unknown identity, unhealthy
+    predecessor or failed browser proof alone cannot grant rollback.
+    """
+    tx=gate.checked_transaction(tx)
+    require(project==adapter.LANES[tx["lane"]])
+    candidate=tx["candidate"]
+    spec=backend.target(project,root)
+    opener=opener or urllib.request.build_opener(urllib.request.ProxyHandler({}),backend.NoRedirect())
+    def observe(path,status,expected):
+        require(path in ("/api/release","/api/ready"))
+        url="http://127.0.0.1:"+str(spec["loopback_port"])+path
+        req=urllib.request.Request(url,method="GET",headers={"Accept":"application/json","Cache-Control":"no-cache"})
+        try:
+            try:reply=opener.open(req,timeout=3)
+            except urllib.error.HTTPError as error:reply=error
+            with reply:
+                raw=reply.read(4097)
+                value=json.loads(raw,object_pairs_hook=pkg.unique)
+                require(reply.status==status and len(raw)<=4096
+                    and reply.headers.get("Content-Type","").split(";",1)[0].strip()=="application/json"
+                    and reply.headers.get("Cache-Control")=="no-store" and value==expected
+                    and all(type(value[k]) is type(v) for k,v in expected.items()),
+                    "registered-local-failure-unverified")
+        except Exception:
+            raise pkg.Blocked("registered-local-failure-unverified") from None
+    exact=identity(spec,candidate)
+    wanted={"service":spec["audience"]+"-api","environment":"staging","source_sha":candidate["source_sha"]}
+    for attempt in range(2):
+        observe("/api/release",200,wanted)
+        observe("/api/ready",503,{"ok":False})
+        require(identity(spec,candidate)==exact,"registered-candidate-changed")
+        if attempt==0:pause(5)
+    observe("/api/release",200,wanted)
+    require(identity(spec,candidate)==exact,"registered-candidate-changed")
+    return {"transaction":tx["id"],"release":candidate,"outcome":"candidate-failed",
+            "authenticated_journey":False,"health":False}

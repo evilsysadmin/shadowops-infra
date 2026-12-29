@@ -23,6 +23,13 @@ def checked_invoke(args, **kwargs):
 
 
 class FixtureRestorer(restore.Restorer):
+    def not_running(self,row):
+        state=row.get("State",{})
+        code=state.get("ExitCode")
+        print("REGISTERED_RESTORE_FIXTURE_EXIT oom="+str(state.get("OOMKilled") is True).lower()
+              +" exit="+(str(code) if type(code) is int and 0<=code<=255 else "unknown"),flush=True)
+        super().not_running(row)
+
     def isolate(self,row,name):
         h=row["HostConfig"]; n=row["NetworkSettings"]
         flags={"network_none":h.get("NetworkMode")=="none","readonly":h.get("ReadonlyRootfs") is True,

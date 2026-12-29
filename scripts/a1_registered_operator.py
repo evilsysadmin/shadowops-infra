@@ -48,18 +48,22 @@ def pull_candidate(spec, release, *, runner=host.docker, verify=adapter.verify_c
 
 
 def signed_authenticator(journal, *, main=images.source_main, projection=host.runtime_projection,
-                          clock=lambda:datetime.now(timezone.utc), fetch=None, verify_signed=None):
+                          clock=lambda:datetime.now(timezone.utc), fetch=None, verify_signed=None, local_failure=None):
     """Fixed host composition; never authenticate from workflow input alone.
 
-    This success-only path deliberately refuses ambiguous candidate failures.
-    The browser is run outside the host guard before the operator imports its
-    immutable attestation. A separate exact failure producer is still required.
+    Successful browser proof is separate from definite local readiness failure.
+    The browser runs outside the host guard before the operator imports its
+    immutable attestation. Ambiguous edge/browser failure never grants rollback.
     """
     import a1_registered_auth_evidence as auth
     def authenticated(project,root,tx,phase):
-        require(project==adapter.LANES[tx["lane"]] and phase in auth.PHASES,
+        require(project==adapter.LANES[tx["lane"]] and phase in (*auth.PHASES,"candidate-failed"),
                 "registered-auth-phase-invalid")
         infra=main(INFRA)
+        if phase=="candidate-failed":
+            failure=(local_failure or auth.definite_local_failure)(project,root,tx)
+            require(main(INFRA)==infra,"registered-auth-policy-changed")
+            return failure
         def exact(request,release):
             require(request==tx and main(INFRA)==infra,"registered-auth-policy-changed")
             projection(project,release["source_sha"],release["image_digest"],root)

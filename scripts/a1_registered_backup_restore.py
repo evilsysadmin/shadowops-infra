@@ -104,6 +104,13 @@ class Restorer:
         require(all(found.get(p,(None,[]))[0]=="tmpfs" and set(("rw","nosuid","nodev","noexec"))<=set(found[p][1]) for p in TMPFS), "registered-restore-tmpfs-unverified")
         require(found.get("/",(None,[]))[0] in ("overlay","fuse-overlayfs","fuse.fuse-overlayfs","ext4") and "ro" in found["/"][1], "registered-restore-root-unverified")
 
+    def not_running(self,row):
+        """Finite classification; no mongod logs, raw state or BSON."""
+        state=row.get("State",{})
+        if state.get("OOMKilled") is True:
+            raise pkg.Blocked("registered-restore-mongo-oom")
+        raise pkg.Blocked("registered-restore-mongo-exited")
+
     def __call__(self, tx, rows):
         _,_,collection=backup.target(tx)
         expected=backup.exact_rows(rows)
@@ -131,6 +138,10 @@ class Restorer:
             for _ in range(30):
                 result=self.invoke(("exec",name,"mongosh","--quiet","--eval","db.adminCommand({ping:1}).ok"),uid=self.uid,gid=self.gid,env=self.env,timeout=10)
                 if result.returncode==0 and result.stdout.strip()==b"1":break
+                # A stopped container cannot become ready by polling. Observe
+                # exact owned identity, then fail promptly and clean up.
+                state=self.inspect(name,nonce,iid)
+                if state["State"]["Running"] is not True:self.not_running(state)
                 time.sleep(1)
             else:raise pkg.Blocked("registered-restore-mongo-not-ready")
             # Collection is one of two constants from target(), not caller input.

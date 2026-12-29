@@ -723,8 +723,13 @@ requires the exact signer and Infra source, checks expiry and the journal,
 and independently projects the expected runtime before and after signature
 verification. It cannot accept a caller-supplied receipt or a stale nonce.
 Unrelated game main changes do not prevent issuing a fresh challenge for a
-durable active transaction. This is a success-only producer: timeout, 401,
-503, missing signature or ambiguous edge failure never authorizes rollback.
-The exact actual failure producer and installed executable boundary remain
+durable active transaction. The browser signer is success-only: timeout, 401, generic edge 503, missing
+signature or ambiguous edge failure never authorizes rollback. The separate
+private failure reader requires the exact running candidate's unchanged
+container/image identities and contract, exact loopback /api/release and two
+explicit application /api/ready 503 {ok:false} responses. It rejects timeouts,
+wrong release, recovery to ready or generic error bodies, and never opens
+public readiness routes. This permits an exact local failure classification;
+the installed executable boundary and actual provider receipts remain
 necessary before enabling live writes. Tactical requires its previously
 unpublished owned DNS and save credential binding first.

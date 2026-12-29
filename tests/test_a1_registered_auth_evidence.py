@@ -133,6 +133,31 @@ class Auth(unittest.TestCase):
         with self.assertRaises(Exception):verify(c=dict(comment,body=comment["body"]+" extra"))
         with self.assertRaises(Exception):verify(main="b"*40)
 
+    def test_definite_local_failure_requires_exact_release_and_repeated_explicit_503(self):
+        from io import BytesIO
+        root=Path(__file__).resolve().parents[1]
+        spec=a.backend.target("tactics-of-matthias",root)
+        release={"service":"tactics-api","environment":"staging","source_sha":B["source_sha"]}
+        class Reply(BytesIO):
+            def __init__(self,status,body):
+                super().__init__(json.dumps(body).encode())
+                self.status=status
+                self.headers={"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}
+        def response(status,body):return Reply(status,body)
+        def run(rows,identity=None):
+            opener=Mock();opener.open.side_effect=rows
+            identity=identity or Mock(return_value={"api":"exact","tunnel":"exact"})
+            result=a.definite_local_failure("tactics-of-matthias",root,self.tx,opener=opener,identity=identity,pause=lambda _:None)
+            self.assertTrue(all(call.args[0].full_url.startswith(f"http://127.0.0.1:{spec['loopback_port']}/api/") for call in opener.open.call_args_list))
+            return result
+        def exact_rows():return [response(200,release),response(503,{"ok":False}),response(200,release),response(503,{"ok":False}),response(200,release)]
+        proof=run(exact_rows())
+        self.assertEqual(proof,{"transaction":self.tx["id"],"release":B,"outcome":"candidate-failed","authenticated_journey":False,"health":False})
+        for failure in (response(200,{"ok":True}),response(503,{"ok":0}),response(503,{"error":"unavailable"}),TimeoutError()):
+            with self.assertRaises(pkg.Blocked):run([response(200,release),failure])
+        with self.assertRaises(pkg.Blocked):run([response(200,dict(release,source_sha=A["source_sha"]))])
+        with self.assertRaises(pkg.Blocked):run(exact_rows(),Mock(side_effect=[{"api":"exact"},{"api":"other"}]))
+
     def test_bundle_fetch_is_fixed_digest_only(self):
         raw=a.receipt(a.from_token(self.issue()))
         get=Mock(return_value=json.dumps({"attestations":[{"bundle":{"test":"fixture"}}]}).encode())
