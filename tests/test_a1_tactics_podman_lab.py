@@ -92,6 +92,24 @@ class TacticsLabTests(unittest.TestCase):
                 self.assertIn("tactics_runs_rehearsal_restore",f.mongo_eval.call_args_list[1].args[0])
                 self.assertIn("nonempty fixture restore",f.mongo_eval.call_args_list[1].args[0])
 
+    def test_fixture_commits_legal_wait_if_no_moves_without_skipping_write(self):
+        spec=importlib.util.spec_from_file_location("isolated_authority",FIXTURES/"authority.py")
+        mod=importlib.util.module_from_spec(spec)
+        with patch.object(Path,"read_text",return_value="fixture-only"):
+            spec.loader.exec_module(mod)
+        world={"runId":"fixture","worldVersion":1,"state":{"turn":1},
+               "legalActions":{"moves":[],"memberId":"fixture-member","wait":True}}
+        committed={"worldVersion":2,"state":{"turn":2}}
+        with patch.object(mod,"status",return_value=committed) as status:
+            self.assertEqual(mod.move(world,"synthetic"),committed)
+            self.assertEqual(status.call_args.args[-1],{"expectedWorldVersion":1,"action":{"kind":"wait","memberId":"fixture-member"}})
+        with patch.object(mod,"status",return_value={"worldVersion":2,"state":world["state"]}):
+            with self.assertRaises(AssertionError):mod.move(world,"synthetic")
+        world["legalActions"]["wait"]=False
+        with patch.object(mod,"status") as status:
+            with self.assertRaises(AssertionError):mod.move(world,"synthetic")
+            status.assert_not_called()
+
     def test_fixture_dns_fixed_loopback_only(self):
         spec=importlib.util.spec_from_file_location("isolated_authority",FIXTURES/"authority.py")
         mod=importlib.util.module_from_spec(spec)
