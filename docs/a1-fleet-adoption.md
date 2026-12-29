@@ -480,3 +480,41 @@ The server-only encrypted backup PR is refreshed against current
 protected main separately; its source/image CI must pass before any
 actual host admission. Backend activation is still separate and
 requires real custody, runtime and recovery proof.
+
+## Registered backend common transition candidate (not installed)
+
+The registered runtime uses the same durable release journal as the existing
+Chronicles publisher. Both registered profiles use one adapter, no per-game
+operator or additional Git workflow. The fixed adapter compares the private
+Compose document against the exact predecessor rendered from its descriptor,
+verifies both cached immutable images and the presently running API/tunnel
+projection, then atomically replaces only that Compose document and calls the
+existing API-only `up --no-deps --no-build --pull never` operation. It verifies
+that the tunnel container and image do not change, checks the exact new
+readiness/source and repeats the projection. No env file, database, tunnel,
+DNS or persistent game data is rewritten. Descriptor-contract changes remain
+blocked, and need their own expand/contract admission.
+
+The global journal records intent before replacement under the existing
+registered host guard. A local smoke is not a terminal result. Rollback
+requires independently verified exact candidate failure and still-valid
+backup/custody/capacity/signature evidence; it marks `rolling-back` before the
+same fixed API switch back to the exact predecessor. It never restores an old
+database over current writes. An unknown outcome, partial switch, process death
+or foreign tunnel is a stop/observe case, not an automatic retry. An external
+authenticated outcome is required to settle either direction. No lock is
+added to game CI or frontend delivery.
+
+**Deployment decision:** this is a stacked offline candidate, not an owner
+approval or install. The registered inspector expansion and this adapter must
+be reviewed together before a single bounded A1 policy transition. The final
+installed operator needs a fixed signed desired-release data contract (not
+executable scripts downloaded as root); the existing Chronicle-only component
+consumer is not a general installer. Do not merge the inspector closure while
+the old root policy requires exact main bytes, or call the local owner-only
+upgrade via an unapproved remote root route. Existing publishers remain the
+only live writers. The next acceptance criteria are genuine independent
+backup/restore receipt, both signed native images, actual predecessor
+observation, isolated transaction/rollback rehearsal and authenticated
+checkpoint continuity before any real mutation. The current Tactical first
+runtime remains private pending digest/receipt verification and DNS admission.

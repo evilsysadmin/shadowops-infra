@@ -5,6 +5,11 @@ on:
       - '.github/workflows/a1-component-consumer.yml'
       - 'scripts/a1_component_consumer.py'
       - 'scripts/a1_release_gate.py'
+      - 'scripts/a1_registered_release_adapter.py'
+      - 'tests/test_a1_registered_release_adapter.py'
+      - 'scripts/project_registered_backend_host_plan.py'
+      - 'scripts/project_registered_backend_first.py'
+      - 'scripts/project_registered_backend.py'
       - 'scripts/chronicles_a1_release_evidence.py'
       - 'scripts/a1_chronicles_runtime_observer.py'
       - 'tests/test_a1_chronicles_runtime_observer.py'
@@ -27,6 +32,11 @@ on:
       - '.github/workflows/a1-component-consumer.yml'
       - 'scripts/a1_component_consumer.py'
       - 'scripts/a1_release_gate.py'
+      - 'scripts/a1_registered_release_adapter.py'
+      - 'tests/test_a1_registered_release_adapter.py'
+      - 'scripts/project_registered_backend_host_plan.py'
+      - 'scripts/project_registered_backend_first.py'
+      - 'scripts/project_registered_backend.py'
       - 'scripts/chronicles_a1_release_evidence.py'
       - 'scripts/a1_chronicles_runtime_observer.py'
       - 'tests/test_a1_chronicles_runtime_observer.py'
@@ -55,6 +65,7 @@ jobs:
           persist-credentials: false
       - run: python3 -B -m unittest discover -s tests -p test_a1_component_consumer.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_release_gate.py -v
+      - run: python3 -B -m unittest discover -s tests -p test_a1_registered_release_adapter.py -v
       - run: python3 -B -m unittest discover -s tests -p test_chronicles_a1_release_evidence.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_chronicles_runtime_observer.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_component_bootstrap.py -v

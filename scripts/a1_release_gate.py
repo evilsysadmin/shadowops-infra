@@ -1,13 +1,14 @@
 """Staging publisher adoption: durable shared intent over the existing Store.
 
 Not installed or invoked by any live entry point yet. No CLI, provider access,
-privilege changes or generic command execution. The only publisher adapter is
-the existing signed Chronicles component. An external authenticated verifier
+privilege changes or generic command execution. The existing signed Chronicles component and fixed registered API adapter
+share one durable intent. An external authenticated verifier
 must settle the exact transaction; a local smoke alone never releases it.
 """
 from __future__ import annotations
 
 import copy
+from contextlib import nullcontext
 import hashlib
 import json
 
@@ -16,7 +17,7 @@ import a1_component_package as pkg
 
 JOURNAL = "release-gate.json"
 LANES = ("chronicles-api", "registered-tactics", "registered-tactical", "identity", "chess")
-PHASES = ("prepared", "applying", "awaiting-verification")
+PHASES = ("prepared", "applying", "awaiting-verification", "rolling-back")
 OUTCOMES = ("committed", "rolled-back")
 LIMIT = 32768
 
@@ -147,27 +148,72 @@ class Journal:
                 and slot_store.path.name == pkg.COMPONENT and slot_store.uid == self.store.uid,
                 "publisher-adapter-not-admitted")
         require(isinstance(vault, str) and component.VAULT.fullmatch(vault), "invalid-vault-reference")
-        with self.store.lock():
-            data = self.load()
-            require(data["active"] is None, "recover-active-intent-first")
-            self._check_lineage(data, tx)
-            # Trusted adapter must independently verify exact admission,
-            # custody, predecessor and rollback proof before returning exact evidence.
-            require(admission_matches(admit(copy.deepcopy(tx)), tx)
-                    and receipt_matches(observe_predecessor(copy.deepcopy(tx)), tx, "predecessor-verified"),
-                    "predecessor-or-admission-unverified")
-            data["active"] = {"transaction": tx, "phase": "prepared"}
-            self._save(data)
-            data["active"]["phase"] = "applying"
-            self._save(data)
-            wanted = tx["candidate"]
-            marker = component.deploy_staging(slot_store, pkg.COMPONENT, wanted["contract_digest"],
-                                              wanted["image_digest"], vault)
-            require(marker == "CHRONICLES_API_OCI_STAGING_SMOKE_OK digest="+wanted["image_digest"],
+        def publish():
+            wanted=tx["candidate"]
+            marker=component.deploy_staging(slot_store,pkg.COMPONENT,wanted["contract_digest"],
+                                             wanted["image_digest"],vault)
+            require(marker=="CHRONICLES_API_OCI_STAGING_SMOKE_OK digest="+wanted["image_digest"],
                     "local-publisher-unverified")
-            data["active"]["phase"] = "awaiting-verification"
+        return self._apply(tx,admit,observe_predecessor,publish)
+
+    def _apply(self,tx,admit,observe_predecessor,publish,guard=nullcontext):
+        """Private shared transaction; only the fixed adapters call it."""
+        with self.store.lock(), guard():
+            data=self.load()
+            require(data["active"] is None,"recover-active-intent-first")
+            self._check_lineage(data,tx)
+            require(admission_matches(admit(copy.deepcopy(tx)),tx)
+                    and receipt_matches(observe_predecessor(copy.deepcopy(tx)),tx,"predecessor-verified"),
+                    "predecessor-or-admission-unverified")
+            data["active"]={"transaction":tx,"phase":"prepared"}
+            self._save(data)
+            data["active"]["phase"]="applying"
+            self._save(data)
+            publish()
+            data["active"]["phase"]="awaiting-verification"
             self._save(data)
             return "awaiting-authenticated-verification"
+
+    def apply_registered(self,tx,root,*,admit,observe_predecessor,host_guard):
+        """Offline candidate; host_guard is the existing registered host lock.
+
+        No CLI or live entrypoint; all production evidence and signed
+        admission must be independently constructed by a future trusted caller.
+        """
+        import a1_registered_release_adapter as registered
+        tx=checked_transaction(tx)
+        require(tx["lane"] in registered.LANES,"publisher-adapter-not-admitted")
+        def publish():
+            require(registered.switch(tx["lane"],tx["predecessor"],tx["candidate"],root)
+                    =="registered-api-ready","local-publisher-unverified")
+        # Global gate then registered host guard, including the admission
+        # and predecessor checks before the durable mutation intent.
+        return self._apply(tx,admit,observe_predecessor,publish,guard=host_guard)
+
+    def rollback_registered(self,tx,root,*,admit,verify_failure,host_guard):
+        """Explicit one-shot rollback only from the exact failed candidate."""
+        import a1_registered_release_adapter as registered
+        tx=checked_transaction(tx)
+        require(tx["lane"] in registered.LANES,"publisher-adapter-not-admitted")
+        with self.store.lock(), host_guard():
+            data=self.load();active=data["active"]
+            require(active is not None and active["transaction"]==tx
+                    and active["phase"] in ("applying","awaiting-verification"),
+                    "rollback-intent-not-admitted")
+            # Trusted verifier must bind the exact live candidate and its
+            # failed journey; a timeout or unknown result is not failure proof.
+            failed=verify_failure(copy.deepcopy(tx))
+            require(admission_matches(admit(copy.deepcopy(tx)),tx)
+                    and keys(failed,("transaction","release","outcome","authenticated_journey","health"))
+                    and failed["transaction"]==tx["id"] and release(failed["release"])==tx["candidate"]
+                    and failed["outcome"]=="candidate-failed"
+                    and failed["authenticated_journey"] is False
+                    and type(failed["health"]) is bool,"rollback-evidence-unverified")
+            data["active"]["phase"]="rolling-back"
+            self._save(data)
+            require(registered.switch(tx["lane"],tx["candidate"],tx["predecessor"],root)
+                    =="registered-api-ready","local-rollback-unverified")
+            return "awaiting-authenticated-rollback-verification"
 
     def settle(self, tx, *, verify_actual):
         """Observe only. No apply/rollback replay, even after process death.
@@ -183,7 +229,7 @@ class Journal:
             require(active is not None and active["transaction"] == tx, "wrong-or-unknown-intent")
             actual = verify_actual(copy.deepcopy(tx))
             if receipt_matches(actual, tx, "committed"):
-                require(active["phase"] != "prepared", "prepared-cannot-commit")
+                require(active["phase"] in ("applying","awaiting-verification"), "intent-cannot-commit")
                 outcome = "committed"
             elif receipt_matches(actual, tx, "rolled-back"):
                 outcome = "rolled-back"
