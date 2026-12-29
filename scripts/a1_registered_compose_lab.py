@@ -8,6 +8,7 @@ journal, and terminal/rollback transition are exercised.
 """
 from contextlib import contextmanager
 import json
+from datetime import datetime,timedelta,timezone
 import os
 from pathlib import Path
 import tempfile
@@ -17,6 +18,7 @@ from unittest.mock import patch
 
 import a1_component_consumer as component
 import a1_release_gate as gate
+import a1_registered_operator as operator
 import a1_registered_release_adapter as adapter
 import a1_runtime_container_lab as lab_module
 import project_registered_backend_first as first
@@ -34,7 +36,7 @@ def execute():
     require = lab_module.require
     with tempfile.TemporaryDirectory(prefix="shadowops-compose-lab-") as work:
         path = Path(work)
-        spec = {"service": name, "runtime": str(path)}
+        spec = {"service": name, "runtime": str(path), "source_repository":"fixture/game"}
         config = path / "compose.json"
         journal_path = path / "journal"
         journal_path.mkdir(mode=0o700)
@@ -136,25 +138,58 @@ def execute():
                  patch.object(adapter,"contract_digest",return_value=a["contract_digest"]), \
                  patch.object(adapter,"compose_bytes",side_effect=render), \
                  patch.object(adapter,"switch",side_effect=switch):
-                require(journal.apply_registered(tx,ROOT,admit=gate.admission_receipt,
-                    observe_predecessor=lambda t:gate.expected_receipt(t,"predecessor-verified"),host_guard=guard)
-                    =="awaiting-authenticated-verification","fixture-apply")
+                # Actual operator/journal/Compose orchestration; private
+                # provider/backup admissions are intentionally synthetic.
+                instant=datetime.now(timezone.utc)
+                @contextmanager
+                def snapshot(project,sha,installed_hashes):
+                    require(project==PROJECT and sha=="f"*40 and installed_hashes=={"fixture":"hash"},
+                            "fixture-snapshot-scope")
+                    yield ROOT
+                def private_backup(project,root,request):
+                    require(project==PROJECT and request==tx,"fixture-backup-scope")
+                    h="sha256:"+"d"*64
+                    return {"transaction":tx["id"],"release":a,"scope":PROJECT,
+                        "backup_sha256":h,"restored_sha256":h,"ciphertext_sha256":"sha256:"+"e"*64,
+                        "created_at":instant.isoformat().replace("+00:00","Z"),
+                        "retained_until":(instant+timedelta(days=8)).isoformat().replace("+00:00","Z"),
+                        "custody_verified":True,"restore_verified":True,"scope_isolated":True,
+                        "remote_readback_verified":True,"retention_rule_observed":True}
+                def observed(project,source,digest,root):
+                    version=a if source==a["source_sha"] else b
+                    require(project==PROJECT and digest==version["image_digest"],"fixture-projection")
+                    identity(spec,version);ready(project,source)
+                def predecessor(project,source,digest,root):
+                    observed(project,source,digest,root)
+                    return {"project":PROJECT,"first_receipt_verified":True,"image_digest_verified":True,"ready":True,"writes":0}
+                def auth(project,root,request,outcome):
+                    require(project==PROJECT and request==tx,"fixture-auth-scope")
+                    if outcome=="candidate-failed":
+                        probe(b,"fail-journey")
+                        return {"transaction":tx["id"],"release":b,"outcome":outcome,
+                                "authenticated_journey":False,"health":True}
+                    probe(a,"check-after-rollback" if outcome=="rolled-back" else "check-a")
+                    return gate.expected_receipt(tx,outcome)
+                op=operator.Operator(journal,policy=lambda:{"fixture":"hash"},host_guard=guard,
+                    read_backup=private_backup,read_existing_backup=private_backup,
+                    verify_custody=lambda *_:True,authenticated=auth,now=lambda:instant,
+                    fetch=lambda lane:("f"*40,tx),main=lambda repo:"f"*40 if repo==operator.INFRA else b["source_sha"],
+                    attest=lambda *args:True,read_snapshot=snapshot,contract=lambda *_:a["contract_digest"],
+                    initial=predecessor,projection=observed,capacity=lambda *_:True,cached=cached,
+                    pull=lambda *args:cached(*args),identity=identity)
+                require(op.plan(LANE)["phase"]=="predecessor-exact","fixture-operator-plan")
+                require(op.apply(LANE)=="awaiting-authenticated-verification","fixture-apply")
                 candidate=identity(spec,b)
                 require(candidate["api"]!=initial["api"] and candidate["tunnel"]==initial["tunnel"],
                         "fixture-api-only-switch")
-                probe(b,"fail-journey")
-                failure={"transaction":tx["id"],"release":b,"outcome":"candidate-failed",
-                         "authenticated_journey":False,"health":True}
-                require(journal.rollback_registered(tx,ROOT,admit=gate.admission_receipt,
-                    verify_failure=lambda _:failure,host_guard=guard)=="awaiting-authenticated-rollback-verification",
-                    "fixture-rollback")
+                require(op.rollback(LANE)=="awaiting-authenticated-rollback-verification","fixture-rollback")
                 terminal=identity(spec,a)
                 require(terminal["tunnel"]==initial["tunnel"] and terminal["api"]!=candidate["api"],
                         "fixture-api-only-rollback")
                 probe(a,"check-a");probe(a,"write-after-rollback");probe(a,"check-after-rollback")
-                require(journal.settle(tx,verify_actual=lambda t:gate.expected_receipt(t,"rolled-back"))
-                        =="rolled-back","fixture-terminal")
-            print("A1_COMPOSE_REGISTERED_LAB_OK api_only=true tunnel_unchanged=true durable_journal=true checkpoint_preserved=true actual_a1=false synthetic=true")
+                require(op.settle(LANE,"rolled-back")=="rolled-back","fixture-terminal")
+                require(op.apply(LANE)=="already-rolled-back","fixture-terminal-no-replay")
+            print("A1_COMPOSE_REGISTERED_LAB_OK api_only=true tunnel_unchanged=true durable_journal=true checkpoint_preserved=true actual_a1=false synthetic=true common_operator=true")
         finally:
             # Only the randomly-named fixture project and its owned volume.
             # Never run against a real registered project name.

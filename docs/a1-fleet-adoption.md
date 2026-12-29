@@ -636,3 +636,30 @@ The common release gate now requires remote readback and observed retention,
 as well as the independently isolated local restore with matching ciphertext
 and logical digest. Local-only or metadata-only evidence cannot admit a live
 stateful release. No real backup has left the A1 in this draft.
+
+### Registered common operator orchestration (candidate, not installed)
+
+One controller binds the verified desired release to its exact Infra SHA and
+the installed policy hashes, then checks the immutable backend contract,
+both image signatures, the exact prior first receipt or committed journal,
+capacity and the cached predecessor. Read-only plan does not pull or capture.
+Apply needs the scoped private backup/restore/remote receipt and authenticated
+predecessor, then pulls only the exact candidate API image; the existing
+durable gate and API-only Compose primitive perform the switch. Terminal
+verification holds both existing guards, does not require the game main to
+remain frozen, and independently checks the exact live image and authenticated
+journey. Explicit rollback uses only the existing predecessor archive and
+requires definite candidate failure; it cannot capture or upload new player
+state, replay an ambiguous switch, or recreate the tunnel. A repeated exact
+terminal candidate is a verified no-op.
+
+The private backup operation now connects these layers: scoped Mongo snapshot,
+immutable local encrypted archive, actual isolated restore callback and
+root-private comparison receipt, exact remote readback and bounded retention.
+On interruption it reuses the same archive; rollback refuses missing local
+restore proof or missing remote copy. The native Compose lab is required to
+exercise the common operator with real isolated API switching and checkpoint
+continuity, with explicitly synthetic private/provider admissions. Actual
+isolated Mongo restorer and authenticated journey proof producers for the A1,
+provider scope/free budget, and the single reviewed bootstrap remain required.
+No live entry point is enabled by this draft.

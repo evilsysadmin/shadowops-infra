@@ -6,6 +6,10 @@ on:
       - 'scripts/a1_component_consumer.py'
       - 'scripts/a1_release_gate.py'
       - 'scripts/a1_registered_release_adapter.py'
+      - 'scripts/a1_registered_operator.py'
+      - 'tests/test_a1_registered_operator.py'
+      - 'scripts/a1_registered_backup_operation.py'
+      - 'tests/test_a1_registered_backup_operation.py'
       - 'scripts/a1_registered_release_data.py'
       - 'scripts/a1_registered_backup.py'
       - 'scripts/a1_registered_backup_remote.py'
@@ -43,6 +47,10 @@ on:
       - 'scripts/a1_component_consumer.py'
       - 'scripts/a1_release_gate.py'
       - 'scripts/a1_registered_release_adapter.py'
+      - 'scripts/a1_registered_operator.py'
+      - 'tests/test_a1_registered_operator.py'
+      - 'scripts/a1_registered_backup_operation.py'
+      - 'tests/test_a1_registered_backup_operation.py'
       - 'scripts/a1_registered_release_data.py'
       - 'scripts/a1_registered_backup.py'
       - 'scripts/a1_registered_backup_remote.py'
@@ -85,6 +93,7 @@ jobs:
           persist-credentials: false
       - run: python3 -B -m unittest discover -s tests -p test_a1_component_consumer.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_release_gate.py -v
+      - run: python3 -B -m unittest discover -s tests -p test_a1_registered_operator.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_registered_release_adapter.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_registered_release_data.py -v
       - run: python3 -B -m unittest discover -s tests -p test_chronicles_a1_release_evidence.py -v
@@ -173,4 +182,5 @@ jobs:
           "$RUNNER_TEMP/registered-backup-venv/bin/python" -m pip install --disable-pip-version-check 'pymongo==4.16.0' 'cryptography==50.0.2' 'dnspython==2.8.0'
       - run: '"$RUNNER_TEMP/registered-backup-venv/bin/python" -B -m unittest discover -s tests -p test_a1_registered_backup.py -v'
       - run: '"$RUNNER_TEMP/registered-backup-venv/bin/python" -B -m unittest discover -s tests -p test_a1_registered_backup_remote.py -v'
+      - run: '"$RUNNER_TEMP/registered-backup-venv/bin/python" -B -m unittest discover -s tests -p test_a1_registered_backup_operation.py -v'
       - run: '"$RUNNER_TEMP/registered-backup-venv/bin/python" -B tests/a1_registered_backup_mongo_lab.py'

@@ -83,7 +83,7 @@ def desired_path(lane):
     return "config/a1-releases/" + lane + ".json"
 
 
-def fetch_signed(lane, *, get=component.read_public, verify=verify_signed):
+def fetch_signed_revision(lane, *, get=component.read_public, verify=verify_signed):
     """Fetch only the fixed Git path and public digest-addressed evidence.
 
     No release asset, GitHub token, host data or supplied URL is required.
@@ -108,7 +108,11 @@ def fetch_signed(lane, *, get=component.read_public, verify=verify_signed):
         bundles.append(component.canonical(row["bundle"]))
     bundle = b"".join(bundles)
     require(len(bundle) <= component.BUNDLE_LIMIT, "release-data-bundle-invalid")
-    return admit_signed(raw, bundle, sha, lane, current_main=main, verify=verify)
+    return sha, admit_signed(raw, bundle, sha, lane, current_main=main, verify=verify)
+
+
+def fetch_signed(lane, *, get=component.read_public, verify=verify_signed):
+    return fetch_signed_revision(lane, get=get, verify=verify)[1]
 
 
 def backup_matches(row, tx, now):

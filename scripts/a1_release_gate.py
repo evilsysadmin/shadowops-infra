@@ -215,7 +215,7 @@ class Journal:
                     =="registered-api-ready","local-rollback-unverified")
             return "awaiting-authenticated-rollback-verification"
 
-    def settle(self, tx, *, verify_actual):
+    def settle(self, tx, *, verify_actual, host_guard=nullcontext):
         """Observe only. No apply/rollback replay, even after process death.
 
         The trusted verifier supplies exact current release, authenticated
@@ -223,7 +223,7 @@ class Journal:
         entry must construct this from verified evidence, never user JSON.
         """
         tx = checked_transaction(tx)
-        with self.store.lock():
+        with self.store.lock(), host_guard():
             data = self.load()
             active = data["active"]
             require(active is not None and active["transaction"] == tx, "wrong-or-unknown-intent")

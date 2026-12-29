@@ -111,7 +111,7 @@ def get_exact(client, namespace, name, encrypted, now):
         response.data.close()
 
 
-def preserve(client, compartment, tx, encrypted, key, *, now, budget, no_retry):
+def preserve(client, compartment, tx, encrypted, key, *, now, budget, no_retry, require_existing=False):
     """Create-only, then retrieve and compare exact authenticated ciphertext.
 
     `budget` is the installed account quota/cost admission, not a manifest
@@ -130,6 +130,7 @@ def preserve(client, compartment, tx, encrypted, key, *, now, budget, no_retry):
     namespace = before[0]
     existing = inventory(client, namespace)
     if name not in existing:
+        require(require_existing is False, "registered-remote-existing-copy-required")
         require(len(existing) < MAX_OBJECTS and sum(existing.values())+len(encrypted) <= BUCKET_CAP,
                 "registered-remote-bucket-limit")
         require(budget(len(encrypted)) is True, "registered-remote-budget-unverified")
