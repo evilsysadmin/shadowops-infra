@@ -5,6 +5,8 @@ on:
       - '.github/workflows/a1-registered-backup-budget.yml'
       - '.github/actions/setup-oci-sdk/**'
       - 'scripts/a1_registered_budget*.py'
+      - 'scripts/a1_registered_policy_transition.py'
+      - 'tests/test_a1_registered_policy_transition.py'
       - 'scripts/a1_registered_storage_probe.py'
       - 'scripts/staging_dispatch.py'
       - 'tests/test_a1_registered_budget*.py'
@@ -38,6 +40,7 @@ jobs:
           persist-credentials: false
       - run: |
           python3 -B -m unittest discover -s tests -p 'test_a1_registered_budget*.py' -v
+          python3 -B -m unittest discover -s tests -p test_a1_registered_policy_transition.py -v
           python3 -B -m unittest discover -s tests -p test_staging_dispatch.py -v
 
   observe:
