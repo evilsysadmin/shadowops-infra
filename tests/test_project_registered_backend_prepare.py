@@ -117,6 +117,26 @@ class PrepareTests(unittest.TestCase):
                 wrapper.unlink();result=run('SYNTHETIC_SECRET',1)
                 self.assertEqual(result.stdout.strip(),p.HOST_BLOCK_PREFIX+'wrapper-absent-or-unsafe')
 
+    def test_first_transport_captures_fixed_stderr_without_leaking_other_output(self):
+        import hashlib, os, subprocess, tempfile
+        with tempfile.TemporaryDirectory() as work:
+            tmp=Path(work);wrapper=tmp/'fixture-wrapper';wrapper.write_text('reviewed fixture')
+            wrapper.chmod(0o755)
+            fake_stat=tmp/'stat';fake_stat.write_text('#!/bin/sh\necho 0:755\n');fake_stat.chmod(0o755)
+            fake_sudo=tmp/'sudo';fake_sudo.write_text('#!/bin/sh\necho "$FIXTURE_OUTPUT" >&2\nexit "$FIXTURE_CODE"\n');fake_sudo.chmod(0o755)
+            digest=hashlib.sha256(wrapper.read_bytes()).hexdigest()
+            with patch.object(p,'WRAPPER',str(wrapper)):
+                script=p.host_command(INFRA,SOURCE,DIGEST,digest,action='first').replace('PATH=/usr/sbin:/usr/bin:/sbin:/bin','PATH='+str(tmp)+':/usr/bin:/sbin')
+                self.assertLessEqual(len(script.encode('ascii')),4096)
+                def run(output,code):
+                    return subprocess.run(['sh','-c',script],env={**os.environ,'FIXTURE_OUTPUT':output,'FIXTURE_CODE':str(code)},capture_output=True,text=True)
+                for output,code,wanted in ((p.FIRST_BLOCK_PREFIX+'runtime-bundle-unverified',1,'runtime-bundle-unverified'),
+                    ('PRIVATE_FIXTURE',1,'first-exit-unverified'),('PRIVATE_FIXTURE',0,'first-success-unverified')):
+                    result=run(output,code)
+                    self.assertEqual((result.returncode,result.stdout.strip(),result.stderr),(1,p.FIRST_BLOCK_PREFIX+wanted,''))
+                result=run('REGISTERED_BACKEND_FIRST_RECEIPT {"synthetic":true}',0)
+                self.assertEqual((result.returncode,result.stdout.strip(),result.stderr),(0,'REGISTERED_BACKEND_FIRST_RECEIPT {"synthetic":true}',''))
+
     def fixture(self):
         seen=[];records={};mongo={'fixture':'safe'};proof='soc1_'+'Q'*43
         store=SimpleNamespace(vault='private-vault',compartment='private-comp',load=lambda:mongo)

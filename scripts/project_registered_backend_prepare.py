@@ -131,14 +131,47 @@ HOST_BLOCK_REASONS=(
     'image-attestation-unverified','lock-busy','unverified-host-state')
 HOST_BLOCK_PREFIX='REGISTERED_BACKEND_HOST_PLAN_BLOCKED reason='
 
+FIRST_BLOCK_PREFIX='REGISTERED_BACKEND_FIRST_RECEIPT_BLOCKED reason='
+FIRST_BLOCK_REASONS=(
+    'wrapper-absent-or-unsafe','wrapper-hash-mismatch','first-exit-unverified','first-success-unverified',
+    'invalid-request','root-required','untrusted-installed-policy','unexpected-installed-policy-files',
+    'installed-wrapper-mismatch','installed-reader-mismatch','untrusted-host-lock','installed-reader-changed',
+    'first-release-rollback-unverified-stop','first-release-blocked-rollback-verified',
+    'runtime-bundle-unverified','vault-locator-unverified','image-pull-unverified','runtime-identity-binding-unverified',
+    'installed-policy-source-changed','infra-revision-changed','source-revision-changed','image-attestation-unverified',
+    'existing-backend-requires-update-admission','host-memory-insufficient','host-disk-insufficient',
+    'backend-port-reserved','backend-network-already-exists','lock-busy','unverified-host-state')
+
+
+def first_legacy_text(infra,source,digest,wrapper_sha):
+    # Historical command binding ONLY. Never submit this command.
+    require(dispatch.SHA.fullmatch(infra) and dispatch.SHA.fullmatch(source) and dispatch.DIGEST.fullmatch(digest)
+            and re.fullmatch('[a-f0-9]{64}',wrapper_sha))
+    return ('set -eu\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\nexport PATH\n'
+        +f'test -f {WRAPPER} && test ! -L {WRAPPER} && test "$(stat -c %u:%a {WRAPPER})" = 0:755 || exit 1\n'
+        +f"printf '%s  %s\n' {wrapper_sha} {WRAPPER} | sha256sum --check --status\n"
+        +f'sudo --non-interactive {WRAPPER} first {PROJECT} {infra} {source} {digest}\n')
+
+
 def host_command(infra,source,digest,wrapper_sha,*,action='inspect'):
     require(action in ('inspect','first') and dispatch.SHA.fullmatch(infra) and dispatch.SHA.fullmatch(source) and dispatch.DIGEST.fullmatch(digest)
             and re.fullmatch('[a-f0-9]{64}',wrapper_sha))
     if action=='first':
-        return ('set -eu\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\nexport PATH\n'
-            +f'test -f {WRAPPER} && test ! -L {WRAPPER} && test "$(stat -c %u:%a {WRAPPER})" = 0:755 || exit 1\n'
-            +f"printf '%s  %s\\n' {wrapper_sha} {WRAPPER} | sha256sum --check --status\n"
-            +f'sudo --non-interactive {WRAPPER} {action} {PROJECT} {infra} {source} {digest}\n')
+        # OCI inline output can omit stderr; only emit a fixed known root
+        # marker. Never relay arbitrary Docker, sudo, Vault or provider output.
+        cases='|'.join(f"'{FIRST_BLOCK_PREFIX}{reason}'" for reason in FIRST_BLOCK_REASONS)
+        script=('set -eu\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\nexport PATH\n'
+            +f"if ! (test -f {WRAPPER} && test ! -L {WRAPPER} && test \"$(stat -c %u:%a {WRAPPER})\" = 0:755); then "
+            +f"printf '%s\\n' '{FIRST_BLOCK_PREFIX}wrapper-absent-or-unsafe'; exit 1; fi\n"
+            +f"if ! printf '%s  %s\\n' {wrapper_sha} {WRAPPER} | sha256sum --check --status; then "
+            +f"printf '%s\\n' '{FIRST_BLOCK_PREFIX}wrapper-hash-mismatch'; exit 1; fi\n"
+            +f'if result=$(sudo --non-interactive {WRAPPER} first {PROJECT} {infra} {source} {digest} 2>&1); then\n'
+            +"  case \"$result\" in\n  'REGISTERED_BACKEND_FIRST_RECEIPT '{*) printf '%s\\n' \"$result\" ;;\n"
+            +f"  *) printf '%s\\n' '{FIRST_BLOCK_PREFIX}first-success-unverified'; exit 1 ;;\n  esac\nelse\n  case \"$result\" in\n"
+            +f"  {cases}) printf '%s\\n' \"$result\" ;;\n"+f"  *) printf '%s\\n' '{FIRST_BLOCK_PREFIX}first-exit-unverified' ;;\n"
+            +'  esac\n  exit 1\nfi\n')
+        require(len(script.encode('ascii'))<=4096,'host-command-text-limit')
+        return script
     # OCI text output can omit stderr. Capture it privately and emit a fixed
     # marker for known blocked reasons, not an arbitrary command diagnostic.
     # OCI Run Command inline TEXT is limited to 4 KiB, and returned TEXT to

@@ -1,5 +1,5 @@
 name: Project registered staging backend first release
-run-name: Registered backend first ${{ inputs.project || 'contracts' }} ${{ inputs.request_id || github.run_id }}
+run-name: Registered backend first ${{ inputs.confirm == 'OBSERVE_REGISTERED_STAGING_BACKEND_FIRST' && 'observe ' || '' }}${{ inputs.project || 'contracts' }} ${{ inputs.request_id || github.run_id }}
 on:
   pull_request:
     paths:
@@ -14,7 +14,10 @@ on:
   workflow_dispatch:
     inputs:
       prepare_run_id:
-        required: true
+        required: false
+        type: string
+      first_run_id:
+        required: false
         type: string
       request_id:
         required: true
@@ -32,7 +35,7 @@ on:
       confirm:
         required: true
         type: choice
-        options: [START_REGISTERED_STAGING_BACKEND_FIRST]
+        options: [START_REGISTERED_STAGING_BACKEND_FIRST, OBSERVE_REGISTERED_STAGING_BACKEND_FIRST]
 permissions:
   contents: read
 jobs:
@@ -58,6 +61,7 @@ jobs:
       inputs.infra_sha == github.sha &&
       (inputs.project == 'tactics-of-matthias' || inputs.project == 'tactical-shadowops') &&
       inputs.confirm == 'START_REGISTERED_STAGING_BACKEND_FIRST' &&
+      inputs.first_run_id == '' &&
       vars.SHADOWOPS_LOCKED_ONBOARDING_ENABLED == 'enabled'
     runs-on: ubuntu-24.04
     environment: staging
@@ -103,3 +107,54 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: python3 scripts/project_registered_backend_start.py
+  observe:
+    needs: contracts
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.repository_id == '1421049151' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'github-actions[bot]' &&
+      github.triggering_actor == 'github-actions[bot]' &&
+      github.run_attempt == '1' &&
+      inputs.infra_sha == github.sha &&
+      (inputs.project == 'tactics-of-matthias' || inputs.project == 'tactical-shadowops') &&
+      inputs.confirm == 'OBSERVE_REGISTERED_STAGING_BACKEND_FIRST' &&
+      inputs.prepare_run_id == '' &&
+      vars.SHADOWOPS_LOCKED_ONBOARDING_ENABLED == 'enabled'
+    runs-on: ubuntu-24.04
+    environment: staging
+    timeout-minutes: 10
+    concurrency:
+      group: shadowops-oci-host-operations
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      attestations: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-oci-sdk
+      - name: Recover only the exact prior OCI command result without submitting a host command
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          FIRST_RUN_ID: ${{ inputs.first_run_id }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          PROJECT: ${{ inputs.project }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          CONFIRM: ${{ inputs.confirm }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
+        run: python3 scripts/project_registered_backend_first_observe.py
