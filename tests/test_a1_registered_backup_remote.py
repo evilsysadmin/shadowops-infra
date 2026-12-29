@@ -37,7 +37,7 @@ class ObjectStore:
         assert kw=={"limit":1}
         return response(self.pars)
     def list_retention_rules(self,ns,bucket,**kw):
-        assert kw=={"limit":2}
+        assert kw=={}
         return response(NS(items=[self.rule]))
     def list_objects(self,ns,bucket,**kw):
         assert kw=={"fields":"name,size","limit":remote.MAX_OBJECTS+1}
@@ -65,6 +65,30 @@ class RemoteTest(unittest.TestCase):
     def preserve(self,**params):
         args=dict(now=NOW,budget=lambda n:True,no_retry="none")
         return remote.preserve(self.store,COMPARTMENT,self.tx,self.blob,KEY,**{**args,**params})
+    def test_pinned_oci_retention_interface_without_network(self):
+        import os
+        try:import oci
+        except ImportError:
+            if os.environ.get("REQUIRE_OCI_SDK_CONTRACT")=="1":self.fail("pinned OCI SDK missing")
+            self.skipTest("OCI SDK optional outside pinned fixture")
+        self.assertEqual(oci.__version__,"2.185.2")
+        client=object.__new__(oci.object_storage.ObjectStorageClient)
+        client.base_client=Mock();client.retry_strategy=False
+        client.base_client.get_preferred_retry_strategy.return_value=False
+        rule=oci.object_storage.models.RetentionRule(display_name=remote.RULE,
+            duration=oci.object_storage.models.Duration(time_amount=8,time_unit="DAYS"),
+            id="fixture",time_modified=NOW-timedelta(days=1),time_rule_locked=None)
+        client.base_client.call_api.return_value=response(oci.object_storage.models.RetentionRuleCollection(items=[rule]))
+        with self.assertRaises(ValueError):client.list_retention_rules(NAMESPACE,remote.BUCKET,limit=2)
+        client.base_client.call_api.assert_not_called()
+        self.store.list_retention_rules=client.list_retention_rules
+        self.assertEqual(remote.policy(self.store,COMPARTMENT)[0],NAMESPACE)
+        self.assertEqual(client.base_client.call_api.call_args.kwargs["query_params"],{})
+        client.base_client.call_api.return_value=response(NS(items=[rule]),headers={"opc-next-page":"page"})
+        with self.assertRaises(pkg.Blocked):remote.policy(self.store,COMPARTMENT)
+        client.base_client.call_api.return_value=response(NS(items=[rule,rule]))
+        with self.assertRaises(pkg.Blocked):remote.policy(self.store,COMPARTMENT)
+
     def test_exact_create_only_and_retry_readback(self):
         budget=Mock(return_value=True)
         result=self.preserve(budget=budget)

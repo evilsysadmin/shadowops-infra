@@ -97,7 +97,10 @@ export async function verifyRegistered(env,challenge,launch,{tactics=verifyTacti
   const expected='TACTICS_STAGING_BROWSER_VERIFIED source_sha='+challenge.frontend_sha+' release='+challenge.frontend_release+' desktop=1280 mobile=390 same_checkpoint=true notes_hash=true logout=204';
   require(await tactics(configured,launch)===expected);
  }else{
-  require(challenge.lane==='registered-tactical'&&await tactical(env,challenge,launch)===true);
+  // The initial registered Tactical release is a read-only API canary.
+  // The receipt proves an authenticated read journey, not writable saves.
+  // Fail closed on any other mode; never fall back if an enabled PUT fails.
+  require(challenge.lane==='registered-tactical'&&await tactical(env,challenge,launch,{readOnlyCanary:true})===true);
  }
  return true;
 }
@@ -113,6 +116,7 @@ if(import.meta.url===pathToFileURL(process.argv[1]??'').href){
   const childEnv={...process.env};delete childEnv.PORTAL_TEST_PASSWORD;delete childEnv.PORTAL_TEST_USERNAME;
   delete process.env.PORTAL_TEST_PASSWORD;delete process.env.PORTAL_TEST_USERNAME;
   require(await verifyRegistered(env,challenge,options=>chromium.launch({...options,env:childEnv})));
+  if(challenge.lane==='registered-tactical')console.log('REGISTERED_TACTICAL_AUTH_READ_ONLY_CANARY same_checkpoint=true put_denied=true logout=204 writes=0');
   await writeFile(join(dir,'verified'),'REGISTERED_AUTH_BROWSER_OK\n',{flag:'wx',mode:0o400});
   console.log('REGISTERED_AUTH_BROWSER_OK');
  }catch{console.error('REGISTERED_AUTH_BROWSER_BLOCKED');process.exitCode=1;}

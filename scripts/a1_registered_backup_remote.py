@@ -60,7 +60,9 @@ def policy(client, compartment):
     pars = client.list_preauthenticated_requests(namespace, BUCKET, limit=1)
     no_more(pars)
     require(pars.data == [], "registered-remote-public-link-unverified")
-    rules = client.list_retention_rules(namespace, BUCKET, limit=2)
+    # OCI SDK ListRetentionRules accepts page, not limit. Bound the complete
+    # result locally and reject pagination and every unexpected rule below.
+    rules = client.list_retention_rules(namespace, BUCKET)
     no_more(rules)
     require(isinstance(rules.data.items, list) and len(rules.data.items) == 1,
             "registered-remote-retention-unverified")

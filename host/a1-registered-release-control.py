@@ -23,6 +23,7 @@ SUDOERS=Path("/etc/sudoers.d/111-shadowops-registered-release")
 STATE=Path("/var/lib/shadowops/a1-components/registered-release-gate")
 BACKUP_STATE=Path("/var/lib/shadowops/a1-components/registered-backups")
 LOCK=Path("/var/lib/shadowops/registered-backend.lock")
+POLICY_LOCK=Path("/var/lib/shadowops/a1-components/registered-release-gate/policy-generation.lock")
 LOCKFILE="a1-registered-runtime-requirements.txt"
 SHA=re.compile(r"[a-f0-9]{40}\Z")
 HASH=re.compile(r"[a-f0-9]{64}\Z")
@@ -168,6 +169,30 @@ def host_guard():
     return guard()
 
 
+def generation_guard():
+    """Shared generation lease before verification/import until command exit.
+
+    This is not a game deploy lock: it only prevents an administrative policy
+    swap while any reader is loading/executing the installed Python closure.
+    The separate maintenance launcher must take the same lock exclusively.
+    """
+    from contextlib import contextmanager
+    import fcntl
+    @contextmanager
+    def guard():
+        trusted(POLICY_LOCK.parent,0o700,directory=True)
+        fd=os.open(POLICY_LOCK,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
+        try:
+            trusted(POLICY_LOCK,0o600)
+            info=os.fstat(fd)
+            require(info.st_uid==0 and info.st_nlink==1 and stat.S_ISREG(info.st_mode)
+                    and stat.S_IMODE(info.st_mode)==0o600,"policy-generation-lock-unverified")
+            fcntl.flock(fd,fcntl.LOCK_SH|fcntl.LOCK_NB)
+            yield
+        finally:os.close(fd)
+    return guard()
+
+
 def run(args):
     action,*rest=parse(args)
     import a1_component_consumer as component
@@ -232,27 +257,28 @@ def run(args):
 def main(argv):
     args=parse(argv)
     require(os.geteuid()==0 and os.uname().machine=="aarch64","root-arm64-required")
-    manifest=verify_policy()
-    trusted_venv(expected=manifest["dependency_sha256"])
-    if Path(sys.prefix)!=VENV:
-        os.execve(str(VENV/"bin"/"python"),[str(VENV/"bin"/"python"),"-I","-B",str(WRAPPER),*args],ENV)
-    require(Path(sys.prefix)==VENV and sys.version_info[:2]==(3,12),"dependency-interpreter-unverified")
-    sys.path.insert(0,str(LIB))
-    import oci,pymongo,cryptography
-    require(oci.__version__=="2.185.2" and pymongo.version=="4.16.0" and cryptography.__version__=="50.0.2",
-            "dependency-version-unverified")
-    result=run(args)
-    if isinstance(result,dict):
-        # Only fixed projected state receipts; never print exception, raw
-        # provider data, private backup or credentials.
-        print("REGISTERED_RELEASE_CONTROL "+json.dumps(result,sort_keys=True,separators=(",",":")))
-    elif isinstance(result,str) and result.startswith("REGISTERED_AUTH_CHALLENGE "):
-        require(len(result.encode())<=1023 and TOKEN.fullmatch(result.split(" ",1)[1]),"challenge-output-limit")
-        print(result)
-    else:
-        require(result in ("awaiting-authenticated-verification","awaiting-authenticated-rollback-verification",
-                           "committed","rolled-back","already-committed","already-rolled-back"),"operation-result-unverified")
-        print("REGISTERED_RELEASE_CONTROL "+result)
+    with generation_guard():
+        manifest=verify_policy()
+        trusted_venv(expected=manifest["dependency_sha256"])
+        if Path(sys.prefix)!=VENV:
+            os.execve(str(VENV/"bin"/"python"),[str(VENV/"bin"/"python"),"-I","-B",str(WRAPPER),*args],ENV)
+        require(Path(sys.prefix)==VENV and sys.version_info[:2]==(3,12),"dependency-interpreter-unverified")
+        sys.path.insert(0,str(LIB))
+        import oci,pymongo,cryptography
+        require(oci.__version__=="2.185.2" and pymongo.version=="4.16.0" and cryptography.__version__=="50.0.2",
+                "dependency-version-unverified")
+        result=run(args)
+        if isinstance(result,dict):
+            # Only fixed projected state receipts; never print exception, raw
+            # provider data, private backup or credentials.
+            print("REGISTERED_RELEASE_CONTROL "+json.dumps(result,sort_keys=True,separators=(",",":")))
+        elif isinstance(result,str) and result.startswith("REGISTERED_AUTH_CHALLENGE "):
+            require(len(result.encode())<=1023 and TOKEN.fullmatch(result.split(" ",1)[1]),"challenge-output-limit")
+            print(result)
+        else:
+            require(result in ("awaiting-authenticated-verification","awaiting-authenticated-rollback-verification",
+                               "committed","rolled-back","already-committed","already-rolled-back"),"operation-result-unverified")
+            print("REGISTERED_RELEASE_CONTROL "+result)
 
 
 if __name__=="__main__":

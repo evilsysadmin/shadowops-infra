@@ -13,8 +13,14 @@ test('fixed successful receipt requires genuine verifier completion',async()=>{
  await assert.rejects(verifyRegistered(env,row,null,{tactics:async()=>false}));
  await assert.rejects(verifyRegistered(env,{...row,phase:'candidate-failed'},null,{tactics}));
  await assert.rejects(verifyRegistered(env,{...row,lane:'other'},null,{tactics}));
- assert.equal(await verifyRegistered(env,{...row,lane:'registered-tactical',frontend_release:sha},null,{tactical:async()=>true}),true);
- await assert.rejects(verifyRegistered(env,{...row,lane:'registered-tactical',frontend_release:sha},null,{tactical:async()=>false}));
+ let tacticalCalls=0;
+ for(const phase of ['predecessor-verified','committed','rolled-back']){
+  assert.equal(await verifyRegistered(env,{...row,phase,lane:'registered-tactical',frontend_release:sha},null,{tactical:async(_env,_challenge,_launch,options)=>{tacticalCalls++;assert.deepEqual(options,{readOnlyCanary:true});return true;}}),true);
+ }
+ assert.equal(tacticalCalls,3);
+ let failures=0;
+ await assert.rejects(verifyRegistered(env,{...row,lane:'registered-tactical',frontend_release:sha},null,{tactical:async()=>{failures++;return false;}}));
+ assert.equal(failures,1); // no fallback to another mode
 });
 test('tactical synthetic read only accepts exact valid save shape',()=>{
  assert.equal(saveFingerprint({status:'empty',revision:0}),'empty');

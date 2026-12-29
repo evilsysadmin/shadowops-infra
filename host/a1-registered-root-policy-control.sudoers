@@ -1,0 +1,4 @@
+# Rare registered staging root-policy maintenance only. The fixed entrypoint
+# validates exact old/new digests, pinned signer and independent owner review.
+Cmnd_Alias SHADOWOPS_REGISTERED_ROOT_POLICY = /usr/local/sbin/shadowops-registered-root-policy status *, /usr/local/sbin/shadowops-registered-root-policy recover *, /usr/local/sbin/shadowops-registered-root-policy apply *
+ocarun ALL=(root) NOPASSWD: SHADOWOPS_REGISTERED_ROOT_POLICY
