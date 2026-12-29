@@ -169,6 +169,40 @@ def request_usage(sdk,config,*,now=None):
         return "unverified"
 
 
+
+# Only the subscription plan and upgrade state are inspected. Billing addresses,
+# payment options and all other response fields must never be logged or used.
+PLAN_RESULTS=frozenset({"free-tier-no-upgrade","paid-or-upgrade","unverified"} |
+                       {f"plan-http-{status}" for status in METER_HTTP})
+
+def subscription_plan(sdk,config):
+    """Read the exact tenancy's commercial plan; never change it.
+
+    Oracle OSP SubscriptionSummary.plan_type (not account_type) is FREE_TIER
+    or PAYG. A single complete, unambiguous free plan with no upgrade in
+    progress is evidence of account class, not complete request metering.
+    """
+    try:
+        client=sdk.osp_gateway.SubscriptionServiceClient(
+            config,timeout=(5,20),retry_strategy=sdk.retry.NoneRetryStrategy())
+        reply=client.list_subscriptions(config["region"],config["tenancy"],limit=2,
+                                       retry_strategy=sdk.retry.NoneRetryStrategy())
+        rows=complete(reply,2,field="items")
+        if len(rows)!=1:return "unverified"
+        row=rows[0]
+        if (row.plan_type=="PAYG" or row.upgrade_state in ("SUBMITTED","UPGRADED")
+            or row.is_intent_to_pay is True or row.time_plan_upgrade is not None):
+            return "paid-or-upgrade"
+        if (row.plan_type=="FREE_TIER" and row.upgrade_state in (None,"PROMO")
+            and row.is_intent_to_pay is False):
+            return "free-tier-no-upgrade"
+        return "unverified"
+    except Exception as exc:
+        status=getattr(exc,"status",None)
+        return ("plan-http-"+str(status) if type(status) is int and status in METER_HTTP
+                else "unverified")
+
+
 def observe(sdk,config):
     require(config.get('region')==control.DEFAULT_REGION)
     identity=sdk.identity.IdentityClient(config)
@@ -193,6 +227,7 @@ def observe(sdk,config):
     except Exception:band='unverified'
     return {'bucket':reserved,'aggregate_approximate_storage':band,'home_region_verified':True,
             'account_budget_verified':False,'monthly_requests_verified':False,
+            'subscription_plan':subscription_plan(sdk,config),
             'reported_request_meter':request_usage(sdk,config),'instance_principal_verified':False,'writes':0,'allocation_performed':False}
 
 
@@ -218,6 +253,7 @@ def main():
                     'at-or-above-19GB','unverified') if band==x),'unverified'),
                 'home_region_verified':value['home_region_verified'] is True,
                 'account_budget_verified':False,'monthly_requests_verified':False,
+                'subscription_plan':next((x for x in PLAN_RESULTS if value['subscription_plan']==x),'unverified'),
                 'reported_request_meter':next((x for x in METER_RESULTS if value['reported_request_meter']==x),'unverified'),
                 'instance_principal_verified':False,'writes':0,'allocation_performed':False}
         print('REGISTERED_STORAGE_INVENTORY '+json.dumps(public,sort_keys=True))
