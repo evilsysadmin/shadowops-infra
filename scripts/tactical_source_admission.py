@@ -35,7 +35,8 @@ class GithubReader(shared.GithubEvidenceReader):
 
 POLICY = shared.ReleasePolicy(SOURCE, WORKFLOW, shared.TACTICAL_SHARDED_JOBS,
                               ARTIFACT, MAX_ZIP, require_head_repository=False,
-                              require_artifact_run=False, legacy_jobs=shared.TACTICAL_LEGACY_JOBS)
+                              require_artifact_run=False, legacy_jobs=shared.TACTICAL_LEGACY_JOBS,
+                              transition_jobs=(shared.TACTICAL_THREE_SHARD_JOBS,))
 
 
 def current_sha(reader) -> str:

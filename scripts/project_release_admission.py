@@ -75,6 +75,7 @@ class ReleasePolicy:
     # Explicit, Infra-owned transition contract. Only an exact old job layout
     # can use it; a partial/mixed new layout cannot fall back to legacy.
     legacy_jobs: tuple = ()
+    transition_jobs: tuple = ()
 
     def __post_init__(self):
         if (not re.fullmatch(r"evilsysadmin/[a-z0-9][a-z0-9-]*", self.repository)
@@ -85,10 +86,16 @@ class ReleasePolicy:
                 or not self.jobs
                 or len({name for name, _ in self.jobs}) != len(self.jobs)
                 or any(not name or not steps for name, steps in self.jobs)
+                or any(not layout or len({name for name, _ in layout}) != len(layout)
+                       or any(not name or not steps for name, steps in layout)
+                       for layout in self.transition_jobs)
                 or (self.legacy_jobs and (
                     len({name for name, _ in self.legacy_jobs}) != len(self.legacy_jobs)
-                    or any(not name or not steps for name, steps in self.legacy_jobs)
-                    or {name for name, _ in self.jobs} == {name for name, _ in self.legacy_jobs}))):
+                    or any(not name or not steps for name, steps in self.legacy_jobs)))
+                or len({frozenset(name for name, _ in layout) for layout in
+                        (self.jobs, *((self.legacy_jobs,) if self.legacy_jobs else ()),
+                         *self.transition_jobs)}) !=
+                    1 + bool(self.legacy_jobs) + len(self.transition_jobs)):
             raise AdmissionError("Invalid trusted release policy")
 
 
@@ -98,9 +105,9 @@ PROTECTED_WEB_STEPS = frozenset({
     "Test simulation", "Build", "Verify protected staging distribution contract",
     "Browser smoke", "Record source revision", "Upload validated staging candidate",
 })
-# Tactical's CI splits one exact immutable build into three browser jobs.
-# The final validate gate must verify all three before publishing a candidate.
-TACTICAL_SHARDED_JOBS = (
+# Tactical's CI splits one exact immutable build into reviewed browser jobs.
+# Each layout requires every shard and the final immutable-build gate.
+TACTICAL_THREE_SHARD_JOBS = (
     ("prepare", frozenset({
         "Check browser smoke syntax", "Install dependencies", "Test simulation", "Build",
         "Verify protected staging distribution contract",
@@ -115,6 +122,11 @@ TACTICAL_SHARDED_JOBS = (
         "Verify all shards tested this immutable distribution", "Record source revision",
         "Upload validated staging candidate",
     })),
+)
+TACTICAL_SHARDED_JOBS = (
+    *TACTICAL_THREE_SHARD_JOBS[:-1],
+    *((f"browser ({shard})", TACTICAL_THREE_SHARD_JOBS[1][1]) for shard in ("maps", "contracts")),
+    TACTICAL_THREE_SHARD_JOBS[-1],
 )
 TACTICAL_LEGACY_JOBS = (("validate", PROTECTED_WEB_STEPS),)
 SEALED_HTML_JOBS = (
@@ -168,7 +180,8 @@ def profile_policy(profile, repository, artifact_namespace, max_zip):
         if repository == "evilsysadmin/tactical-shadowops" and artifact_namespace == "tactical-staging":
             return ReleasePolicy(repository, "ci.yml", TACTICAL_SHARDED_JOBS,
                                  artifact_namespace + "-", max_zip,
-                                 legacy_jobs=TACTICAL_LEGACY_JOBS)
+                                 legacy_jobs=TACTICAL_LEGACY_JOBS,
+                                 transition_jobs=(TACTICAL_THREE_SHARD_JOBS,))
         return ReleasePolicy(repository, "ci.yml",
                              (("validate", PROTECTED_WEB_STEPS),),
                              artifact_namespace + "-", max_zip)
@@ -321,19 +334,19 @@ def _admit_evidence(reader, expected_sha, policy):
         if not isinstance(jobs, list):
             raise AdmissionError("Source CI job evidence missing")
         required_jobs = policy.jobs
-        if policy.legacy_jobs:
+        if policy.legacy_jobs or policy.transition_jobs:
             # Require the complete, unique layout as observed from one CI run.
             # No step-level fallback from a failed, partial or mixed sharded run.
             names = [job.get("name") for job in jobs if isinstance(job, dict)
                      and isinstance(job.get("name"), str)]
             if len(names) != len(jobs) or len(set(names)) != len(names):
                 raise AdmissionError("Unexpected source CI job layout")
-            if set(names) == {name for name, _ in policy.jobs}:
-                pass
-            elif set(names) == {name for name, _ in policy.legacy_jobs}:
-                required_jobs = policy.legacy_jobs
-            else:
+            layouts = (policy.jobs, *((policy.legacy_jobs,) if policy.legacy_jobs else ()),
+                       *policy.transition_jobs)
+            matched = [layout for layout in layouts if set(names) == {name for name, _ in layout}]
+            if len(matched) != 1:
                 raise AdmissionError("Unexpected source CI job layout")
+            required_jobs = matched[0]
         for job_name, required in required_jobs:
             matches = [job for job in jobs if isinstance(job, dict)
                        and job.get("name") == job_name]
