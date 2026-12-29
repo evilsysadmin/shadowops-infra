@@ -53,7 +53,7 @@ class Inventory:
         elif args[1]=="inspect" and args[5]=="{{json .HostConfig.PortBindings}}":
             data=[self.bindings[i] for i in args[6:]]
         elif args[1:4]==["inspect","--type","container"]:
-            assert args[5]==observer.projection(observer.CONTAINER_FIELDS)
+            assert args[5]==observer.projection(observer.host.REGISTERED_CONTAINER_FIELDS)
             data=[self.containers[args[-1]]]
         elif args[1:4]==["inspect","--type","image"]:
             assert args[5]==observer.projection(observer.IMAGE_FIELDS)

@@ -128,9 +128,9 @@ CONTAINER_FIELDS = {
     "pids": ".HostConfig.PidsLimit", "security": ".HostConfig.SecurityOpt",
     "caps": ".HostConfig.CapDrop", "cap_add": ".HostConfig.CapAdd",
     "ports": ".HostConfig.PortBindings", "mount_count": "(len .Mounts)",
-    "network_mode": ".HostConfig.NetworkMode", "networks": ".NetworkSettings.Networks",
-    "restart": ".HostConfig.RestartPolicy.Name",
+    "network_mode": ".HostConfig.NetworkMode", "restart": ".HostConfig.RestartPolicy.Name",
 }
+REGISTERED_CONTAINER_FIELDS={**CONTAINER_FIELDS,"networks":".NetworkSettings.Networks"}
 IMAGE_FIELDS = {
     "id": ".Id", "digests": ".RepoDigests", "os": ".Os", "architecture": ".Architecture",
     "revision": '(index .Config.Labels "org.opencontainers.image.revision")',
@@ -211,7 +211,7 @@ def runtime_census(spec, runner):
 
 
 def verify_service(runner, spec, ident, role, source, digest):
-    row = inspect(runner, "container", ident, CONTAINER_FIELDS)
+    row = inspect(runner, "container", ident, REGISTERED_CONTAINER_FIELDS)
     reference = spec["image"] + "@" + digest if role == "api" else backend.TUNNEL_IMAGE
     ports = {"8080/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(spec["loopback_port"])}]} if role == "api" else {}
     runtime_require(row["id"] == ident and row["reference"] == reference and row["running"] is True,

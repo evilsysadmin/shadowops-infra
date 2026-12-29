@@ -14,6 +14,7 @@ import project_registered_backend_host_plan as host
 PROJECT = "tactics-of-matthias"
 # Backward-compatible aliases for the installed V1/V2 reader tests and callers.
 AdoptionBlocked=host.AdoptionBlocked
+ID=host.RUNTIME_ID
 require=host.runtime_require
 CONTAINER_FIELDS=host.CONTAINER_FIELDS
 IMAGE_FIELDS=host.IMAGE_FIELDS
