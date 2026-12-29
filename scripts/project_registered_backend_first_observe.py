@@ -6,6 +6,7 @@ The instance, command name, original run/request, source and exact command
 text are bound independently before its finite result can cross the log.
 """
 import datetime as dt
+import base64
 import hashlib
 import json
 import os
@@ -124,9 +125,18 @@ def read_result(client,host,original,prior_infra,source,digest,lower,upper,*,has
     # Both reviewed transports execute exactly the same fixed first action.
     candidates=(prepare.first_legacy_text(prior_infra,source,digest,sha),prepare.host_command(prior_infra,source,digest,sha,action='first'))
     text=getattr(script,'text',None);digest_value=getattr(script,'text_sha256',None)
-    hashes={hashlib.sha256(candidate.encode()).hexdigest() for candidate in candidates}
-    require(text in candidates
-        or (not text and isinstance(digest_value,str) and digest_value in hashes),'command-text-unverified')
+    hashes=set();encoded=set()
+    for candidate in candidates:
+        raw=candidate.encode('utf-8')
+        checksum=hashlib.sha256(raw)
+        hashes.update((checksum.hexdigest(),'sha256:'+checksum.hexdigest(),base64.b64encode(checksum.digest()).decode('ascii')))
+        encoded.add(base64.b64encode(raw).decode('ascii'))
+    # Accept only equivalent encodings of the exact fixed bytes (or their
+    # cryptographic checksum when text is absent). Never accept a mismatch
+    # just because the command name and instance match.
+    if text not in candidates and text not in encoded and not (not text and isinstance(digest_value,str) and digest_value in hashes):
+        form='missing' if not digest_value else 'hex' if isinstance(digest_value,str) and re.fullmatch(r'[0-9a-f]{64}',digest_value) else 'base64' if isinstance(digest_value,str) and re.fullmatch(r'[A-Za-z0-9+/]{43}=',digest_value) else 'other'
+        raise prepare.Blocked('command-text-unverified-'+('present' if text else 'absent')+'-hash-'+form)
     execution=client.get_instance_agent_command_execution(instance_agent_command_id=identifier,instance_id=instance).data
     require(getattr(execution,'instance_agent_command_id',None)==identifier and getattr(execution,'instance_id',None)==instance
         and getattr(execution,'display_name',None)=='registered-backend-first-'+original

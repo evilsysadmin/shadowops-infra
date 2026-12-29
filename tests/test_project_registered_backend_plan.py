@@ -92,6 +92,27 @@ class PlanTests(unittest.TestCase):
             result=plan.host_observation(self.env(),"7",INFRA,SOURCE,DIGEST,fence,sdk=sdk,call=call,find=find,inspect=inspect)
             self.assertEqual(result,{"status":"blocked","reason":"host-admission-unverified"})
 
+    def test_existing_tactical_state_observes_loopback_without_mutation(self):
+        import project_registered_backend_prepare as prepare
+        from oci_control_plane import DEFAULT_REGION
+        fence=Mock();find=Mock(return_value=('fixture-compartment','fixture-instance'))
+        host=Mock(side_effect=prepare.Blocked('host-existing-backend-requires-update-admission'))
+        call=Mock(return_value={'object':{'sha':SOURCE}})
+        observed={'status':'observed','ready':True,'release_matches':True,'guest_denied':True,
+                  'writes':0,'image_digest_verified':False,'publication_authorized':False}
+        probe=Mock(return_value=observed)
+        with patch.object(plan,'PROJECT','tactical-shadowops'),patch.object(prepare,'PROJECT','tactical-shadowops'),patch('oci_control_plane.config_from_env',return_value={'region':DEFAULT_REGION}):
+            value=plan.host_observation(self.env(),'7',INFRA,SOURCE,DIGEST,fence,sdk=Mock(),call=call,find=find,inspect=host,runtime_inspect=probe)
+            self.assertEqual(value,{'status':'blocked','reason':'host-existing-backend-requires-update-admission','runtime_observation':observed})
+            probe.assert_called_once()
+            probe.return_value={**observed,'private':'SECRET_FIXTURE'}
+            value=plan.host_observation(self.env(),'7',INFRA,SOURCE,DIGEST,fence,sdk=Mock(),call=call,find=find,inspect=host,runtime_inspect=probe)
+            self.assertEqual(value['runtime_observation'],{'status':'blocked','reason':'runtime-observation-unverified'})
+            host.side_effect=prepare.Blocked('host-wrapper-hash-mismatch');probe.reset_mock()
+            plan.host_observation(self.env(),'7',INFRA,SOURCE,DIGEST,fence,sdk=Mock(),call=call,find=find,inspect=host,runtime_inspect=probe)
+            probe.assert_not_called()
+        self.assertFalse(plan.valid_runtime_observation({**observed,'publication_authorized':True}))
+
     def test_unexpected_provider_payload_rejected_not_logged(self):
         with self.assertRaises(ValueError):
             plan.observe(self.env(),admit=lambda _:("7",INFRA,SOURCE),

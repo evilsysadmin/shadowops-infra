@@ -129,3 +129,24 @@ identifier is emitted. A historical root receipt does not prove that the
 runtime is currently healthy or authorize publication; reconcile current
 host state independently. A missing or ambiguous receipt never authorizes
 replay.
+
+## Observe existing runtime independently
+
+The recovery preflight
+[52412584114](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52412584114)
+reported existing backend state, not current live health. Never run first
+again against that state. The first historical recovery
+[52415976152](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52415976152)
+found the scoped command but could not verify its returned command text.
+The observer now also recognizes equivalent exact Base64 encodings of the
+fixed bytes and SHA-256 checksum, never a mismatch.
+
+When the existing registered host plan is blocked specifically by existing
+Tactical state, it can now issue an independently bounded nonprivileged
+loopback observation. The only HTTP requests are credential-free GETs to
+127.0.0.1:18084 readiness, release metadata and the anonymous save route.
+The result reports booleans for exact readiness, expected source and guest
+401 without returning any save, response body, account or credential. This
+does not authenticate a user, verify the live image digest, prove an
+authenticated restore or authorize DNS/publication. No Docker socket,
+root operation, runtime write or new credential is used.
