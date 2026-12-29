@@ -120,4 +120,42 @@ class Usage(unittest.TestCase):
         self.sdk.usage_api.models.Filter.side_effect=RuntimeError("private")
         self.assertEqual(p.request_usage(self.sdk,self.config,now=self.now),"request-model-unverified")
 
+class SubscriptionPlan(unittest.TestCase):
+    def setUp(self):
+        self.sdk=Mock()
+        self.client=self.sdk.osp_gateway.SubscriptionServiceClient.return_value
+        self.config={"tenancy":ROOT,"region":REGION}
+        self.row=NS(plan_type="FREE_TIER",upgrade_state="PROMO",is_intent_to_pay=False,
+                    time_plan_upgrade=None,payment_options="must-not-leak")
+    def verify(self,rows,headers=None):
+        self.client.list_subscriptions.return_value=response(NS(items=rows),headers)
+        return p.subscription_plan(self.sdk,self.config)
+    def test_exact_free_plan_and_no_payment_access(self):
+        self.assertEqual(self.verify([self.row]),"free-tier-no-upgrade")
+        self.assertEqual(self.client.list_subscriptions.call_args.args,(REGION,ROOT))
+        self.client.get_subscription.assert_not_called()
+        self.client.pay_subscription.assert_not_called()
+        self.client.update_subscription.assert_not_called()
+    def test_ambiguous_invalid_or_paid_cannot_admit(self):
+        self.assertEqual(self.verify([]),"unverified")
+        self.assertEqual(self.verify([self.row,self.row]),"unverified")
+        self.assertEqual(self.verify([self.row],{"opc-next-page":"page"}),"unverified")
+        for field,value in (("plan_type","PAYG"),("upgrade_state","SUBMITTED"),
+                            ("is_intent_to_pay",True),("time_plan_upgrade","date")):
+            before=getattr(self.row,field)
+            setattr(self.row,field,value)
+            self.assertEqual(self.verify([self.row]),"paid-or-upgrade")
+            setattr(self.row,field,before)
+        self.row.is_intent_to_pay=None
+        self.assertEqual(self.verify([self.row]),"unverified")
+        self.row.upgrade_state="UNKNOWN_ENUM_VALUE"
+        self.assertEqual(self.verify([self.row]),"unverified")
+    def test_provider_error_only_whitelisted_status(self):
+        class ServiceError(Exception): pass
+        exc=ServiceError("private billing response")
+        exc.status=403
+        self.client.list_subscriptions.side_effect=exc
+        self.assertEqual(p.subscription_plan(self.sdk,self.config),"plan-http-403")
+
+
 if __name__=='__main__':unittest.main()
