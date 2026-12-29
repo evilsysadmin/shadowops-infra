@@ -6,12 +6,11 @@ on:
       - 'config/a1-releases/**'
       - 'scripts/a1_registered_release*.py'
       - 'tests/test_a1_registered_release*.py'
+  # The host admits only a signature from exact current main, so even an
+  # unrelated infrastructure commit must reattest unchanged desired bytes.
+  # This is public inert metadata only, not a publication or deployment.
   push:
     branches: [main]
-    paths:
-      - '.github/workflows/a1-registered-release-data.yml'
-      - 'config/a1-releases/**'
-      - 'scripts/a1_registered_release*.py'
   workflow_dispatch:
 permissions:
   contents: read
