@@ -13,6 +13,18 @@ import sys
 REPO="evilsysadmin/shadowops-infra"
 SHA=re.compile(r"^[a-f0-9]{40}$")
 WATCH=("portal/","scripts/portal_","tests/test_portal_",".github/workflows/portal-")
+# Only these game-specific probes are excluded from portal source lineage.
+# Neither Vite nor the portal browser suite imports them. Their own workflows
+# retain exact source/signature admission; no broad scripts/tests exclusion.
+SYNTHETIC_GAME_ONLY={
+    "portal/scripts/registered-auth-browser.mjs",
+    "portal/scripts/tactical-relay-browser.mjs",
+    "portal/scripts/tactics-staging-browser-verify.mjs",
+    "portal/scripts/pawn-staging-browser-presence.mjs",
+    "portal/tests/registered-auth-browser.test.mjs",
+    "portal/tests/tactics-staging-browser-verify.test.mjs",
+    "portal/tests/pawn-staging-browser-presence.test.mjs",
+}
 EXACT={
     ".github/workflows/shadowops-portal-ci.yml",
     # The protected candidate includes rendered Identity Worker bytes and
@@ -42,7 +54,7 @@ def check(candidate,current,compare=None):
         if not isinstance(f,dict) or not isinstance(f.get("filename"),str):
             raise ValueError("Malformed compare file")
         for name in [f["filename"],f.get("previous_filename","")]:
-            if name in EXACT or any(name.startswith(prefix) for prefix in WATCH):
+            if name not in SYNTHETIC_GAME_ONLY and (name in EXACT or any(name.startswith(prefix) for prefix in WATCH)):
                 raise ValueError("Portal source or publisher superseded: "+name)
     return "unrelated-infra-only"
 

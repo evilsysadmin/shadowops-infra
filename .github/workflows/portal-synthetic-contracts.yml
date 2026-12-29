@@ -1,0 +1,43 @@
+name: Game synthetic browser contracts · isolated CI
+on:
+  pull_request:
+    paths:
+      - 'portal/scripts/registered-auth-browser.mjs'
+      - 'portal/scripts/tactical-relay-browser.mjs'
+      - 'portal/scripts/tactics-staging-browser-verify.mjs'
+      - 'portal/scripts/pawn-staging-browser-presence.mjs'
+      - 'portal/tests/registered-auth-browser.test.mjs'
+      - 'portal/tests/tactics-staging-browser-verify.test.mjs'
+      - 'portal/tests/pawn-staging-browser-presence.test.mjs'
+      - '.github/workflows/portal-synthetic-contracts.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'portal/scripts/registered-auth-browser.mjs'
+      - 'portal/scripts/tactical-relay-browser.mjs'
+      - 'portal/scripts/tactics-staging-browser-verify.mjs'
+      - 'portal/scripts/pawn-staging-browser-presence.mjs'
+      - 'portal/tests/registered-auth-browser.test.mjs'
+      - 'portal/tests/tactics-staging-browser-verify.test.mjs'
+      - 'portal/tests/pawn-staging-browser-presence.test.mjs'
+      - '.github/workflows/portal-synthetic-contracts.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic-contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax and offline contracts only
+        run: |
+          node --check portal/scripts/registered-auth-browser.mjs
+          node --check portal/scripts/tactical-relay-browser.mjs
+          node --check portal/scripts/tactics-staging-browser-verify.mjs
+          node --check portal/scripts/pawn-staging-browser-presence.mjs
+          node --test portal/tests/registered-auth-browser.test.mjs portal/tests/tactics-staging-browser-verify.test.mjs portal/tests/pawn-staging-browser-presence.test.mjs

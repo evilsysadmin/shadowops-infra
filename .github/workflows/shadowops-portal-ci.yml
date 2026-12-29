@@ -24,6 +24,14 @@ on:
     branches: [main]
     paths:
       - 'portal/**'
+      # Game-only synthetic probes have their own credential-free CI.
+      - '!portal/scripts/registered-auth-browser.mjs'
+      - '!portal/scripts/tactical-relay-browser.mjs'
+      - '!portal/scripts/tactics-staging-browser-verify.mjs'
+      - '!portal/scripts/pawn-staging-browser-presence.mjs'
+      - '!portal/tests/registered-auth-browser.test.mjs'
+      - '!portal/tests/tactics-staging-browser-verify.test.mjs'
+      - '!portal/tests/pawn-staging-browser-presence.test.mjs'
       - '.github/workflows/shadowops-portal-ci.yml'
       - '.github/workflows/portal-auto-admission.yml'
       - 'scripts/portal_auto_admission.py'
