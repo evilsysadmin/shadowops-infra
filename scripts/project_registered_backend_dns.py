@@ -22,6 +22,7 @@ HOST=('tactical' if SAVE else 'tactics')+'-api-staging.shadowops.dpdns.org'
 GUEST=('/api/save','GET') if SAVE else ('/api/tactics/runs','POST')
 PROBES=(GUEST,('/api/ready','GET'),('/api/release','GET'),('/','GET'))
 CONFIRM='PUBLISH_REGISTERED_STAGING_BACKEND_DNS'
+RECOVER='RECOVER_REGISTERED_STAGING_BACKEND_DNS'
 FIRST_WORKFLOW='.github/workflows/project-registered-backend-first.yml'
 
 class Blocked(ValueError): pass
@@ -32,9 +33,13 @@ def require(ok,stage='admission'):
 def admitted(env,*,now=None,call=dispatch.gh,ancestry=None):
     dispatch.check_context(env,'workflow_dispatch')
     request,issue,infra,source,first_run=(env.get(k,'') for k in ('REQUEST_ID','DISPATCH_ISSUE','INFRA_SHA','SOURCE_SHA','FIRST_RUN_ID'))
+    recovery=env.get('CONFIRM')==RECOVER
+    require(not recovery or PROJECT=='tactical-shadowops')
+    action='backend-dns-recover' if recovery else 'backend-dns'
+    conclusion='failure' if recovery else 'success'
     require(all(dispatch.NUMBER.fullmatch(v) for v in (request,issue,first_run))
             and infra==env['GITHUB_SHA'] and dispatch.SHA.fullmatch(source)
-            and env.get('PROJECT')==PROJECT and env.get('CONFIRM')==CONFIRM
+            and env.get('PROJECT')==PROJECT and env.get('CONFIRM') in (CONFIRM,RECOVER)
             and env.get('GITHUB_ACTOR')==env.get('GITHUB_TRIGGERING_ACTOR')==journal.BOT)
     prefix='repos/'+dispatch.REPO
     current=call(prefix+'/issues/'+issue); comment=call(prefix+'/issues/comments/'+request)
@@ -43,7 +48,7 @@ def admitted(env,*,now=None,call=dispatch.gh,ancestry=None):
     require(comment['id']==int(request) and comment['author_association']=='OWNER'
             and dispatch.owner(comment['user']) and comment['created_at']==comment['updated_at']
             and comment['issue_url']==f'https://api.github.com/{prefix}/issues/{issue}'
-            and comment['body']==f'/shadowops staging backend-dns {PROJECT} {infra} {source} {first_run}')
+            and comment['body']==f'/shadowops staging {action} {PROJECT} {infra} {source} {first_run}')
     instant=now or dt.datetime.now(dt.timezone.utc)
     require(dt.timedelta(0)<=instant-journal.moment(comment['created_at'])<=dt.timedelta(hours=2))
     require(call(prefix+'/git/ref/heads/main')['object']['sha']==infra,'infra-superseded')
@@ -58,14 +63,14 @@ def admitted(env,*,now=None,call=dispatch.gh,ancestry=None):
             and run.get('head_branch')=='main' and dispatch.SHA.fullmatch(run.get('head_sha',''))
             and run.get('repository',{}).get('id')==dispatch.REPO_ID and run.get('head_repository',{}).get('id')==dispatch.REPO_ID
             and journal.bot(run.get('actor')) and journal.bot(run.get('triggering_actor')) and run.get('status')=='completed'
-            and run.get('conclusion')=='success','first-run-unverified')
+            and run.get('conclusion')==conclusion,'first-run-unverified')
     prior_id=match.group(1); prior=call(prefix+'/issues/comments/'+prior_id); old=run['head_sha']
     pattern=re.escape(f'/shadowops staging backend-first {PROJECT} {old} {source} ')+r'[1-9][0-9]{0,18}'
     require(prior.get('id')==int(prior_id) and prior.get('issue_url')==comment['issue_url'] and dispatch.owner(prior.get('user',{}))
             and prior.get('author_association')=='OWNER' and prior.get('created_at')==prior.get('updated_at')
             and re.fullmatch(pattern,prior.get('body',''))
             and journal.moment(prior['created_at'])<=journal.moment(run['created_at'])<=journal.moment(run['updated_at'])<=instant
-            and instant-journal.moment(run['updated_at'])<=dt.timedelta(hours=2),'first-request-unverified')
+            and instant-journal.moment(run['updated_at'])<=(dt.timedelta(days=7) if recovery else dt.timedelta(hours=2)),'first-request-unverified')
     if ancestry is None:
         def ancestry(a,b):return subprocess.run(['git','merge-base','--is-ancestor',a,b],capture_output=True,timeout=30).returncode==0
     require(ancestry(old,infra) is True,'first-infra-not-ancestor')
@@ -74,7 +79,7 @@ def admitted(env,*,now=None,call=dispatch.gh,ancestry=None):
     require(isinstance(rows,list) and jobs.get('total_count')==len(rows) and len(rows)<100,'first-jobs-incomplete')
     actual=[row for row in rows if row.get('name')=='first']
     require(len(actual)==1 and actual[0].get('run_id')==int(first_run) and actual[0].get('status')=='completed'
-            and actual[0].get('conclusion')=='success','first-job-unverified')
+            and actual[0].get('conclusion')==conclusion,'first-job-unverified')
     return request,infra,source,first_run
 
 class DNSClient(provider.Client):
@@ -181,7 +186,38 @@ def publish(tunnel,owned,*,fence,verify=probe):
         raise Blocked('existing-dns-unverified-no-write') from None
     return True
 
-def operate(env,*,admit=admitted,make_journal=journal.Journal,make_client=DNSClient,publisher=publish):
+def recover_runtime(env,expected,fence,*,image=None,host=None):
+    """Observe the private installed first receipt, signed digest and guest denial.
+
+    A failed historical first job is not a successful receipt. A new exact
+    bounded OCI read-only inspection is mandatory before any DNS mutation.
+    """
+    import project_registered_backend_plan as plan
+    require(PROJECT=='tactical-shadowops' and env.get('CONFIRM')==RECOVER,'recovery-not-admitted')
+    request,infra,source,_=expected
+    image=image or plan.image_observation
+    host=host or plan.host_observation
+    fence()
+    candidate=image(source)
+    require(isinstance(candidate,dict) and set(candidate)=={'status','digest','source_lineage'}
+            and candidate['status']=='image-attested' and candidate['source_lineage']=='exact-main'
+            and isinstance(candidate['digest'],str) and dispatch.DIGEST.fullmatch(candidate['digest']),
+            'recovery-image-unverified')
+    result=host(env,request,infra,source,candidate['digest'],fence)
+    runtime={'status':'observed','ready':True,'release_matches':True,'guest_denied':True,
+             'writes':0,'image_digest_verified':False,'publication_authorized':False}
+    require(isinstance(result,dict)
+            and set(result)=={'status','reason','root_observation','runtime_observation'}
+            and result['status']=='blocked'
+            and result['reason']=='host-existing-backend-requires-update-admission'
+            and plan.valid_root_observation(result['root_observation'])
+            and plan.valid_runtime_observation(result['runtime_observation'])
+            and result['runtime_observation']==runtime,'recovery-runtime-unverified')
+    fence()
+    return True
+
+
+def operate(env,*,admit=admitted,make_journal=journal.Journal,make_client=DNSClient,publisher=publish,recover=recover_runtime):
     expected=admit(env);ledger=make_journal(PROJECT,env,read_only=True);receipts=ledger.lookup()
     require(set(receipts)=={'tunnel','vault'},'custody-unverified')
     client=make_client(env['CLOUDFLARE_ACCOUNT_ID'],env['CLOUDFLARE_API_TOKEN'])
@@ -189,6 +225,9 @@ def operate(env,*,admit=admitted,make_journal=journal.Journal,make_client=DNSCli
     require(owned is not None,'tunnel-ownership-unverified')
     def fence():
         require(admit(env)==expected and ledger.lookup()==receipts,'admission-changed')
+    if env.get('CONFIRM')==RECOVER:
+        require(recover(env,expected,fence) is True,'recovery-runtime-unverified')
+        print('REGISTERED_BACKEND_DNS_RECOVERY_VERIFIED private_first_receipt=true image_attested=true guest_denied=true writes=0')
     return publisher(tunnel,owned,fence=fence)
 
 def main():
@@ -198,7 +237,7 @@ def main():
         return 0
     except Blocked as error:
         # Fixed local stages only. No Cloudflare data or response bytes.
-        stages={'admission','infra-superseded','game-source-superseded','first-run-unverified','first-request-unverified','first-infra-not-ancestor','first-jobs-incomplete','first-job-unverified','custody-unverified','tunnel-ownership-unverified','admission-changed','dns-ambiguous','dns-not-owned','tunnel-not-healthy','tunnel-config-unverified','dns-race','dns-create-unverified-inspect','dns-create-readback-unverified','dns-rollback-unverified-stop','dns-publish-blocked-rollback-verified','existing-dns-unverified-no-write'}
+        stages={'admission','recovery-not-admitted','recovery-image-unverified','recovery-runtime-unverified','infra-superseded','game-source-superseded','first-run-unverified','first-request-unverified','first-infra-not-ancestor','first-jobs-incomplete','first-job-unverified','custody-unverified','tunnel-ownership-unverified','admission-changed','dns-ambiguous','dns-not-owned','tunnel-not-healthy','tunnel-config-unverified','dns-race','dns-create-unverified-inspect','dns-create-readback-unverified','dns-rollback-unverified-stop','dns-publish-blocked-rollback-verified','existing-dns-unverified-no-write'}
         print('REGISTERED_BACKEND_DNS_BLOCKED phase='+ (str(error) if str(error) in stages else 'unverified'),file=sys.stderr)
     except Exception:
         print('REGISTERED_BACKEND_DNS_BLOCKED phase=unverified',file=sys.stderr)

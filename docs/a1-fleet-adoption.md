@@ -677,3 +677,22 @@ DB address, credentials, writable volume, external port or arbitrary image
 enters this adapter. Cleanup is required before reporting success. Real A1
 installation, cached image, host swap/capacity and dedicated account admission
 remain explicit preconditions; the hosted native fixture is not live proof.
+
+### Tactical first-receipt recovery and DNS admission (staging only)
+
+A failed OCI first-workflow result is not a successful first receipt, even
+when subsequent provider metadata reports exit zero. The normal DNS entry
+still accepts only its original successful first job. A separate exact owner
+`backend-dns-recover tactical-shadowops <infra-sha> <source-sha> <failed-first-run>`
+request binds the historical failed job to its unchanged owner request and
+exact staging source (at most seven days old). It then requires a **fresh**
+read-only inspection on the verified A1: the private root first receipt,
+signed immutable image and exact runtime projection must all match; an
+independent loopback observation must verify readiness, release SHA and
+anonymous API refusal. No first transaction is rerun. Missing/ambiguous
+evidence means no DNS write. Only after these observations may the existing
+owned-tunnel DNS path create a CNAME, with unchanged exact ownership,
+hostname and anonymous/private-route verification and rollback of only the
+new exact record. No frontend or production publication is authorized by
+this operation. The root inspector remains pending its coordinated policy
+transition; no live recovery has been performed by this draft.

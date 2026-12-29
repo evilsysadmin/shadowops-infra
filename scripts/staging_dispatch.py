@@ -40,6 +40,7 @@ REGISTERED_R2_UPDATE_COMMAND = re.compile(r"/shadowops staging backend-r2-update
 REGISTERED_R2_BUCKET_WORKFLOW = "project-private-r2-bucket.yml"
 REGISTERED_R2_BUCKET_COMMAND = re.compile(r"/shadowops staging backend-r2-bucket (inventory|create) (tactics-of-matthias) ([0-9a-f]{40})")
 BACKEND_DNS_WORKFLOW = "project-registered-backend-dns.yml"
+BACKEND_DNS_RECOVERY_COMMAND = re.compile(r"/shadowops staging backend-dns-recover (tactical-shadowops) ([0-9a-f]{40}) ([0-9a-f]{40}) ([1-9][0-9]{0,18})")
 BACKEND_DNS_COMMAND = re.compile(r"/shadowops staging backend-dns (tactics-of-matthias|tactical-shadowops) ([0-9a-f]{40}) ([0-9a-f]{40}) ([1-9][0-9]{0,18})")
 BACKEND_FIRST_WORKFLOW = "project-registered-backend-first.yml"
 BRIDGE_RELEASE_WORKFLOW = "bridgesquad-staging.yml"
@@ -208,6 +209,11 @@ def authorize(event, env, now):
         mode, project, infra = bucket.groups()
         require(infra == env["GITHUB_SHA"])
         return issue_number, str(comment["id"]), "backend-r2-bucket", infra, (mode, project)
+    recovery_dns = BACKEND_DNS_RECOVERY_COMMAND.fullmatch(comment["body"])
+    if recovery_dns is not None:
+        project, infra, source, first_run = recovery_dns.groups()
+        require(infra == env["GITHUB_SHA"])
+        return issue_number, str(comment["id"]), "backend-dns-recover", infra, (project, source, first_run)
     dns = BACKEND_DNS_COMMAND.fullmatch(comment["body"])
     if dns is not None:
         project, infra, source, first_run = dns.groups()
@@ -285,7 +291,7 @@ def dispatch(event, env, now, call=gh):
     # never a blind POST retry. The child verifies its own exact main SHA.
     fields = ["-f", "ref=main", "-f", f"inputs[request_id]={request_id}",
               "-f", f"inputs[infra_sha]={infra}"]
-    if operation not in ("identity-image-build", "identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "a1-staging-runtime-observe", "a1-staging-runtime-pilot", "a1-staging-runtime-rootless", "a1-staging-runtime-dedicated", "a1-staging-runtime-control", "a1-staging-runtime-control-v2", "a1-staging-component-status", "a1-staging-fleet-census", "a1-staging-shared-gate-pilot", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan", "backend-mongo-prepare", "backend-backup-prepare", "identity-consumer-inspect", "identity-consumer-reconcile", "backend-prepare", "backend-first", "backend-first-observe", "backend-tunnel-inspect", "backend-dns", "backend-r2-bucket", "backend-r2-release", "backend-r2-update", "tactics-browser-verify", "bridge-release", "bridge-release-audit", "backend-r2-first"):
+    if operation not in ("identity-image-build", "identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "a1-staging-runtime-observe", "a1-staging-runtime-pilot", "a1-staging-runtime-rootless", "a1-staging-runtime-dedicated", "a1-staging-runtime-control", "a1-staging-runtime-control-v2", "a1-staging-component-status", "a1-staging-fleet-census", "a1-staging-shared-gate-pilot", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan", "backend-mongo-prepare", "backend-backup-prepare", "identity-consumer-inspect", "identity-consumer-reconcile", "backend-prepare", "backend-first", "backend-first-observe", "backend-tunnel-inspect", "backend-dns", "backend-dns-recover", "backend-r2-bucket", "backend-r2-release", "backend-r2-update", "tactics-browser-verify", "bridge-release", "bridge-release-audit", "backend-r2-first"):
         fields.extend(["-f", f"inputs[identity_sha]={identity}"])
     if operation == "identity-probe":
         target = WORKFLOW
@@ -338,12 +344,12 @@ def dispatch(event, env, now, call=gh):
         fields.extend(["-f", f"inputs[project]={identity[1]}",
                        "-f", f"inputs[operation]={identity[0]}",
                        "-f", "inputs[confirm_bucket]=tactics-staging-private" if identity[0]=="create" else "inputs[confirm_bucket]="])
-    elif operation == "backend-dns":
+    elif operation in ("backend-dns", "backend-dns-recover"):
         target = BACKEND_DNS_WORKFLOW
         fields.extend(["-f", f"inputs[project]={identity[0]}",
                        "-f", f"inputs[source_sha]={identity[1]}",
                        "-f", f"inputs[first_run_id]={identity[2]}",
-                       "-f", "inputs[confirm]=PUBLISH_REGISTERED_STAGING_BACKEND_DNS"])
+                       "-f", "inputs[confirm]=" + ("RECOVER_REGISTERED_STAGING_BACKEND_DNS" if operation == "backend-dns-recover" else "PUBLISH_REGISTERED_STAGING_BACKEND_DNS")])
     elif operation == "backend-first-observe":
         target = BACKEND_FIRST_WORKFLOW
         fields.extend(["-f", f"inputs[project]={identity[0]}",

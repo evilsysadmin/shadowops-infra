@@ -139,6 +139,22 @@ class DispatchTests(unittest.TestCase):
                 d.dispatch(self.event,self.env,NOW,call)
             call.assert_not_called()
 
+    def test_backend_dns_recovery_only_tactical_owner_exact_failed_run(self):
+        body=f"/shadowops staging backend-dns-recover tactical-shadowops {INFRA} {IDENTITY} 12345"
+        self.event["comment"]["body"]=body
+        self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.BACKEND_DNS_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[project]=tactical-shadowops","-f",f"inputs[source_sha]={IDENTITY}",
+            "-f","inputs[first_run_id]=12345","-f","inputs[confirm]=RECOVER_REGISTERED_STAGING_BACKEND_DNS")
+        for bad in (body+" extra",body.replace("12345","abc"),body.replace("staging","production"),body.replace("tactical-shadowops","tactics-of-matthias")):
+            self.event["comment"]["body"]=bad
+            call=Mock()
+            with self.assertRaises(d.Blocked):
+                d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
     def test_registered_r2_bucket_dispatch_uses_fixed_exact_project_and_mode(self):
         for mode,confirm in (("inventory",""),("create","tactics-staging-private")):
             body=f"/shadowops staging backend-r2-bucket {mode} tactics-of-matthias {INFRA}"
