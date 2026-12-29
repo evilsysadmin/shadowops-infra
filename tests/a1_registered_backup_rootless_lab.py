@@ -22,11 +22,24 @@ def checked_invoke(args, **kwargs):
     return result
 
 
+class FixtureRestorer(restore.Restorer):
+    def isolate(self,row,name):
+        h=row["HostConfig"]; n=row["NetworkSettings"]
+        flags={"network_none":h.get("NetworkMode")=="none","readonly":h.get("ReadonlyRootfs") is True,
+               "not_privileged":h.get("Privileged") is False,"no_port_bindings":not h.get("PortBindings"),
+               "no_ports":all(not v for v in (n.get("Ports") or {}).values()),"no_networks":not n.get("Networks"),
+               "only_none_network":set(n.get("Networks") or {})=={"none"},"no_binds":not h.get("Binds"),
+               "tmpfs_only":all(m.get("Type")=="tmpfs" and m.get("Destination") in restore.TMPFS for m in row.get("Mounts",[])),
+               "running":row["State"].get("Running") is True,"exit_zero":row["State"].get("ExitCode")==0}
+        print("REGISTERED_RESTORE_FIXTURE_ISOLATION "+' '.join(k+'='+str(v).lower() for k,v in flags.items()),flush=True)
+        super().isolate(row,name)
+
+
 def run():
     assert os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted"
     assert os.uname().machine=="aarch64" and os.getuid()!=0
     user=pwd.getpwuid(os.getuid())
-    engine=restore.Restorer(user.pw_uid,user.pw_gid,user.pw_dir,invoke=checked_invoke)
+    engine=FixtureRestorer(user.pw_uid,user.pw_gid,user.pw_dir,invoke=checked_invoke)
     for lane in backup.TARGETS:
         tx=gate.transaction(lane,{"generation":2,"source_sha":"b"*40,"image_digest":"sha256:"+"b"*64,"contract_digest":"sha256:"+"c"*64},
                     {"generation":1,"source_sha":"a"*40,"image_digest":"sha256:"+"a"*64,"contract_digest":"sha256:"+"c"*64})
