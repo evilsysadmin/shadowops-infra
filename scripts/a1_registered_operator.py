@@ -47,6 +47,30 @@ def pull_candidate(spec, release, *, runner=host.docker, verify=adapter.verify_c
     verify(spec, release, runner=runner)
 
 
+def signed_authenticator(journal, *, main=images.source_main, projection=host.runtime_projection,
+                          clock=lambda:datetime.now(timezone.utc), fetch=None, verify_signed=None):
+    """Fixed host composition; never authenticate from workflow input alone.
+
+    This success-only path deliberately refuses ambiguous candidate failures.
+    The browser is run outside the host guard before the operator imports its
+    immutable attestation. A separate exact failure producer is still required.
+    """
+    import a1_registered_auth_evidence as auth
+    def authenticated(project,root,tx,phase):
+        require(project==adapter.LANES[tx["lane"]] and phase in auth.PHASES,
+                "registered-auth-phase-invalid")
+        infra=main(INFRA)
+        def exact(request,release):
+            require(request==tx and main(INFRA)==infra,"registered-auth-policy-changed")
+            projection(project,release["source_sha"],release["image_digest"],root)
+            return True
+        kwargs={}
+        if fetch is not None:kwargs["fetch"]=fetch
+        if verify_signed is not None:kwargs["verify_signed"]=verify_signed
+        return auth.verify(journal,tx,phase,infra,projection=exact,clock=clock,**kwargs)
+    return authenticated
+
+
 class Operator:
     """Trusted composition boundary, not a public capability.
 
@@ -148,6 +172,31 @@ class Operator:
         return {"lane": lane, "phase": "predecessor-exact", "source_sha": tx["predecessor"]["source_sha"],
                 "candidate_sha": tx["candidate"]["source_sha"], "writes": 0,
                 "backup_verified": False, "authenticated_verified": False, "deployment_authorized": False}
+
+    def challenge(self,lane,phase,frontend_sha,frontend_release):
+        """Create a short-lived root challenge before launching the browser job."""
+        import a1_registered_auth_evidence as auth
+        require(phase in auth.PHASES,"registered-auth-phase-invalid")
+        if phase=="predecessor-verified":
+            sha,tx,policy=self._request(lane)
+        else:
+            sha,tx,policy=self._active(lane)
+        project=adapter.LANES[lane]
+        with self.snapshot(project,sha,installed_hashes=policy) as root:
+            project,spec=self._verify_contract(root,tx)
+            def exact(request,release):
+                require(request==tx,"registered-transaction-changed")
+                self._fence(sha,policy,spec,tx,current_candidate=phase=="predecessor-verified")
+                require(self.attest(spec,release["source_sha"],release["image_digest"]) is True,
+                        "registered-image-signature-unverified")
+                if phase=="predecessor-verified":
+                    self._predecessor(self.journal.load(),project,tx,root)
+                else:
+                    self.projection(project,release["source_sha"],release["image_digest"],root)
+                self._fence(sha,policy,spec,tx,current_candidate=phase=="predecessor-verified")
+                return True
+            return auth.issue(self.journal,tx,phase,sha,frontend_sha,frontend_release,
+                              host_guard=self.guard,projection=exact,clock=self.now)
 
     def apply(self, lane):
         """Apply once through existing journal and fixed API-only adapter.

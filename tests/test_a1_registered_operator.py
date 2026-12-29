@@ -104,6 +104,28 @@ class OperatorTest(unittest.TestCase):
         self.backup.assert_not_called();self.auth.assert_not_called()
         self.pull.assert_not_called();self.switch.assert_not_called()
         self.assertIsNone(self.journal.load()["active"])
+    def test_root_challenge_precedes_browser_and_attested_success_is_exact(self):
+        import a1_registered_auth_evidence as proof
+        front="f"*40
+        encoded=self.op.challenge(LANE,"predecessor-verified",front,front)
+        challenge=proof.from_token(encoded)
+        self.assertEqual(challenge["transaction"],self.tx["id"])
+        self.assertEqual(challenge["release"],proof.public_release(self.tx["predecessor"]))
+        self.backup.assert_not_called();self.pull.assert_not_called();self.switch.assert_not_called()
+        fetch=Mock(return_value=b"bundle");signature=Mock(return_value=True)
+        self.op.auth=o.signed_authenticator(self.journal,main=self.op.main,projection=self.project,
+                                            clock=lambda:NOW,fetch=fetch,verify_signed=signature)
+        self.assertEqual(self.op.apply(LANE),"awaiting-authenticated-verification")
+        fetch.assert_called_once_with(proof.receipt(challenge))
+        self.game="e"*40
+        self.head="9"*40
+        next_challenge=proof.from_token(self.op.challenge(LANE,"committed",front,front))
+        self.assertEqual(next_challenge["infra_sha"],self.head)
+        self.assertEqual(next_challenge["release"],proof.public_release(self.tx["candidate"]))
+        with self.assertRaises(pkg.Blocked):self.op.rollback(LANE)
+        self.assertEqual(self.op.settle(LANE,"committed"),"committed")
+        self.assertEqual(self.switch.call_count,1)
+
     def test_apply_settle_and_no_replay_after_terminal(self):
         self.assertEqual(self.op.apply(LANE),"awaiting-authenticated-verification")
         self.assertEqual(self.live,self.tx["candidate"])

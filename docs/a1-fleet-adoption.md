@@ -696,3 +696,35 @@ hostname and anonymous/private-route verification and rollback of only the
 new exact record. No frontend or production publication is authorized by
 this operation. The root inspector remains pending its coordinated policy
 transition; no live recovery has been performed by this draft.
+
+### Fresh authenticated evidence for the common registered operator
+
+The registered operator first issues a short-lived root-owned challenge after
+verifying the exact signed intended release, current installed policy, durable
+journal phase and private running image projection. It retains the canonical
+challenge as an atomic mode-0400 file. Its compact public token fits within the
+OCI inline output bound; the transaction ID already binds the full generation
+and contract. The browser workflow is deliberately outside the runtime guard:
+it receives only this inert token via the exact protected-main owner dispatcher.
+
+The browser job has no OIDC or attestation-write permission. For Tactics it
+reuses the existing authenticated desktop/mobile checkpoint and release-note
+journey; for Tactical it requires the protected save relay, matching session
+subject, exact frontend SHA, real save read, same synthetic checkpoint across
+contexts, mismatched-subject denial and logout. No game action, real player
+credentials, snapshot, subject or checkpoint data is logged or uploaded. Only
+the fixed success output from that job enables a separate secret-free signer
+job. That job reconstructs the deterministic success-only receipt, verifies
+the immutable owner request/current Infra revision, and attests the receipt
+via the fixed workflow. No public downloadable artifact is created.
+
+The root reader reconstructs the same bytes from its private challenge,
+requires the exact signer and Infra source, checks expiry and the journal,
+and independently projects the expected runtime before and after signature
+verification. It cannot accept a caller-supplied receipt or a stale nonce.
+Unrelated game main changes do not prevent issuing a fresh challenge for a
+durable active transaction. This is a success-only producer: timeout, 401,
+503, missing signature or ambiguous edge failure never authorizes rollback.
+The exact actual failure producer and installed executable boundary remain
+necessary before enabling live writes. Tactical requires its previously
+unpublished owned DNS and save credential binding first.
