@@ -37,7 +37,7 @@ class LiveProbeAdmission(unittest.TestCase):
         self.assertLess(before,command);self.assertLess(command,after)
         self.assertIn("SHADOWOPS_A1_STAGING_RUNTIME_PILOT_RECEIPT",step)
         dispatcher=(ROOT / ".github/workflows/staging-dispatcher.yml").read_text()
-        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging a1-staging-runtime-pilot ')",dispatcher)
+        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging ')",dispatcher)
 
     def test_dedicated_entry_is_owner_admitted_before_and_after(self):
         body=(ROOT / ".github/workflows/oci-host-probe.yml").read_text()
@@ -48,7 +48,7 @@ class LiveProbeAdmission(unittest.TestCase):
         self.assertLess(step.index("scripts/oci_host_probe.py runtime-dedicated"),step.rindex("runtime-dedicated-admission"))
         self.assertIn("SHADOWOPS_A1_STAGING_DEDICATED_RECEIPT",step)
         self.assertIn('[[ "$status" == 0 ]] || exit 1',step)
-        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging a1-staging-runtime-dedicated ')",(ROOT / ".github/workflows/staging-dispatcher.yml").read_text())
+        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging ')",(ROOT / ".github/workflows/staging-dispatcher.yml").read_text())
 
     def test_rootless_is_owner_admitted_and_checks_after_even_block(self):
         body=(ROOT / ".github/workflows/oci-host-probe.yml").read_text()
@@ -61,7 +61,7 @@ class LiveProbeAdmission(unittest.TestCase):
         self.assertIn("SHADOWOPS_A1_STAGING_ROOTLESS_RECEIPT",step)
         self.assertNotIn("sudo",step)
         dispatcher=(ROOT / ".github/workflows/staging-dispatcher.yml").read_text()
-        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging a1-staging-runtime-rootless ')",dispatcher)
+        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging ')",dispatcher)
 
     def test_staging_runtime_observation_is_bounded_owner_admitted_and_redacted(self):
         body=(ROOT / ".github/workflows/oci-host-probe.yml").read_text()
@@ -77,7 +77,7 @@ class LiveProbeAdmission(unittest.TestCase):
         self.assertNotIn("sudo",step)
         self.assertIn("issues: read",body)
         dispatcher=(ROOT / ".github/workflows/staging-dispatcher.yml").read_text()
-        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging a1-staging-runtime-observe ')",dispatcher)
+        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging ')",dispatcher)
 
     def test_runtime_control_requires_owner_admission_before_and_after(self):
         body=(ROOT / ".github/workflows/oci-host-probe.yml").read_text()
@@ -92,7 +92,7 @@ class LiveProbeAdmission(unittest.TestCase):
         self.assertIn("mutation_authorized=false",step)
         self.assertNotIn("install-a1-runtime-control",step)
         dispatcher=(ROOT / ".github/workflows/staging-dispatcher.yml").read_text()
-        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging a1-staging-runtime-control ')",dispatcher)
+        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging ')",dispatcher)
 
     def test_chronicles_wrapper_probe_requires_manual_protected_main_and_fresh_sha(self):
         body = (ROOT / ".github/workflows/oci-host-probe.yml").read_text()
@@ -120,7 +120,7 @@ class LiveProbeAdmission(unittest.TestCase):
         self.assertIn("mutation_authorized=false",step)
         self.assertNotIn("sudo",step)
         dispatcher=(ROOT / ".github/workflows/staging-dispatcher.yml").read_text()
-        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging a1-staging-component-status ')",dispatcher)
+        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging ')",dispatcher)
 
     def test_runtime_control_v2_requires_owner_exact_main_and_read_only(self):
         body=(ROOT/".github/workflows/oci-host-probe.yml").read_text()
@@ -132,7 +132,7 @@ class LiveProbeAdmission(unittest.TestCase):
         self.assertIn("mutation_authorized=false",step)
         self.assertNotIn("install-a1-runtime-control",step)
         dispatcher=(ROOT/".github/workflows/staging-dispatcher.yml").read_text()
-        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging a1-staging-runtime-control-v2 ')",dispatcher)
+        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging ')",dispatcher)
 
     def test_fleet_census_requires_fixed_owner_admission_before_and_after(self):
         body=(ROOT / ".github/workflows/oci-host-probe.yml").read_text()
@@ -144,7 +144,7 @@ class LiveProbeAdmission(unittest.TestCase):
         self.assertIn("mutation_authorized=false",step)
         self.assertNotIn("sudo",step)
         dispatcher=(ROOT / ".github/workflows/staging-dispatcher.yml").read_text()
-        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging a1-staging-fleet-census ')",dispatcher)
+        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging ')",dispatcher)
 
     def test_shared_gate_pilot_requires_fixed_owner_admission_before_and_after(self):
         body=(ROOT / ".github/workflows/oci-host-probe.yml").read_text()
@@ -156,7 +156,7 @@ class LiveProbeAdmission(unittest.TestCase):
         self.assertIn("mutation_authorized=false",step)
         self.assertNotIn("sudo",step)
         dispatcher=(ROOT / ".github/workflows/staging-dispatcher.yml").read_text()
-        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging a1-staging-shared-gate-pilot ')",dispatcher)
+        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging ')",dispatcher)
 
     @staticmethod
     def workflow_shell_step(name: str) -> str:

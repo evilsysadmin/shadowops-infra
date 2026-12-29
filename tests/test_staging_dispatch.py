@@ -794,6 +794,21 @@ class DispatchTests(unittest.TestCase):
             self.assertIn("persist-credentials: false", workflow)
         self.assertNotIn("actions: write", probe)
         self.assertIn("permissions: {}", dispatcher)
+        self.assertEqual(dispatcher.count("startsWith(github.event.comment.body,"),1)
+        self.assertIn("startsWith(github.event.comment.body, '/shadowops staging ')",dispatcher)
+        for guard in ("github.repository_id == '1421049151'","github.actor == 'evilsysadmin'",
+                      "github.triggering_actor == 'evilsysadmin'","github.event.comment.author_association == 'OWNER'",
+                      "github.event.issue.author_association == 'OWNER'","github.ref == 'refs/heads/main'",
+                      "format('{0}', github.event.issue.number) == vars.SHADOWOPS_STAGING_DISPATCH_ISSUE"):
+            self.assertIn(guard,dispatcher)
+        self.assertIn("python3 -B scripts/staging_dispatch.py dispatch",dispatcher)
+
+    def test_owner_namespace_does_not_authorize_an_unknown_operation(self):
+        body=f"/shadowops staging arbitrary-root {INFRA} {IDENTITY}"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        call=Mock()
+        with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
+        call.assert_not_called()
 
 
 if __name__ == "__main__":
