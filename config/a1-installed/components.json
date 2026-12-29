@@ -1172,6 +1172,38 @@
           "mode": "0440"
         }
       ]
+    },
+    {
+      "id": "a1-registered-root-policy-maintenance",
+      "stage": "inventory-only",
+      "services": [
+        "registered-release-policy-maintenance"
+      ],
+      "depends_on": [
+        "a1-registered-release"
+      ],
+      "files": [
+        {
+          "source": "scripts/a1_registered_policy_transition.py",
+          "target": "/usr/local/lib/shadowops/registered-root-policy-maintenance/a1_registered_policy_transition.py",
+          "mode": "0644"
+        },
+        {
+          "source": "scripts/a1_registered_policy_package.py",
+          "target": "/usr/local/lib/shadowops/registered-root-policy-maintenance/a1_registered_policy_package.py",
+          "mode": "0644"
+        },
+        {
+          "source": "host/a1-registered-root-policy-control.py",
+          "target": "/usr/local/sbin/shadowops-registered-root-policy",
+          "mode": "0755"
+        },
+        {
+          "source": "host/a1-registered-root-policy-control.sudoers",
+          "target": "/etc/sudoers.d/112-shadowops-registered-root-policy",
+          "mode": "0440"
+        }
+      ]
     }
   ],
   "installers": [
@@ -1254,6 +1286,11 @@
       "source": "host/install-a1-registered-release-control.py",
       "component": "a1-registered-release",
       "scope": "owner root bootstrap fixed two staging lanes; reviewed dependency lock; generated venv, journal, backups and legacy reader transition excluded"
+    },
+    {
+      "source": "host/install-a1-registered-root-policy-control.py",
+      "component": "a1-registered-root-policy-maintenance",
+      "scope": "one-time owner-only staging bridge; offline inventory only; independent owner approval; generated manifests and retained rollback state excluded"
     }
   ]
 }

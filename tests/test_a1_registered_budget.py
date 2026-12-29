@@ -36,6 +36,22 @@ class Budget(unittest.TestCase):
         self.sign.assert_called_once_with(raw,b"fixture",INFRA,b.SIGNER)
         self.now.return_value=NOW+b.TTL
         with self.assertRaises(pkg.Blocked):allow(1)
+    def test_distinct_free_tier_v2_receipt_keeps_v1_strict(self):
+        row=dict(self.row,schema=2,free_tier_no_upgrade=True,reported_window_end="2026-12-29T00:00:00Z")
+        del row["complete_usage_verified"]
+        allow=self.verify(row)
+        self.assertTrue(allow(b.MAX_OBJECT))
+        self.assertFalse(allow(b.MAX_OBJECT+1))
+        self.assertLessEqual(len(token(row)),950)
+        for changes in ({"free_tier_no_upgrade":False},{"free_tier_no_upgrade":"true"},
+                        {"storage_bound":"under-10GiB"},{"reported_window_end":"2026-12-28T00:00:00Z"},
+                        {"reported_window_end":"2026-12-29T03:00:00Z"},{"complete_usage_verified":True},
+                        {"schema":1},{"reported_request_bound":25001}):
+            with self.assertRaises(pkg.Blocked):self.verify(dict(row,**changes))
+        with self.assertRaises(pkg.Blocked):
+            self.verify(dict(row,issued_at="2026-12-31T23:50:00Z",expires_at="2027-01-01T00:10:00Z",
+                             reported_window_end="2026-12-31T00:00:00Z"))
+
     def test_no_inferred_zero_or_ambiguous_usage_or_user_only_assertion(self):
         for changed in ({"reported_request_bound":0},{"reported_request_bound":25001},{"storage_bound":"unverified"},
                         {"owner_scope_verified":False},{"complete_usage_verified":False},{"bucket":"foreign"},

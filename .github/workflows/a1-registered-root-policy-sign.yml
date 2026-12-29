@@ -1,0 +1,71 @@
+name: A1 staging · owner-reviewed registered root policy authorization
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        type: string
+        required: true
+      infra_sha:
+        type: string
+        required: true
+      previous_source:
+        type: string
+        required: true
+      previous_manifest:
+        type: string
+        required: true
+      candidate_manifest:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  authorize:
+    name: Review exact root policy ${{ inputs.candidate_manifest }}
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.repository_id == '1421049151' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'github-actions[bot]' &&
+      github.triggering_actor == 'github-actions[bot]' &&
+      github.run_attempt == '1' && inputs.infra_sha == github.sha
+    # Must be configured by the owner with independent required review,
+    # prevent self-review, no admin bypass, and main-only deployment policy.
+    # The A1 verifier separately rejects missing or weakened protection.
+    environment: staging-root-policy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      PREVIOUS_SOURCE: ${{ inputs.previous_source }}
+      PREVIOUS_MANIFEST: ${{ inputs.previous_manifest }}
+      CANDIDATE_MANIFEST: ${{ inputs.candidate_manifest }}
+    steps:
+      # Deliberately no checkout, repository script, downloaded code, token,
+      # provider credential, artifact upload, source path or host operation.
+      - name: Materialize reviewed canonical authorization
+        run: |
+          python3 -I - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          old, new = os.environ['PREVIOUS_SOURCE'], os.environ['GITHUB_SHA']
+          prev, candidate = os.environ['PREVIOUS_MANIFEST'], os.environ['CANDIDATE_MANIFEST']
+          if not all(re.fullmatch(r'[0-9a-f]{40}', x) for x in (old,new)) or old == new:
+              raise SystemExit('invalid-source')
+          if not all(re.fullmatch(r'[0-9a-f]{64}', x) for x in (prev,candidate)) or prev == candidate:
+              raise SystemExit('invalid-manifest')
+          row = {'schema':1,'environment':'staging','component':'a1-registered-release',
+                 'previous_source_sha':old,'source_sha':new,
+                 'previous_manifest_sha256':prev,'candidate_manifest_sha256':candidate}
+          path = Path(os.environ['RUNNER_TEMP']) / 'registered-root-policy-authorization.json'
+          path.write_bytes(json.dumps(row,sort_keys=True,separators=(',',':')).encode())
+          print('REGISTERED_ROOT_POLICY_AUTHORIZATION ' + json.dumps(row,sort_keys=True))
+          PY
+      - name: Attest only the owner-reviewed public metadata
+        uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373
+        with:
+          subject-path: ${{ runner.temp }}/registered-root-policy-authorization.json
