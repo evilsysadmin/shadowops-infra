@@ -480,3 +480,307 @@ The server-only encrypted backup PR is refreshed against current
 protected main separately; its source/image CI must pass before any
 actual host admission. Backend activation is still separate and
 requires real custody, runtime and recovery proof.
+
+## Registered backend common transition candidate (not installed)
+
+The registered runtime uses the same durable release journal as the existing
+Chronicles publisher. Both registered profiles use one adapter, no per-game
+operator or additional Git workflow. The fixed adapter compares the private
+Compose document against the exact predecessor rendered from its descriptor,
+verifies both cached immutable images and the presently running API/tunnel
+projection, then atomically replaces only that Compose document and calls the
+existing API-only `up --no-deps --no-build --pull never` operation. It verifies
+that the tunnel container and image do not change, checks the exact new
+readiness/source and repeats the projection. No env file, database, tunnel,
+DNS or persistent game data is rewritten. Descriptor-contract changes remain
+blocked, and need their own expand/contract admission.
+
+The global journal records intent before replacement under the existing
+registered host guard. A local smoke is not a terminal result. Rollback
+requires independently verified exact candidate failure and still-valid
+backup/custody/capacity/signature evidence; it marks `rolling-back` before the
+same fixed API switch back to the exact predecessor. It never restores an old
+database over current writes. An unknown outcome, partial switch, process death
+or foreign tunnel is a stop/observe case, not an automatic retry. An external
+authenticated outcome is required to settle either direction. No lock is
+added to game CI or frontend delivery.
+
+**Deployment decision:** this is a stacked offline candidate, not an owner
+approval or install. The registered inspector expansion and this adapter must
+be reviewed together before a single bounded A1 policy transition. The final
+installed operator needs a fixed signed desired-release data contract (not
+executable scripts downloaded as root); the existing Chronicle-only component
+consumer is not a general installer. Do not merge the inspector closure while
+the old root policy requires exact main bytes, or call the local owner-only
+upgrade via an unapproved remote root route. Existing publishers remain the
+only live writers. The next acceptance criteria are genuine independent
+backup/restore receipt, both signed native images, actual predecessor
+observation, isolated transaction/rollback rehearsal and authenticated
+checkpoint continuity before any real mutation. The current Tactical first
+runtime remains private pending digest/receipt verification and DNS admission.
+
+### Data plane and one-time control-plane transition
+
+The desired release is canonical JSON with only a schema and the existing
+journal transaction (fixed registered lane, environment, exact predecessor and
+candidate generations/source/image/contract digests, deterministic transaction
+ID). No commands, paths, URLs, credentials, database data, permissions, backup
+contents, or caller assertions. The reader uses the existing Sigstore verifier
+with the fixed future Infra release-data workflow identity, repository and
+owner identifiers, protected main ref, exact source SHA and exact subject
+digest; a change to main during verification stops admission. A signature is
+only intent, not authority to replace anything.
+
+The root-controlled evidence reader must independently establish both signed
+images, unchanged contract, exact current runtime, available capacity and
+credential custody. It must also obtain a private backup/restore receipt
+bound to this transaction, predecessor and project, proving an independently
+restored copy matches its digest, isolation from other databases and custody.
+Proposed staging floor: backup <=24 hours old, at least seven days remaining
+retention. The receipt and backup never leave private custody. A synthetic
+receipt, public release artifact, a boolean in a manifest, or a historical
+copy outside this scope cannot authorize a live switch. Authentication
+continuity is checked separately by the journal before and after the switch.
+
+**One-time bootstrap, not yet enabled:** install the reviewed immutable reader,
+fixed registered API switch and journal as one versioned owner-approved
+control-plane generation. Keep the existing registered first/inspect and
+Chronicles legacy publishers during expand. Prove the installed file closure
+and policy before enabling any new mutation verb; do not make a generic
+root-command dispatcher or execute arbitrary downloaded Python. Then
+routine workflows publish only signed data; the installed operator maps a
+closed lane to local trusted descriptors, never caller parameters. The
+existing root-only registered-policy upgrader is not an allowed OCI operation;
+the Chronicle component publisher cannot install this new capability.
+Do not activate, merge the changed installed closure, or retire the previous
+path until the exact coordinated transition is authorized and all live evidence
+is available. A real release-data signer/publisher and private backup reader
+remain to be integrated; the new decoder and admission composition are
+offline validation contracts, not live authorization.
+
+The separate hosted native ARM64 Compose rehearsal exercises the actual
+registered adapter, API-only Compose helper and durable journal with the
+existing disposable synthetic images and a fixture volume. It checks container
+image identity, preservation of the unchanged tunnel container across forward
+and rollback, an explicit 503 journey, and persistence of the authenticated
+fixture checkpoint after rollback. It is not a test of the actual registered
+descriptor, real backup custody, or a live A1 mutation.
+
+### Registered private persistence boundary
+
+A common BSON-level backup reader uses a Mongo snapshot session and fixed
+staging database/collection per registered profile. It requires the exact
+dedicated database read role and explicit denial outside its scope; it will
+not accept the existing readWrite runtime principal or fall back to a
+non-snapshot read. The existing per-game runtime bundle currently has only the
+runtime principal. Provisioning reviewed backup-only database access and a
+separate protected AES-256-GCM key under existing private custody remains an
+explicit part of the one-time transition, not a new GitHub token. The reader
+neither provisions credentials nor exports any actual game data.
+
+Private create-only archives are bound to project, collection, exact
+predecessor/transaction and retention; raw BSON is bounded and round-tripped
+before authenticated encryption. The logical snapshot hash differs from the
+ciphertext hash. A restore comparison reopens authenticated private bytes and
+checks the entire canonical BSON sequence, age and retention. It produces no
+public artifact, no automated data restoration and no claim that a target is
+isolated merely because rows match. A real bootstrap needs a trusted separate
+restore destination and independent custody/role evidence; the current CI
+uses two disposable Mongo instances and synthetic credentials/records only.
+The current module is not installed or callable via a live workflow.
+
+### Registered backup credential admission (expand, held until reviewed)
+
+The existing registered staging Mongo workflow has a distinct owner-confirmed
+`backend-backup-prepare` mode for the two registered games. It reuses the
+existing Atlas API identity and OCI Vault, verifies the exact signed game source
+and private runtime Mongo candidate, and binds to the same Atlas cluster and
+database. No new GitHub secret or runtime credential is required. The only
+new authority is one separate built-in `read` principal per staging game, with
+its own random AES-256 key in a fixed create-only Vault entry. Vault is committed
+before the Atlas POST; reruns reconcile the same exact username and metadata
+rather than modifying an existing user. Cross-mode owner comments, other
+games, production, nonmatching source or credential drift are rejected.
+
+The host-side reader uses the existing instance principal to read that exact
+private bundle and confirms its database/host against unchanged runtime
+custody, refusing the runtime username. The resulting URI and key remain
+private to the future installed operator. The preparation receipt establishes
+only provider metadata, not effective privileges, snapshot/restore, external
+retention, or authorization to deploy. No live preparation or backup is
+performed by this draft. The common operator must still perform authenticated
+scope, private restore and retention verification before any stateful switch.
+
+### Registered backup remote custody (candidate, not installed)
+
+The fixed private OCI bucket reserved for this contract is
+`shadowops-staging-registered-backups`. Its existence, compartment, IAM scope
+and account free capacity **are not established**. The operator must first
+verify those facts using its existing instance principal. The adapter does not
+create a bucket, create or lock a retention rule, create public links, delete
+objects, or use a production bucket. It checks private Standard storage,
+disabled versioning, exact ownership labels and no pre-authenticated links;
+a bounded complete inventory must fit a 256 MiB/256 object dedicated budget.
+This local cap alone is not proof of account-wide Always Free eligibility.
+A separately verified account budget is mandatory for each new PUT.
+
+Only authenticated ciphertext for an exact staging transaction can be uploaded
+to its fixed lane/transaction name. The PUT uses If-None-Match: * and no
+automatic retries; an ambiguous response stops and a later check may recover
+only the exact existing object. A full bounded GET compares the ciphertext,
+not merely metadata. The provider's object last-modified timestamp and an
+observed eight-day retention rule must support the backup's claimed expiry
+(at least seven days remaining); both policy and inventory are rechecked.
+No permanently locked retention policy is introduced by this work.
+The common release gate now requires remote readback and observed retention,
+as well as the independently isolated local restore with matching ciphertext
+and logical digest. Local-only or metadata-only evidence cannot admit a live
+stateful release. No real backup has left the A1 in this draft.
+
+### Registered common operator orchestration (candidate, not installed)
+
+One controller binds the verified desired release to its exact Infra SHA and
+the installed policy hashes, then checks the immutable backend contract,
+both image signatures, the exact prior first receipt or committed journal,
+capacity and the cached predecessor. Read-only plan does not pull or capture.
+Apply needs the scoped private backup/restore/remote receipt and authenticated
+predecessor, then pulls only the exact candidate API image; the existing
+durable gate and API-only Compose primitive perform the switch. Terminal
+verification holds both existing guards, does not require the game main to
+remain frozen, and independently checks the exact live image and authenticated
+journey. Explicit rollback uses only the existing predecessor archive and
+requires definite candidate failure; it cannot capture or upload new player
+state, replay an ambiguous switch, or recreate the tunnel. A repeated exact
+terminal candidate is a verified no-op.
+
+The private backup operation now connects these layers: scoped Mongo snapshot,
+immutable local encrypted archive, actual isolated restore callback and
+root-private comparison receipt, exact remote readback and bounded retention.
+On interruption it reuses the same archive; rollback refuses missing local
+restore proof or missing remote copy. The native Compose lab is required to
+exercise the common operator with real isolated API switching and checkpoint
+continuity, with explicitly synthetic private/provider admissions. Actual
+isolated Mongo restorer and authenticated journey proof producers for the A1,
+provider scope/free budget, and the single reviewed bootstrap remain required.
+No live entry point is enabled by this draft.
+
+### Offline restore proof boundary (candidate only)
+
+The common registered operator's fixed restore adapter uses a cached immutable
+ARM64 Mongo image under the dedicated unprivileged runtime account. It checks
+network-none, no published ports/binds, read-only rootfs, actual tmpfs mounts,
+rootless cgroup CPU/memory/swap/PID limits, exact image and container ownership
+before passing bounded BSON through stdin. MongoDB listens only inside that
+isolated container; the returned BSON is read back via `mongodump` and compared
+byte-for-byte in record order. Database and input files are tmpfs only. No live
+DB address, credentials, writable volume, external port or arbitrary image
+enters this adapter. Cleanup is required before reporting success. Real A1
+installation, cached image, host swap/capacity and dedicated account admission
+remain explicit preconditions; the hosted native fixture is not live proof.
+
+### Tactical first-receipt recovery and DNS admission (staging only)
+
+A failed OCI first-workflow result is not a successful first receipt, even
+when subsequent provider metadata reports exit zero. The normal DNS entry
+still accepts only its original successful first job. A separate exact owner
+`backend-dns-recover tactical-shadowops <infra-sha> <source-sha> <failed-first-run>`
+request binds the historical failed job to its unchanged owner request and
+exact staging source (at most seven days old). It then requires a **fresh**
+read-only inspection on the verified A1: the private root first receipt,
+signed immutable image and exact runtime projection must all match; an
+independent loopback observation must verify readiness, release SHA and
+anonymous API refusal. No first transaction is rerun. Missing/ambiguous
+evidence means no DNS write. Only after these observations may the existing
+owned-tunnel DNS path create a CNAME, with unchanged exact ownership,
+hostname and anonymous/private-route verification and rollback of only the
+new exact record. No frontend or production publication is authorized by
+this operation. The root inspector remains pending its coordinated policy
+transition; no live recovery has been performed by this draft.
+
+### Fresh authenticated evidence for the common registered operator
+
+The registered operator first issues a short-lived root-owned challenge after
+verifying the exact signed intended release, current installed policy, durable
+journal phase and private running image projection. It retains the canonical
+challenge as an atomic mode-0400 file. Its compact public token fits within the
+OCI inline output bound; the transaction ID already binds the full generation
+and contract. The browser workflow is deliberately outside the runtime guard:
+it receives only this inert token via the exact protected-main owner dispatcher.
+
+The browser job has no OIDC or attestation-write permission. For Tactics it
+reuses the existing authenticated desktop/mobile checkpoint and release-note
+journey; for Tactical it requires the protected save relay, matching session
+subject, exact frontend SHA, real save read, same synthetic checkpoint across
+contexts, mismatched-subject denial and logout. No game action, real player
+credentials, snapshot, subject or checkpoint data is logged or uploaded. Only
+the fixed success output from that job enables a separate secret-free signer
+job. That job reconstructs the deterministic success-only receipt, verifies
+the immutable owner request/current Infra revision, and attests the receipt
+via the fixed workflow. No public downloadable artifact is created.
+
+The root reader reconstructs the same bytes from its private challenge,
+requires the exact signer and Infra source, checks expiry and the journal,
+and independently projects the expected runtime before and after signature
+verification. It cannot accept a caller-supplied receipt or a stale nonce.
+Unrelated game main changes do not prevent issuing a fresh challenge for a
+durable active transaction. The browser signer is success-only: timeout, 401, generic edge 503, missing
+signature or ambiguous edge failure never authorizes rollback. The separate
+private failure reader requires the exact running candidate's unchanged
+container/image identities and contract, exact loopback /api/release and two
+explicit application /api/ready 503 {ok:false} responses. It rejects timeouts,
+wrong release, recovery to ready or generic error bodies, and never opens
+public readiness routes. This permits an exact local failure classification;
+the installed executable boundary and actual provider receipts remain
+necessary before enabling live writes. Tactical requires its previously
+unpublished owned DNS and save credential binding first.
+
+### One coordinated registered runtime bootstrap (owner-only)
+
+The fixed installed inventory now includes the registered release controller,
+its exact 28-module repo closure, dedicated hash-pinned ARM64 Python 3.12
+requirements, wrapper and narrowly scoped sudoers entry. The existing Identity
+OCI venv remains untouched. The installer provisions a separate root-owned
+dependency environment, checks every installed dependency path, verifies the
+actual OCI SDK/PyMongo/AES-GCM imports, initializes only the new private empty
+journal/directories, and atomically installs the exact policy. It upgrades the
+existing registered first/read-only wrapper under the same known host guard.
+The installed-file inventory also identified unchanged-scope code drift in
+the V1/V2 readers and existing Chronicle component receiver. The same owner
+bootstrap exchanges those three exact verified predecessor libraries under
+their existing guards, rolling all exchanged directories back on failure;
+their existing entrypoints, sudoers, units and timers must remain byte-identical.
+This avoids breaking the existing read-only fleet evidence or requiring another
+SSH command for each affected component.
+An existing different policy fails closed; no old state, game service, backup,
+Vault secret, tunnel or DNS is deleted or modified by installation.
+
+The final owner-only bootstrap command uses the exact *reviewed, merged*
+Infra SHA, not a feature branch or a mutable remote script:
+
+```sh
+sha=<reviewed-exact-merged-sha>
+cd /opt/shadowops-infra
+sudo git fetch origin main
+sudo git checkout --detach "$sha"
+sudo /usr/bin/python3 -I -B host/install-a1-registered-release-control.py "$sha"
+sudo /usr/local/sbin/shadowops-registered-release status
+```
+
+Unrelated protected main advances are permitted only after the current main
+is independently fetched and proven a descendant containing byte-identical
+privileged modules, both wrappers/sudoers, dependency lock, installer and
+helpers. A changed privileged byte blocks. No manual freeze or arbitrary
+automatic root upgrade is introduced.
+
+Subsequent owner-only GitHub issue operations accept only exact
+`a1-registered-release <infra-sha> status|plan|challenge|apply|settle|rollback ...`
+with two fixed registered staging lanes, data-only arguments and exact wrapper
+hash. OCI sends the admitted command once; missing/ambiguous state requires
+inspection, never replay. The controller will not capture a new save backup
+or apply an image unless a freshness-bounded budget token from the future
+fixed provider signer is verified, an exact authenticated predecessor
+challenge is attested, and the scoped Mongo reader, remote private storage,
+retention and actual isolated restore all pass. Rollback uses an existing
+verified backup only and exact definite local failure. The separate budget
+signer is not yet enabled; the observed approximate account storage is not
+spend authorization. No game or production writes follow from bootstrap alone.

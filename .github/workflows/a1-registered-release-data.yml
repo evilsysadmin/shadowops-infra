@@ -1,0 +1,84 @@
+name: A1 staging · attest registered release desire
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/a1-registered-release-data.yml'
+      - 'config/a1-releases/**'
+      - 'scripts/a1_registered_release*.py'
+      - 'tests/test_a1_registered_release*.py'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/a1-registered-release-data.yml'
+      - 'config/a1-releases/**'
+      - 'scripts/a1_registered_release*.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s tests -p test_a1_registered_release_data.py -v
+      - run: python3 -B -m unittest discover -s tests -p test_a1_registered_release_publish.py -v
+  sign:
+    name: Attest immutable public staging desire only
+    needs: contracts
+    if: >-
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      matrix:
+        lane: [registered-tactics, registered-tactical]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare only reviewed bytes from the exact tracked file
+        id: prepare
+        env:
+          LANE: ${{ matrix.lane }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir "$RUNNER_TEMP/a1-registered-desire"
+          python3 -B scripts/a1_registered_release_publish.py --source "$GITHUB_SHA" --lane "$LANE" --output "$RUNNER_TEMP/a1-registered-desire/release.json"
+          if test -f "$RUNNER_TEMP/a1-registered-desire/release.json"; then
+            echo present=true >> "$GITHUB_OUTPUT"
+          else
+            echo present=false >> "$GITHUB_OUTPUT"
+          fi
+      - name: Attest canonical release metadata (no host or backup data)
+        if: steps.prepare.outputs.present == 'true'
+        id: provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ${{ runner.temp }}/a1-registered-desire/release.json
+      - name: Verify the exact fixed signer and source
+        if: steps.prepare.outputs.present == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f "$BUNDLE"
+          test "$(stat -c %s "$BUNDLE")" -le 524288
+          gh attestation verify "$RUNNER_TEMP/a1-registered-desire/release.json" \
+            --bundle "$BUNDLE" --repo evilsysadmin/shadowops-infra \
+            --signer-workflow evilsysadmin/shadowops-infra/.github/workflows/a1-registered-release-data.yml \
+            --source-ref refs/heads/main --source-digest "$GITHUB_SHA" \
+            --predicate-type https://slsa.dev/provenance/v1 >/dev/null
+          echo "A1_REGISTERED_RELEASE_DATA_ATTESTED mutation_authorized=false"

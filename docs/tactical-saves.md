@@ -157,3 +157,37 @@ The result reports booleans for exact readiness, expected source and guest
 does not authenticate a user, verify the live image digest, prove an
 authenticated restore or authorize DNS/publication. No Docker socket,
 root operation, runtime write or new credential is used.
+
+## Registered runtime recovery (candidate; owner upgrade required)
+
+The existing Tactical backend answered its fixed private loopback readiness,
+exact source release and anonymous save-route denial in
+[52417507207](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52417507207).
+Historical OCI recovery
+[52421503040](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52421503040)
+reported SUCCEEDED/exit 0 with no receipt text and unverified command bytes.
+Do not start a second runtime or infer current image identity from those facts.
+
+The registered inspector candidate keeps the same fixed `inspect` operation,
+current main, provenance, resource isolation, installed-policy check and
+existing host lock. If the first-only plan finds existing state, it can read
+the root-private first-release receipt and independently inspect only the
+registered API/tunnel's immutable image identity, exact source, ports,
+network membership and resource/security settings. The existing Tactics
+observer uses the same projection implementation; no new per-game scripts,
+sudoers, token, or service-control operation. It returns finite evidence, not
+container IDs, private config, credentials or receipt contents. An existing
+runtime is **still blocked for first deployment**. Readiness is distinct from
+authenticated backup/restore, tunnel ownership and DNS authorization.
+
+**Do not merge this candidate before an authorized installation plan.** The
+legacy registered inspector deliberately compares installed policy bytes with
+main, so an uncoordinated merge would block it. The existing reviewed
+`host/upgrade-registered-backend.py` supports exact predecessor verification,
+atomic exchange and rollback; the owner must authorize the narrowly scoped
+upgrade, not delegate arbitrary root commands. Existing component control
+only admits its established scope, and is not an installer for new root
+privileges. After an authorized upgrade, run the existing read-only
+`backend-plan` dispatcher against the exact current signed candidate; separate
+the new root observation from the independent loopback guest check. No
+publication is admitted by either observation alone.

@@ -1,0 +1,90 @@
+import datetime as dt
+import json
+from pathlib import Path
+import sys
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock,patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+import a1_registered_release_dispatch as p
+import a1_registered_auth_evidence as auth
+import staging_dispatch as dispatch
+
+INFRA="a"*40
+NOW=dt.datetime(2026,12,29,7,0,tzinfo=dt.timezone.utc)
+def content(text,exit_code=0):return SimpleNamespace(text=text,exit_code=exit_code)
+
+
+class Dispatch(unittest.TestCase):
+    def test_strict_host_command_no_shell_or_arbitrary_path(self):
+        for command in ("status","plan registered-tactics","apply registered-tactical "+"a"*900,
+                        "challenge registered-tactical committed "+"b"*40+" "+"b"*40,
+                        "settle registered-tactics committed","rollback registered-tactical"):
+            args=p.parse(command)
+            script=p.host_command(args,"c"*64)
+            self.assertLessEqual(len(script),4096)
+            self.assertIn("sudo --non-interactive "+p.WRAPPER+" "+command,script)
+            self.assertIn("sha256sum --check --status",script)
+        for command in ("bash -c id","status extra","plan registered-tactics /tmp/x","apply registered-tactical $(id)",
+                        "apply registered-tactical "+"a"*951,"rollback production","settle registered-tactical candidate-failed",
+                        "challenge registered-tactical committed "+"a"*40+" "+"b"*40,
+                        "plan  registered-tactics","plan registered-tactics\n"):
+            with self.assertRaises(p.Blocked):p.parse(command)
+
+    def test_owner_request_current_main_only(self):
+        owner={"id":dispatch.OWNER_ID,"login":dispatch.OWNER,"type":"User"}
+        date="2026-12-29T06:59:30Z"
+        env={"GITHUB_REPOSITORY":dispatch.REPO,"GITHUB_REPOSITORY_ID":str(dispatch.REPO_ID),
+             "GITHUB_REF":"refs/heads/main","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1",
+             "GITHUB_SHA":INFRA,"GITHUB_ACTOR":"github-actions[bot]","GITHUB_TRIGGERING_ACTOR":"github-actions[bot]",
+             "DISPATCH_ISSUE":"123","REQUEST_ID":"456","INFRA_SHA":INFRA,"REGISTERED_OPERATION":"status"}
+        issue={"number":123,"state":"open","author_association":"OWNER","user":owner}
+        comment={"id":456,"author_association":"OWNER","user":owner,"created_at":date,"updated_at":date,
+                 "issue_url":f"https://api.github.com/repos/{dispatch.REPO}/issues/123",
+                 "body":f"/shadowops staging a1-registered-release {INFRA} status"}
+        def verify(c=comment,main=INFRA):
+            return p.admit(env,now=NOW,call=Mock(side_effect=[issue,c,{"object":{"sha":main}}]))
+        self.assertEqual(verify(),("456",INFRA,["status"]))
+        with self.assertRaises(p.Blocked):verify(c=dict(comment,updated_at="2026-12-29T07:00:00Z"))
+        with self.assertRaises(p.Blocked):verify(c=dict(comment,body=comment["body"]+" extra"))
+        with self.assertRaises(p.Blocked):verify(main="b"*40)
+
+    def test_exact_bounded_receipts_and_no_ambiguous_success(self):
+        status={"status":"installed","writes":0,"active":None,"terminal":dict.fromkeys(p.LANES)}
+        self.assertEqual(p.receipt("SUCCEEDED",content("REGISTERED_RELEASE_CONTROL "+json.dumps(status)),INFRA,["status"]),status)
+        for bad in (dict(status,writes=1),dict(status,active={"lane":"production","phase":"applying"})):
+            with self.assertRaises(p.Blocked):p.receipt("SUCCEEDED",content("REGISTERED_RELEASE_CONTROL "+json.dumps(bad)),INFRA,["status"])
+        for state,code,raw in (("FAILED",1,"REGISTERED_RELEASE_CONTROL committed"),
+                               ("SUCCEEDED",1,"REGISTERED_RELEASE_CONTROL committed"),
+                               ("SUCCEEDED",0,None),("SUCCEEDED",0,"REGISTERED_RELEASE_CONTROL unknown")):
+            with self.assertRaises(p.Blocked):p.receipt(state,content(raw,code),INFRA,["settle","registered-tactics","committed"])
+        self.assertEqual(p.receipt("SUCCEEDED",content("REGISTERED_RELEASE_CONTROL awaiting-authenticated-rollback-verification"),
+                                   INFRA,["rollback","registered-tactics"])["action"],"rollback")
+        self.assertEqual(p.receipt("SUCCEEDED",content("REGISTERED_RELEASE_CONTROL committed"),
+                                   INFRA,["settle","registered-tactics","committed"])["result"],"committed")
+
+    def test_challenge_binds_exact_frontend_lane_phase_and_infra(self):
+        row={"schema":1,"environment":"staging","lane":"registered-tactics","transaction":"a"*64,"phase":"committed",
+             "release":{"source_sha":"b"*40,"image_digest":"sha256:"+"c"*64},
+             "frontend_sha":"d"*40,"frontend_release":"e"*16,"infra_sha":INFRA,"nonce":"f"*64,
+             "issued_at":"2026-12-29T07:00:00Z","expires_at":"2026-12-29T07:20:00Z"}
+        token=auth.token(row)
+        args=["challenge","registered-tactics","committed","d"*40,"e"*16]
+        self.assertEqual(p.receipt("SUCCEEDED",content("REGISTERED_AUTH_CHALLENGE "+token),INFRA,args)["token"],token)
+        with self.assertRaises(p.Blocked):p.receipt("SUCCEEDED",content("REGISTERED_AUTH_CHALLENGE "+token),"b"*40,args)
+        with self.assertRaises(p.Blocked):p.receipt("SUCCEEDED",content("REGISTERED_AUTH_CHALLENGE "+token),INFRA,args[:-1]+["f"*16])
+
+    def test_oci_submit_once_and_ambiguous_outcome_fails(self):
+        sdk=Mock();config={"region":"eu-frankfurt-1"}
+        sdk.compute_instance_agent.ComputeInstanceAgentClient.return_value.create_instance_agent_command.side_effect=TimeoutError
+        client=sdk.compute_instance_agent.ComputeInstanceAgentClient.return_value
+        fence=Mock()
+        with patch.object(p.control,"verified_run_command_host",return_value=("compartment","instance")):
+            with self.assertRaisesRegex(p.Blocked,"host-submit-unverified-inspect"):
+                p.invoke(sdk,config,"123",INFRA,["rollback","registered-tactics"],"b"*64,fence=fence)
+        client.create_instance_agent_command.assert_called_once()
+        client.get_instance_agent_command_execution.assert_not_called()
+
+
+if __name__=="__main__":unittest.main()

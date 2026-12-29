@@ -5,6 +5,28 @@ on:
       - '.github/workflows/a1-component-consumer.yml'
       - 'scripts/a1_component_consumer.py'
       - 'scripts/a1_release_gate.py'
+      - 'scripts/a1_registered_release_adapter.py'
+      - 'scripts/a1_registered_operator.py'
+      - 'tests/test_a1_registered_operator.py'
+      - 'scripts/a1_registered_backup_operation.py'
+      - 'scripts/a1_registered_backup_restore.py'
+      - 'tests/a1_registered_backup_rootless_lab.py'
+      - 'tests/test_a1_registered_backup_restore.py'
+      - 'tests/test_a1_registered_backup_operation.py'
+      - 'scripts/a1_registered_release_data.py'
+      - 'scripts/a1_registered_backup.py'
+      - 'scripts/a1_registered_backup_remote.py'
+      - 'tests/test_a1_registered_backup_remote.py'
+      - 'tests/test_a1_registered_backup.py'
+      - 'tests/a1_registered_backup_mongo_lab.py'
+      - 'scripts/a1_registered_compose_lab.py'
+      - 'scripts/a1_runtime_container_lab.py'
+      - 'tests/fixtures/a1-runtime/**'
+      - 'tests/test_a1_registered_release_data.py'
+      - 'tests/test_a1_registered_release_adapter.py'
+      - 'scripts/project_registered_backend_host_plan.py'
+      - 'scripts/project_registered_backend_first.py'
+      - 'scripts/project_registered_backend.py'
       - 'scripts/chronicles_a1_release_evidence.py'
       - 'scripts/a1_chronicles_runtime_observer.py'
       - 'tests/test_a1_chronicles_runtime_observer.py'
@@ -27,6 +49,28 @@ on:
       - '.github/workflows/a1-component-consumer.yml'
       - 'scripts/a1_component_consumer.py'
       - 'scripts/a1_release_gate.py'
+      - 'scripts/a1_registered_release_adapter.py'
+      - 'scripts/a1_registered_operator.py'
+      - 'tests/test_a1_registered_operator.py'
+      - 'scripts/a1_registered_backup_operation.py'
+      - 'scripts/a1_registered_backup_restore.py'
+      - 'tests/a1_registered_backup_rootless_lab.py'
+      - 'tests/test_a1_registered_backup_restore.py'
+      - 'tests/test_a1_registered_backup_operation.py'
+      - 'scripts/a1_registered_release_data.py'
+      - 'scripts/a1_registered_backup.py'
+      - 'scripts/a1_registered_backup_remote.py'
+      - 'tests/test_a1_registered_backup_remote.py'
+      - 'tests/test_a1_registered_backup.py'
+      - 'tests/a1_registered_backup_mongo_lab.py'
+      - 'scripts/a1_registered_compose_lab.py'
+      - 'scripts/a1_runtime_container_lab.py'
+      - 'tests/fixtures/a1-runtime/**'
+      - 'tests/test_a1_registered_release_data.py'
+      - 'tests/test_a1_registered_release_adapter.py'
+      - 'scripts/project_registered_backend_host_plan.py'
+      - 'scripts/project_registered_backend_first.py'
+      - 'scripts/project_registered_backend.py'
       - 'scripts/chronicles_a1_release_evidence.py'
       - 'scripts/a1_chronicles_runtime_observer.py'
       - 'tests/test_a1_chronicles_runtime_observer.py'
@@ -55,6 +99,9 @@ jobs:
           persist-credentials: false
       - run: python3 -B -m unittest discover -s tests -p test_a1_component_consumer.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_release_gate.py -v
+      - run: python3 -B -m unittest discover -s tests -p test_a1_registered_operator.py -v
+      - run: python3 -B -m unittest discover -s tests -p test_a1_registered_release_adapter.py -v
+      - run: python3 -B -m unittest discover -s tests -p test_a1_registered_release_data.py -v
       - run: python3 -B -m unittest discover -s tests -p test_chronicles_a1_release_evidence.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_chronicles_runtime_observer.py -v
       - run: python3 -B -m unittest discover -s tests -p test_a1_component_bootstrap.py -v
@@ -116,3 +163,54 @@ jobs:
               assert c.reconcile(store,p.COMPONENT)==("already-current",digest)
               print("A1_COMPONENT_PUBLIC_CONSUMER_OK payload="+digest+" writes=disposable-only runtime_mutation=false")
           PY
+
+  registered-compose-arm64:
+    name: Registered API-only Compose switch and rollback (ARM64 fixture)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B scripts/a1_registered_compose_lab.py
+
+  registered-backup-arm64:
+    name: Registered encrypted Mongo snapshot and isolated restore (ARM64 fixture)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned backup dependencies in an isolated venv
+        run: |
+          python3 -m venv "$RUNNER_TEMP/registered-backup-venv"
+          "$RUNNER_TEMP/registered-backup-venv/bin/python" -m pip install --disable-pip-version-check 'pymongo==4.16.0' 'cryptography==50.0.2' 'dnspython==2.8.0'
+      - run: '"$RUNNER_TEMP/registered-backup-venv/bin/python" -B -m unittest discover -s tests -p test_a1_registered_backup.py -v'
+      - run: '"$RUNNER_TEMP/registered-backup-venv/bin/python" -B -m unittest discover -s tests -p test_a1_registered_backup_remote.py -v'
+      - run: '"$RUNNER_TEMP/registered-backup-venv/bin/python" -B -m unittest discover -s tests -p test_a1_registered_backup_operation.py -v'
+      - run: '"$RUNNER_TEMP/registered-backup-venv/bin/python" -B tests/a1_registered_backup_mongo_lab.py'
+
+  registered-restore-rootless-arm64:
+    name: Registered private BSON offline restore (ARM64 rootless Podman)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare disposable rootless runner and pinned fixture image
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" != 0
+          command -v podman || (sudo apt-get update && sudo apt-get install -y --no-install-recommends podman uidmap slirp4netns)
+          sudo loginctl enable-linger "$(id -un)"
+          sudo systemctl start "user@$(id -u).service"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          podman pull --platform=linux/arm64 docker.io/library/mongo@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208
+          python3 -m venv "$RUNNER_TEMP/registered-restore-venv"
+          "$RUNNER_TEMP/registered-restore-venv/bin/python" -m pip install --disable-pip-version-check 'pymongo==4.16.0' 'cryptography==50.0.2' 'dnspython==2.8.0'
+      - run: '"$RUNNER_TEMP/registered-restore-venv/bin/python" -B -m unittest discover -s tests -p test_a1_registered_backup_restore.py -v'
+      - run: '"$RUNNER_TEMP/registered-restore-venv/bin/python" -B tests/a1_registered_backup_rootless_lab.py'

@@ -99,12 +99,24 @@ def locked():
         os.close(fd)
 
 
-def observe(request, reader_sha, *, snapshot, target, admit, plan):
+def observe(request, reader_sha, *, snapshot, target, admit, plan, existing=None):
     project, infra_sha, source_sha, digest = request
     with snapshot(project, infra_sha) as data:
         spec = target(project, data)
         admit(spec, infra_sha, source_sha, digest)
-        result = plan(project, data)
+        try:
+            result = plan(project, data)
+        except Exception as exc:
+            from project_registered_backend_snapshot import SnapshotBlocked
+            if (not isinstance(exc,SnapshotBlocked) or str(exc)!="existing-backend-requires-update-admission"
+                    or existing is None):
+                raise
+            # Existing and first are mutually exclusive. Failure to establish
+            # the exact current projection is still a blocked admission.
+            try:
+                result = existing(project, source_sha, digest, data)
+            except Exception:
+                raise SnapshotBlocked("existing-backend-requires-update-admission") from None
         admit(spec, infra_sha, source_sha, digest)
         return {**result, "reader_sha": reader_sha, "infra_sha": infra_sha, "source_sha": source_sha,
                 "digest": digest, "image_attested": True, "vault_verified": False,
@@ -144,9 +156,9 @@ def execute(args):
             require(verify_policy() == reader_sha, "installed-reader-changed")
             return snapshot(project,infra,installed_hashes=hashes)
         from project_registered_backend_host_admission import admit
-        from project_registered_backend_host_plan import plan_first
+        from project_registered_backend_host_plan import plan_first, observe_existing
         if action == "inspect":
-            output = observe(tuple(request), reader_sha, snapshot=admitted_snapshot, target=target, admit=admit, plan=plan_first)
+            output = observe(tuple(request), reader_sha, snapshot=admitted_snapshot, target=target, admit=admit, plan=plan_first, existing=observe_existing)
         else:
             from project_registered_backend_host_custody import read_bound_bundle, pull_exact
             from project_registered_backend_first import first_release

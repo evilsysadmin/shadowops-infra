@@ -115,4 +115,98 @@ class Admission(unittest.TestCase):
         with self.assertRaises(d.Blocked):verify(jobs={'total_count':1,'jobs':[dict(jobs['jobs'][0],conclusion='skipped')]})
         with self.assertRaises(d.Blocked):verify(ancestor=False)
 
+class Recovery(unittest.TestCase):
+    def setUp(self):
+        self.scope=patch.object(d,'PROJECT','tactical-shadowops')
+        self.scope.start();self.addCleanup(self.scope.stop)
+        self.env={'CONFIRM':d.RECOVER}
+        self.expected=('456','a'*40,'b'*40,'789')
+        self.digest='sha256:'+'1'*64
+        self.image=Mock(return_value={'status':'image-attested','digest':self.digest,'source_lineage':'exact-main'})
+        self.runtime={'status':'observed','ready':True,'release_matches':True,'guest_denied':True,
+                      'writes':0,'image_digest_verified':False,'publication_authorized':False}
+        self.root={'status':'observed','first_receipt_verified':True,'image_digest_verified':True,
+                   'runtime_projection':'matched','ready':True,'image_attested':True,
+                   'writes':0,'deployment_authorized':False,'publication_authorized':False}
+        self.receipt={'status':'blocked','reason':'host-existing-backend-requires-update-admission',
+                      'root_observation':self.root,'runtime_observation':self.runtime}
+        self.host=Mock(return_value=self.receipt)
+        self.fence=Mock()
+
+    def verify(self):
+        return d.recover_runtime(self.env,self.expected,self.fence,image=self.image,host=self.host)
+
+    def test_recovery_historical_failed_job_is_context_not_proof(self):
+        owner={'id':dispatch.OWNER_ID,'login':dispatch.OWNER,'type':'User'}
+        bot={'id':d.journal.BOT_ID,'login':d.journal.BOT,'type':'Bot'}
+        request,infra,source,first_run=self.expected
+        old='c'*40
+        date='2026-12-29T06:00:00Z'; prior_date='2026-12-28T23:00:00Z'
+        now=dt.datetime.fromisoformat('2026-12-29T06:01:00+00:00')
+        env={'GITHUB_REPOSITORY':dispatch.REPO,'GITHUB_REPOSITORY_ID':str(dispatch.REPO_ID),
+             'GITHUB_REF':'refs/heads/main','GITHUB_EVENT_NAME':'workflow_dispatch','GITHUB_RUN_ATTEMPT':'1','GITHUB_SHA':infra,
+             'GITHUB_ACTOR':d.journal.BOT,'GITHUB_TRIGGERING_ACTOR':d.journal.BOT,'DISPATCH_ISSUE':'123','REQUEST_ID':request,
+             'INFRA_SHA':infra,'SOURCE_SHA':source,'FIRST_RUN_ID':first_run,'PROJECT':d.PROJECT,'CONFIRM':d.RECOVER}
+        issue={'number':123,'state':'open','author_association':'OWNER','user':owner}
+        url=f'https://api.github.com/repos/{dispatch.REPO}/issues/123'
+        comment={'id':int(request),'author_association':'OWNER','user':owner,'created_at':date,'updated_at':date,
+                 'issue_url':url,'body':f'/shadowops staging backend-dns-recover {d.PROJECT} {infra} {source} {first_run}'}
+        prior=dict(comment,id=555,created_at=prior_date,updated_at=prior_date,body=f'/shadowops staging backend-first {d.PROJECT} {old} {source} 777')
+        run={'id':int(first_run),'display_title':f'Registered backend first {d.PROJECT} 555','event':'workflow_dispatch',
+             'path':d.FIRST_WORKFLOW,'run_attempt':1,'head_branch':'main','head_sha':old,
+             'repository':{'id':dispatch.REPO_ID},'head_repository':{'id':dispatch.REPO_ID},
+             'actor':bot,'triggering_actor':bot,'status':'completed','conclusion':'failure','created_at':prior_date,'updated_at':prior_date}
+        repo={'id':d.backend.target(d.PROJECT)['source_repository_id'],'full_name':'evilsysadmin/'+d.PROJECT,'private':False,'default_branch':'main'}
+        jobs={'total_count':1,'jobs':[{'name':'first','run_id':int(first_run),'status':'completed','conclusion':'failure'}]}
+        def verify(r=run,j=jobs,c=comment,ancestor=True):
+            api=Mock(side_effect=[issue,c,{'object':{'sha':infra}},repo,{'object':{'sha':source}},r,prior,j])
+            return d.admitted(env,now=now,call=api,ancestry=lambda *_:ancestor)
+        self.assertEqual(verify(),self.expected)
+        for conclusion in ('success','cancelled','skipped'):
+            with self.assertRaises(d.Blocked):verify(r=dict(run,conclusion=conclusion))
+            with self.assertRaises(d.Blocked):verify(j={'total_count':1,'jobs':[dict(jobs['jobs'][0],conclusion=conclusion)]})
+        with self.assertRaises(d.Blocked):verify(c=dict(comment,body=comment['body'].replace('backend-dns-recover','backend-dns')))
+        with self.assertRaises(d.Blocked):verify(ancestor=False)
+
+    def test_exact_fresh_root_and_guest_required(self):
+        self.assertTrue(self.verify())
+        self.host.assert_called_once_with(self.env,*self.expected[:3],self.digest,self.fence)
+        self.assertEqual(self.fence.call_count,2)
+        for key in ('first_receipt_verified','image_digest_verified','ready','image_attested'):
+            self.host.return_value=dict(self.receipt,root_observation=dict(self.root,**{key:False}))
+            with self.assertRaises(d.Blocked):self.verify()
+        for key in ('ready','release_matches','guest_denied'):
+            self.host.return_value=dict(self.receipt,runtime_observation=dict(self.runtime,**{key:False}))
+            with self.assertRaises(d.Blocked):self.verify()
+        for result in ({'status':'verified'}, {'status':'blocked','reason':self.receipt['reason'],'runtime_observation':self.runtime}):
+            self.host.return_value=result
+            with self.assertRaises(d.Blocked):self.verify()
+
+    def test_reject_ancestor_and_unsigned_candidate_before_oci(self):
+        for result in ({'status':'registry-or-attestation-unverified'},dict(self.image.return_value,source_lineage='backend-compatible-ancestor')):
+            self.image.return_value=result
+            with self.assertRaises(d.Blocked):self.verify()
+        self.host.assert_not_called()
+
+    def test_failed_or_ambiguous_inspection_never_publishes(self):
+        env=dict(self.env,CLOUDFLARE_ACCOUNT_ID=ACCOUNT,CLOUDFLARE_API_TOKEN='synthetic')
+        ledger=Mock();ledger.lookup.return_value={'tunnel':'owned','vault':'owned'}
+        owned=Mock();owned.resolve_owned.return_value=ID
+        publish=Mock(return_value=True)
+        recover=Mock(return_value=False)
+        with patch.object(d.provider,'Tunnel',return_value=owned):
+            with self.assertRaises(d.Blocked):
+                d.operate(env,admit=Mock(return_value=self.expected),make_journal=Mock(return_value=ledger),
+                          make_client=Mock(),publisher=publish,recover=recover)
+            publish.assert_not_called()
+            recover.side_effect=TimeoutError
+            with self.assertRaises(TimeoutError):
+                d.operate(env,admit=Mock(return_value=self.expected),make_journal=Mock(return_value=ledger),
+                          make_client=Mock(),publisher=publish,recover=recover)
+            publish.assert_not_called()
+            recover.side_effect=None;recover.return_value=True
+            self.assertTrue(d.operate(env,admit=Mock(return_value=self.expected),make_journal=Mock(return_value=ledger),
+                           make_client=Mock(),publisher=publish,recover=recover))
+            self.assertEqual(publish.call_count,1)
+
 if __name__=='__main__':unittest.main()

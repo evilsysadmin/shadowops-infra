@@ -84,6 +84,21 @@ class PrepareTests(unittest.TestCase):
         cmd=p.host_command(INFRA,SOURCE,DIGEST,'e'*64)
         self.assertIn('sha256sum --check --status',cmd);self.assertNotIn(' first ',cmd)
         self.assertLessEqual(len(cmd.encode('ascii')),4096)  # Actual OCI TEXT input limit
+    def test_existing_projection_is_distinct_blocked_first_receipt(self):
+        candidate={'project':p.PROJECT,'environment':'staging','first_backend_feasible':False,
+                   'first_receipt_verified':True,'image_digest_verified':True,'runtime_projection':'matched',
+                   'ready':True,'writes':0,'deployment_authorized':False,'publication_authorized':False,
+                   'infra_sha':INFRA,'source_sha':SOURCE,'digest':DIGEST,'image_attested':True,
+                   'vault_verified':False,'identity_verified':False,'tunnel_ownership_verified':False,'reader_sha':READER}
+        def read(value):return p.host_receipt('SUCCEEDED',SimpleNamespace(exit_code=0,text='REGISTERED_BACKEND_HOST_PLAN '+json.dumps(value)),INFRA,SOURCE,DIGEST)
+        with self.assertRaises(p.ExistingBackend) as caught:read(candidate)
+        self.assertTrue(caught.exception.observation['image_digest_verified'])
+        self.assertFalse(caught.exception.observation['publication_authorized'])
+        self.assertLessEqual(len(('REGISTERED_BACKEND_HOST_PLAN '+json.dumps(candidate)).encode()),1024)
+        for bad in ({'image_digest_verified':False},{'publication_authorized':True},{'source_sha':READER},{'private':'secret'}):
+            with self.assertRaises(p.Blocked) as caught:read({**candidate,**bad})
+            self.assertNotIsInstance(caught.exception,p.ExistingBackend)
+
     def test_host_failures_are_distinct_and_redacted(self):
         for reason in p.HOST_BLOCK_REASONS:
             with self.assertRaisesRegex(p.Blocked,'^host-'+reason+'$'):

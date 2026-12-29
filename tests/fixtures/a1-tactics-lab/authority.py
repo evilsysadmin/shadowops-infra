@@ -162,11 +162,19 @@ def check_release(source):
 
 def move(world,token):
     legal=world["legalActions"]
-    action=legal["moves"][0]
-    assert action["kind"]=="move"
+    # The fixture tests authenticated durable writes, not random initiative.
+    # A committed world may legitimately have no legal moves on this turn.
+    # Use its explicitly authorized wait action instead of indexing an empty
+    # list. Never synthesize an unadvertised action or skip the write.
+    if legal["moves"]:
+        action=legal["moves"][0]
+        assert action["kind"]=="move"
+    else:
+        assert legal["wait"] is True and isinstance(legal["memberId"],str) and legal["memberId"]
+        action={"kind":"wait","memberId":legal["memberId"]}
     next_world=status("POST","/api/tactics/runs/"+world["runId"]+"/actions",token,
                       {"expectedWorldVersion":world["worldVersion"],"action":action})
-    assert next_world["worldVersion"]==world["worldVersion"]+1
+    assert next_world["worldVersion"]==world["worldVersion"]+1 and next_world["state"]!=world["state"]
     return next_world
 
 def initial(source):

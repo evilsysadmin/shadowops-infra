@@ -204,6 +204,16 @@ class AdmissionTests(unittest.TestCase):
         with self.assertRaises(m.MongoBlocked):
             m.admitted(env,now=NOW,call=Mock(side_effect=[issue,comment,{"object":{"sha":INFRA}},
                 repo,{"object":{"sha":"c"*40}}]))
+    def test_backup_owner_admission_cannot_reuse_runtime_comment(self):
+        env,issue,comment,repo=self.fixture()
+        backup_env={**env,"CONFIRM":m.BACKUP_CONFIRM}
+        backup_comment={**comment,"body":f"/shadowops staging {m.BACKUP_ACTION} {m.PROJECT} {INFRA} {SOURCE}"}
+        def call(row):
+            return Mock(side_effect=[issue,row,{"object":{"sha":INFRA}},repo,{"object":{"sha":SOURCE}}])
+        self.assertEqual(m.admitted(backup_env,now=NOW,call=call(backup_comment),backup=True),("456",INFRA,SOURCE))
+        for mode,context,row in ((True,backup_env,comment),(False,env,backup_comment),(False,backup_env,backup_comment)):
+            with self.assertRaises(m.MongoBlocked):m.admitted(context,now=NOW,call=call(row),backup=mode)
+
     def test_vault_name_and_tag_isolation(self):
         self.assertEqual(m.GameMongoVault.name,"shadowops-tactics-staging-mongo-candidate")
         self.assertNotEqual(m.GameMongoVault.name,m.CandidateVault.name)

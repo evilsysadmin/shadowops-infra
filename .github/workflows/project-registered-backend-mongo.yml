@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'scripts/project_registered_backend_mongo.py'
+      - 'scripts/a1_registered_backup*.py'
+      - 'tests/test_a1_registered_backup_provision.py'
       - 'tests/test_project_registered_backend_mongo.py'
       - 'scripts/staging_dispatch.py'
       - 'tests/test_staging_dispatch.py'
@@ -27,7 +29,7 @@ on:
       confirm:
         required: true
         type: choice
-        options: [CREATE_REGISTERED_STAGING_MONGO_CANDIDATE]
+        options: [CREATE_REGISTERED_STAGING_MONGO_CANDIDATE, CREATE_REGISTERED_STAGING_BACKUP_READER]
 permissions:
   contents: read
 jobs:
@@ -40,6 +42,7 @@ jobs:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -p test_project_registered_backend_mongo.py -v
       - run: python3 -m unittest discover -s tests -p test_staging_dispatch.py -v
+      - run: python3 -m unittest discover -s tests -p test_a1_registered_backup_provision.py -v
   prepare:
     needs: contracts
     if: >-
@@ -52,7 +55,7 @@ jobs:
       github.run_attempt == '1' &&
       inputs.infra_sha == github.sha &&
       (inputs.project == 'tactics-of-matthias' || inputs.project == 'tactical-shadowops') &&
-      inputs.confirm == 'CREATE_REGISTERED_STAGING_MONGO_CANDIDATE'
+      (inputs.confirm == 'CREATE_REGISTERED_STAGING_MONGO_CANDIDATE' || inputs.confirm == 'CREATE_REGISTERED_STAGING_BACKUP_READER')
     runs-on: ubuntu-24.04
     environment: staging
     timeout-minutes: 20
@@ -90,4 +93,10 @@ jobs:
           OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
           OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
           OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
-        run: python3 scripts/project_registered_backend_mongo.py
+        run: |
+          set -euo pipefail
+          case "$CONFIRM" in
+            CREATE_REGISTERED_STAGING_MONGO_CANDIDATE) python3 scripts/project_registered_backend_mongo.py ;;
+            CREATE_REGISTERED_STAGING_BACKUP_READER) python3 scripts/a1_registered_backup_provision.py ;;
+            *) exit 65 ;;
+          esac

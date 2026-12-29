@@ -113,6 +113,24 @@ class PlanTests(unittest.TestCase):
             probe.assert_not_called()
         self.assertFalse(plan.valid_runtime_observation({**observed,'publication_authorized':True}))
 
+    def test_existing_verified_root_receipt_stays_blocked_and_guest_probe_independent(self):
+        import project_registered_backend_prepare as prepare
+        from oci_control_plane import DEFAULT_REGION
+        projection={'status':'observed','first_receipt_verified':True,'image_digest_verified':True,
+                    'runtime_projection':'matched','ready':True,'image_attested':True,'writes':0,
+                    'deployment_authorized':False,'publication_authorized':False}
+        runtime={'status':'observed','ready':True,'release_matches':True,'guest_denied':True,
+                 'writes':0,'image_digest_verified':False,'publication_authorized':False}
+        probe=Mock(return_value=runtime)
+        with patch.object(plan,'PROJECT','tactical-shadowops'),patch.object(prepare,'PROJECT','tactical-shadowops'),patch('oci_control_plane.config_from_env',return_value={'region':DEFAULT_REGION}):
+            value=plan.host_observation(self.env(),'7',INFRA,SOURCE,DIGEST,Mock(),sdk=Mock(),
+                   call=Mock(return_value={'object':{'sha':SOURCE}}),find=Mock(return_value=('c','i')),
+                   inspect=Mock(side_effect=prepare.ExistingBackend(projection)),runtime_inspect=probe)
+            self.assertEqual(value,{'status':'blocked','reason':'host-existing-backend-requires-update-admission',
+                                    'root_observation':projection,'runtime_observation':runtime})
+        self.assertFalse(plan.valid_root_observation({**projection,'publication_authorized':True}))
+        self.assertFalse(plan.valid_root_observation({**projection,'extra':'secret'}))
+
     def test_unexpected_provider_payload_rejected_not_logged(self):
         with self.assertRaises(ValueError):
             plan.observe(self.env(),admit=lambda _:("7",INFRA,SOURCE),

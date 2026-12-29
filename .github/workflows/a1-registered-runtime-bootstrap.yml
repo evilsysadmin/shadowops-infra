@@ -1,0 +1,64 @@
+name: A1 ARM64 registered runtime bootstrap boundary
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/a1-registered-runtime-bootstrap.yml'
+      - 'host/a1-registered-release-control.py'
+      - 'host/a1-registered-release-control.sudoers'
+      - 'host/a1-registered-runtime-requirements.txt'
+      - 'host/install-a1-registered-release-control.py'
+      - 'host/upgrade-registered-backend.py'
+      - 'host/repair-registered-backend-snapshot.py'
+      - 'scripts/a1_registered_*.py'
+      - 'scripts/project_registered_backend*.py'
+      - 'tests/test_registered_release_bootstrap.py'
+      - 'tests/test_a1_registered_budget.py'
+      - 'tests/a1_registered_bootstrap_arm64_lab.py'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/a1-registered-runtime-bootstrap.yml'
+      - 'host/a1-registered-release-control.py'
+      - 'host/a1-registered-release-control.sudoers'
+      - 'host/a1-registered-runtime-requirements.txt'
+      - 'host/install-a1-registered-release-control.py'
+      - 'host/upgrade-registered-backend.py'
+      - 'host/repair-registered-backend-snapshot.py'
+      - 'scripts/a1_registered_*.py'
+      - 'scripts/project_registered_backend*.py'
+      - 'tests/test_registered_release_bootstrap.py'
+      - 'tests/test_a1_registered_budget.py'
+      - 'tests/a1_registered_bootstrap_arm64_lab.py'
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s tests -p test_registered_release_bootstrap.py -v
+      - run: python3 -B -m unittest discover -s tests -p test_a1_registered_budget.py -v
+      - run: python3 -B -m unittest discover -s tests -p test_project_registered_backend_snapshot.py -v
+  native:
+    name: Native root-owned dependency and policy installation (disposable runner only)
+    needs: contracts
+    if: github.repository == 'evilsysadmin/shadowops-infra'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify actual native root install in a private disposable directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          # Only fixture files under an ephemeral runner's /var/lib directory.
+          # No OCI, Atlas, Cloudflare, staging secrets, sudoers installation
+          # in /etc or service operations.
+          sudo env GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted /usr/bin/python3 -I -B tests/a1_registered_bootstrap_arm64_lab.py

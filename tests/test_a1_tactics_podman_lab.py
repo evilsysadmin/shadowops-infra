@@ -1,4 +1,6 @@
 import hashlib
+import os
+import tempfile
 import importlib.util
 import json
 from pathlib import Path
@@ -48,18 +50,65 @@ class TacticsLabTests(unittest.TestCase):
         self.assertEqual(fixture.verify_signed_image.call_args_list[1].args[:4],(lab.CANDIDATE_SOURCE,lab.CANDIDATE_DIGEST,lab.CANDIDATE_BUNDLE_SHA,"candidate"))
 
     def test_journey_requires_candidate_write_before_exact_baseline_rollback(self):
-        fixture=object.__new__(lab.Lab)
-        fixture.a="a"*64;fixture.b="b"*64;fixture.api="api";fixture.authority="authority"
-        fixture.start_api=Mock();fixture.remove=Mock()
-        fixture.exec=Mock(side_effect=[SimpleNamespace(stdout="TACTICS_LAB_INITIAL_CHECKPOINT_OK\n"),
-            SimpleNamespace(stdout="TACTICS_LAB_CANDIDATE_NEW_CHECKPOINT_OK\nTACTICS_LAB_CANDIDATE_FRESHNESS_FAILURE_OK\n"),
-            SimpleNamespace(stdout="TACTICS_LAB_ROLLBACK_SAME_SESSION_CHECKPOINT_OK\n")])
-        fixture.journey()
-        self.assertEqual([x.args[0] for x in fixture.start_api.call_args_list],[fixture.a,fixture.b,fixture.a])
-        self.assertEqual([x.args[-2:] for x in fixture.exec.call_args_list],[("initial",lab.SOURCE),("candidate",lab.CANDIDATE_SOURCE),("rollback",lab.SOURCE)])
-        fixture.exec=Mock(side_effect=[SimpleNamespace(stdout="TACTICS_LAB_INITIAL_CHECKPOINT_OK\n"),
-            SimpleNamespace(stdout="TACTICS_LAB_CANDIDATE_FRESHNESS_FAILURE_OK\n")])
-        with self.assertRaisesRegex(RuntimeError,"candidate-failure-receipt"):fixture.journey()
+        def fixture(path,lines):
+            f=object.__new__(lab.Lab)
+            f.root=Path(path);f.uid=os.geteuid()
+            f.a="a"*64;f.b="b"*64;f.api="api";f.authority="authority"
+            f.start_api=Mock();f.remove=Mock()
+            f.cli=Mock(side_effect=lambda *_:SimpleNamespace(stdout="sha256:"+f.start_api.call_args.args[0]))
+            f.exec=Mock(side_effect=[SimpleNamespace(stdout=line) for line in lines])
+            def backup(store):
+                file=store.path/"checkpoint.ejson";file.write_bytes(b"fixture");file.chmod(0o400)
+                return file,hashlib.sha256(b"fixture").hexdigest()
+            f.fixture_backup=backup
+            return f
+        initial="TACTICS_LAB_INITIAL_CHECKPOINT_OK\n"
+        candidate="TACTICS_LAB_CANDIDATE_NEW_CHECKPOINT_OK\nTACTICS_LAB_CANDIDATE_FRESHNESS_FAILURE_OK\n"
+        rollback="TACTICS_LAB_ROLLBACK_SAME_SESSION_CHECKPOINT_OK\n"
+        with tempfile.TemporaryDirectory() as path:
+            f=fixture(path,[initial,candidate,rollback]);f.journey()
+            self.assertEqual([x.args[0] for x in f.start_api.call_args_list],[f.a,f.b,f.a])
+            self.assertEqual([x.args[-2:] for x in f.exec.call_args_list],[("initial",lab.SOURCE),("candidate",lab.CANDIDATE_SOURCE),("rollback",lab.SOURCE)])
+        with tempfile.TemporaryDirectory() as path:
+            f=fixture(path,[initial,"TACTICS_LAB_CANDIDATE_FRESHNESS_FAILURE_OK\n"])
+            with self.assertRaisesRegex(RuntimeError,"candidate-failure-receipt"):f.journey()
+            self.assertEqual([x.args[0] for x in f.start_api.call_args_list],[f.a,f.b])
+
+    def test_backup_restore_requires_exact_private_copy_and_unrelated_db_denial(self):
+        import a1_component_consumer as component
+        raw='[{"_id":"fixture","version":{"$numberInt":"1"}}]'
+        for denied in (1,0):
+            with tempfile.TemporaryDirectory() as path:
+                f=object.__new__(lab.Lab);f.uid=os.geteuid()
+                f.mongo_eval=Mock(side_effect=[SimpleNamespace(stdout=raw),SimpleNamespace(stdout=raw),
+                            SimpleNamespace(stdout=raw),SimpleNamespace(returncode=denied)])
+                store=component.Store(Path(path),f.uid)
+                if denied:
+                    file,sha=f.fixture_backup(store)
+                    self.assertEqual(file.read_text(),raw);self.assertEqual(file.stat().st_mode&0o777,0o400)
+                    self.assertEqual(sha,hashlib.sha256(raw.encode()).hexdigest())
+                else:
+                    with self.assertRaisesRegex(RuntimeError,"fixture-principal-too-broad"):f.fixture_backup(store)
+                self.assertIn("tactics_runs_rehearsal_restore",f.mongo_eval.call_args_list[1].args[0])
+                self.assertIn("nonempty fixture restore",f.mongo_eval.call_args_list[1].args[0])
+
+    def test_fixture_commits_legal_wait_if_no_moves_without_skipping_write(self):
+        spec=importlib.util.spec_from_file_location("isolated_authority",FIXTURES/"authority.py")
+        mod=importlib.util.module_from_spec(spec)
+        with patch.object(Path,"read_text",return_value="fixture-only"):
+            spec.loader.exec_module(mod)
+        world={"runId":"fixture","worldVersion":1,"state":{"turn":1},
+               "legalActions":{"moves":[],"memberId":"fixture-member","wait":True}}
+        committed={"worldVersion":2,"state":{"turn":2}}
+        with patch.object(mod,"status",return_value=committed) as status:
+            self.assertEqual(mod.move(world,"synthetic"),committed)
+            self.assertEqual(status.call_args.args[-1],{"expectedWorldVersion":1,"action":{"kind":"wait","memberId":"fixture-member"}})
+        with patch.object(mod,"status",return_value={"worldVersion":2,"state":world["state"]}):
+            with self.assertRaises(AssertionError):mod.move(world,"synthetic")
+        world["legalActions"]["wait"]=False
+        with patch.object(mod,"status") as status:
+            with self.assertRaises(AssertionError):mod.move(world,"synthetic")
+            status.assert_not_called()
 
     def test_fixture_dns_fixed_loopback_only(self):
         spec=importlib.util.spec_from_file_location("isolated_authority",FIXTURES/"authority.py")

@@ -79,6 +79,29 @@ class HostTests(unittest.TestCase):
         self.assertFalse(r["tunnel_ownership_verified"])
         self.assertTrue(r["image_attested"])
 
+    def test_existing_read_is_never_first_admission(self):
+        import sys
+        sys.path.insert(0,str(ROOT/"scripts"))
+        from project_registered_backend_snapshot import SnapshotBlocked
+        @contextmanager
+        def snapshot(*_):yield ROOT
+        admit=Mock();plan=Mock(side_effect=SnapshotBlocked("existing-backend-requires-update-admission"))
+        existing=Mock(return_value={"first_backend_feasible":False,"deployment_authorized":False,
+                                    "publication_authorized":False,"image_digest_verified":True})
+        result=host.observe(tuple(ARGS[1:]),INFRA,snapshot=snapshot,target=Mock(),admit=admit,plan=plan,existing=existing)
+        self.assertFalse(result["first_backend_feasible"])
+        self.assertTrue(result["image_digest_verified"])
+        self.assertEqual(admit.call_count,2)
+        existing.assert_called_once_with(PROJECT,SOURCE,DIGEST,ROOT)
+        bundle=Mock();pull=Mock();release=Mock()
+        with self.assertRaises(SnapshotBlocked):
+            host.perform_first(tuple(ARGS[1:]),INFRA,snapshot=snapshot,target=Mock(),admit=admit,
+                               plan=plan,bundle_reader=bundle,pull=pull,release=release,policy=lambda:INFRA)
+        bundle.assert_not_called();pull.assert_not_called();release.assert_not_called()
+        existing.side_effect=ValueError("private-fixture")
+        with self.assertRaisesRegex(SnapshotBlocked,"^existing-backend-requires-update-admission$"):
+            host.observe(tuple(ARGS[1:]),INFRA,snapshot=snapshot,target=Mock(),admit=admit,plan=plan,existing=existing)
+
     def test_sudoers_only_inspect_and_tactics_first_install_manifest_exact(self):
         sudoers = (ROOT/"host/registered-backend-staging.sudoers").read_text()
         self.assertIn("/usr/local/sbin/shadowops-registered-backend inspect *", sudoers)

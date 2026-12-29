@@ -190,10 +190,43 @@ def host_command(infra,source,digest,wrapper_sha,*,action='inspect'):
     require(len(script.encode('ascii'))<=4096,'host-command-text-limit')
     return script
 
+class ExistingBackend(Blocked):
+    """Verified existing runtime observation is never first eligibility."""
+    def __init__(self, observation):
+        super().__init__('host-existing-backend-requires-update-admission')
+        self.observation=observation
+
+
+def receipt_unique(pairs):
+    value={}
+    for key,item in pairs:
+        require(key not in value,'host-admission-unverified')
+        value[key]=item
+    return value
+
+
+def existing_observation(value,infra,source,digest):
+    wanted={'project':PROJECT,'environment':'staging','first_backend_feasible':False,
+            'first_receipt_verified':True,'image_digest_verified':True,'runtime_projection':'matched',
+            'ready':True,'writes':0,'deployment_authorized':False,'publication_authorized':False,
+            'infra_sha':infra,'source_sha':source,'digest':digest,'image_attested':True,
+            'vault_verified':False,'identity_verified':False,'tunnel_ownership_verified':False}
+    require(isinstance(value,dict) and set(value)==set(wanted)|{'reader_sha'}
+            and all(type(value[k]) is type(v) and value[k]==v for k,v in wanted.items())
+            and isinstance(value['reader_sha'],str) and dispatch.SHA.fullmatch(value['reader_sha']),
+            'host-admission-unverified')
+    # Only finite, non-secret flags, no root file contents or local image IDs.
+    return {'status':'observed','first_receipt_verified':True,'image_digest_verified':True,
+            'runtime_projection':'matched','ready':True,'image_attested':True,
+            'writes':0,'deployment_authorized':False,'publication_authorized':False}
+
+
 def host_receipt(state,content,infra,source,digest,root=ROOT):
     raw=str(getattr(content,'text','') or '').strip();prefix='REGISTERED_BACKEND_HOST_PLAN '
     if state=='SUCCEEDED' and type(getattr(content,'exit_code',None)) is int and content.exit_code==0 and raw.startswith(prefix) and len(raw.encode())<=1024:
-        value=json.loads(raw[len(prefix):]);spec=backend.target(PROJECT,root)
+        value=json.loads(raw[len(prefix):],object_pairs_hook=receipt_unique);spec=backend.target(PROJECT,root)
+        if isinstance(value,dict) and value.get('first_backend_feasible') is False:
+            raise ExistingBackend(existing_observation(value,infra,source,digest))
         wanted={'project':PROJECT,'environment':'staging','first_backend_feasible':True,
                 'requested_mib':spec['api_memory_mib']+spec['tunnel_memory_mib'],'loopback_port':spec['loopback_port'],
                 'deployment_authorized':False,'writes':0,'infra_sha':infra,'source_sha':source,'digest':digest,

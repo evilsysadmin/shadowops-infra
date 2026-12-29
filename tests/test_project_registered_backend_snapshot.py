@@ -113,7 +113,7 @@ class SnapshotTests(unittest.TestCase):
         node=next(n for n in ast.parse(wrapper.read_text()).body if isinstance(n,ast.Assign)
                   and any(isinstance(t,ast.Name) and t.id=='MODULES' for t in n.targets))
         modules=ast.literal_eval(node.value.args[0])
-        paths=['host/registered-backend-staging.py']+['scripts/'+name for name in sorted(modules)]
+        paths=['host/registered-backend-staging.py']+['scripts/'+name for name in sorted(modules)]+['scripts/a1_registered_operator.py','scripts/a1_registered_backup_operation.py']
         expected={}
         for name in paths:
             path=self.repo/name;path.parent.mkdir(parents=True,exist_ok=True)

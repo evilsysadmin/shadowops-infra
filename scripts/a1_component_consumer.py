@@ -154,7 +154,13 @@ def canonical(value):
 def verify_public(raw, bundle, sha):
     """Use the same credential-free Sigstore path proven by the Podman pilot."""
     pkg.decode(raw, sha)
-    pkg.require(0 < len(bundle) <= BUNDLE_LIMIT, "bundle-size-invalid")
+    return _verify_blob_provenance(raw, bundle, sha, SIGNER)
+
+
+def _verify_blob_provenance(raw, bundle, sha, signer):
+    """Private shared verifier; only fixed, reviewed format-specific callers."""
+    pkg.require(isinstance(sha, str) and pkg.SHA.fullmatch(sha), "invalid-source")
+    pkg.require(isinstance(bundle, bytes) and 0 < len(bundle) <= BUNDLE_LIMIT, "bundle-size-invalid")
     trusted_path(GH, 0)
     with tempfile.TemporaryDirectory(prefix="shadowops-component-proof-") as name:
         work = Path(name)
@@ -173,7 +179,7 @@ def verify_public(raw, bundle, sha):
         pkg.require(len(roots) <= BUNDLE_LIMIT, "trust-root-size-invalid")
         trust.write_bytes(roots)
         result = run("attestation","verify",str(subject),"--bundle",str(evidence),
-                     "--custom-trusted-root",str(trust),"--repo",REPO,"--signer-workflow",SIGNER,
+                     "--custom-trusted-root",str(trust),"--repo",REPO,"--signer-workflow",signer,
                      "--source-ref","refs/heads/main","--source-digest",sha,
                      "--predicate-type","https://slsa.dev/provenance/v1","--format","json")
         for record in json.loads(result):

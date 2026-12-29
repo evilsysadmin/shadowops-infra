@@ -1,0 +1,204 @@
+"""Owner-fenced OCI runner for one fixed installed registered staging operator.
+
+No installer, shell parameters, arbitrary URL, host or path. One submission;
+ambiguous provider output is never a successful mutation or a retry grant.
+"""
+from __future__ import annotations
+import datetime as dt
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import time
+
+import a1_registered_auth_evidence as auth
+import staging_dispatch as dispatch
+import oci_control_plane as control
+import project_registered_backend_journal as journal
+
+WRAPPER="/usr/local/sbin/shadowops-registered-release"
+SOURCE=Path(__file__).resolve().parents[1]/"host/a1-registered-release-control.py"
+LANES=("registered-tactics","registered-tactical")
+PHASES=("predecessor-verified","committed","rolled-back")
+WORD=re.compile(r"[a-zA-Z0-9_-]{1,950}\Z")
+SHA=re.compile(r"[a-f0-9]{40}\Z")
+HEX=re.compile(r"[a-f0-9]{64}\Z")
+TERMINAL={"SUCCEEDED","FAILED","TIMED_OUT","CANCELED","EXPIRED"}
+OPERATION="a1-registered-release"
+
+
+class Blocked(ValueError):pass
+
+
+def require(ok,reason="registered-control-request-unverified"):
+    if not ok:raise Blocked(reason)
+
+
+def parse(value):
+    require(isinstance(value,str) and 1<=len(value)<=1200)
+    args=value.split(" ")
+    require(len(args)<=5 and all(WORD.fullmatch(a) for a in args) and " ".join(args)==value)
+    action=args[0]
+    if action=="status":require(len(args)==1)
+    else:
+        require(len(args)>=2 and args[1] in LANES)
+        if action in ("plan","rollback"):require(len(args)==2)
+        elif action=="apply":require(len(args)==3 and auth.TOKEN.fullmatch(args[2]))
+        elif action=="settle":require(len(args)==3 and args[2] in ("committed","rolled-back"))
+        elif action=="challenge":
+            require(len(args)==5 and args[2] in PHASES and SHA.fullmatch(args[3]) and
+                    ((args[1]=="registered-tactical" and args[4]==args[3])
+                     or (args[1]=="registered-tactics" and re.fullmatch(r"[a-f0-9]{16}",args[4]))))
+        else:raise Blocked("registered-control-request-unverified")
+    return args
+
+
+def admit(env,*,call=dispatch.gh,now=None):
+    dispatch.check_context(env,"workflow_dispatch")
+    request,issue,infra,operation=(env.get(k,"") for k in ("REQUEST_ID","DISPATCH_ISSUE","INFRA_SHA","REGISTERED_OPERATION"))
+    args=parse(operation)
+    require(dispatch.NUMBER.fullmatch(request) and dispatch.NUMBER.fullmatch(issue) and infra==env["GITHUB_SHA"]
+        and env.get("GITHUB_ACTOR")==env.get("GITHUB_TRIGGERING_ACTOR")=="github-actions[bot]")
+    prefix="repos/"+dispatch.REPO
+    current=call(prefix+"/issues/"+issue);comment=call(prefix+"/issues/comments/"+request)
+    require(str(current["number"])==issue and current["state"]=="open" and "pull_request" not in current
+        and current["author_association"]=="OWNER" and dispatch.owner(current["user"]))
+    require(comment["id"]==int(request) and comment["author_association"]=="OWNER" and dispatch.owner(comment["user"])
+        and comment["created_at"]==comment["updated_at"] and comment["issue_url"]==f"https://api.github.com/{prefix}/issues/{issue}"
+        and comment["body"]==f"/shadowops staging {OPERATION} {infra} {operation}")
+    instant=now or dt.datetime.now(dt.timezone.utc)
+    require(dt.timedelta(0)<=instant-journal.moment(comment["created_at"])<=dt.timedelta(hours=1))
+    require(call(prefix+"/git/ref/heads/main")["object"]["sha"]==infra,"infra-superseded")
+    return request,infra,args
+
+
+def host_command(args,wrapper_sha):
+    require(parse(" ".join(args))==args and HEX.fullmatch(wrapper_sha))
+    # Tokens/arguments are ASCII data only. No shell metacharacter can pass
+    # parse(), and neither a caller command nor an alternate path is accepted.
+    command=("set -eu\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\nexport PATH\n"
+             +f'if ! (test -f {WRAPPER} && test ! -L {WRAPPER} && test "$(stat -c %u:%a {WRAPPER})" = 0:755); then '
+             +"printf '%s\\n' 'REGISTERED_CONTROL_HOST_BLOCKED wrapper-absent-or-unsafe'; exit 1; fi\n"
+             +f"if ! printf '%s  %s\\n' {wrapper_sha} {WRAPPER} | sha256sum --check --status; then "
+             +"printf '%s\\n' 'REGISTERED_CONTROL_HOST_BLOCKED wrapper-hash-mismatch'; exit 1; fi\n"
+             +f"if result=$(sudo --non-interactive {WRAPPER} {' '.join(args)} 2>&1); then\n"
+             +"  case \"$result\" in\n  'REGISTERED_RELEASE_CONTROL '*|'REGISTERED_AUTH_CHALLENGE '*) printf '%s\\n' \"$result\" ;;\n"
+             +"  *) printf '%s\\n' 'REGISTERED_CONTROL_HOST_BLOCKED receipt-unverified'; exit 1 ;;\n  esac\n"
+             +"else printf '%s\\n' 'REGISTERED_CONTROL_HOST_BLOCKED inspect-durable-state-before-retry'; exit 1; fi\n")
+    require(len(command.encode("ascii"))<=4096)
+    return command
+
+
+def receipt(state,content,infra,args):
+    raw=getattr(content,"text",None)
+    require(state=="SUCCEEDED" and type(getattr(content,"exit_code",None)) is int and content.exit_code==0
+        and isinstance(raw,str) and 0<len(raw.encode())<=1024,"host-outcome-unverified-inspect")
+    raw=raw.strip()
+    action=args[0]
+    if action=="challenge":
+        require(raw.startswith("REGISTERED_AUTH_CHALLENGE "))
+        token=raw.split(" ",1)[1]
+        row=auth.from_token(token)
+        require(row["infra_sha"]==infra and row["lane"]==args[1] and row["phase"]==args[2]
+            and row["frontend_sha"]==args[3] and row["frontend_release"]==args[4])
+        return {"action":"challenge","token":token,"mutation_authorized":False}
+    require(raw.startswith("REGISTERED_RELEASE_CONTROL "))
+    result=raw[len("REGISTERED_RELEASE_CONTROL "):]
+    if action=="status":
+        row=json.loads(result,object_pairs_hook=auth.pkg.unique)
+        require(set(row)=={"status","writes","active","terminal"} and row["status"]=="installed"
+            and type(row["writes"]) is int and row["writes"]==0 and set(row["terminal"])==set(LANES)
+            and all(value in (None,"committed","rolled-back") for value in row["terminal"].values()))
+        active=row["active"]
+        require(active is None or (isinstance(active,dict) and set(active)=={"lane","phase"}
+            and active["lane"] in LANES and active["phase"] in ("prepared","applying","awaiting-verification","rolling-back")))
+        return row
+    if action=="plan":
+        row=json.loads(result,object_pairs_hook=auth.pkg.unique)
+        require(isinstance(row,dict) and row.get("lane")==args[1] and type(row.get("writes")) is int and row["writes"]==0
+                and row.get("deployment_authorized") is False)
+        phase_value=row.get("phase")
+        if phase_value=="predecessor-exact":
+            require(set(row)=={"lane","phase","source_sha","candidate_sha","writes","backup_verified","authenticated_verified","deployment_authorized"}
+                and all(isinstance(row[k],str) and SHA.fullmatch(row[k]) for k in ("source_sha","candidate_sha"))
+                and row["backup_verified"] is False and row["authenticated_verified"] is False)
+        else:
+            require(phase_value in ("recover-active-intent-first","already-committed","already-rolled-back")
+                and set(row)=={"lane","phase","writes","deployment_authorized"})
+        return row
+    allowed={"apply":{"awaiting-authenticated-verification","already-committed","already-rolled-back"},
+             "rollback":{"awaiting-authenticated-rollback-verification"},
+             "settle":{args[2] if len(args)>2 else ""}}
+    require(result in allowed[action],"host-operation-receipt-unverified")
+    return {"lane":args[1],"action":action,"result":result}
+
+
+def invoke(sdk,config,request,infra,args,wrapper_sha,*,fence,pause=time.sleep,clock=time.monotonic):
+    host=control.verified_run_command_host(sdk,config);compartment,instance=host
+    models=sdk.compute_instance_agent.models
+    details=models.CreateInstanceAgentCommandDetails(
+        compartment_id=compartment,execution_time_out_in_seconds=1200,
+        target=models.InstanceAgentCommandTarget(instance_id=instance),
+        content=models.InstanceAgentCommandContent(source=models.InstanceAgentCommandSourceViaTextDetails(text=host_command(args,wrapper_sha)),
+                                                   output=models.InstanceAgentCommandOutputViaTextDetails(output_type="TEXT")),
+        display_name="registered-release-control-"+request)
+    client=sdk.compute_instance_agent.ComputeInstanceAgentClient(config,
+        retry_strategy=sdk.retry.NoneRetryStrategy())
+    fence();require(control.verified_run_command_host(sdk,config)==host,"host-binding-changed")
+    # Submit exactly once. A transport error may already have created a root
+    # command. No retry; subsequent owner automation may query status only.
+    try:
+        submitted=client.create_instance_agent_command(create_instance_agent_command_details=details,
+            retry_strategy=sdk.retry.NoneRetryStrategy()).data
+    except Exception:raise Blocked("host-submit-unverified-inspect") from None
+    require(bool(getattr(submitted,"id",None)),"host-submit-unverified-inspect")
+    print("REGISTERED_CONTROL_COMMAND_ACCEPTED")
+    deadline=clock()+1260
+    while clock()<deadline:
+        execution=client.get_instance_agent_command_execution(instance_agent_command_id=submitted.id,instance_id=instance).data
+        state=str(getattr(execution,"lifecycle_state","")).upper()
+        if state in TERMINAL:
+            result=receipt(state,getattr(execution,"content",None),infra,args)
+            require(control.verified_run_command_host(sdk,config)==host,"host-binding-changed")
+            fence()
+            return result
+        pause(5)
+    raise Blocked("host-outcome-unverified-inspect")
+
+
+def main():
+    try:
+        import oci
+        env=os.environ
+        expected=admit(env)
+        request,infra,args=expected
+        def fence():require(admit(env)==expected,"infra-superseded")
+        config=control.config_from_env(oci,env)
+        require(config["region"]=="eu-frankfurt-1")
+        wrapper_sha=hashlib.sha256(SOURCE.read_bytes()).hexdigest()
+        result=invoke(oci,config,request,infra,args,wrapper_sha,fence=fence)
+        # Reconstruct a finite public literal projection. No provider data
+        # or credentials can enter output; challenge is intentionally public.
+        action=args[0]
+        if action=="challenge":
+            print("REGISTERED_AUTH_CHALLENGE "+result["token"])
+        elif action=="status":
+            print("REGISTERED_RELEASE_CONTROL_RECEIPT "+json.dumps(result,sort_keys=True))
+        elif action=="plan":
+            print("REGISTERED_RELEASE_CONTROL_RECEIPT "+json.dumps(result,sort_keys=True))
+        else:
+            print("REGISTERED_RELEASE_CONTROL_RECEIPT "+json.dumps(result,sort_keys=True))
+        return 0
+    except Blocked as error:
+        allowed={"registered-control-request-unverified","infra-superseded","host-binding-changed",
+                 "host-submit-unverified-inspect","host-outcome-unverified-inspect","host-operation-receipt-unverified"}
+        print("REGISTERED_CONTROL_BLOCKED reason="+(str(error) if str(error) in allowed else "unverified-inspect"),file=sys.stderr)
+        return 1
+    except Exception:
+        print("REGISTERED_CONTROL_BLOCKED reason=unverified-inspect",file=sys.stderr)
+        return 1
+
+
+if __name__=="__main__":raise SystemExit(main())
