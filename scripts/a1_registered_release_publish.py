@@ -46,11 +46,13 @@ def main():
                     and os.environ.get("GITHUB_SHA") == args.source
                     and os.environ.get("GITHUB_EVENT_NAME") in ("push", "workflow_dispatch"),
                     "release-data-signing-not-admitted")
-        pkg.require(data.protected_main() == args.source, "release-data-main-changed")
         raw = build(ROOT, args.source, args.lane)
         if raw is None:
+            # There is no candidate to sign. Avoid a dependency on an
+            # external API for this exact tracked, non-mutating no-op.
             print("A1_REGISTERED_RELEASE_DATA_ABSENT lane=" + args.lane)
             return 0
+        pkg.require(data.protected_main() == args.source, "release-data-main-changed")
         with args.output.open("xb") as file:
             file.write(raw)
         pkg.require(data.protected_main() == args.source, "release-data-main-changed")
