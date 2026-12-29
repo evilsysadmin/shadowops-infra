@@ -211,7 +211,7 @@ def host_observation(env, request, infra, source, digest, fence, *, root=onboard
     No prepare, Vault creation, tunnel, image pull, service start or DNS.
     """
     from oci_control_plane import config_from_env, verified_run_command_host, DEFAULT_REGION
-    from project_registered_backend_prepare import host_inspect, Blocked as HostBlocked, PROJECT as prepare_project
+    from project_registered_backend_prepare import host_inspect, Blocked as HostBlocked, ExistingBackend, PROJECT as prepare_project
     if sdk is None:
         import oci as sdk
     inspect=inspect or host_inspect
@@ -244,6 +244,11 @@ def host_observation(env, request, infra, source, digest, fence, *, root=onboard
         receipt={"status":"verified",**result}
     except HostBlocked as exc:
         receipt={"status":"blocked","reason":host_reason(str(exc))}
+        if isinstance(exc,ExistingBackend) and valid_root_observation(exc.observation):
+            # Keep the first-admission status blocked even though the separate
+            # read-only existing-runtime projection is independently verified.
+            if exact_source():
+                receipt['root_observation']=exc.observation
         if PROJECT=='tactical-shadowops' and receipt['reason']=='host-existing-backend-requires-update-admission':
             # Existing state is never a first-deploy grant. Independently
             # observe the fixed private HTTP endpoints without sudo or secrets.
@@ -261,6 +266,14 @@ def host_observation(env, request, infra, source, digest, fence, *, root=onboard
         receipt={"status":"blocked","reason":"host-admission-unverified"}
     fence()
     return receipt
+
+
+def valid_root_observation(value):
+    expected={'status':'observed','first_receipt_verified':True,'image_digest_verified':True,
+              'runtime_projection':'matched','ready':True,'image_attested':True,
+              'writes':0,'deployment_authorized':False,'publication_authorized':False}
+    return (isinstance(value,dict) and set(value)==set(expected)
+            and all(type(value[k]) is type(v) and value[k]==v for k,v in expected.items()))
 
 
 def valid_runtime_observation(value):
@@ -315,7 +328,11 @@ def observe(env, *, admit=admitted, image=image_observation, custody=custody_obs
                     raise PlanBlocked("host-receipt-unverified")
             else:
                 fields=set(host_plan)
-                if (fields not in ({"status","reason"},{"status","reason","runtime_observation"}) or host_reason(host_plan["reason"])!=host_plan["reason"]):
+                if (not {"status","reason"}<=fields or not fields<={"status","reason","runtime_observation","root_observation"}
+                        or host_reason(host_plan["reason"])!=host_plan["reason"]):
+                    raise PlanBlocked("host-receipt-unverified")
+                if "root_observation" in host_plan and (host_plan["reason"]!="host-existing-backend-requires-update-admission"
+                        or not valid_root_observation(host_plan["root_observation"])):
                     raise PlanBlocked("host-receipt-unverified")
                 if "runtime_observation" in host_plan and (PROJECT!='tactical-shadowops' or host_plan["reason"]!="host-existing-backend-requires-update-admission"
                         or not valid_runtime_observation(host_plan["runtime_observation"])):
