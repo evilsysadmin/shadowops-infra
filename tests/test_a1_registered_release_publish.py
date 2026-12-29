@@ -6,7 +6,7 @@ import io
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
@@ -111,6 +111,25 @@ class PublisherTest(unittest.TestCase):
                 return component.canonical(malformed) if "/attestations/" in url else get(url,limit)
             with self.assertRaises(pkg.Blocked):data.fetch_signed(LANE,get=bad,verify=lambda *_:True)
         with self.assertRaises(pkg.Blocked):data.fetch_signed("../production",get=get,verify=lambda *_:True)
+
+    def test_hosted_main_read_uses_only_exact_authenticated_get(self):
+        route="repos/"+component.REPO+"/git/ref/heads/main"
+        url="https://api.github.com/"+route
+        sha="a"*40
+        payload=component.canonical({"ref":"refs/heads/main","object":{"type":"commit","sha":sha}})
+        runner=Mock(return_value=Mock(stdout=payload))
+        with patch.dict(os.environ,{"GH_TOKEN":"fixture-only"},clear=True):
+            self.assertEqual(data.protected_main(get=lambda u,n:publisher.ci_get_main(u,n,run=runner)),sha)
+            runner.assert_called_once_with(["gh","api","--hostname","github.com","--method","GET",route],
+                                           capture_output=True,check=True,timeout=30)
+            for bad_url,bad_limit in (("https://example.com/",32768),(url,1)):
+                with self.assertRaises(pkg.Blocked):publisher.ci_get_main(bad_url,bad_limit,run=runner)
+            runner.return_value.stdout=b"x"*32769
+            with self.assertRaises(pkg.Blocked):publisher.ci_get_main(url,32768,run=runner)
+        with patch.dict(os.environ,{},clear=True):
+            with self.assertRaises(pkg.Blocked):publisher.ci_get_main(url,32768,run=runner)
+        workflow=(ROOT/".github/workflows/a1-registered-release-data.yml").read_text()
+        self.assertIn("GH_TOKEN: ${{ github.token }}",workflow.split("- name: Attest only",1)[0])
 
     def test_exact_main_attestation_runs_on_every_main_push(self):
         workflow=(ROOT/".github/workflows/a1-registered-release-data.yml").read_text()

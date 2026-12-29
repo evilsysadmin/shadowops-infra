@@ -48,6 +48,7 @@ jobs:
         id: prepare
         env:
           LANE: ${{ matrix.lane }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
