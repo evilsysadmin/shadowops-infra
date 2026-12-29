@@ -551,6 +551,19 @@ class DispatchTests(unittest.TestCase):
             with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
             call.assert_not_called()
 
+    def test_first_observation_dispatch_is_separate_from_mutating_first(self):
+        body=f"/shadowops staging backend-first-observe tactical-shadowops {INFRA} {IDENTITY} 12345"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.BACKEND_FIRST_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[project]=tactical-shadowops","-f",f"inputs[source_sha]={IDENTITY}","-f","inputs[first_run_id]=12345",
+            "-f","inputs[confirm]=OBSERVE_REGISTERED_STAGING_BACKEND_FIRST")
+        for invalid in (body+" extra",body.replace("12345","0"),body.replace("tactical-shadowops","pawn-action")):
+            self.event["comment"]["body"]=invalid;call=Mock()
+            with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
     def test_registered_backend_mongo_dispatch_is_fixed_dedicated_candidate(self):
         body=f"/shadowops staging backend-mongo-prepare tactics-of-matthias {INFRA} {IDENTITY}"
         self.event["comment"]["body"]=body

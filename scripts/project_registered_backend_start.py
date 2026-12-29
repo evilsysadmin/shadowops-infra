@@ -93,13 +93,10 @@ def exact_receipt(state,content,infra,source,digest):
         actual=json.loads(raw[len(prefix):])
         require(isinstance(actual,dict) and set(actual)==set(expected) and all(type(actual[k]) is type(v) and actual[k]==v for k,v in expected.items()),'first-receipt-unverified-inspect')
         return actual
-    marker='REGISTERED_BACKEND_FIRST_RECEIPT_BLOCKED reason='
-    known={'first-release-blocked-rollback-verified','first-release-rollback-unverified-stop','runtime-identity-binding-unverified',
-           'runtime-bundle-unverified','host-memory-insufficient','host-disk-insufficient','backend-port-reserved',
-           'installed-policy-source-changed','infra-revision-changed','source-revision-changed','lock-busy',
-           'existing-backend-requires-update-admission'}
-    for line in raw.splitlines():
-        if line.startswith(marker) and line[len(marker):] in known:raise prepare.Blocked(line[len(marker):])
+    if state=='FAILED' and type(getattr(content,'exit_code',None)) is int and content.exit_code!=0:
+        for reason in prepare.FIRST_BLOCK_REASONS:
+            if raw==prepare.FIRST_BLOCK_PREFIX+reason:
+                raise prepare.Blocked(reason)
     raise prepare.Blocked('first-receipt-unverified-inspect')
 
 
