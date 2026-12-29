@@ -6,6 +6,7 @@ leave the process. Approximate storage is not spend authorization: versions,
 multipart parts, billing latency and monthly request allowance are not proven.
 """
 import datetime as dt
+from decimal import Decimal, ROUND_CEILING
 import json
 import os
 import sys
@@ -92,6 +93,55 @@ def account_band(sdk,config,identity,root,regions,staging):
           else 'under-19GB' if total<19_000_000_000 else 'at-or-above-19GB')
 
 
+# Oracle's documented Object Storage request SKUs charge in 10,000-request
+# monthly units. Do not equate missing billing rows with zero usage.
+REQUEST_SKUS=frozenset({"B91627","B88323"})
+REQUEST_UNITS=frozenset({"REQUEST","REQUESTS","REQUEST_COUNT","10K_REQUESTS","10000_REQUESTS",
+                        "10,000 REQUESTS PER MONTH","REQUESTS_PER_MONTH","10K REQUESTS","10,000 REQUESTS"})
+def request_usage(sdk,config,*,now=None):
+    """Bounded current-month Usage API observation, not an authorization.
+
+    Query only the documented Object Storage request SKUs. Billing lag and the
+    remainder of today are deliberately not counted as reviewed headroom.
+    Multiply even an ambiguous request-like unit by 10k conservatively;
+    missing/unknown/partial values stay unverified. Never print raw usage.
+    """
+    now=now or dt.datetime.now(dt.timezone.utc)
+    end=now.replace(hour=0,minute=0,second=0,microsecond=0)
+    start=end.replace(day=1)
+    if start==end:return "no-complete-day"
+    try:
+        models=sdk.usage_api.models
+        filters=models.Filter(operator="OR",dimensions=[
+            models.Dimension(key="skuPartNumber",value=sku) for sku in sorted(REQUEST_SKUS)])
+        details=models.RequestSummarizedUsagesDetails(
+            tenant_id=config["tenancy"],time_usage_started=start,time_usage_ended=end,
+            granularity="TOTAL",query_type="USAGE_ONLY",group_by=["skuPartNumber","unit"],
+            filter=filters,is_aggregate_by_time=True)
+        client=sdk.usage_api.UsageapiClient(config,timeout=(5,20),retry_strategy=sdk.retry.NoneRetryStrategy())
+        reply=client.request_summarized_usages(details,limit=32)
+        rows=complete(reply,32,field="items")
+        if not rows:return "no-meter-rows"
+        total=Decimal(0)
+        seen=set()
+        for row in rows:
+            sku=getattr(row,"sku_part_number",None);unit=getattr(row,"unit",None)
+            if sku not in REQUEST_SKUS or not isinstance(unit,str) or unit.upper() not in REQUEST_UNITS:
+                return "unrecognized-meter"
+            key=(sku,unit.upper())
+            if key in seen:return "unverified"
+            seen.add(key)
+            quantity=getattr(row,"computed_quantity",None)
+            if type(quantity) not in (int,float,Decimal):return "unverified"
+            value=Decimal(str(quantity))
+            if not value.is_finite() or value<0:return "unverified"
+            total+=value
+        bound=(total*10000).to_integral_value(rounding=ROUND_CEILING)
+        return "reported-under-25k" if bound<25000 else "reported-at-or-above-25k"
+    except Exception:
+        return "unverified"
+
+
 def observe(sdk,config):
     require(config.get('region')==control.DEFAULT_REGION)
     identity=sdk.identity.IdentityClient(config)
@@ -116,7 +166,7 @@ def observe(sdk,config):
     except Exception:band='unverified'
     return {'bucket':reserved,'aggregate_approximate_storage':band,'home_region_verified':True,
             'account_budget_verified':False,'monthly_requests_verified':False,
-            'instance_principal_verified':False,'writes':0,'allocation_performed':False}
+            'reported_request_meter':request_usage(sdk,config),'instance_principal_verified':False,'writes':0,'allocation_performed':False}
 
 
 def run(env,sdk,*,admit=dispatch.admit_exact_main_owner_request,observe_fn=observe):
@@ -141,6 +191,8 @@ def main():
                     'at-or-above-19GB','unverified') if band==x),'unverified'),
                 'home_region_verified':value['home_region_verified'] is True,
                 'account_budget_verified':False,'monthly_requests_verified':False,
+                'reported_request_meter':next((x for x in ('no-complete-day','no-meter-rows','unrecognized-meter',
+                    'reported-under-25k','reported-at-or-above-25k','unverified') if value['reported_request_meter']==x),'unverified'),
                 'instance_principal_verified':False,'writes':0,'allocation_performed':False}
         print('REGISTERED_STORAGE_INVENTORY '+json.dumps(public,sort_keys=True))
         return 0
