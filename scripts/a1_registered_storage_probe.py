@@ -302,11 +302,37 @@ INSTANCE_ID=re.compile(r'ocid1\.instance\.oc1\.[A-Za-z0-9._-]{10,200}\Z')
 GROUP_ID=re.compile(r'ocid1\.dynamicgroup\.oc1\.[A-Za-z0-9._-]{10,200}\Z')
 SCOPE_RESULTS=frozenset({'absent-no-broad-runtime-grant','exact-no-broad-runtime-grant',
                          'partial-no-broad-runtime-grant','conflicting-reserved-resource',
-                         'potential-broad-runtime-grant','unverified'})
+                         'potential-broad-runtime-grant','unverified',
+                         'reserved-group-name-conflict','reserved-group-tenancy-conflict',
+                         'reserved-group-state-pending','reserved-group-state-unverified',
+                         'reserved-group-id-unverified','reserved-group-rule-mismatch'})
 
 def matching_rule(instance):
     require(isinstance(instance,str) and INSTANCE_ID.fullmatch(instance))
     return f"instance.id = '{instance}'"
+
+def exact_instance_rule(rule,instance):
+    """Only a SINGLE equality to the exact instance.
+
+    OCI permits ANY or ALL around a rule expression. Both mean the same
+    thing when (and only when) there is one equality. No extra predicate,
+    negation, wildcard, or other resource/compartment is admitted.
+    """
+    require(isinstance(instance,str) and INSTANCE_ID.fullmatch(instance))
+    if not isinstance(rule,str) or len(rule)>512:return False
+    term=r"instance\.id\s*=\s*'"+re.escape(instance)+r"'"
+    return bool(re.fullmatch(r"\s*(?:"+term+r"|(?i:all|any)\s*\{\s*"+term+r"\s*\})\s*",rule))
+
+
+def group_shape(group,root,instance):
+    if group.name!=GROUP:return "reserved-group-name-conflict"
+    if group.compartment_id!=root:return "reserved-group-tenancy-conflict"
+    if group.lifecycle_state=="CREATING":return "reserved-group-state-pending"
+    if group.lifecycle_state!="ACTIVE":return "reserved-group-state-unverified"
+    if not isinstance(group.id,str) or not GROUP_ID.fullmatch(group.id):return "reserved-group-id-unverified"
+    if not exact_instance_rule(group.matching_rule,instance):return "reserved-group-rule-mismatch"
+    return "exact"
+
 
 def policy_statements(group,compartment):
     require(isinstance(group,str) and GROUP_ID.fullmatch(group) and isinstance(compartment,str) and ID.fullmatch(compartment))
@@ -347,10 +373,9 @@ def iam_scope(sdk,config,identity,root,staging,instance):
         groups=complete(identity.list_dynamic_groups(root,name=GROUP,limit=2),2)
         require(len(groups)<=1)
         group=groups[0] if groups else None
-        if group is not None and (group.name!=GROUP or group.compartment_id!=root or
-             group.lifecycle_state!='ACTIVE' or group.matching_rule!=matching_rule(instance)
-             or not GROUP_ID.fullmatch(group.id)):
-            return 'conflicting-reserved-resource'
+        if group is not None:
+            shape=group_shape(group,root,instance)
+            if shape!="exact":return shape
         # Inherited IAM policies live in parent compartments. Refuse an
         # ambiguous hierarchy or incomplete results rather than claim isolation.
         chain=[staging]

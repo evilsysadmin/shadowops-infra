@@ -231,10 +231,29 @@ class IAMScope(unittest.TestCase):
             getattr(self.identity,mutation).assert_not_called()
     def test_conflicting_reserved_group_or_policy(self):
         self.group("instance.compartment.id = 'broad'")
-        self.assertEqual(self.plan(),"conflicting-reserved-resource")
+        self.assertEqual(self.plan(),"reserved-group-rule-mismatch")
         self.group()
         self.policies[STAGING]=[self.row(STAGING,p.POLICY,["Allow dynamic-group x to manage all-resources in tenancy"])]
         self.assertEqual(self.plan(),"conflicting-reserved-resource")
+    def test_semantically_exact_single_instance_only_and_finite_group_diagnosis(self):
+        for rule in (p.matching_rule(self.instance),f"ANY {{ instance.id = '{self.instance}' }}",
+                     f"all{{instance.id='{self.instance}'}}"):
+            self.group(rule)
+            self.assertEqual(self.plan(),"partial-no-broad-runtime-grant")
+        for rule in (f"ANY {{instance.id = '{self.instance}', instance.compartment.id = 'other'}}",
+                     f"ALL {{instance.id = '{self.instance}', instance.id != 'other'}}",
+                     f"instance.id != '{self.instance}'",f"instance.id = '{self.instance}x'"):
+            self.group(rule)
+            self.assertEqual(self.plan(),"reserved-group-rule-mismatch")
+        self.group()
+        g=self.identity.list_dynamic_groups.return_value.data[0]
+        g.lifecycle_state="CREATING"
+        self.assertEqual(self.plan(),"reserved-group-state-pending")
+        g.lifecycle_state="ACTIVE";g.compartment_id=OTHER
+        self.assertEqual(self.plan(),"reserved-group-tenancy-conflict")
+        g.compartment_id=ROOT;g.id="foreign"
+        self.assertEqual(self.plan(),"reserved-group-id-unverified")
+
     def test_broad_runtime_grants_block_even_if_reserved_is_absent(self):
         for statement in (
             "Allow dynamic-group other to manage object-family in tenancy",

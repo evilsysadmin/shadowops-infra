@@ -95,8 +95,7 @@ def reconcile(sdk,config,fence,*,observe=probe.observe,resolve=control.resolve_e
         groups=probe.complete(identity.list_dynamic_groups(root,name=probe.GROUP,limit=2),2)
         require(len(groups)==1)
         group=groups[0]
-        require(group.name==probe.GROUP and group.compartment_id==root and group.lifecycle_state=="ACTIVE" and
-                group.matching_rule==probe.matching_rule(instance))
+        require(probe.group_shape(group,root,instance)=="exact")
         statements=probe.policy_statements(group.id,staging)
         require(state()==("exact","partial-no-broad-runtime-grant"))
         progress("create-policy")
