@@ -126,6 +126,18 @@ class Reconcile(unittest.TestCase):
         self.assertEqual(self.sdk.identity.models.CreateDynamicGroupDetails.call_args.kwargs["matching_rule"],p.matching_rule(INSTANCE))
         self.assertEqual(self.sdk.identity.models.CreatePolicyDetails.call_args.kwargs["statements"],p.policy_statements(GROUP,STAGING))
         self.no_other_changes()
+    def test_create_policy_reuses_only_equivalent_exact_group(self):
+        self.bucket="exact";self.scope="partial-no-broad-runtime-grant"
+        group=self.identity.list_dynamic_groups.return_value.data[0]
+        group.matching_rule=f"ALL {{instance.id = '{INSTANCE}'}}"
+        self.assertEqual(self.apply()["created"],["policy"])
+        self.client.create_bucket.assert_not_called();self.identity.create_dynamic_group.assert_not_called()
+        self.identity.create_policy.assert_called_once()
+        self.scope="partial-no-broad-runtime-grant"
+        group.matching_rule=f"ANY {{instance.id = '{INSTANCE}', instance.compartment.id = 'other'}}"
+        with self.assertRaises(p.Blocked):self.apply()
+        self.identity.create_policy.assert_called_once()
+
     def test_paid_budget_or_broad_grants_block_all_mutations(self):
         for field,bad in (("plan","paid-or-upgrade"),("meter","unverified"),("band","under-10GiB"),
                           ("scope","potential-broad-runtime-grant")):
