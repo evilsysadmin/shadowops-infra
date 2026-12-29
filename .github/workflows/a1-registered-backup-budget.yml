@@ -51,8 +51,7 @@ jobs:
       github.repository_id == '1421049151' &&
       github.ref == 'refs/heads/main' && github.actor == 'github-actions[bot]' &&
       github.triggering_actor == 'github-actions[bot]' && github.run_attempt == '1' &&
-      inputs.infra_sha == github.sha &&
-      vars.SHADOWOPS_REGISTERED_FREE_TIER_BUDGET_ENABLED == 'enabled'
+      inputs.infra_sha == github.sha
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: staging
@@ -69,6 +68,17 @@ jobs:
       TRANSACTION: ${{ inputs.transaction }}
       DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
     steps:
+      # An environment variable is available only after the staging runner starts.
+      # Fail closed before checkout, SDK setup or any provider credentials.
+      - name: Require explicit staging Free Tier budget enablement
+        env:
+          BUDGET_ENABLED: ${{ vars.SHADOWOPS_REGISTERED_FREE_TIER_BUDGET_ENABLED }}
+        run: |
+          set -euo pipefail
+          if [[ "$BUDGET_ENABLED" != enabled ]]; then
+            echo 'REGISTERED_BACKUP_BUDGET_DISABLED'
+            exit 65
+          fi
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
@@ -93,7 +103,7 @@ jobs:
       github.repository_id == '1421049151' &&
       github.ref == 'refs/heads/main' && github.actor == 'github-actions[bot]' &&
       github.triggering_actor == 'github-actions[bot]' && github.run_attempt == '1' &&
-      inputs.infra_sha == github.sha && vars.SHADOWOPS_REGISTERED_FREE_TIER_BUDGET_ENABLED == 'enabled'
+      inputs.infra_sha == github.sha
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
