@@ -81,6 +81,22 @@ class ObserveTests(unittest.TestCase):
         for bad in ({'extra':'PRIVATE_FIXTURE'},{'state':'PRIVATE_FIXTURE'},{'reason':'PRIVATE_FIXTURE'},{'exit_code':True},{'publication_authorized':True}):
             with self.assertRaises(p.Blocked):o.public_observation({**value,**bad})
 
+    def test_exact_base64_transport_and_checksum_encodings(self):
+        import base64,hashlib
+        for form in ('base64-text','sha256-hex','sha256-base64'):
+            client,cmd,_,_=self.fixture()
+            raw=cmd.content.source.text.encode('utf-8')
+            if form=='base64-text':cmd.content.source.text=base64.b64encode(raw).decode('ascii')
+            else:
+                cmd.content.source.text=None
+                checksum=hashlib.sha256(raw)
+                cmd.content.source.text_sha256=checksum.hexdigest() if form=='sha256-hex' else base64.b64encode(checksum.digest()).decode('ascii')
+            self.assertEqual(self.read(client)['state'],'FAILED')
+        client,cmd,_,_=self.fixture();cmd.content.source.text='PRIVATE_FIXTURE';cmd.content.source.text_sha256='f'*64
+        with self.assertRaisesRegex(p.Blocked,'^command-text-unverified-present-hash-hex$'):
+            self.read(client)
+        client.get_instance_agent_command_execution.assert_not_called()
+
     def test_owner_and_original_run_bound(self):
         project=p.PROJECT;url=f'https://api.github.com/repos/{d.REPO}/issues/8'
         env={'GITHUB_REPOSITORY':d.REPO,'GITHUB_REPOSITORY_ID':str(d.REPO_ID),'GITHUB_REF':'refs/heads/main',

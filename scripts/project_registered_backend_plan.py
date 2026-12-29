@@ -202,7 +202,7 @@ def host_reason(value):
 
 
 def host_observation(env, request, infra, source, digest, fence, *, root=onboarding.ROOT,
-                     sdk=None, call=dispatch.gh, inspect=None, find=None):
+                     sdk=None, call=dispatch.gh, inspect=None, find=None, runtime_inspect=None):
     """Reuse the existing fixed installed first-backend inspector, read-only.
 
     The root wrapper independently requires exact current game and Infra main,
@@ -216,6 +216,8 @@ def host_observation(env, request, infra, source, digest, fence, *, root=onboard
         import oci as sdk
     inspect=inspect or host_inspect
     find=find or verified_run_command_host
+    from project_registered_backend_runtime_probe import inspect as probe_runtime
+    runtime_inspect=runtime_inspect or probe_runtime
     if prepare_project!=PROJECT:
         raise PlanBlocked("host-project-mismatch")
     def exact_source():
@@ -242,10 +244,32 @@ def host_observation(env, request, infra, source, digest, fence, *, root=onboard
         receipt={"status":"verified",**result}
     except HostBlocked as exc:
         receipt={"status":"blocked","reason":host_reason(str(exc))}
+        if PROJECT=='tactical-shadowops' and receipt['reason']=='host-existing-backend-requires-update-admission':
+            # Existing state is never a first-deploy grant. Independently
+            # observe the fixed private HTTP endpoints without sudo or secrets.
+            fence()
+            if exact_source():
+                try:
+                    runtime=runtime_inspect(sdk,config,request,host,source)
+                    if not exact_source() or not valid_runtime_observation(runtime):raise ValueError()
+                except Exception:
+                    runtime={'status':'blocked','reason':'runtime-observation-unverified'}
+                receipt['runtime_observation']=runtime
+            else:
+                receipt['runtime_observation']={'status':'blocked','reason':'runtime-observation-unverified'}
     except Exception:
         receipt={"status":"blocked","reason":"host-admission-unverified"}
     fence()
     return receipt
+
+
+def valid_runtime_observation(value):
+    if not isinstance(value,dict):return False
+    if value.get('status')=='blocked':return value=={'status':'blocked','reason':'runtime-observation-unverified'}
+    return (set(value)=={'status','ready','release_matches','guest_denied','writes','image_digest_verified','publication_authorized'}
+        and value.get('status')=='observed' and all(type(value[k]) is bool for k in ('ready','release_matches','guest_denied'))
+        and type(value['writes']) is int and value['writes']==0 and value['image_digest_verified'] is False
+        and value['publication_authorized'] is False)
 
 
 def observe(env, *, admit=admitted, image=image_observation, custody=custody_observation, host=host_observation, root=onboarding.ROOT):
@@ -289,8 +313,13 @@ def observe(env, *, admit=admitted, image=image_observation, custody=custody_obs
                         or type(host_plan["available_mib"]) is not int or type(host_plan["disk_free_mib"]) is not int
                         or host_plan["available_mib"]<1024 or host_plan["disk_free_mib"]<2048):
                     raise PlanBlocked("host-receipt-unverified")
-            elif set(host_plan)!={"status","reason"} or host_reason(host_plan["reason"])!=host_plan["reason"]:
-                raise PlanBlocked("host-receipt-unverified")
+            else:
+                fields=set(host_plan)
+                if (fields not in ({"status","reason"},{"status","reason","runtime_observation"}) or host_reason(host_plan["reason"])!=host_plan["reason"]):
+                    raise PlanBlocked("host-receipt-unverified")
+                if "runtime_observation" in host_plan and (PROJECT!='tactical-shadowops' or host_plan["reason"]!="host-existing-backend-requires-update-admission"
+                        or not valid_runtime_observation(host_plan["runtime_observation"])):
+                    raise PlanBlocked("host-receipt-unverified")
     fence()
     return {"request_id": request, "infra_sha": infra, "source_sha": source, "project": PROJECT,
             "environment": "staging", "image": candidate, "runtime_plan": runtime,
