@@ -41,6 +41,8 @@ REGISTERED_R2_UPDATE_COMMAND = re.compile(r"/shadowops staging backend-r2-update
 REGISTERED_R2_BUCKET_WORKFLOW = "project-private-r2-bucket.yml"
 REGISTERED_R2_BUCKET_COMMAND = re.compile(r"/shadowops staging backend-r2-bucket (inventory|create) (tactics-of-matthias) ([0-9a-f]{40})")
 BACKEND_DNS_WORKFLOW = "project-registered-backend-dns.yml"
+REGISTERED_EDGE_BIND_WORKFLOW = "tactical-staging.yml"
+REGISTERED_EDGE_BIND_COMMAND = re.compile(r"/shadowops staging backend-edge-bind (tactical-shadowops) ([0-9a-f]{40}) ([0-9a-f]{40}) ([1-9][0-9]{0,18})")
 REGISTERED_RELEASE_CONTROL_WORKFLOW = "a1-registered-release-control.yml"
 REGISTERED_RELEASE_CONTROL_COMMAND = re.compile(r"/shadowops staging a1-registered-release ([0-9a-f]{40}) ((?:status|(?:plan|rollback) registered-(?:tactics|tactical)|apply registered-(?:tactics|tactical) [A-Za-z0-9_-]{1,950}|settle registered-(?:tactics|tactical) (?:committed|rolled-back)|challenge registered-(?:tactics|tactical) (?:predecessor-verified|committed|rolled-back) [0-9a-f]{40} (?:[0-9a-f]{16}|[0-9a-f]{40})))")
 REGISTERED_AUTH_WORKFLOW = "a1-registered-auth-evidence.yml"
@@ -219,6 +221,11 @@ def authorize(event, env, now):
         mode, project, infra = bucket.groups()
         require(infra == env["GITHUB_SHA"])
         return issue_number, str(comment["id"]), "backend-r2-bucket", infra, (mode, project)
+    edge_bind=REGISTERED_EDGE_BIND_COMMAND.fullmatch(comment["body"])
+    if edge_bind is not None:
+        project,infra,source,dns_run=edge_bind.groups()
+        require(infra==env["GITHUB_SHA"])
+        return issue_number,str(comment["id"]),"backend-edge-bind",infra,(project,source,dns_run)
     registered_control=REGISTERED_RELEASE_CONTROL_COMMAND.fullmatch(comment["body"])
     if registered_control is not None:
         infra,operation=registered_control.groups()
@@ -313,7 +320,7 @@ def dispatch(event, env, now, call=gh):
     # never a blind POST retry. The child verifies its own exact main SHA.
     fields = ["-f", "ref=main", "-f", f"inputs[request_id]={request_id}",
               "-f", f"inputs[infra_sha]={infra}"]
-    if operation not in ("identity-image-build", "identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "a1-staging-runtime-observe", "a1-staging-runtime-pilot", "a1-staging-runtime-rootless", "a1-staging-runtime-dedicated", "a1-staging-runtime-control", "a1-staging-runtime-control-v2", "a1-staging-component-status", "a1-staging-fleet-census", "a1-staging-backup-inventory", "a1-staging-shared-gate-pilot", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan", "backend-mongo-prepare", "backend-backup-prepare", "identity-consumer-inspect", "identity-consumer-reconcile", "backend-prepare", "backend-first", "backend-first-observe", "backend-tunnel-inspect", "backend-dns", "backend-dns-recover", "a1-registered-auth", "a1-registered-release", "backend-r2-bucket", "backend-r2-release", "backend-r2-update", "tactics-browser-verify", "bridge-release", "bridge-release-audit", "backend-r2-first"):
+    if operation not in ("identity-image-build", "identity-upgrade", "pawn-presence-verify", "a1-production-capacity", "a1-production-candidate", "a1-production-load", "a1-staging-runtime-observe", "a1-staging-runtime-pilot", "a1-staging-runtime-rootless", "a1-staging-runtime-dedicated", "a1-staging-runtime-control", "a1-staging-runtime-control-v2", "a1-staging-component-status", "a1-staging-fleet-census", "a1-staging-backup-inventory", "a1-staging-shared-gate-pilot", "identity-lifecycle-v3-verify", "identity-lifecycle-v3-refresh", "identity-lifecycle-v3-prepare", "identity-lifecycle-v3-stage-writer", "identity-lifecycle-v3-scope", "identity-lifecycle-v3-enable", "identity-lifecycle-role-plan", "identity-lifecycle-role-prepare", "identity-lifecycle-role-principals", "identity-lifecycle-role-writer", "backend-plan", "backend-mongo-prepare", "backend-backup-prepare", "identity-consumer-inspect", "identity-consumer-reconcile", "backend-prepare", "backend-first", "backend-first-observe", "backend-tunnel-inspect", "backend-dns", "backend-dns-recover", "backend-edge-bind", "a1-registered-auth", "a1-registered-release", "backend-r2-bucket", "backend-r2-release", "backend-r2-update", "tactics-browser-verify", "bridge-release", "bridge-release-audit", "backend-r2-first"):
         fields.extend(["-f", f"inputs[identity_sha]={identity}"])
     if operation == "identity-probe":
         target = WORKFLOW
@@ -366,6 +373,10 @@ def dispatch(event, env, now, call=gh):
         fields.extend(["-f", f"inputs[project]={identity[1]}",
                        "-f", f"inputs[operation]={identity[0]}",
                        "-f", "inputs[confirm_bucket]=tactics-staging-private" if identity[0]=="create" else "inputs[confirm_bucket]="])
+    elif operation=="backend-edge-bind":
+        target=REGISTERED_EDGE_BIND_WORKFLOW
+        fields.extend(["-f","inputs[mode]=save-bind","-f",f"inputs[source_sha]={identity[1]}",
+                       "-f",f"inputs[dns_run_id]={identity[2]}"])
     elif operation=="a1-registered-release":
         target=REGISTERED_RELEASE_CONTROL_WORKFLOW
         fields.extend(["-f",f"inputs[operation]={identity}"])

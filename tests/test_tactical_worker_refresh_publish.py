@@ -96,7 +96,7 @@ class WorkerRefreshPublisherTests(unittest.TestCase):
         self.assertEqual(block.count("tactical_worker_refresh_publish.py fence"),2)
         for command in ("tactical_pages_provision.py project","tactical_staging_publish.py bind","tactical_staging_publish.py domain"):
             self.assertIn('if [[ "$PROMOTION" == "false" ]]; then\n            python3 scripts/'+command,block)
-        self.assertEqual(block.count("true|refresh) python3 scripts/tactical_staging_publish.py existing-ready"), 2)
+        self.assertEqual(block.count("true|refresh|relay) python3 scripts/tactical_staging_publish.py existing-ready"), 2)
         self.assertIn("continue-on-error: ${{ steps.admit.outputs.promotion != 'refresh' }}",block)
         self.assertIn("tactical_worker_refresh_publish.py confirm",block)
         self.assertLess(block.rindex("tactical_worker_refresh_publish.py fence"),block.index("project_pages_publish.py tactical-staging"))

@@ -31,7 +31,7 @@ export function saveFingerprint(value){
  return createHash('sha256').update(raw).digest('hex');
 }
 
-export async function verifyTactical(env,challenge,launch){
+export async function verifyTactical(env,challenge,launch,{readOnlyCanary=false}={}){
  require(env.PORTAL_TEST_USERNAME==='portal_e2e'&&typeof env.PORTAL_TEST_PASSWORD==='string'&&env.PORTAL_TEST_PASSWORD.length>=15
   &&env.PORTAL_TEST_PASSWORD.length<=1024&&SHA.test(challenge.frontend_sha)&&challenge.frontend_release===challenge.frontend_sha);
  let browser,previous;
@@ -57,7 +57,7 @@ export async function verifyTactical(env,challenge,launch){
     const release=await get(ctx,'/release.json');
     require(session.status()===200&&safe(session)&&release.status()===200&&safe(release));
     const who=await session.json(),build=await release.json();
-    require(who.identity==='tactical'&&SUBJECT.test(who.subject)&&who.cloud_save===true
+    require(who.identity==='tactical'&&SUBJECT.test(who.subject)&&(readOnlyCanary?who.cloud_save!==true&&who.cloud_save_probe===true:who.cloud_save===true)
       &&Number.isSafeInteger(who.expires_at)&&who.expires_at>Date.now()/1000&&build.source_sha===challenge.frontend_sha);
     const save=await get(ctx,'/api/tactical/save',{'X-Tactical-Expected-Subject':who.subject});
     require(save.status()===200&&safe(save)&&save.headers()['x-tactical-save-subject']===who.subject);
@@ -69,6 +69,12 @@ export async function verifyTactical(env,challenge,launch){
     previous=fingerprint;
     // Confirm mismatched subject denial before logout, without any write.
     require((await get(ctx,'/api/tactical/save',{'X-Tactical-Expected-Subject':'00000000-0000-4000-8000-000000000000'})).status()===403);
+    if(readOnlyCanary){
+     const denied=await ctx.request.put(TACTICAL+'/api/tactical/save',{data:'{}',headers:{
+       Origin:TACTICAL,'Content-Type':'application/json','X-Tactical-Expected-Subject':who.subject},
+       timeout:12000,maxRedirects:0,failOnStatusCode:false});
+     require(denied.status()===403);
+    }
     await page.close();page=null;logoutStarted=true;
     const out=await api(ctx,'/api/identity/logout',{});require(out.status()===204&&safe(out));loggedIn=false;
    }finally{
