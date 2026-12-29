@@ -1,0 +1,66 @@
+name: Registered staging backup custody
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/a1-registered-backup-custody.yml'
+      - '.github/actions/setup-oci-sdk/**'
+      - 'scripts/a1_registered_custody.py'
+      - 'scripts/a1_registered_storage_probe.py'
+      - 'scripts/staging_dispatch.py'
+      - 'tests/test_a1_registered_custody.py'
+      - 'tests/test_staging_dispatch.py'
+  workflow_dispatch:
+    inputs:
+      request_id:
+        required: true
+        type: string
+      infra_sha:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -B -m unittest discover -s tests -p test_a1_registered_custody.py -v
+          python3 -B -m unittest discover -s tests -p test_a1_registered_storage_probe.py -v
+          python3 -B -m unittest discover -s tests -p test_staging_dispatch.py -v
+  custody:
+    name: Create only missing empty staging backup custody under Free Tier
+    needs: contracts
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'evilsysadmin/shadowops-infra' && github.actor == 'github-actions[bot]' && github.triggering_actor == 'github-actions[bot]'
+    environment: staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    concurrency:
+      group: shadowops-oci-host-operations
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-oci-sdk
+      - name: Reconcile fixed private custody; no backup data or plan update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+          OCI_REGION: ${{ vars.OCI_REGION || 'eu-frankfurt-1' }}
+        run: python3 -B scripts/a1_registered_custody.py
