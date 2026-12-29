@@ -1,5 +1,8 @@
 from pathlib import Path
 import subprocess
+import os
+import contextlib
+import io
 import sys
 import tempfile
 import unittest
@@ -61,6 +64,28 @@ class PublisherTest(unittest.TestCase):
         self.path.symlink_to("../projects/"+PROJECT+".json")
         sha=self.commit()
         with self.assertRaises(ValueError):publisher.build(self.repo,sha,LANE)
+    def run_main(self,sha,output,main):
+        env={"GITHUB_REPOSITORY":component.REPO,"GITHUB_REF":"refs/heads/main",
+             "GITHUB_SHA":sha,"GITHUB_EVENT_NAME":"push"}
+        with patch.object(publisher,"ROOT",self.repo), patch.dict(os.environ,env,clear=True), \
+                patch.object(sys,"argv",["publisher","--source",sha,"--lane",LANE,"--output",str(output)]), \
+                patch.object(data,"protected_main",side_effect=main) as check, \
+                contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()):
+            return publisher.main(),check.call_count
+    def test_absence_does_not_consult_main_or_produce_signable_bytes(self):
+        sha=self.commit()
+        output=self.repo/"release-output.json"
+        status,calls=self.run_main(sha,output,AssertionError("network must not be used"))
+        self.assertEqual((status,calls),(0,0))
+        self.assertFalse(output.exists())
+    def test_present_requires_current_main_before_and_after(self):
+        self.path.write_bytes(self.raw)
+        sha=self.commit()
+        output=self.repo/"release-output.json"
+        self.assertEqual(self.run_main(sha,output,["a"*40]),(1,1))
+        self.assertFalse(output.exists())
+        self.assertEqual(self.run_main(sha,output,[sha,sha]),(0,2))
+        self.assertEqual(output.read_bytes(),self.raw)
     def test_fixed_public_transport(self):
         sha="a"*40
         paths=[]
