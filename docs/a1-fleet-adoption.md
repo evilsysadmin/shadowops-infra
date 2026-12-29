@@ -663,3 +663,17 @@ continuity, with explicitly synthetic private/provider admissions. Actual
 isolated Mongo restorer and authenticated journey proof producers for the A1,
 provider scope/free budget, and the single reviewed bootstrap remain required.
 No live entry point is enabled by this draft.
+
+### Offline restore proof boundary (candidate only)
+
+The common registered operator's fixed restore adapter uses a cached immutable
+ARM64 Mongo image under the dedicated unprivileged runtime account. It checks
+network-none, no published ports/binds, read-only rootfs, actual tmpfs mounts,
+rootless cgroup CPU/memory/swap/PID limits, exact image and container ownership
+before passing bounded BSON through stdin. MongoDB listens only inside that
+isolated container; the returned BSON is read back via `mongodump` and compared
+byte-for-byte in record order. Database and input files are tmpfs only. No live
+DB address, credentials, writable volume, external port or arbitrary image
+enters this adapter. Cleanup is required before reporting success. Real A1
+installation, cached image, host swap/capacity and dedicated account admission
+remain explicit preconditions; the hosted native fixture is not live proof.
