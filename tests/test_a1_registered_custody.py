@@ -38,6 +38,19 @@ class Bucket(unittest.TestCase):
         with self.assertRaises(p.Blocked):self.state()
         self.client.list_buckets.return_value=response([])
         self.assertEqual(self.state(),"absent")
+    def test_documented_null_auto_tiering_default_and_explicit_enabled_rejected(self):
+        self.value.auto_tiering=None
+        self.assertEqual(self.state(),"empty-no-rule")
+        self.value.auto_tiering="InfrequentAccess"
+        self.assertEqual(p.reserved_shape(self.client,NAMESPACE,self.value),"auto-tiering-enabled")
+        with self.assertRaises(p.Blocked):self.state()
+        self.value.auto_tiering="UNKNOWN_ENUM_VALUE"
+        self.assertEqual(p.reserved_shape(self.client,NAMESPACE,self.value),"auto-tiering-unverified")
+        with self.assertRaises(p.Blocked):self.state()
+        self.value.auto_tiering=None
+        self.client.list_objects.return_value=response(NS(objects=[NS(name="private")],next_start_with=None))
+        with self.assertRaises(p.Blocked):self.state()
+
     def test_missing_approximate_size_accepted_only_after_exact_empty_proof(self):
         self.value.approximate_size=None
         self.assertEqual(self.state(),"empty-no-rule")

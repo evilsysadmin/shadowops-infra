@@ -85,7 +85,7 @@ def observed_size(client,namespace,bucket):
 
 
 BUCKET_SHAPES=frozenset({"absent","empty-no-rule","empty-exact","metadata-unverified","not-private",
-    "wrong-tier-or-version","tag-mismatch","auto-tiering-unverified","replication-or-readonly-unverified",
+    "wrong-tier-or-version","tag-mismatch","auto-tiering-unverified","auto-tiering-enabled","replication-or-readonly-unverified",
     "lifecycle-events-key-unverified","nonempty-or-size-unverified","public-link-unverified",
     "object-inventory-unverified","retention-unverified","observation-unverified"})
 
@@ -98,7 +98,12 @@ def reserved_shape(client,namespace,bucket):
         if bucket.public_access_type!="NoPublicAccess":return "not-private"
         if bucket.storage_tier!="Standard" or bucket.versioning!="Disabled":return "wrong-tier-or-version"
         if bucket.freeform_tags!=TAGS:return "tag-mismatch"
-        if bucket.auto_tiering!="Disabled":return "auto-tiering-unverified"
+        # OCI documents Disabled by default and shows null for auto-tiering
+        # on private Standard buckets returned by GetBucket, even with fields.
+        # https://docs.oracle.com/en-us/iaas/Content/Object/Tasks/managingbuckets_topic-To_view_bucket_details.htm
+        # This is not a wildcard: explicit enabled or UNKNOWN_ENUM_VALUE stops.
+        if bucket.auto_tiering=="InfrequentAccess":return "auto-tiering-enabled"
+        if bucket.auto_tiering not in (None,"Disabled"):return "auto-tiering-unverified"
         if bucket.replication_enabled is not False or bucket.is_read_only is not False:
             return "replication-or-readonly-unverified"
         if bucket.object_lifecycle_policy_etag is not None or bucket.object_events_enabled is not False or bucket.kms_key_id is not None:
