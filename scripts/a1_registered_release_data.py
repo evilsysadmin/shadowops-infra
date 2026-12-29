@@ -2,7 +2,7 @@
 
 This module never executes or downloads manifest content. Only the two
 registered lanes are admitted; the existing journal remains the authority for
-lineage/replay. No live entrypoint or signing workflow is enabled here.
+lineage/replay. The separate signer attests tracked desired bytes only; no live entrypoint.
 """
 from __future__ import annotations
 
@@ -76,6 +76,39 @@ def admit_signed(raw, bundle, infra_sha, lane, *, current_main=protected_main, v
     require(verify(raw, bundle, infra_sha, SIGNER) is True, "release-data-signature-unverified")
     require(current_main() == infra_sha, "release-data-main-changed")
     return tx
+
+
+def desired_path(lane):
+    require(lane in registered.LANES, "registered-lane-not-admitted")
+    return "config/a1-releases/" + lane + ".json"
+
+
+def fetch_signed(lane, *, get=component.read_public, verify=verify_signed):
+    """Fetch only the fixed Git path and public digest-addressed evidence.
+
+    No release asset, GitHub token, host data or supplied URL is required.
+    Missing/ambiguous evidence blocks without changing the running service.
+    """
+    path = desired_path(lane)
+    main = lambda: protected_main(get)
+    sha = main()
+    raw = get("https://raw.githubusercontent.com/" + component.REPO + "/" + sha + "/" + path,
+              MAX_DATA)
+    tx = decode(raw)
+    require(tx["lane"] == lane, "release-data-lane-mismatch")
+    result = json.loads(get("https://api.github.com/repos/" + component.REPO +
+                            "/attestations/" + pkg.digest(raw) + "?per_page=5",
+                            5 * component.BUNDLE_LIMIT), object_pairs_hook=pkg.unique)
+    require(isinstance(result, dict) and isinstance(result.get("attestations"), list)
+            and 0 < len(result["attestations"]) <= 5, "release-data-attestations-unavailable")
+    bundles = []
+    for row in result["attestations"]:
+        require(isinstance(row, dict) and isinstance(row.get("bundle"), dict),
+                "release-data-attestation-invalid")
+        bundles.append(component.canonical(row["bundle"]))
+    bundle = b"".join(bundles)
+    require(len(bundle) <= component.BUNDLE_LIMIT, "release-data-bundle-invalid")
+    return admit_signed(raw, bundle, sha, lane, current_main=main, verify=verify)
 
 
 def backup_matches(row, tx, now):
