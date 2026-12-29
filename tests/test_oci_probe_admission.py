@@ -96,7 +96,7 @@ class LiveProbeAdmission(unittest.TestCase):
 
     def test_chronicles_wrapper_probe_requires_manual_protected_main_and_fresh_sha(self):
         body = (ROOT / ".github/workflows/oci-host-probe.yml").read_text()
-        self.assertIn("options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe, staging-runtime-pilot, staging-runtime-rootless, staging-runtime-dedicated, staging-runtime-control, staging-component-status, staging-fleet-census, staging-shared-gate-pilot, staging-runtime-control-v2]", body)
+        self.assertIn("options: [host, chronicles-wrapper, production-capacity, production-candidate, production-load, staging-runtime-observe, staging-runtime-pilot, staging-runtime-rootless, staging-runtime-dedicated, staging-runtime-control, staging-component-status, staging-fleet-census, staging-backup-inventory, staging-shared-gate-pilot, staging-runtime-control-v2]", body)
         self.assertIn("default: host", body)
         self.assertIn("if: inputs.probe == 'host'", body)
         self.assertIn("if: inputs.probe == 'chronicles-wrapper'", body)
