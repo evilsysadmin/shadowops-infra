@@ -112,5 +112,14 @@ class PublisherTest(unittest.TestCase):
             with self.assertRaises(pkg.Blocked):data.fetch_signed(LANE,get=bad,verify=lambda *_:True)
         with self.assertRaises(pkg.Blocked):data.fetch_signed("../production",get=get,verify=lambda *_:True)
 
+    def test_exact_main_attestation_runs_on_every_main_push(self):
+        workflow=(ROOT/".github/workflows/a1-registered-release-data.yml").read_text()
+        trigger=workflow.split("\n  push:\n",1)[1].split("\npermissions:",1)[0]
+        self.assertIn("branches: [main]",trigger)
+        self.assertNotIn("paths:",trigger)
+        self.assertNotIn("paths-ignore:",trigger)
+        self.assertIn("github.ref == 'refs/heads/main'",workflow)
+        self.assertIn("mutation_authorized=false",workflow)
+
 if __name__=="__main__":
     unittest.main()
