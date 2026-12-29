@@ -95,11 +95,27 @@ class Usage(unittest.TestCase):
         self.assertEqual(self.verify([row]),"reported-at-or-above-25k")
     def test_deny_partial_unknown_and_negative_values(self):
         row=NS(sku_part_number="B91627",unit="REQUESTS",computed_quantity=1)
-        self.assertEqual(self.verify([row],{"opc-next-page":"more"}),"unverified")
-        self.assertEqual(self.verify([row,row]),"unverified")
+        self.assertEqual(self.verify([row],{"opc-next-page":"more"}),"incomplete-meter-page")
+        self.assertEqual(self.verify([row,row]),"duplicate-meter")
         row.unit="USD"
         self.assertEqual(self.verify([row]),"unrecognized-meter")
         row.unit="REQUESTS";row.computed_quantity=-2
-        self.assertEqual(self.verify([row]),"unverified")
+        self.assertEqual(self.verify([row]),"invalid-meter-quantity")
+
+    def test_only_fixed_request_failure_categories_are_reported(self):
+        class ServiceError(Exception): pass
+        for status,category in ((403,"meter-http-403"),(400,"meter-http-400"),
+                                (429,"meter-http-429"),(503,"meter-http-503"),
+                                ("403","request-transport-unverified"),(418,"request-transport-unverified")):
+            error=ServiceError("private diagnostic must not leave the runner")
+            error.status=status
+            self.client.request_summarized_usages.side_effect=error
+            self.assertEqual(p.request_usage(self.sdk,self.config,now=self.now),category)
+            self.assertIn(category,p.METER_RESULTS)
+        self.client.request_summarized_usages.side_effect=None
+        self.sdk.usage_api.UsageapiClient.side_effect=RuntimeError("private")
+        self.assertEqual(p.request_usage(self.sdk,self.config,now=self.now),"request-client-unverified")
+        self.sdk.usage_api.models.Filter.side_effect=RuntimeError("private")
+        self.assertEqual(p.request_usage(self.sdk,self.config,now=self.now),"request-model-unverified")
 
 if __name__=='__main__':unittest.main()

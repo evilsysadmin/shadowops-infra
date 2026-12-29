@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Read-only inventory of registered staging backup custody and free-tier headroom.
 
-No object contents, bucket names, OCI IDs, credentials or provider diagnostics
-leave the process. Approximate storage is not spend authorization: versions,
+No object contents, bucket names, OCI IDs, credentials or raw provider diagnostics
+leave the process. A finite request meter category may be reported. Approximate storage is not spend authorization: versions,
 multipart parts, billing latency and monthly request allowance are not proven.
 """
 import datetime as dt
@@ -98,6 +98,16 @@ def account_band(sdk,config,identity,root,regions,staging):
 REQUEST_SKUS=frozenset({"B91627","B88323"})
 REQUEST_UNITS=frozenset({"REQUEST","REQUESTS","REQUEST_COUNT","10K_REQUESTS","10000_REQUESTS",
                         "10,000 REQUESTS PER MONTH","REQUESTS_PER_MONTH","10K REQUESTS","10,000 REQUESTS"})
+# Only these finite categories may leave the provider runner. No response
+# bodies, exception messages, provider IDs, quantities or headers.
+METER_HTTP=(400,401,403,404,409,422,429,500,502,503,504)
+METER_RESULTS=frozenset({"no-complete-day","no-meter-rows","unrecognized-meter",
+                        "reported-under-25k","reported-at-or-above-25k","unverified",
+                        "request-model-unverified","request-client-unverified",
+                        "request-transport-unverified","incomplete-meter-page",
+                        "duplicate-meter","invalid-meter-quantity"} |
+                        {f"meter-http-{status}" for status in METER_HTTP})
+
 def request_usage(sdk,config,*,now=None):
     """Bounded current-month Usage API observation, not an authorization.
 
@@ -118,9 +128,25 @@ def request_usage(sdk,config,*,now=None):
             tenant_id=config["tenancy"],time_usage_started=start,time_usage_ended=end,
             granularity="TOTAL",query_type="USAGE_ONLY",group_by=["skuPartNumber","unit"],
             filter=filters,is_aggregate_by_time=True)
+    except Exception:
+        return "request-model-unverified"
+    try:
         client=sdk.usage_api.UsageapiClient(config,timeout=(5,20),retry_strategy=sdk.retry.NoneRetryStrategy())
+    except Exception:
+        return "request-client-unverified"
+    try:
         reply=client.request_summarized_usages(details,limit=32)
+    except Exception as exc:
+        # OCI ServiceError.status is a numeric HTTP status; never emit the
+        # service message, request identifier or any other exception field.
+        status=getattr(exc,"status",None)
+        return ("meter-http-"+str(status) if type(status) is int and status in METER_HTTP
+                else "request-transport-unverified")
+    try:
         rows=complete(reply,32,field="items")
+    except Exception:
+        return "incomplete-meter-page"
+    try:
         if not rows:return "no-meter-rows"
         total=Decimal(0)
         seen=set()
@@ -129,12 +155,12 @@ def request_usage(sdk,config,*,now=None):
             if sku not in REQUEST_SKUS or not isinstance(unit,str) or unit.upper() not in REQUEST_UNITS:
                 return "unrecognized-meter"
             key=(sku,unit.upper())
-            if key in seen:return "unverified"
+            if key in seen:return "duplicate-meter"
             seen.add(key)
             quantity=getattr(row,"computed_quantity",None)
-            if type(quantity) not in (int,float,Decimal):return "unverified"
+            if type(quantity) not in (int,float,Decimal):return "invalid-meter-quantity"
             value=Decimal(str(quantity))
-            if not value.is_finite() or value<0:return "unverified"
+            if not value.is_finite() or value<0:return "invalid-meter-quantity"
             total+=value
         bound=(total*10000).to_integral_value(rounding=ROUND_CEILING)
         return "reported-under-25k" if bound<25000 else "reported-at-or-above-25k"
@@ -191,8 +217,7 @@ def main():
                     'at-or-above-19GB','unverified') if band==x),'unverified'),
                 'home_region_verified':value['home_region_verified'] is True,
                 'account_budget_verified':False,'monthly_requests_verified':False,
-                'reported_request_meter':next((x for x in ('no-complete-day','no-meter-rows','unrecognized-meter',
-                    'reported-under-25k','reported-at-or-above-25k','unverified') if value['reported_request_meter']==x),'unverified'),
+                'reported_request_meter':next((x for x in METER_RESULTS if value['reported_request_meter']==x),'unverified'),
                 'instance_principal_verified':False,'writes':0,'allocation_performed':False}
         print('REGISTERED_STORAGE_INVENTORY '+json.dumps(public,sort_keys=True))
         return 0
