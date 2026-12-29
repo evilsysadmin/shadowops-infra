@@ -1,0 +1,6 @@
+# Fixed registered staging lanes. Root parser rejects every other action,
+# path, parameter and target. No shell, installer or arbitrary command.
+Cmnd_Alias SHADOWOPS_REGISTERED_RELEASE_STATUS = /usr/local/sbin/shadowops-registered-release status
+Cmnd_Alias SHADOWOPS_REGISTERED_RELEASE_TACTICS = /usr/local/sbin/shadowops-registered-release plan registered-tactics, /usr/local/sbin/shadowops-registered-release challenge registered-tactics *, /usr/local/sbin/shadowops-registered-release apply registered-tactics *, /usr/local/sbin/shadowops-registered-release settle registered-tactics *, /usr/local/sbin/shadowops-registered-release rollback registered-tactics
+Cmnd_Alias SHADOWOPS_REGISTERED_RELEASE_TACTICAL = /usr/local/sbin/shadowops-registered-release plan registered-tactical, /usr/local/sbin/shadowops-registered-release challenge registered-tactical *, /usr/local/sbin/shadowops-registered-release apply registered-tactical *, /usr/local/sbin/shadowops-registered-release settle registered-tactical *, /usr/local/sbin/shadowops-registered-release rollback registered-tactical
+ocarun ALL=(root) NOPASSWD: SHADOWOPS_REGISTERED_RELEASE_STATUS, SHADOWOPS_REGISTERED_RELEASE_TACTICS, SHADOWOPS_REGISTERED_RELEASE_TACTICAL
