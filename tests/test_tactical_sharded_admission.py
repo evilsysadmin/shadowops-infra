@@ -1,4 +1,4 @@
-"""Exact dual-layout Tactical admission: no partial shard fallback."""
+"""Exact reviewed-layout Tactical admission: no partial shard fallback."""
 import copy
 import re
 import sys
@@ -48,9 +48,10 @@ class TacticalShardedAdmissionTests(unittest.TestCase):
                 raise AssertionError(path)
         return shared.admit(Reader(), self.SHA, self.policy)
 
-    def test_exact_five_jobs_and_strict_provenance(self):
+    def test_exact_seven_jobs_and_strict_provenance(self):
         self.assertEqual([name for name, _ in self.policy.jobs],
-                         ["prepare", "browser (field)", "browser (stock)", "browser (scenarios)", "validate"])
+                         ["prepare", "browser (field)", "browser (stock)", "browser (scenarios)",
+                          "browser (maps)", "browser (contracts)", "validate"])
         self.assertTrue(self.policy.require_head_repository and self.policy.require_artifact_run)
         self.assertEqual(self.admit(self.jobs(self.policy.jobs))["artifact_id"], 17)
         for kwargs in (
@@ -79,11 +80,20 @@ class TacticalShardedAdmissionTests(unittest.TestCase):
     def test_partial_duplicate_mixed_or_expanded_layout_never_falls_back(self):
         good = self.jobs(self.policy.jobs)
         legacy = self.jobs(self.policy.legacy_jobs)
+        previous = self.jobs(self.policy.transition_jobs[0])
         for bad in (good[:-1], good[1:], good[:1]+good[2:],
+                    previous+[good[-2]], previous+[good[-3]],
                     good+[good[0]], good+[{"name": "browser (unexpected)"}],
                     legacy+[good[0]], legacy+[good[1]], [good[-1]]):
             with self.subTest(names=[j["name"] for j in bad]), self.assertRaises(shared.AdmissionError):
                 self.admit(bad)
+
+    def test_exact_complete_three_shard_run_can_finish_queued_promotion(self):
+        previous = self.jobs(self.policy.transition_jobs[0])
+        self.assertEqual(self.admit(previous)["artifact_id"], 17)
+        previous[1]["steps"] = [s for s in previous[1]["steps"] if s["name"] != "Browser smoke"]
+        with self.assertRaises(shared.AdmissionError):
+            self.admit(previous)
 
     def test_exact_complete_legacy_run_can_finish_queued_promotion(self):
         legacy = self.jobs(self.policy.legacy_jobs)
@@ -98,4 +108,5 @@ class TacticalShardedAdmissionTests(unittest.TestCase):
                                       ("evilsysadmin/other", "other-staging")):
             other = shared.profile_policy("protected-web-v1", repository, namespace, 1000)
             self.assertFalse(other.legacy_jobs)
+            self.assertFalse(other.transition_jobs)
             self.assertEqual(other.jobs, (("validate", shared.PROTECTED_WEB_STEPS),))
