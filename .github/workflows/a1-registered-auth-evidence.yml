@@ -21,6 +21,29 @@ on:
       challenge:
         required: true
         type: string
+  workflow_call:
+    inputs:
+      request_id:
+        required: true
+        type: string
+      infra_sha:
+        required: true
+        type: string
+      challenge:
+        required: true
+        type: string
+      train_mode:
+        required: true
+        type: string
+      train_transaction:
+        required: true
+        type: string
+      train_frontend_sha:
+        required: true
+        type: string
+    outputs:
+      verified:
+        value: ${{ jobs.sign.outputs.verified }}
 permissions:
   contents: read
 jobs:
@@ -62,6 +85,9 @@ jobs:
       REQUEST_ID: ${{ inputs.request_id }}
       INFRA_SHA: ${{ inputs.infra_sha }}
       AUTH_CHALLENGE: ${{ inputs.challenge }}
+      TRAIN_MODE: ${{ inputs.train_mode }}
+      TRAIN_TRANSACTION: ${{ inputs.train_transaction }}
+      TRAIN_FRONTEND_SHA: ${{ inputs.train_frontend_sha }}
       DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
     steps:
       - uses: actions/checkout@v4
@@ -109,8 +135,13 @@ jobs:
       REQUEST_ID: ${{ inputs.request_id }}
       INFRA_SHA: ${{ inputs.infra_sha }}
       AUTH_CHALLENGE: ${{ inputs.challenge }}
+      TRAIN_MODE: ${{ inputs.train_mode }}
+      TRAIN_TRANSACTION: ${{ inputs.train_transaction }}
+      TRAIN_FRONTEND_SHA: ${{ inputs.train_frontend_sha }}
       DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
       AUTH_BROWSER_VERIFIED: ${{ needs.verify.outputs.verified }}
+    outputs:
+      verified: ${{ steps.result.outputs.verified }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -128,6 +159,7 @@ jobs:
         with:
           subject-path: ${{ runner.temp }}/registered-auth/receipt.json
       - name: Verify exact signer and receipt
+        id: result
         env:
           GH_TOKEN: ${{ github.token }}
           BUNDLE: ${{ steps.attestation.outputs.bundle-path }}
@@ -141,4 +173,5 @@ jobs:
             --source-ref refs/heads/main --source-digest "$GITHUB_SHA" \
             --predicate-type https://slsa.dev/provenance/v1 >/dev/null
           python3 -B scripts/a1_registered_auth_publish.py recheck
+          echo 'verified=true' >> "$GITHUB_OUTPUT"
           echo 'REGISTERED_AUTH_SUCCESS_ATTESTED mutation_authorized=false'
