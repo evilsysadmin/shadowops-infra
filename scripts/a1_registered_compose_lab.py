@@ -172,7 +172,7 @@ def execute():
                     return gate.expected_receipt(tx,outcome)
                 op=operator.Operator(journal,policy=lambda:{"fixture":"hash"},host_guard=guard,
                     read_backup=private_backup,read_existing_backup=private_backup,
-                    verify_custody=lambda *_:True,authenticated=auth,now=lambda:instant,
+                    custody_check=lambda *_:True,authenticated=auth,now=lambda:instant,
                     fetch=lambda lane:("f"*40,tx),main=lambda repo:"f"*40 if repo==operator.INFRA else b["source_sha"],
                     attest=lambda *args:True,read_snapshot=snapshot,contract=lambda *_:a["contract_digest"],
                     initial=predecessor,projection=observed,capacity=lambda *_:True,cached=cached,
