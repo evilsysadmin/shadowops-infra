@@ -33,7 +33,9 @@ MAX_ROWS = 4096
 MAX_CIPHER = 24 * 1024 * 1024
 MAGIC = b"shadowops-registered-backup-v1\0"
 RESTORE_DB = "shadowops_registered_restore_rehearsal"
-FOREIGN_DB = "shadowops_registered_backup_scope_probe"
+# Atlas Free limits database names to 38 bytes; an overlong synthetic
+# database can return a generic AtlasError before the authorization check.
+FOREIGN_DB = "shadowops_backup_scope_probe"
 
 
 def require(ok, reason):
@@ -169,6 +171,8 @@ def exact_reader(client, database):
     # Same effective-resource scope check as the staging Identity role verifier,
     # strengthened with the built-in read action allowlist and positive find.
     effective_read_privileges(auth,database)
+    require(0<len(FOREIGN_DB.encode("utf-8"))<=38 and FOREIGN_DB!=database,
+            "backup-foreign-probe-namespace-unverified")
     denied(client,FOREIGN_DB,"probe")
 
 

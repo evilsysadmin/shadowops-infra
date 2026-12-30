@@ -3,7 +3,7 @@ from pathlib import Path
 import os
 import tempfile
 import unittest
-from unittest.mock import Mock, MagicMock
+from unittest.mock import Mock, MagicMock, patch
 
 import sys
 ROOT=Path(__file__).resolve().parents[1]
@@ -129,6 +129,23 @@ class BackupTest(unittest.TestCase):
         foreign.return_value=None
         with self.assertRaisesRegex(pkg.Blocked,"^backup-principal-too-broad$"):
             backup.denied(client,backup.FOREIGN_DB,"probe")
+
+    def test_foreign_probe_is_valid_atlas_free_namespace_and_not_a_target(self):
+        # Atlas Free rejects db names >38 bytes before checking role scope.
+        self.assertLessEqual(len(backup.FOREIGN_DB.encode("utf-8")),38)
+        self.assertLessEqual(len((backup.FOREIGN_DB+".probe").encode("utf-8")),95)
+        self.assertNotIn(backup.FOREIGN_DB,{target[1] for target in backup.TARGETS.values()})
+        self.assertNotEqual(backup.FOREIGN_DB,backup.RESTORE_DB)
+        _,db,_=backup.target(self.tx)
+        client=MagicMock()
+        client.admin.command.return_value={"authInfo":{"authenticatedUsers":[{"user":"fixture","db":"admin"}],
+            "authenticatedUserRoles":[{"role":"read","db":db}],
+            "authenticatedUserPrivileges":[{"resource":{"db":db,"collection":""},"actions":["find"]}]}}
+        for invalid in ("x"*39,db):
+            with patch.object(backup,"FOREIGN_DB",invalid),patch.object(backup,"denied") as denied:
+                with self.assertRaisesRegex(pkg.Blocked,"^backup-foreign-probe-namespace-unverified$"):
+                    backup.exact_reader(client,db)
+                denied.assert_not_called()
 
     def test_exact_effective_privileges_required_before_foreign_probe(self):
         client=MagicMock()
