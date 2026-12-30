@@ -29,7 +29,7 @@ on:
       confirm:
         required: true
         type: choice
-        options: [CREATE_REGISTERED_STAGING_MONGO_CANDIDATE, CREATE_REGISTERED_STAGING_BACKUP_READER]
+        options: [CREATE_REGISTERED_STAGING_MONGO_CANDIDATE, CREATE_REGISTERED_STAGING_BACKUP_READER, OBSERVE_REGISTERED_STAGING_BACKUP_READER]
 permissions:
   contents: read
 jobs:
@@ -55,7 +55,8 @@ jobs:
       github.run_attempt == '1' &&
       inputs.infra_sha == github.sha &&
       (inputs.project == 'tactics-of-matthias' || inputs.project == 'tactical-shadowops') &&
-      (inputs.confirm == 'CREATE_REGISTERED_STAGING_MONGO_CANDIDATE' || inputs.confirm == 'CREATE_REGISTERED_STAGING_BACKUP_READER')
+      (inputs.confirm == 'CREATE_REGISTERED_STAGING_MONGO_CANDIDATE' || inputs.confirm == 'CREATE_REGISTERED_STAGING_BACKUP_READER' ||
+       (inputs.confirm == 'OBSERVE_REGISTERED_STAGING_BACKUP_READER' && inputs.project == 'tactical-shadowops'))
     runs-on: ubuntu-24.04
     environment: staging
     timeout-minutes: 20
@@ -73,7 +74,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup-oci-sdk
-      - name: Admit exact owner request and create only dedicated staging principal
+      - name: Admit exact owner request and inspect or prepare dedicated staging principal
         env:
           GH_TOKEN: ${{ github.token }}
           REQUEST_ID: ${{ inputs.request_id }}
@@ -97,6 +98,6 @@ jobs:
           set -euo pipefail
           case "$CONFIRM" in
             CREATE_REGISTERED_STAGING_MONGO_CANDIDATE) python3 scripts/project_registered_backend_mongo.py ;;
-            CREATE_REGISTERED_STAGING_BACKUP_READER) python3 scripts/a1_registered_backup_provision.py ;;
+            CREATE_REGISTERED_STAGING_BACKUP_READER|OBSERVE_REGISTERED_STAGING_BACKUP_READER) python3 scripts/a1_registered_backup_provision.py ;;
             *) exit 65 ;;
           esac
