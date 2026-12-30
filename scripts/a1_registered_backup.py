@@ -88,34 +88,88 @@ def decoded_rows(encoded):
     return rows
 
 
+# MongoDB 8 built-in read actions, also used to verify Atlas effective privileges.
+# See mongodb/mongo r8.0.0 src/mongo/db/auth/builtin_roles.yml.
+READ_ACTIONS=frozenset({"changeStream","collStats","dbHash","dbStats","find","killCursors",
+                        "listCollections","listIndexes","listSearchIndexes","planCacheRead"})
+DENIAL_CODES=("2","18","26","50","59","73","8000","other","missing")
+DENIAL_NAMES=("atlas","unauthorized","other","missing")
+DENIAL_SHAPES=("namespace","command","auth-other","other","missing")
+DENIAL_PHASES=frozenset(f"mongo-denial-{c}-{n}-{s}" for c in DENIAL_CODES
+                        for n in DENIAL_NAMES for s in DENIAL_SHAPES)
+
+
+class ScopeDenialBlocked(pkg.Blocked):
+    def __init__(self,phase):
+        super().__init__("backup-scope-denial-unverified")
+        self.phase=phase if phase in DENIAL_PHASES else "mongo-scope-denial-unverified"
+
+
+def denial_shape(exc,database,collection):
+    # Only a finite projection can leave the host; never emit the error text,
+    # namespace, user, command payload, or arbitrary error code/codename.
+    details=exc.details if isinstance(exc.details,dict) else {}
+    code=exc.code
+    code_class=str(code) if type(code) is int and str(code) in DENIAL_CODES else ("missing" if code is None else "other")
+    name=details.get("codeName")
+    name_class={"AtlasError":"atlas","Unauthorized":"unauthorized"}.get(name,"other") if isinstance(name,str) else "missing"
+    msg=details.get("errmsg")
+    namespace=f"user is not allowed to do action [find] on [{database}.{collection}]"
+    command=f'(Unauthorized) not authorized on {database} to execute command {{ find: "{collection}",'
+    if not isinstance(msg,str):shape="missing"
+    elif msg==namespace:shape="namespace"
+    elif msg.startswith(command):shape="command"
+    elif msg.startswith(("(Unauthorized)", "not authorized on ", "user is not allowed to do action [")):shape="auth-other"
+    else:shape="other"
+    return code_class,name_class,shape
+
+
 def denied(client, database, collection):
     try:
         client[database][collection].find_one({}, projection={"_id": 1})
     except OperationFailure as exc:
-        # Atlas shared tiers may wrap a real Unauthorized response as AtlasError
-        # 8000. Admit only the exact denial of this foreign find command, not
-        # generic 8000 errors, timeouts, missing namespaces, or successful reads.
-        details = exc.details
-        prefix = f'(Unauthorized) not authorized on {database} to execute command {{ find: "{collection}",'
-        atlas_denied = (exc.code == 8000 and isinstance(details, dict)
-                        and details.get("code") == 8000
-                        and details.get("codeName") == "AtlasError"
-                        and isinstance(details.get("errmsg"), str)
-                        and details["errmsg"].startswith(prefix))
-        if exc.code != 13 and not atlas_denied:
-            raise pkg.Blocked("backup-scope-denial-unverified") from None
+        # Atlas also reports the exact denied action and namespace, rather than
+        # the MongoDB command string. Both are explicit denials of this request.
+        code,name,shape=denial_shape(exc,database,collection)
+        details=exc.details if isinstance(exc.details,dict) else {}
+        atlas_denied=(exc.code==8000 and details.get("code")==8000
+                      and name=="atlas" and shape in ("namespace","command"))
+        if exc.code!=13 and not atlas_denied:
+            # Successful reads, unrelated namespaces, and generic provider
+            # failures remain blocked even when the effective role is correct.
+            raise ScopeDenialBlocked(f"mongo-denial-{code}-{name}-{shape}") from None
         return
     raise pkg.Blocked("backup-principal-too-broad")
 
 
+def effective_read_privileges(auth,database):
+    privileges=auth.get("authenticatedUserPrivileges")
+    require(isinstance(privileges,list) and bool(privileges),"backup-effective-privileges-unverified")
+    find=False
+    for privilege in privileges:
+        require(isinstance(privilege,dict),"backup-effective-privileges-unverified")
+        resource,actions=privilege.get("resource"),privilege.get("actions")
+        require(isinstance(resource,dict) and isinstance(actions,list) and bool(actions)
+                and all(isinstance(a,str) for a in actions),"backup-effective-privileges-unverified")
+        require(resource.get("db")==database and isinstance(resource.get("collection"),str)
+                and not resource.get("anyResource") and not resource.get("cluster")
+                and set(resource)<={"db","collection","anyResource","cluster"} and set(actions)<=READ_ACTIONS,
+                "backup-effective-privileges-broad")
+        find=find or (resource["collection"]=="" and "find" in actions)
+    require(find,"backup-effective-privileges-unverified")
+
+
 def exact_reader(client, database):
     """Require a dedicated, database-bound read principal, not runtime readWrite."""
-    auth = client.admin.command("connectionStatus").get("authInfo", {})
-    users, roles = auth.get("authenticatedUsers"), auth.get("authenticatedUserRoles")
-    require(isinstance(users, list) and len(users) == 1
-            and isinstance(users[0], dict) and users[0].get("db") == "admin"
-            and roles == [{"role": "read", "db": database}], "backup-reader-role-unverified")
-    denied(client, FOREIGN_DB, "probe")
+    auth=client.admin.command("connectionStatus",showPrivileges=True).get("authInfo",{})
+    users,roles=auth.get("authenticatedUsers"),auth.get("authenticatedUserRoles")
+    require(isinstance(users,list) and len(users)==1
+            and isinstance(users[0],dict) and users[0].get("db")=="admin"
+            and roles==[{"role":"read","db":database}],"backup-reader-role-unverified")
+    # Same effective-resource scope check as the staging Identity role verifier,
+    # strengthened with the built-in read action allowlist and positive find.
+    effective_read_privileges(auth,database)
+    denied(client,FOREIGN_DB,"probe")
 
 
 def capture(client, tx):
