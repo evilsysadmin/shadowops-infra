@@ -479,11 +479,143 @@ def observe(sdk,config):
             'reported_request_meter':request_usage(sdk,config),'instance_principal_verified':False,'writes':0,'allocation_performed':False}
 
 
+# Read-only control-plane diagnosis when the installed host refuses backup
+# custody. Never read a secret bundle or export an Audit event. Keep this
+# separate from admission/cost proofs, which must not depend on audit latency.
+VAULT_DIAG_NAMES = ("shadowops-tactical-staging-runtime-env", "shadowops-tactical-staging-backup-reader")
+VAULT_DIAG_STATES = frozenset({"present-active", "absent", "unverified"})
+VAULT_LOOKUP_STATES = frozenset({"not-observed", "mixed-status", "unverified", "http-200", "http-401", "http-403", "http-404"})
+VAULT_POLICY_STATES = frozenset({"exact-dedicated-reference", "other-reference", "none-observed", "unverified"})
+
+
+def vault_secret_metadata(client, staging, vault, name):
+    rows=complete(client.list_secrets(staging,vault_id=vault,name=name,limit=2),2)
+    require(len(rows)<=1)
+    if not rows:return "absent",None
+    row=rows[0]
+    require(row.secret_name==name and row.vault_id==vault and row.compartment_id==staging
+            and row.lifecycle_state=="ACTIVE" and isinstance(row.id,str)
+            and re.fullmatch(r"ocid1\.vaultsecret\.oc1\.[A-Za-z0-9._-]{10,200}",row.id))
+    return "present-active",row.id
+
+
+def vault_lookup_states(events, instance, names, ids):
+    """Only exact instance and exact named secret retrieval events qualify."""
+    found={name:set() for name in names}
+    for event in events:
+        d=event.data
+        if (d is None or d.event_name not in ("GetSecretBundleByName","GetSecretBundle")
+                or d.identity is None or d.identity.principal_id!=instance
+                or d.request is None or d.request.action!="GET" or d.response is None):continue
+        params=d.request.parameters
+        if not isinstance(params,dict):params={}
+        key=params.get("secretName",params.get("secret_name"))
+        if isinstance(key,list) and len(key)==1:key=key[0]
+        for name in names:
+            if key is not None and key!=name:continue
+            if key!=name and d.resource_name!=name and not (ids[name] is not None and d.resource_id==ids[name]):continue
+            status=d.response.status
+            status=str(status) if type(status) in (str,int) else ""
+            label="http-"+status
+            found[name].add(label if label in VAULT_LOOKUP_STATES else "unverified")
+    return {name:next(iter(value)) if len(value)==1 else "mixed-status" if value else "not-observed"
+            for name,value in found.items()}
+
+
+def vault_policy_reference(identity,root,staging,instance,name,secret_id):
+    """Report references, not an IAM evaluator or proof of effective access."""
+    groups=complete(identity.list_dynamic_groups(root,name=GROUP,limit=2),2)
+    require(len(groups)==1)
+    shape,group=authoritative_group(identity,groups[0],root,instance)
+    require(shape=="exact" and group is not None)
+    chain=[staging]
+    while chain[-1]!=root:
+        require(len(chain)<=16)
+        row=identity.get_compartment(chain[-1]).data
+        require(row.id==chain[-1] and row.lifecycle_state=="ACTIVE" and ID.fullmatch(row.compartment_id)
+                and row.compartment_id not in chain)
+        chain.append(row.compartment_id)
+    exact=False;other=False
+    for compartment in chain:
+        for row in complete(identity.list_policies(compartment,limit=101),100):
+            require(row.compartment_id==compartment and isinstance(row.statements,list) and len(row.statements)<=200)
+            if row.lifecycle_state!="ACTIVE":
+                require(row.lifecycle_state in ("DELETED","INACTIVE"));continue
+            for statement in row.statements:
+                require(isinstance(statement,str) and 0<len(statement)<=8192)
+                normalized=" ".join(statement.lower().split())
+                if not re.match(r"(?:allow|admit) (?:dynamic-group|any-user|any-group) ",normalized):continue
+                if not (re.search(r"\b(?:secret-bundles|secret-family|all-resources|secret_bundle_read)\b",normalized)):continue
+                # The only positively identified dedicated reference is a
+                # single exact secret condition for the reviewed A1 group.
+                names=(name,secret_id) if secret_id else (name,)
+                if any(re.fullmatch(r"allow dynamic-group id "+re.escape(group.id.lower())+
+                    r" to read secret-bundles in compartment id "+re.escape(staging.lower())+
+                    r" where target\.secret\."+kind+r"\s*=\s*'"+re.escape(value.lower())+r"'",normalized)
+                    for kind,value in zip(("name","id"),names)):
+                    exact=True
+                elif any(value.lower() in normalized for value in names):other=True
+    return "exact-dedicated-reference" if exact else "other-reference" if other else "none-observed"
+
+
+def bounded_audit_events(client,staging,start,end):
+    # Audit SDK ListEvents supports page, not limit. Bound pagination locally.
+    events=[];seen=set();kwargs={}
+    for _ in range(4):
+        reply=client.list_events(staging,start,end,**kwargs)
+        require(isinstance(reply.data,list) and len(events)+len(reply.data)<=1000)
+        events.extend(reply.data)
+        page=reply.headers.get("opc-next-page")
+        if not page:return events
+        require(isinstance(page,str) and 0<len(page)<=4096 and page not in seen)
+        seen.add(page);kwargs={"page":page}
+    raise Blocked("audit-observation-incomplete")
+
+
+def vault_diagnostics(sdk,config,*,now=None):
+    """Fixed staging credential metadata and bounded recent Audit projection.
+
+    No secret content, policy text, IDs, logs, or exception messages returned.
+    A missing audit event or policy reference never proves absence of access.
+    """
+    result={"runtime_secret":"unverified","backup_secret":"unverified",
+            "runtime_lookup":"unverified","backup_lookup":"unverified","backup_policy_reference":"unverified"}
+    try:
+        require(config.get("region")==control.DEFAULT_REGION)
+        staging,instance=control.resolve_existing_host(sdk,config)
+        require(ID.fullmatch(staging) and INSTANCE_ID.fullmatch(instance))
+        vault_rows=complete(sdk.key_management.KmsVaultClient(config).list_vaults(staging,limit=32),32)
+        found=[row for row in vault_rows if row.display_name==control.COMPARTMENT and row.lifecycle_state=="ACTIVE"]
+        require(len(found)==1 and found[0].compartment_id==staging)
+        vault=found[0].id
+        require(isinstance(vault,str) and re.fullmatch(r"ocid1\.vault\.oc1\.[A-Za-z0-9._-]{10,200}",vault))
+        client=sdk.vault.VaultsClient(config)
+        ids={}
+        for label,name in zip(("runtime","backup"),VAULT_DIAG_NAMES):
+            try:result[label+"_secret"],ids[name]=vault_secret_metadata(client,staging,vault,name)
+            except Exception:ids[name]=None
+        try:
+            result["backup_policy_reference"]=vault_policy_reference(sdk.identity.IdentityClient(config),
+                config["tenancy"],staging,instance,VAULT_DIAG_NAMES[1],ids[VAULT_DIAG_NAMES[1]])
+        except Exception:pass
+        try:
+            finish=now or dt.datetime.now(dt.timezone.utc)
+            audit=sdk.audit.AuditClient(config,timeout=(5,20),retry_strategy=sdk.retry.NoneRetryStrategy())
+            events=bounded_audit_events(audit,staging,finish-dt.timedelta(minutes=90),finish)
+            lookup=vault_lookup_states(events,instance,VAULT_DIAG_NAMES,ids)
+            for label,name in zip(("runtime","backup"),VAULT_DIAG_NAMES):result[label+"_lookup"]=lookup[name]
+        except Exception:pass
+    except Exception:pass
+    return result
+
+
 def run(env,sdk,*,admit=dispatch.admit_exact_main_owner_request,observe_fn=observe):
     def fence():
         return admit(env,dt.datetime.now(dt.timezone.utc),operation=OPERATION)
     before=fence()
-    result=observe_fn(sdk,control.config_from_env(sdk,env))
+    config=control.config_from_env(sdk,env)
+    result=observe_fn(sdk,config)
+    result["vault_diagnostics"]=vault_diagnostics(sdk,config)
     require(fence()==before)
     return result
 
@@ -506,6 +638,11 @@ def main():
                 'iam_scope':next((x for x in SCOPE_RESULTS if value['iam_scope']==x),'unverified'),
                 'reported_request_meter':next((x for x in METER_RESULTS if value['reported_request_meter']==x),'unverified'),
                 'instance_principal_verified':False,'writes':0,'allocation_performed':False}
+        diag=value['vault_diagnostics']
+        public['vault_diagnostics']={key:next((state for state in allowed if diag[key]==state),'unverified')
+            for key,allowed in (("runtime_secret",VAULT_DIAG_STATES),("backup_secret",VAULT_DIAG_STATES),
+            ("runtime_lookup",VAULT_LOOKUP_STATES),("backup_lookup",VAULT_LOOKUP_STATES),
+            ("backup_policy_reference",VAULT_POLICY_STATES))}
         print('REGISTERED_STORAGE_INVENTORY '+json.dumps(public,sort_keys=True))
         return 0
     except Exception:
