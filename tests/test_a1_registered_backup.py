@@ -86,4 +86,33 @@ class BackupTest(unittest.TestCase):
         client[backup.FOREIGN_DB]["probe"].find_one.side_effect=None
         with self.assertRaises(pkg.Blocked):backup.capture(client,self.tx)
 
+    def test_atlas_scope_denial_exact_and_fail_closed(self):
+        client=MagicMock()
+        foreign=client[backup.FOREIGN_DB]["probe"].find_one
+        msg=f'(Unauthorized) not authorized on {backup.FOREIGN_DB} to execute command {{ find: "probe", filter: {{}} }}'
+        detail={"code":8000,"codeName":"AtlasError","errmsg":msg}
+        foreign.side_effect=OperationFailure(msg,code=8000,details=detail)
+        backup.denied(client,backup.FOREIGN_DB,"probe")
+        foreign.assert_called_once_with({},projection={"_id":1})
+        for altered in (
+            {**detail,"errmsg":"(Unauthorized) generic failure"},
+            {**detail,"errmsg":msg.replace(backup.FOREIGN_DB,"some-other-db")},
+            {**detail,"errmsg":msg.replace('"probe"','"other"')},
+            {**detail,"errmsg":msg.replace('find:', 'insert:')},
+            {**detail,"errmsg":msg.replace('(Unauthorized)', '(NamespaceNotFound)')},
+            {**detail,"codeName":"Other"},
+            {**detail,"code":26},
+            {**detail,"errmsg":None},
+        ):
+            foreign.side_effect=OperationFailure("fixture",code=8000,details=altered)
+            with self.assertRaisesRegex(pkg.Blocked,"^backup-scope-denial-unverified$"):
+                backup.denied(client,backup.FOREIGN_DB,"probe")
+        foreign.side_effect=OperationFailure("fixture",code=26)
+        with self.assertRaisesRegex(pkg.Blocked,"^backup-scope-denial-unverified$"):
+            backup.denied(client,backup.FOREIGN_DB,"probe")
+        foreign.side_effect=None
+        foreign.return_value=None
+        with self.assertRaisesRegex(pkg.Blocked,"^backup-principal-too-broad$"):
+            backup.denied(client,backup.FOREIGN_DB,"probe")
+
 if __name__=="__main__":unittest.main()

@@ -92,7 +92,18 @@ def denied(client, database, collection):
     try:
         client[database][collection].find_one({}, projection={"_id": 1})
     except OperationFailure as exc:
-        require(exc.code == 13, "backup-scope-denial-unverified")
+        # Atlas shared tiers may wrap a real Unauthorized response as AtlasError
+        # 8000. Admit only the exact denial of this foreign find command, not
+        # generic 8000 errors, timeouts, missing namespaces, or successful reads.
+        details = exc.details
+        prefix = f'(Unauthorized) not authorized on {database} to execute command {{ find: "{collection}",'
+        atlas_denied = (exc.code == 8000 and isinstance(details, dict)
+                        and details.get("code") == 8000
+                        and details.get("codeName") == "AtlasError"
+                        and isinstance(details.get("errmsg"), str)
+                        and details["errmsg"].startswith(prefix))
+        if exc.code != 13 and not atlas_denied:
+            raise pkg.Blocked("backup-scope-denial-unverified") from None
         return
     raise pkg.Blocked("backup-principal-too-broad")
 

@@ -78,7 +78,8 @@ def observe(project,root,tx,*,read_private=host.read_private,mongo=MongoClient,
             if getattr(exc,"code",None)==18:phase="mongo-authentication"
             elif isinstance(exc,pkg.Blocked):
                 if str(exc)=="backup-reader-role-unverified":phase="mongo-role"
-                elif str(exc) in ("backup-principal-too-broad","backup-scope-denial-unverified"):phase="mongo-scope"
+                elif str(exc)=="backup-principal-too-broad":phase="mongo-scope-broad"
+                elif str(exc)=="backup-scope-denial-unverified":phase="mongo-scope-denial-unverified"
     image=cache()
     require(image in ("cached","absent","unverified"))
     return {"local_checkpoint":local_checkpoint(tx,state=state,uid=uid),
