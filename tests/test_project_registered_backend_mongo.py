@@ -232,6 +232,72 @@ class AdmissionTests(unittest.TestCase):
             proof.return_value="backend-inputs-changed"
             with self.assertRaises(m.MongoBlocked):m.admitted(env,now=NOW,call=call(comment),backup=True,inspection=True)
 
+    def test_only_tactical_backup_create_admits_compatible_frontend_advances(self):
+        env,issue,comment,repo=self.fixture()
+        env.update(PROJECT="tactical-shadowops",CONFIRM=m.BACKUP_CONFIRM)
+        repo["full_name"]="evilsysadmin/tactical-shadowops"
+        comment["body"]=f"/shadowops staging backend-backup-prepare tactical-shadowops {INFRA} {SOURCE}"
+        def call(heads,row=comment):
+            return Mock(side_effect=[issue,row,{"object":{"sha":INFRA}},repo]+[{"object":{"sha":h}} for h in heads])
+        with patch.object(m,"PROJECT","tactical-shadowops"),patch.object(m,"review",return_value={"source_repository_id":repo["id"]}),patch.object(m,"backup_source_equivalent",return_value=True) as proof:
+            self.assertEqual(m.admitted(env,now=NOW,call=call(["c"*40,"d"*40,"d"*40]),backup=True),("456",INFRA,SOURCE))
+            self.assertEqual([x.args[1] for x in proof.call_args_list],["c"*40,"d"*40])
+            with self.assertRaises(m.MongoBlocked):m.admitted(env,now=NOW,call=call(["c"*40,"d"*40,"e"*40,"f"*40]),backup=True)
+            proof.return_value=False
+            with self.assertRaises(m.MongoBlocked):m.admitted(env,now=NOW,call=call(["c"*40]),backup=True)
+            proof.reset_mock()
+            legacy={**env,"CONFIRM":m.CONFIRM}
+            legacy_comment={**comment,"body":comment["body"].replace("backend-backup-prepare","backend-mongo-prepare")}
+            with self.assertRaises(m.MongoBlocked):m.admitted(legacy,now=NOW,call=call(["c"*40],legacy_comment))
+            proof.assert_not_called()
+        env,issue,comment,repo=self.fixture()
+        env["CONFIRM"]=m.BACKUP_CONFIRM
+        comment["body"]=f"/shadowops staging backend-backup-prepare {m.PROJECT} {INFRA} {SOURCE}"
+        with patch.object(m,"backup_source_equivalent",return_value=True) as proof:
+            with self.assertRaises(m.MongoBlocked):
+                m.admitted(env,now=NOW,call=Mock(side_effect=[issue,comment,{"object":{"sha":INFRA}},repo,{"object":{"sha":"c"*40}}]),backup=True)
+            proof.assert_not_called()
+
+    def test_hosted_backup_source_proof_uses_fixed_authenticated_routes(self):
+        import base64,hashlib
+        from a1_registered_release_adapter import TACTICAL_INPUTS, TACTICAL_BUILD_RECIPE
+        import a1_registered_release_adapter as adapter
+        head="c"*40
+        repo="repos/evilsysadmin/tactical-shadowops"
+        recipes={name:name.encode() for name in TACTICAL_BUILD_RECIPE}
+        hashes={name:hashlib.sha256(raw).hexdigest() for name,raw in recipes.items()}
+        paths=sorted(TACTICAL_INPUTS)
+        tree=[{"path":name,"mode":"040000" if name=="server" else "100644",
+               "type":"tree" if name=="server" else "blob","sha":f"{i+1:040x}"} for i,name in enumerate(paths)]
+        compare={"status":"ahead","behind_by":0,"ahead_by":4,"total_commits":4,
+                 "base_commit":{"sha":SOURCE},"merge_base_commit":{"sha":SOURCE}}
+        def route(**kwargs):
+            changed=copy.deepcopy(tree)
+            if kwargs.get("modified"):
+                next(row for row in changed if row["path"]=="server")["sha"]="e"*40
+            if kwargs.get("attributes"):
+                changed.append({"path":".gitattributes","mode":"100644","type":"blob","sha":"e"*40})
+            cases={repo+"/compare/"+SOURCE+"..."+head+"?per_page=1":
+                   {**compare,"ahead_by":101,"total_commits":101} if kwargs.get("too_old") else
+                   {**compare,"merge_base_commit":{"sha":"e"*40}} if kwargs.get("nonancestor") else compare,
+                   repo+"/git/trees/"+SOURCE+"?recursive=1":{"tree":tree,"truncated":False},
+                   repo+"/git/trees/"+head+"?recursive=1":{"tree":changed,"truncated":bool(kwargs.get("truncated"))}}
+            for name,raw in recipes.items():
+                actual=b"changed" if kwargs.get("recipe") else raw
+                cases[repo+"/contents/"+name+"?ref="+SOURCE]={"type":"file","path":name,"encoding":"base64",
+                    "content":base64.b64encode(actual).decode(),"size":len(actual)}
+            return Mock(side_effect=lambda path:cases[path])
+        with patch.object(m,"PROJECT","tactical-shadowops"),patch.object(adapter,"TACTICAL_BUILD_RECIPE",hashes):
+            good=route()
+            self.assertTrue(m.backup_source_equivalent(SOURCE,head,good))
+            self.assertEqual(good.call_count,5)
+            self.assertTrue(m.backup_source_equivalent(SOURCE,head,good))
+            self.assertEqual(good.call_count,5)  # immutable proof cache, not a main-ref cache
+            for key in ("modified","attributes","too_old","nonancestor","truncated","recipe"):
+                with self.subTest(key=key):
+                    self.assertFalse(m.backup_source_equivalent(SOURCE,head,route(**{key:True})))
+        m.backup_source_equivalent.cache_clear()
+
     def test_vault_name_and_tag_isolation(self):
         self.assertEqual(m.GameMongoVault.name,"shadowops-tactics-staging-mongo-candidate")
         self.assertNotEqual(m.GameMongoVault.name,m.CandidateVault.name)

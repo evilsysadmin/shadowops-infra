@@ -5,7 +5,9 @@ The only admitted project is a reviewed registered backend. This is not a
 deployment, DNS operation, database migration or effective-privilege proof.
 No existing Mongo principal is rotated, adopted, deleted or reassigned.
 """
+import base64
 import datetime as dt
+from functools import lru_cache
 import hmac
 import json
 import os
@@ -247,6 +249,46 @@ def ensure(client,project_id,anchors,store,*,fence,project=PROJECT,root=onboardi
             "effective_privileges_verified":False,"deployment_authorized":False}
 
 
+@lru_cache(maxsize=32)
+def backup_source_equivalent(source, head, call):
+    """Hosted-only immutable proof for the Tactical backup metadata operation.
+
+    Reuse the installed release adapter's exact build recipe and bounded tree
+    proof, but use the existing workflow token via fixed read-only GitHub routes.
+    The cache contains only immutable source/head evidence for this process.
+    Every admission independently re-reads current main; this is not a deploy grant.
+    """
+    from a1_registered_release_adapter import tactical_backend_equivalent, TACTICAL_BUILD_RECIPE
+    require(PROJECT=="tactical-shadowops" and dispatch.SHA.fullmatch(source)
+            and dispatch.SHA.fullmatch(head) and source!=head)
+    repo="repos/evilsysadmin/tactical-shadowops"
+    api="https://api.github.com/"+repo
+    raw="https://raw.githubusercontent.com/evilsysadmin/tactical-shadowops/"+source+"/"
+    routes={api+"/compare/"+source+"..."+head+"?per_page=1",
+            api+"/git/trees/"+source+"?recursive=1",api+"/git/trees/"+head+"?recursive=1"}
+    def get(url,limit):
+        require(type(limit) is int and limit in (65536,2*1024*1024))
+        if url in routes:
+            require(limit==2*1024*1024)
+            data=json.dumps(call(url.removeprefix("https://api.github.com/")),
+                            separators=(",",":")).encode()
+        elif url.startswith(raw) and url.removeprefix(raw) in TACTICAL_BUILD_RECIPE:
+            require(limit==65536)
+            path=url.removeprefix(raw)
+            row=call(repo+"/contents/"+path+"?ref="+source)
+            require(isinstance(row,dict) and row.get("type")=="file" and row.get("path")==path
+                    and row.get("encoding")=="base64" and type(row.get("size")) is int
+                    and 0<row["size"]<=limit and isinstance(row.get("content"),str)
+                    and len(row["content"])<=2*limit)
+            data=base64.b64decode(row["content"].replace("\n",""),validate=True)
+            require(len(data)==row["size"])
+        else:
+            raise MongoBlocked("backup source evidence route not admitted")
+        require(0<len(data)<=limit)
+        return data
+    return tactical_backend_equivalent(backend.target(PROJECT),source,head,get=get)
+
+
 def admitted(env,*,now=None,call=dispatch.gh,backup=False,inspection=False):
     require(type(backup) is bool and type(inspection) is bool and (not inspection or backup))
     require(not inspection or PROJECT=="tactical-shadowops")
@@ -274,11 +316,24 @@ def admitted(env,*,now=None,call=dispatch.gh,backup=False,inspection=False):
     require(repo.get("id")==review(PROJECT)["source_repository_id"] and repo.get("full_name")=="evilsysadmin/"+PROJECT
             and repo.get("default_branch")=="main" and repo.get("private") is False)
     head=call("repos/evilsysadmin/"+PROJECT+"/git/ref/heads/main")["object"]["sha"]
-    # Read-only metadata inspection can tolerate reviewed frontend-only movement;
-    # creation and all legacy mutation paths still require exact main.
-    if inspection and head!=source:
-        require(plan.lineage.classify(PROJECT,source,head,call)=="backend-compatible-ancestor"
-                and call("repos/evilsysadmin/"+PROJECT+"/git/ref/heads/main")["object"]["sha"]==head)
+    # Only the dedicated Tactical backup principal/key preparation may use
+    # the strict signed-backend-compatible proof. Legacy mutation paths and
+    # every other project retain exact source. No provider write is authorized
+    # by this proof alone; operate still requires the exact signed image.
+    if backup and PROJECT=="tactical-shadowops" and head!=source:
+        for _ in range(3):
+            if head==source:
+                break
+            if inspection:
+                require(plan.lineage.classify(PROJECT,source,head,call)=="backend-compatible-ancestor")
+            else:
+                require(backup_source_equivalent(source,head,call))
+            observed=call("repos/evilsysadmin/"+PROJECT+"/git/ref/heads/main")["object"]["sha"]
+            if observed==head:
+                break
+            head=observed
+        else:
+            require(False)
     else:
         require(head==source)
     return request,infra,source
