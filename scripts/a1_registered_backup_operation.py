@@ -90,10 +90,14 @@ def observe(project,root,tx,*,read_private=host.read_private,mongo=MongoClient,
 
 
 class BackupOperation:
-    def __init__(self, *, restore_isolated, object_client, compartment, budget, no_retry,
+    def __init__(self, *, restore_isolated, object_client, compartment=None, budget, no_retry, compartment_reader=None,
                  now=lambda:datetime.now(timezone.utc), read_private=host.read_private,
                  mongo=MongoClient, state=STATE, uid=0):
-        self.restore, self.client, self.compartment = restore_isolated, object_client, compartment
+        # The installed launcher's legacy compartment callback is retained
+        # only for ABI compatibility. Always use the same verified scalar
+        # metadata contract as the custody preflight; no fallback to it.
+        self.restore, self.client = restore_isolated, object_client
+        self.compartment = host.imds_compartment if compartment_reader is None else compartment_reader
         self.budget, self.retry, self.now = budget, no_retry, now
         self.private, self.mongo, self.state, self.uid = read_private, mongo, state, uid
 
