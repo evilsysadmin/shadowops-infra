@@ -234,6 +234,32 @@ def operate(env, sdk, *, admit=mongo.admitted, image=mongo.plan.image_observatio
             "image_digest": candidate["digest"]}
 
 
+def public_receipt(result, env):
+    """Emit only reviewed public metadata, never serialize a provider result."""
+    inspection=env.get("CONFIRM")==mongo.BACKUP_INSPECT_CONFIRM
+    states=("absent","metadata-exact") if inspection else ("created","preserved")
+    state=next((v for v in states if result.get("vault_custody")==v),None)
+    principals=("not-observed","absent","read-metadata-exact") if inspection else ("read-metadata-exact",)
+    principal=next((v for v in principals if result.get("principal")==v),None)
+    writes=next((v for v in (0,1,2) if type(result.get("writes")) is int and result["writes"]==v),None)
+    b.require(state is not None and principal is not None and writes is not None
+              and (not inspection or writes==0))
+    request,infra,source=(env.get(k,"") for k in ("REQUEST_ID","INFRA_SHA","SOURCE_SHA"))
+    b.require(mongo.dispatch.NUMBER.fullmatch(request) and mongo.dispatch.SHA.fullmatch(infra)
+              and mongo.dispatch.SHA.fullmatch(source) and result.get("request_id")==request
+              and result.get("infra_sha")==infra and result.get("source_sha")==source)
+    project=next((v for v in ("tactical-shadowops","tactics-of-matthias") if env.get("PROJECT")==v),None)
+    b.require(project==result.get("project") and project is not None
+              and result.get("environment")=="staging"
+              and all(result.get(k) is False for k in ("existing_assignments_changed","effective_privileges_verified","backup_verified","deployment_authorized")))
+    digest=result.get("image_digest","")
+    b.require(isinstance(digest,str) and mongo.backend.DIGEST.fullmatch(digest))
+    return {"project":project,"environment":"staging","vault_custody":state,"principal":principal,
+            "writes":writes,"request_id":request,"infra_sha":infra,"source_sha":source,
+            "image_digest":digest,"existing_assignments_changed":False,"effective_privileges_verified":False,
+            "backup_verified":False,"deployment_authorized":False}
+
+
 if __name__ == "__main__":
     import os
     import json
@@ -242,7 +268,7 @@ if __name__ == "__main__":
         import oci
         marker=("REGISTERED_BACKUP_READER_OBSERVED " if os.environ.get("CONFIRM")==mongo.BACKUP_INSPECT_CONFIRM
                 else "REGISTERED_BACKUP_READER_PREPARED ")
-        print(marker + json.dumps(operate(os.environ, oci), sort_keys=True))
+        print(marker + json.dumps(public_receipt(operate(os.environ, oci),os.environ), sort_keys=True))
     except mongo.PhaseBlocked as exc:
         # Only fixed classifications, never provider text or private values.
         allowed={"backup-owner-source-admission","backup-staging-configuration","backup-signed-image",
@@ -251,7 +277,7 @@ if __name__ == "__main__":
                  "backup-atlas-recheck","backup-runtime-recheck","backup-vault-recheck","backup-user-recheck",
                  "mongo-atlas-binding","mongo-vault-read","mongo-bundle-admission","mongo-user-metadata",
                  "mongo-atlas-recheck","mongo-vault-recheck"}
-        print("REGISTERED_BACKUP_READER_BLOCKED phase="+(str(exc) if str(exc) in allowed else "unverified"),
+        print("REGISTERED_BACKUP_READER_BLOCKED phase="+next((name for name in sorted(allowed) if name==str(exc)),"unverified"),
               file=sys.stderr)
         raise SystemExit(1)
     except Exception:

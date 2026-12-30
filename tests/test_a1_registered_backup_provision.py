@@ -195,6 +195,21 @@ class TestBackupPrincipal(unittest.TestCase):
         self.assertEqual(store.writes,0)
         self.assertTrue(all(m=="GET" for m,_ in atlas.calls))
 
+    def test_public_receipt_projects_only_validated_metadata(self):
+        env={"CONFIRM":p.mongo.BACKUP_INSPECT_CONFIRM,"PROJECT":"tactical-shadowops",
+             "REQUEST_ID":"456","INFRA_SHA":"a"*40,"SOURCE_SHA":"b"*40}
+        result={"project":"tactical-shadowops","environment":"staging","vault_custody":"metadata-exact",
+                "principal":"absent","writes":0,"request_id":"456","infra_sha":"a"*40,"source_sha":"b"*40,
+                "image_digest":"sha256:"+"c"*64,"existing_assignments_changed":False,
+                "effective_privileges_verified":False,"backup_verified":False,"deployment_authorized":False,
+                "password":"must-not-be-emitted","nested":{"encryption_key":"private"}}
+        receipt=p.public_receipt(result,env)
+        self.assertNotIn("must-not-be-emitted",str(receipt))
+        self.assertNotIn("nested",receipt)
+        self.assertEqual(receipt["principal"],"absent")
+        for k,v in (("image_digest","sensitive"),("principal","arbitrary"),("writes",1),("infra_sha","d"*40)):
+            with self.assertRaises(pkg.Blocked):p.public_receipt({**result,k:v},env)
+
     def test_host_reader_exact_name_and_runtime_binding(self):
         project="tactical-shadowops";store,atlas,runtime=self.fixture(project)
         self.ensure(project,store,atlas,runtime)
