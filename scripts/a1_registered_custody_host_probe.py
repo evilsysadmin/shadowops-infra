@@ -10,12 +10,13 @@ import staging_dispatch as dispatch
 
 OPERATION="a1-staging-backup-access"
 MARKER="REGISTERED_BACKUP_INSTANCE_ACCESS_OK bucket_private=true retention_days=8 empty=true object_writes=0"
-PHASES=("nonroot","metadata","sdk","signer","namespace","bucket","par","retention","objects")
+PHASES=("nonroot","metadata","metadata-envelope","metadata-identity","sdk","signer","namespace","bucket","par","retention","retention-id","retention-time","objects")
 STATUS=("unverified","400","401","403","404","409","422","429","500","502","503","504")
 COMMAND=r"""#!/bin/bash
 set -eu
 exec /opt/shadowops/registered-runtime-venv/bin/python -I -B - <<'PYTHON'
-import os,sys,json,logging,http.client,re
+import os,sys,json,logging,urllib.request,re
+from datetime import datetime
 logging.disable(logging.CRITICAL)
 P="nonroot"
 def req(ok):
@@ -26,20 +27,27 @@ def complete(reply,rows):
 try:
     req(os.geteuid()!=0)
     P="metadata"
-    c=http.client.HTTPConnection("169.254.169.254",timeout=3)
-    try:
-        c.request("GET","/opc/v2/instance/",headers={"Authorization":"Bearer Oracle"})
-        r=c.getresponse();req(r.status==200)
-        raw=r.read(16385);req(len(raw)<=16384)
-        comp=json.loads(raw)["compartmentId"]
-        req(isinstance(comp,str) and re.fullmatch(r"ocid1\.(compartment|tenancy)\.oc1\.[A-Za-z0-9._-]{10,200}",comp))
-    finally:c.close()
+    # Match the installed release control's IMDS request and bounds exactly.
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self,*args,**kwargs):return None
+    url="http://169.254.169.254/opc/v2/instance/"
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
+    with opener.open(urllib.request.Request(url,headers={"Authorization":"Bearer Oracle"}),timeout=3) as reply:
+        raw=reply.read(8193)
+        P="metadata-envelope"
+        req(reply.status==200 and len(raw)<=8192 and reply.geturl()==url)
+    P="metadata-identity"
+    value=json.loads(raw)
+    comp=value.get("compartmentId")
+    req(value.get("displayName")=="chess-studio-staging" and value.get("shape")=="VM.Standard.A1.Flex"
+        and isinstance(comp,str) and re.fullmatch(r"ocid1\.compartment\.oc1\.[A-Za-z0-9._-]{10,200}",comp))
     P="sdk"
     import oci
     req(oci.__version__=="2.185.2")
     P="signer"
     signer=oci.auth.signers.InstancePrincipalsSecurityTokenSigner()
-    client=oci.object_storage.ObjectStorageClient({},signer=signer,timeout=(5,10),
+    req(signer.region=="eu-frankfurt-1")
+    client=oci.object_storage.ObjectStorageClient({"region":"eu-frankfurt-1"},signer=signer,timeout=(5,20),
         retry_strategy=oci.retry.NoneRetryStrategy())
     P="namespace"
     namespace=client.get_namespace().data
@@ -63,6 +71,10 @@ try:
     req(len(rules)==1 and rules[0].display_name=="registered-staging-seven-day-restore" and
         type(rules[0].duration.time_amount) is int and rules[0].duration.time_amount==8 and
         rules[0].duration.time_unit=="DAYS" and rules[0].time_rule_locked is None)
+    P="retention-id"
+    req(isinstance(rules[0].id,str) and 0<len(rules[0].id)<=256)
+    P="retention-time"
+    req(isinstance(rules[0].time_modified,datetime))
     P="objects"
     reply=client.list_objects(namespace,bucket,limit=1)
     req(complete(reply,reply.data.objects)==[] and not reply.data.next_start_with)
