@@ -54,6 +54,14 @@ class OperationTest(unittest.TestCase):
             row=op.observe(self.project,self.root,self.tx,read_private=self.private,mongo=self.mongo,
                            state=self.root,uid=os.geteuid(),cache=lambda:"absent")
         self.assertEqual(row["reader_phase"],"mongo-role")
+        for reason,phase in (("backup-principal-too-broad","mongo-scope-broad"),
+                             ("backup-scope-denial-unverified","mongo-scope-denial-unverified")):
+            with patch.object(backup,"exact_reader",side_effect=pkg.Blocked(reason)):
+                row=op.observe(self.project,self.root,self.tx,read_private=self.private,mongo=self.mongo,
+                               state=self.root,uid=os.geteuid(),cache=lambda:"absent")
+            self.assertEqual(row["reader_phase"],phase)
+            self.assertEqual(row["effective_reader"],"unverified")
+            self.assertEqual(self.store.puts,0)
 
     def test_restore_failure_has_finite_stage_and_no_remote_put(self):
         with patch.object(backup,"capture",return_value=backup.exact_rows(self.rows)):

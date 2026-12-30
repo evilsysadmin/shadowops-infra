@@ -18,7 +18,7 @@ PHASES=frozenset({"scope","vault-locator","instance-client","runtime-before-vali
 
 # Shared classification alphabet, imports no database or provider SDK.
 READER_PHASES=frozenset({"unverified","verified","mongo-connect-or-role","mongo-authentication",
-    "mongo-role","mongo-scope"}) | PHASES
+    "mongo-role","mongo-scope","mongo-scope-broad","mongo-scope-denial-unverified"}) | PHASES
 
 
 class ReadBlocked(pkg.Blocked):

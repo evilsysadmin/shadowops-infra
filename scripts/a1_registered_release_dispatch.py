@@ -38,7 +38,7 @@ HOST_STAGES=("budget-admission","request","predecessor","custody","signature","b
 
 # Keep old read-only receipts valid while the owner-reviewed controller rolls
 # forward. The new field accepts only a finite literal stage alphabet.
-READER_PHASES=frozenset({"unverified","verified","mongo-connect-or-role","mongo-authentication","mongo-role","mongo-scope",
+READER_PHASES=frozenset({"unverified","verified","mongo-connect-or-role","mongo-authentication","mongo-role","mongo-scope","mongo-scope-broad","mongo-scope-denial-unverified",
     "scope","vault-locator","instance-client","runtime-before-validate","backup-bind","runtime-after-validate","runtime-recheck",
     "runtime-before-read","backup-read","runtime-after-read"} |
     {f"{phase}-http-{status}" for phase in ("runtime-before-read","backup-read","runtime-after-read")
