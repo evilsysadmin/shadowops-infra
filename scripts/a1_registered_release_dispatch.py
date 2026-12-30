@@ -29,6 +29,9 @@ SHA=re.compile(r"[a-f0-9]{40}\Z")
 HEX=re.compile(r"[a-f0-9]{64}\Z")
 TERMINAL={"SUCCEEDED","FAILED","TIMED_OUT","CANCELED","EXPIRED"}
 OPERATION="a1-registered-release"
+DIRECT_WORKFLOW_REF=dispatch.REPO+"/.github/workflows/"+dispatch.REGISTERED_RELEASE_CONTROL_WORKFLOW+"@refs/heads/main"
+TRAIN_WORKFLOW_REF=dispatch.REPO+"/.github/workflows/"+dispatch.REGISTERED_TRAIN_WORKFLOW+"@refs/heads/main"
+DESCRIPTORS=Path(__file__).resolve().parents[1]/"config/a1-releases"
 # The root-side modules emit only these literal stages on failure.
 HOST_STAGES=("budget-admission","request","predecessor","custody","signature","backup",
              "backup-admission","backup-custody","backup-capture","backup-local-archive",
@@ -88,8 +91,24 @@ def admit(env,*,call=dispatch.gh,now=None):
     require(str(current["number"])==issue and current["state"]=="open" and "pull_request" not in current
         and current["author_association"]=="OWNER" and dispatch.owner(current["user"]))
     require(comment["id"]==int(request) and comment["author_association"]=="OWNER" and dispatch.owner(comment["user"])
-        and comment["created_at"]==comment["updated_at"] and comment["issue_url"]==f"https://api.github.com/{prefix}/issues/{issue}"
-        and comment["body"]==f"/shadowops staging {OPERATION} {infra} {operation}")
+        and comment["created_at"]==comment["updated_at"] and comment["issue_url"]==f"https://api.github.com/{prefix}/issues/{issue}")
+    train_tx,train_front=env.get("TRAIN_TRANSACTION",""),env.get("TRAIN_FRONTEND_SHA","")
+    train=dispatch.REGISTERED_TRAIN_INSPECT_COMMAND.fullmatch(comment["body"])
+    if train_tx or train_front:
+        require(train is not None and env.get("GITHUB_WORKFLOW_REF")==TRAIN_WORKFLOW_REF
+            and args in (["status"],["plan","registered-tactical"]))
+        train_infra,lane,transaction,frontend=train.groups()
+        require((train_infra,lane,transaction,frontend)==(infra,"registered-tactical",train_tx,train_front))
+        raw=(DESCRIPTORS/"registered-tactical.json").read_bytes()
+        require(0<len(raw)<=4096)
+        descriptor=json.loads(raw,object_pairs_hook=auth.pkg.unique)
+        require(set(descriptor)=={"schema","transaction"} and descriptor["schema"]==1)
+        tx=auth.gate.checked_transaction(descriptor["transaction"])
+        require(tx["id"]==transaction and tx["lane"]==lane)
+        require(call("repos/evilsysadmin/tactical-shadowops/git/ref/heads/main")["object"]["sha"]==frontend)
+    else:
+        require(train is None and env.get("GITHUB_WORKFLOW_REF")==DIRECT_WORKFLOW_REF
+            and comment["body"]==f"/shadowops staging {OPERATION} {infra} {operation}")
     instant=now or dt.datetime.now(dt.timezone.utc)
     require(dt.timedelta(0)<=instant-journal.moment(comment["created_at"])<=dt.timedelta(hours=1))
     require(call(prefix+"/git/ref/heads/main")["object"]["sha"]==infra,"infra-superseded")
@@ -221,6 +240,24 @@ def invoke(sdk,config,request,infra,args,wrapper_sha,*,fence,pause=time.sleep,cl
     raise Blocked("host-outcome-unverified-inspect")
 
 
+def train_outputs(result,args,env):
+    if not (env.get("TRAIN_TRANSACTION") or env.get("TRAIN_FRONTEND_SHA")):return
+    require(args in (["status"],["plan","registered-tactical"]))
+    require(result["writes"]==0 and type(result["writes"]) is int)
+    if args[0]=="status":
+        active=result["active"]
+        phase="idle" if active is None else "active"
+        outcome=result["terminal"]["registered-tactical"] or "none"
+        require(outcome in ("none","committed","rolled-back"))
+    else:
+        phase=result["phase"]
+        require(phase in ("predecessor-exact","recover-active-intent-first","already-committed","already-rolled-back")
+            and result["deployment_authorized"] is False)
+        outcome="none"
+    with open(env["GITHUB_OUTPUT"],"a",encoding="ascii") as output:
+        output.write(f"phase={phase}\noutcome={outcome}\nwrites=0\n")
+
+
 def main():
     try:
         import oci
@@ -232,6 +269,7 @@ def main():
         require(config["region"]=="eu-frankfurt-1")
         wrapper_sha=hashlib.sha256((ROOT_POLICY_SOURCE if args[0]=="root-policy" else SOURCE).read_bytes()).hexdigest()
         result=invoke(oci,config,request,infra,args,wrapper_sha,fence=fence)
+        train_outputs(result,args,env)
         # Reconstruct a finite public literal projection. No provider data
         # or credentials can enter output; challenge is intentionally public.
         action=args[0]
