@@ -1,7 +1,6 @@
 import os
 import contextlib
 import io
-import json
 from datetime import datetime, timezone
 from types import SimpleNamespace as NS
 import sys
@@ -58,15 +57,24 @@ class CustodyHostProbe(unittest.TestCase):
     def test_root_custody_read_contract_and_safe_failure_phases(self):
         source=p.COMMAND.split("<<'PYTHON'\n",1)[1].rsplit("\nPYTHON",1)[0]
         comp="ocid1.compartment.oc1.."+"a"*32
-        meta={"compartmentId":comp,"displayName":"chess-studio-staging","shape":"VM.Standard.A1.Flex"}
+        meta={"compartmentId":comp,"displayName":"chess-studio-staging","shape":"VM.Standard.A1.Flex",
+              "canonicalRegionName":"eu-frankfurt-1"}
         url="http://169.254.169.254/opc/v2/instance/"
-        reply=Mock(status=200)
-        reply.geturl.return_value=url
-        reply.__enter__=Mock(return_value=reply)
-        reply.__exit__=Mock(return_value=False)
-        reply.read.return_value=json.dumps(meta).encode()
+        replies=[]
+        def fetch(request,timeout):
+            self.assertEqual(timeout,3)
+            self.assertEqual(request.get_header("Authorization"),"Bearer Oracle")
+            field=request.full_url.removeprefix(url)
+            self.assertIn(field,meta)
+            reply=Mock(status=200)
+            reply.geturl.return_value=request.full_url
+            reply.__enter__=Mock(return_value=reply)
+            reply.__exit__=Mock(return_value=False)
+            reply.read.return_value=meta[field].encode()
+            replies.append(reply)
+            return reply
         opener=Mock()
-        opener.open.return_value=reply
+        opener.open.side_effect=fetch
         client=Mock()
         client.get_namespace.return_value=NS(data="abc")
         client.get_bucket.return_value=NS(data=NS(
@@ -97,14 +105,19 @@ class CustodyHostProbe(unittest.TestCase):
                     exec(compile(source,"<probe>","exec"),{})
                     self.assertEqual(out.getvalue().strip(),p.MARKER)
         run()
-        reply.read.assert_called_with(8193)
+        self.assertEqual(len(replies),4)
+        for reply in replies:reply.read.assert_called_once_with(513)
         self.assertEqual(factory.call_args.args,({"region":"eu-frankfurt-1"},))
         client.list_retention_rules.assert_called_with("abc","shadowops-staging-registered-backups")
-        reply.read.return_value=b"x"*8193
-        run("metadata-envelope")
-        reply.read.return_value=json.dumps({**meta,"shape":"wrong"}).encode()
-        run("metadata-identity")
-        reply.read.return_value=json.dumps(meta).encode()
+        meta["displayName"]="x"*513
+        run("metadata-name")
+        meta["displayName"]='"chess-studio-staging"'
+        meta["shape"]="wrong"
+        run("metadata-shape")
+        meta["shape"]="VM.Standard.A1.Flex"
+        meta["canonicalRegionName"]="us-ashburn-1"
+        run("metadata-region")
+        meta["canonicalRegionName"]="eu-frankfurt-1"
         rule.id=None
         run("retention-id")
         rule.id="rule"
