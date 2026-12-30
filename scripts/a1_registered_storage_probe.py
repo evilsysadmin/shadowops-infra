@@ -486,6 +486,10 @@ VAULT_DIAG_NAMES = ("shadowops-tactical-staging-runtime-env", "shadowops-tactica
 VAULT_DIAG_STATES = frozenset({"present-active", "absent", "unverified"})
 VAULT_LOOKUP_STATES = frozenset({"not-observed", "mixed-status", "unverified", "http-200", "http-401", "http-403", "http-404"})
 VAULT_POLICY_STATES = frozenset({"exact-dedicated-reference", "other-reference", "none-observed", "unverified"})
+VAULT_PHASE_STATES = frozenset({"host-unverified","vault-resolution-unverified","vault-resolved","unverified"} |
+    {f"vault-http-{status}" for status in METER_HTTP})
+AUDIT_PHASE_STATES = frozenset({"complete","lookup-unverified","not-attempted","unverified"} |
+    {f"audit-http-{status}" for status in METER_HTTP})
 
 
 def vault_secret_metadata(client, staging, vault, name):
@@ -573,39 +577,52 @@ def bounded_audit_events(client,staging,start,end):
 
 
 def vault_diagnostics(sdk,config,*,now=None):
-    """Fixed staging credential metadata and bounded recent Audit projection.
+    """Independent exact metadata, policy and recent Audit observations.
 
     No secret content, policy text, IDs, logs, or exception messages returned.
-    A missing audit event or policy reference never proves absence of access.
+    A failure in one observation never suppresses the others. Reuse the same
+    reviewed Vault/key resolution used by the successful provisioning path.
     """
     result={"runtime_secret":"unverified","backup_secret":"unverified",
-            "runtime_lookup":"unverified","backup_lookup":"unverified","backup_policy_reference":"unverified"}
+            "runtime_lookup":"unverified","backup_lookup":"unverified","backup_policy_reference":"unverified",
+            "vault_phase":"host-unverified","audit_phase":"not-attempted"}
     try:
         require(config.get("region")==control.DEFAULT_REGION)
         staging,instance=control.resolve_existing_host(sdk,config)
         require(ID.fullmatch(staging) and INSTANCE_ID.fullmatch(instance))
-        vault_rows=complete(sdk.key_management.KmsVaultClient(config).list_vaults(staging,limit=32),32)
-        found=[row for row in vault_rows if row.display_name==control.COMPARTMENT and row.lifecycle_state=="ACTIVE"]
-        require(len(found)==1 and found[0].compartment_id==staging)
-        vault=found[0].id
-        require(isinstance(vault,str) and re.fullmatch(r"ocid1\.vault\.oc1\.[A-Za-z0-9._-]{10,200}",vault))
+    except Exception:return result
+    ids=dict.fromkeys(VAULT_DIAG_NAMES)
+    result["vault_phase"]="vault-resolution-unverified"
+    try:
+        from chronicles_api_provision import resolve_vault
+        vault,_,compartment=resolve_vault(sdk,config,staging)
+        require(compartment==staging and isinstance(vault,str) and vault.startswith("ocid1.vault."))
+        result["vault_phase"]="vault-resolved"
         client=sdk.vault.VaultsClient(config)
-        ids={}
         for label,name in zip(("runtime","backup"),VAULT_DIAG_NAMES):
             try:result[label+"_secret"],ids[name]=vault_secret_metadata(client,staging,vault,name)
-            except Exception:ids[name]=None
-        try:
-            result["backup_policy_reference"]=vault_policy_reference(sdk.identity.IdentityClient(config),
-                config["tenancy"],staging,instance,VAULT_DIAG_NAMES[1],ids[VAULT_DIAG_NAMES[1]])
-        except Exception:pass
-        try:
-            finish=now or dt.datetime.now(dt.timezone.utc)
-            audit=sdk.audit.AuditClient(config,timeout=(5,20),retry_strategy=sdk.retry.NoneRetryStrategy())
-            events=bounded_audit_events(audit,staging,finish-dt.timedelta(minutes=90),finish)
-            lookup=vault_lookup_states(events,instance,VAULT_DIAG_NAMES,ids)
-            for label,name in zip(("runtime","backup"),VAULT_DIAG_NAMES):result[label+"_lookup"]=lookup[name]
-        except Exception:pass
+            except Exception:pass
+    except Exception as exc:
+        status=getattr(exc,"status",None)
+        if type(status) is int and status in METER_HTTP:result["vault_phase"]="vault-http-"+str(status)
+    # Policy references by name remain observable without Vault metadata.
+    try:
+        result["backup_policy_reference"]=vault_policy_reference(sdk.identity.IdentityClient(config),
+            config["tenancy"],staging,instance,VAULT_DIAG_NAMES[1],ids[VAULT_DIAG_NAMES[1]])
     except Exception:pass
+    # Audit is independent of the Vault and IAM endpoints. Exact name or ID
+    # matching remains mandatory; no secret values or request payloads used.
+    result["audit_phase"]="lookup-unverified"
+    try:
+        finish=now or dt.datetime.now(dt.timezone.utc)
+        audit=sdk.audit.AuditClient(config,timeout=(5,20),retry_strategy=sdk.retry.NoneRetryStrategy())
+        events=bounded_audit_events(audit,staging,finish-dt.timedelta(minutes=90),finish)
+        lookup=vault_lookup_states(events,instance,VAULT_DIAG_NAMES,ids)
+        for label,name in zip(("runtime","backup"),VAULT_DIAG_NAMES):result[label+"_lookup"]=lookup[name]
+        result["audit_phase"]="complete"
+    except Exception as exc:
+        status=getattr(exc,"status",None)
+        if type(status) is int and status in METER_HTTP:result["audit_phase"]="audit-http-"+str(status)
     return result
 
 
@@ -642,7 +659,8 @@ def main():
         public['vault_diagnostics']={key:next((state for state in allowed if diag[key]==state),'unverified')
             for key,allowed in (("runtime_secret",VAULT_DIAG_STATES),("backup_secret",VAULT_DIAG_STATES),
             ("runtime_lookup",VAULT_LOOKUP_STATES),("backup_lookup",VAULT_LOOKUP_STATES),
-            ("backup_policy_reference",VAULT_POLICY_STATES))}
+            ("backup_policy_reference",VAULT_POLICY_STATES),("vault_phase",VAULT_PHASE_STATES),
+            ("audit_phase",AUDIT_PHASE_STATES))}
         print('REGISTERED_STORAGE_INVENTORY '+json.dumps(public,sort_keys=True))
         return 0
     except Exception:
