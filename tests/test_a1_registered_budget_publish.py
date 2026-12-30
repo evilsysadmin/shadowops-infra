@@ -19,7 +19,7 @@ class BudgetPublisher(unittest.TestCase):
         self.observe=Mock(return_value={"subscription_plan":"free-tier-no-upgrade",
             "home_region_verified":True,"aggregate_approximate_storage":"under-1GiB",
             "reported_request_meter":"reported-under-25k","iam_scope":"exact-no-broad-runtime-grant",
-            "bucket":{"present":True,"policy_exact":True,"below_dedicated_cap":True}})
+            "bucket_shape":"empty-exact","bucket":{"present":True,"policy_exact":True,"below_dedicated_cap":True}})
         self.clock=Mock(return_value=NOW)
         self.sdk=Mock()
         self.cfg=patch.object(p.control,"config_from_env",return_value={"region":"eu-frankfurt-1"})
@@ -38,13 +38,20 @@ class BudgetPublisher(unittest.TestCase):
     def test_unknown_paid_partial_or_wrong_scope_never_signable(self):
         for key,bad in (("subscription_plan","paid-or-upgrade"),("reported_request_meter","unverified"),
                         ("aggregate_approximate_storage","under-10GiB"),("home_region_verified",False),
-                        ("iam_scope","partial-no-broad-runtime-grant"),
+                        ("iam_scope","partial-no-broad-runtime-grant"),("bucket_shape","nonempty-or-size-unverified"),
                         ("bucket",{"present":True,"policy_exact":False,"below_dedicated_cap":True})):
             before=self.observe.return_value[key];self.observe.return_value[key]=bad
             with self.assertRaises(ValueError):self.receipt()
             self.observe.return_value[key]=before
         self.admit.side_effect=[(INFRA,LANE,TX),("c"*40,LANE,TX)]
         with self.assertRaises(ValueError):self.receipt()
+    def test_occupied_custody_is_admitted_only_when_exact_and_below_cap(self):
+        for shape in ("occupied-one-exact","occupied-multiple-exact"):
+            self.observe.return_value["bucket_shape"]=shape
+            self.assertEqual(self.receipt()["schema"],2)
+        self.observe.return_value["bucket"]["below_dedicated_cap"]=False
+        with self.assertRaises(ValueError):self.receipt()
+
     def test_signer_exact_canonical_data_from_provider_job_only(self):
         row=self.receipt()
         env={"GITHUB_JOB":"sign","BUDGET_PROVIDER_VERIFIED":"true","BUDGET_EVIDENCE_TOKEN":p.encode(row)}
