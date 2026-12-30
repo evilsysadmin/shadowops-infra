@@ -27,6 +27,42 @@ on:
         required: true
         type: string
 
+  workflow_call:
+    inputs:
+      request_id:
+        required: true
+        type: string
+      infra_sha:
+        required: true
+        type: string
+      lane:
+        required: true
+        type: string
+      transaction:
+        required: true
+        type: string
+      train_mode:
+        required: true
+        type: string
+      train_transaction:
+        required: true
+        type: string
+      train_frontend_sha:
+        required: true
+        type: string
+    secrets:
+      OCI_TENANCY_OCID:
+        required: true
+      OCI_USER_OCID:
+        required: true
+      OCI_FINGERPRINT:
+        required: true
+      OCI_PRIVATE_KEY:
+        required: true
+    outputs:
+      token:
+        value: ${{ jobs.sign.outputs.token }}
+
 permissions:
   contents: read
 
@@ -66,6 +102,9 @@ jobs:
       INFRA_SHA: ${{ inputs.infra_sha }}
       LANE: ${{ inputs.lane }}
       TRANSACTION: ${{ inputs.transaction }}
+      TRAIN_MODE: ${{ inputs.train_mode }}
+      TRAIN_TRANSACTION: ${{ inputs.train_transaction }}
+      TRAIN_FRONTEND_SHA: ${{ inputs.train_frontend_sha }}
       DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
     steps:
       # An environment variable is available only after the staging runner starts.
@@ -116,9 +155,14 @@ jobs:
       INFRA_SHA: ${{ inputs.infra_sha }}
       LANE: ${{ inputs.lane }}
       TRANSACTION: ${{ inputs.transaction }}
+      TRAIN_MODE: ${{ inputs.train_mode }}
+      TRAIN_TRANSACTION: ${{ inputs.train_transaction }}
+      TRAIN_FRONTEND_SHA: ${{ inputs.train_frontend_sha }}
       DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
       BUDGET_PROVIDER_VERIFIED: ${{ needs.observe.outputs.verified }}
       BUDGET_EVIDENCE_TOKEN: ${{ needs.observe.outputs.token }}
+    outputs:
+      token: ${{ steps.result.outputs.token }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -134,6 +178,7 @@ jobs:
         with:
           subject-path: ${{ runner.temp }}/registered-budget/receipt.json
       - name: Verify the exact signer and receipt
+        id: result
         env:
           GH_TOKEN: ${{ github.token }}
           BUNDLE: ${{ steps.attestation.outputs.bundle-path }}
@@ -146,3 +191,4 @@ jobs:
             --source-ref refs/heads/main --source-digest "$GITHUB_SHA" \
             --predicate-type https://slsa.dev/provenance/v1 >/dev/null
           python3 -B scripts/a1_registered_budget_publish.py recheck
+          printf 'token=%s\n' "$BUDGET_EVIDENCE_TOKEN" >> "$GITHUB_OUTPUT"
