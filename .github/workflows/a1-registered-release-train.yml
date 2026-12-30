@@ -73,22 +73,24 @@ jobs:
       PLAN_RESULT: ${{ needs.plan.result }}
       PLAN_PHASE: ${{ needs.plan.outputs.phase }}
       PLAN_WRITES: ${{ needs.plan.outputs.writes }}
-    run: |
-      set -euo pipefail
-      if [[ "$STATUS_RESULT" != success || "$STATUS_WRITES" != 0 ]]; then
-        echo 'REGISTERED_TRAIN_INSPECT_BLOCKED status-unverified'
-        exit 1
-      fi
-      if [[ "$STATUS_PHASE" == active ]]; then
-        echo 'REGISTERED_TRAIN_INSPECT_BLOCKED active-intent-inspect'
-        exit 1
-      fi
-      if [[ "$STATUS_PHASE" != idle || "$PLAN_RESULT" != success || "$PLAN_WRITES" != 0 ]]; then
-        echo 'REGISTERED_TRAIN_INSPECT_BLOCKED plan-unverified'
-        exit 1
-      fi
-      case "$PLAN_PHASE" in
-        already-committed|already-rolled-back|predecessor-exact)
-          printf 'REGISTERED_TRAIN_INSPECT_OK phase=%s writes=0 mutation_authorized=false\n' "$PLAN_PHASE" ;;
-        *) echo 'REGISTERED_TRAIN_INSPECT_BLOCKED phase-unverified'; exit 1 ;;
-      esac
+    steps:
+      - name: Report the finite read-only train result
+        run: |
+          set -euo pipefail
+          if [[ "$STATUS_RESULT" != success || "$STATUS_WRITES" != 0 ]]; then
+            echo 'REGISTERED_TRAIN_INSPECT_BLOCKED status-unverified'
+            exit 1
+          fi
+          if [[ "$STATUS_PHASE" == active ]]; then
+            echo 'REGISTERED_TRAIN_INSPECT_BLOCKED active-intent-inspect'
+            exit 1
+          fi
+          if [[ "$STATUS_PHASE" != idle || "$PLAN_RESULT" != success || "$PLAN_WRITES" != 0 ]]; then
+            echo 'REGISTERED_TRAIN_INSPECT_BLOCKED plan-unverified'
+            exit 1
+          fi
+          case "$PLAN_PHASE" in
+            already-committed|already-rolled-back|predecessor-exact)
+              printf 'REGISTERED_TRAIN_INSPECT_OK phase=%s writes=0 mutation_authorized=false\n' "$PLAN_PHASE" ;;
+            *) echo 'REGISTERED_TRAIN_INSPECT_BLOCKED phase-unverified'; exit 1 ;;
+          esac
