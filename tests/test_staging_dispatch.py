@@ -169,6 +169,21 @@ class DispatchTests(unittest.TestCase):
             with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
             call.assert_not_called()
 
+    def test_registered_train_inspect_dispatch_only_exact_tactical(self):
+        tx="c"*64
+        body=f"/shadowops staging a1-registered-train inspect {INFRA} registered-tactical {tx} {IDENTITY}"
+        self.event["comment"]["body"]=body;self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.REGISTERED_TRAIN_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[lane]=registered-tactical","-f",f"inputs[transaction]={tx}","-f",f"inputs[frontend_sha]={IDENTITY}")
+        for bad in (body+" extra",body.replace("inspect","release"),body.replace("staging","production"),
+                    body.replace("registered-tactical","registered-tactics"),body.replace(tx,"c"*63)):
+            self.event["comment"]["body"]=bad
+            call=Mock()
+            with self.assertRaises(d.Blocked):d.dispatch(self.event,self.env,NOW,call)
+            call.assert_not_called()
+
     def test_registered_auth_dispatch_only_bounded_data(self):
         token="a"*900
         body=f"/shadowops staging a1-registered-auth {INFRA} {token}"

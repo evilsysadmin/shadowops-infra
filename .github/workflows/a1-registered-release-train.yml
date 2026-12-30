@@ -1,0 +1,94 @@
+name: A1 staging · registered release train (inspect only)
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        required: true
+        type: string
+      infra_sha:
+        required: true
+        type: string
+      lane:
+        required: true
+        type: choice
+        options: [registered-tactical]
+      transaction:
+        required: true
+        type: string
+      frontend_sha:
+        required: true
+        type: string
+permissions: {}
+jobs:
+  status:
+    if: >-
+      github.repository == 'evilsysadmin/shadowops-infra' &&
+      github.repository_id == '1421049151' && github.ref == 'refs/heads/main' &&
+      github.actor == 'github-actions[bot]' && github.triggering_actor == 'github-actions[bot]' &&
+      github.run_attempt == '1' && inputs.infra_sha == github.sha &&
+      inputs.lane == 'registered-tactical'
+    permissions:
+      contents: read
+      issues: read
+    uses: ./.github/workflows/a1-registered-release-control.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      infra_sha: ${{ inputs.infra_sha }}
+      operation: status
+      train_transaction: ${{ inputs.transaction }}
+      train_frontend_sha: ${{ inputs.frontend_sha }}
+    secrets:
+      OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+      OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+      OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+      OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+  plan:
+    needs: status
+    if: needs.status.result == 'success' && needs.status.outputs.phase == 'idle' && needs.status.outputs.writes == '0'
+    permissions:
+      contents: read
+      issues: read
+    uses: ./.github/workflows/a1-registered-release-control.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      infra_sha: ${{ inputs.infra_sha }}
+      operation: plan registered-tactical
+      train_transaction: ${{ inputs.transaction }}
+      train_frontend_sha: ${{ inputs.frontend_sha }}
+    secrets:
+      OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+      OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+      OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+      OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+  report:
+    needs: [status, plan]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    env:
+      STATUS_RESULT: ${{ needs.status.result }}
+      STATUS_PHASE: ${{ needs.status.outputs.phase }}
+      STATUS_WRITES: ${{ needs.status.outputs.writes }}
+      PLAN_RESULT: ${{ needs.plan.result }}
+      PLAN_PHASE: ${{ needs.plan.outputs.phase }}
+      PLAN_WRITES: ${{ needs.plan.outputs.writes }}
+    run: |
+      set -euo pipefail
+      if [[ "$STATUS_RESULT" != success || "$STATUS_WRITES" != 0 ]]; then
+        echo 'REGISTERED_TRAIN_INSPECT_BLOCKED status-unverified'
+        exit 1
+      fi
+      if [[ "$STATUS_PHASE" == active ]]; then
+        echo 'REGISTERED_TRAIN_INSPECT_BLOCKED active-intent-inspect'
+        exit 1
+      fi
+      if [[ "$STATUS_PHASE" != idle || "$PLAN_RESULT" != success || "$PLAN_WRITES" != 0 ]]; then
+        echo 'REGISTERED_TRAIN_INSPECT_BLOCKED plan-unverified'
+        exit 1
+      fi
+      case "$PLAN_PHASE" in
+        already-committed|already-rolled-back|predecessor-exact)
+          printf 'REGISTERED_TRAIN_INSPECT_OK phase=%s writes=0 mutation_authorized=false\n' "$PLAN_PHASE" ;;
+        *) echo 'REGISTERED_TRAIN_INSPECT_BLOCKED phase-unverified'; exit 1 ;;
+      esac

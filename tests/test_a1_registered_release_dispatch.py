@@ -50,7 +50,8 @@ class Dispatch(unittest.TestCase):
         env={"GITHUB_REPOSITORY":dispatch.REPO,"GITHUB_REPOSITORY_ID":str(dispatch.REPO_ID),
              "GITHUB_REF":"refs/heads/main","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1",
              "GITHUB_SHA":INFRA,"GITHUB_ACTOR":"github-actions[bot]","GITHUB_TRIGGERING_ACTOR":"github-actions[bot]",
-             "DISPATCH_ISSUE":"123","REQUEST_ID":"456","INFRA_SHA":INFRA,"REGISTERED_OPERATION":"status"}
+             "DISPATCH_ISSUE":"123","REQUEST_ID":"456","INFRA_SHA":INFRA,"REGISTERED_OPERATION":"status",
+             "GITHUB_WORKFLOW_REF":p.DIRECT_WORKFLOW_REF}
         issue={"number":123,"state":"open","author_association":"OWNER","user":owner}
         comment={"id":456,"author_association":"OWNER","user":owner,"created_at":date,"updated_at":date,
                  "issue_url":f"https://api.github.com/repos/{dispatch.REPO}/issues/123",
@@ -61,6 +62,64 @@ class Dispatch(unittest.TestCase):
         with self.assertRaises(p.Blocked):verify(c=dict(comment,updated_at="2026-12-29T07:00:00Z"))
         with self.assertRaises(p.Blocked):verify(c=dict(comment,body=comment["body"]+" extra"))
         with self.assertRaises(p.Blocked):verify(main="b"*40)
+
+    def test_train_caller_and_exact_descriptor_authorize_only_status_plan(self):
+        owner={"id":dispatch.OWNER_ID,"login":dispatch.OWNER,"type":"User"}
+        date="2026-12-29T06:59:30Z"
+        front="b"*40
+        tx=json.loads((p.DESCRIPTORS/"registered-tactical.json").read_bytes())["transaction"]["id"]
+        env={"GITHUB_REPOSITORY":dispatch.REPO,"GITHUB_REPOSITORY_ID":str(dispatch.REPO_ID),
+             "GITHUB_REF":"refs/heads/main","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1",
+             "GITHUB_SHA":INFRA,"GITHUB_ACTOR":"github-actions[bot]","GITHUB_TRIGGERING_ACTOR":"github-actions[bot]",
+             "DISPATCH_ISSUE":"123","REQUEST_ID":"456","INFRA_SHA":INFRA,"REGISTERED_OPERATION":"status",
+             "GITHUB_WORKFLOW_REF":p.TRAIN_WORKFLOW_REF,"TRAIN_TRANSACTION":tx,"TRAIN_FRONTEND_SHA":front}
+        issue={"number":123,"state":"open","author_association":"OWNER","user":owner}
+        comment={"id":456,"author_association":"OWNER","user":owner,"created_at":date,"updated_at":date,
+                 "issue_url":f"https://api.github.com/repos/{dispatch.REPO}/issues/123",
+                 "body":f"/shadowops staging a1-registered-train inspect {INFRA} registered-tactical {tx} {front}"}
+        def verify(e=env,c=comment,live=front,main=INFRA):
+            return p.admit(e,now=NOW,call=Mock(side_effect=[issue,c,{"object":{"sha":live}},{"object":{"sha":main}}]))
+        self.assertEqual(verify(),("456",INFRA,["status"]))
+        self.assertEqual(verify(dict(env,REGISTERED_OPERATION="plan registered-tactical")),("456",INFRA,["plan","registered-tactical"]))
+        for bad in (dict(env,REGISTERED_OPERATION="apply registered-tactical abc"),
+                    dict(env,REGISTERED_OPERATION="settle registered-tactical committed"),
+                    dict(env,REGISTERED_OPERATION="rollback registered-tactical"),
+                    dict(env,REGISTERED_OPERATION="plan registered-tactics"),
+                    dict(env,REGISTERED_OPERATION="root-policy status "+"a"*64),
+                    dict(env,GITHUB_WORKFLOW_REF=p.DIRECT_WORKFLOW_REF),dict(env,TRAIN_TRANSACTION="c"*64),
+                    dict(env,TRAIN_FRONTEND_SHA="c"*40),dict(env,TRAIN_TRANSACTION="",TRAIN_FRONTEND_SHA="")):
+            with self.assertRaises(p.Blocked):verify(bad)
+        with self.assertRaises(p.Blocked):verify(live="c"*40)
+        with self.assertRaises(p.Blocked):verify(main="c"*40)
+        bad_tx="c"*64
+        with self.assertRaises(p.Blocked):verify(dict(env,TRAIN_TRANSACTION=bad_tx),dict(comment,body=comment["body"].replace(tx,bad_tx)))
+
+    def test_train_public_outputs_are_finite_and_nonmutating(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            out=Path(folder)/"output"
+            env={"TRAIN_TRANSACTION":"a"*64,"TRAIN_FRONTEND_SHA":"b"*40,"GITHUB_OUTPUT":str(out)}
+            p.train_outputs({"active":None,"terminal":{"registered-tactical":"committed"},"writes":0},["status"],env)
+            p.train_outputs({"phase":"already-committed","writes":0,"deployment_authorized":False},["plan","registered-tactical"],env)
+            self.assertEqual(out.read_text(),"phase=idle\noutcome=committed\nwrites=0\nphase=already-committed\noutcome=none\nwrites=0\n")
+            for bad in ("arbitrary","already-committed\nprivate"):
+                with self.assertRaises(p.Blocked):p.train_outputs({"phase":bad,"writes":0,"deployment_authorized":False},["plan","registered-tactical"],env)
+            with self.assertRaises(p.Blocked):p.train_outputs({"writes":0},["apply","registered-tactical","token"],env)
+
+    def test_inspect_train_links_status_to_plan_without_mutation_or_signing(self):
+        workflow=(Path(__file__).resolve().parents[1]/".github/workflows/a1-registered-release-train.yml").read_text()
+        self.assertIn("operation: status",workflow)
+        self.assertIn("needs: status",workflow)
+        self.assertIn("needs.status.outputs.phase == 'idle'",workflow)
+        self.assertIn("operation: plan registered-tactical",workflow)
+        self.assertIn("REGISTERED_TRAIN_INSPECT_OK phase=%s writes=0 mutation_authorized=false",workflow)
+        for forbidden in ("operation: apply","operation: rollback","operation: settle","operation: root-policy",
+                          "attestations: write","id-token: write","actions: write","secrets: inherit"):
+            self.assertNotIn(forbidden,workflow)
+        control=(Path(__file__).resolve().parents[1]/".github/workflows/a1-registered-release-control.yml").read_text()
+        self.assertIn("workflow_call:",control)
+        self.assertIn("value: ${{ jobs.control.outputs.phase }}",control)
+        self.assertIn("TRAIN_TRANSACTION: ${{ inputs.train_transaction }}",control)
 
     def test_exact_bounded_receipts_and_no_ambiguous_success(self):
         status={"status":"installed","writes":0,"active":None,"terminal":dict.fromkeys(p.LANES)}
