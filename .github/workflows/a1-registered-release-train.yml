@@ -1,4 +1,4 @@
-name: A1 staging · registered release train (inspect only)
+name: A1 staging · registered release train
 on:
   workflow_dispatch:
     inputs:
@@ -8,6 +8,10 @@ on:
       infra_sha:
         required: true
         type: string
+      mode:
+        required: true
+        type: choice
+        options: [inspect, release]
       lane:
         required: true
         type: choice
@@ -19,6 +23,10 @@ on:
         required: true
         type: string
 permissions: {}
+concurrency:
+  group: registered-train-${{ inputs.lane }}
+  cancel-in-progress: false
+  queue: max
 jobs:
   status:
     if: >-
@@ -26,7 +34,7 @@ jobs:
       github.repository_id == '1421049151' && github.ref == 'refs/heads/main' &&
       github.actor == 'github-actions[bot]' && github.triggering_actor == 'github-actions[bot]' &&
       github.run_attempt == '1' && inputs.infra_sha == github.sha &&
-      inputs.lane == 'registered-tactical'
+      inputs.lane == 'registered-tactical' && (inputs.mode == 'inspect' || inputs.mode == 'release')
     permissions:
       contents: read
       issues: read
@@ -35,6 +43,7 @@ jobs:
       request_id: ${{ inputs.request_id }}
       infra_sha: ${{ inputs.infra_sha }}
       operation: status
+      train_mode: ${{ inputs.mode }}
       train_transaction: ${{ inputs.transaction }}
       train_frontend_sha: ${{ inputs.frontend_sha }}
     secrets:
@@ -53,6 +62,7 @@ jobs:
       request_id: ${{ inputs.request_id }}
       infra_sha: ${{ inputs.infra_sha }}
       operation: plan registered-tactical
+      train_mode: ${{ inputs.mode }}
       train_transaction: ${{ inputs.transaction }}
       train_frontend_sha: ${{ inputs.frontend_sha }}
     secrets:
@@ -60,37 +70,249 @@ jobs:
       OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
       OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
       OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+  predecessor_challenge:
+    needs: plan
+    if: >-
+      inputs.mode == 'release' && needs.plan.result == 'success' && needs.plan.outputs.phase == 'predecessor-exact' && needs.plan.outputs.ready == 'true'
+    permissions:
+      contents: read
+      issues: read
+    uses: ./.github/workflows/a1-registered-release-control.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      infra_sha: ${{ inputs.infra_sha }}
+      operation: challenge registered-tactical predecessor-verified ${{ inputs.frontend_sha }} ${{ inputs.frontend_sha }}
+      train_mode: ${{ inputs.mode }}
+      train_transaction: ${{ inputs.transaction }}
+      train_frontend_sha: ${{ inputs.frontend_sha }}
+    secrets:
+      OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+      OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+      OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+      OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+  predecessor_auth:
+    needs: predecessor_challenge
+    if: >-
+      needs.predecessor_challenge.result == 'success' && needs.predecessor_challenge.outputs.token != ''
+    permissions:
+      contents: read
+      issues: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/a1-registered-auth-evidence.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      infra_sha: ${{ inputs.infra_sha }}
+      challenge: ${{ needs.predecessor_challenge.outputs.token }}
+      train_mode: ${{ inputs.mode }}
+      train_transaction: ${{ inputs.transaction }}
+      train_frontend_sha: ${{ inputs.frontend_sha }}
+  budget:
+    needs: predecessor_auth
+    if: >-
+      needs.predecessor_auth.result == 'success' && needs.predecessor_auth.outputs.verified == 'true'
+    permissions:
+      contents: read
+      issues: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/a1-registered-backup-budget.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      infra_sha: ${{ inputs.infra_sha }}
+      lane: registered-tactical
+      transaction: ${{ inputs.transaction }}
+      train_mode: ${{ inputs.mode }}
+      train_transaction: ${{ inputs.transaction }}
+      train_frontend_sha: ${{ inputs.frontend_sha }}
+    secrets:
+      OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+      OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+      OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+      OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+  apply:
+    needs: [predecessor_challenge, predecessor_auth, budget]
+    if: >-
+      needs.predecessor_auth.outputs.verified == 'true' && needs.budget.result == 'success' && needs.budget.outputs.token != ''
+    permissions:
+      contents: read
+      issues: read
+    uses: ./.github/workflows/a1-registered-release-control.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      infra_sha: ${{ inputs.infra_sha }}
+      operation: apply registered-tactical ${{ needs.budget.outputs.token }}
+      train_auth_challenge: ${{ needs.predecessor_challenge.outputs.token }}
+      train_mode: ${{ inputs.mode }}
+      train_transaction: ${{ inputs.transaction }}
+      train_frontend_sha: ${{ inputs.frontend_sha }}
+    secrets:
+      OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+      OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+      OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+      OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+  recover_status:
+    needs: apply
+    if: >-
+      always() && inputs.mode == 'release' && (needs.apply.result == 'success' || needs.apply.result == 'failure')
+    permissions:
+      contents: read
+      issues: read
+    uses: ./.github/workflows/a1-registered-release-control.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      infra_sha: ${{ inputs.infra_sha }}
+      operation: status
+      train_mode: ${{ inputs.mode }}
+      train_transaction: ${{ inputs.transaction }}
+      train_frontend_sha: ${{ inputs.frontend_sha }}
+    secrets:
+      OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+      OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+      OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+      OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+  committed_challenge:
+    needs: [status, recover_status]
+    if: >-
+      always() && inputs.mode == 'release' &&
+      ((needs.status.result == 'success' && needs.status.outputs.phase == 'awaiting-verification' && needs.status.outputs.active_lane == 'registered-tactical') ||
+       (needs.recover_status.result == 'success' && needs.recover_status.outputs.phase == 'awaiting-verification' && needs.recover_status.outputs.active_lane == 'registered-tactical'))
+    permissions:
+      contents: read
+      issues: read
+    uses: ./.github/workflows/a1-registered-release-control.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      infra_sha: ${{ inputs.infra_sha }}
+      operation: challenge registered-tactical committed ${{ inputs.frontend_sha }} ${{ inputs.frontend_sha }}
+      train_mode: ${{ inputs.mode }}
+      train_transaction: ${{ inputs.transaction }}
+      train_frontend_sha: ${{ inputs.frontend_sha }}
+    secrets:
+      OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+      OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+      OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+      OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+  committed_auth:
+    needs: committed_challenge
+    if: >-
+      needs.committed_challenge.result == 'success' && needs.committed_challenge.outputs.token != ''
+    permissions:
+      contents: read
+      issues: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/a1-registered-auth-evidence.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      infra_sha: ${{ inputs.infra_sha }}
+      challenge: ${{ needs.committed_challenge.outputs.token }}
+      train_mode: ${{ inputs.mode }}
+      train_transaction: ${{ inputs.transaction }}
+      train_frontend_sha: ${{ inputs.frontend_sha }}
+  settle:
+    needs: [committed_challenge, committed_auth]
+    if: >-
+      needs.committed_auth.result == 'success' && needs.committed_auth.outputs.verified == 'true'
+    permissions:
+      contents: read
+      issues: read
+    uses: ./.github/workflows/a1-registered-release-control.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      infra_sha: ${{ inputs.infra_sha }}
+      operation: settle registered-tactical committed
+      train_auth_challenge: ${{ needs.committed_challenge.outputs.token }}
+      train_mode: ${{ inputs.mode }}
+      train_transaction: ${{ inputs.transaction }}
+      train_frontend_sha: ${{ inputs.frontend_sha }}
+    secrets:
+      OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+      OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+      OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+      OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+  final_status:
+    needs: settle
+    if: >-
+      always() && (needs.settle.result == 'success' || needs.settle.result == 'failure')
+    permissions:
+      contents: read
+      issues: read
+    uses: ./.github/workflows/a1-registered-release-control.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      infra_sha: ${{ inputs.infra_sha }}
+      operation: status
+      train_mode: ${{ inputs.mode }}
+      train_transaction: ${{ inputs.transaction }}
+      train_frontend_sha: ${{ inputs.frontend_sha }}
+    secrets:
+      OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+      OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+      OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+      OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+  final_plan:
+    needs: [final_status, recover_status]
+    if: >-
+      always() &&
+      ((needs.final_status.result == 'success' && needs.final_status.outputs.phase == 'idle' && needs.final_status.outputs.outcome == 'committed') ||
+       (needs.recover_status.result == 'success' && needs.recover_status.outputs.phase == 'idle' && needs.recover_status.outputs.outcome == 'committed'))
+    permissions:
+      contents: read
+      issues: read
+    uses: ./.github/workflows/a1-registered-release-control.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      infra_sha: ${{ inputs.infra_sha }}
+      operation: plan registered-tactical
+      train_mode: ${{ inputs.mode }}
+      train_transaction: ${{ inputs.transaction }}
+      train_frontend_sha: ${{ inputs.frontend_sha }}
+    secrets:
+      OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+      OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+      OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+      OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+
   report:
-    needs: [status, plan]
+    needs: [status, plan, final_plan]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
     env:
+      MODE: ${{ inputs.mode }}
       STATUS_RESULT: ${{ needs.status.result }}
       STATUS_PHASE: ${{ needs.status.outputs.phase }}
       STATUS_WRITES: ${{ needs.status.outputs.writes }}
       PLAN_RESULT: ${{ needs.plan.result }}
       PLAN_PHASE: ${{ needs.plan.outputs.phase }}
       PLAN_WRITES: ${{ needs.plan.outputs.writes }}
+      FINAL_RESULT: ${{ needs.final_plan.result }}
+      FINAL_PHASE: ${{ needs.final_plan.outputs.phase }}
+      FINAL_WRITES: ${{ needs.final_plan.outputs.writes }}
     steps:
-      - name: Report the finite read-only train result
+      - name: Report only verified terminal or inspect result
         run: |
           set -euo pipefail
-          if [[ "$STATUS_RESULT" != success || "$STATUS_WRITES" != 0 ]]; then
-            echo 'REGISTERED_TRAIN_INSPECT_BLOCKED status-unverified'
+          if [[ "$MODE" == release ]]; then
+            if [[ "$FINAL_RESULT" == success && "$FINAL_PHASE" == already-committed && "$FINAL_WRITES" == 0 ]]; then
+              echo 'REGISTERED_TRAIN_RELEASE_OK phase=committed verified=true'
+            elif [[ "$STATUS_RESULT" == success && "$STATUS_PHASE" == idle && "$STATUS_WRITES" == 0 &&
+                    "$PLAN_RESULT" == success && "$PLAN_PHASE" == already-committed && "$PLAN_WRITES" == 0 ]]; then
+              echo 'REGISTERED_TRAIN_RELEASE_OK phase=already-committed writes=0'
+            else
+              echo 'REGISTERED_TRAIN_RELEASE_HELD inspect-durable-state-before-retry'
+              exit 1
+            fi
+          elif [[ "$MODE" == inspect && "$STATUS_RESULT" == success && "$STATUS_PHASE" == idle && "$STATUS_WRITES" == 0 &&
+                  "$PLAN_RESULT" == success && "$PLAN_WRITES" == 0 ]]; then
+            case "$PLAN_PHASE" in
+              already-committed|already-rolled-back|predecessor-exact)
+                printf 'REGISTERED_TRAIN_INSPECT_OK phase=%s writes=0 mutation_authorized=false\n' "$PLAN_PHASE" ;;
+              *) echo 'REGISTERED_TRAIN_INSPECT_BLOCKED phase-unverified'; exit 1 ;;
+            esac
+          else
+            echo 'REGISTERED_TRAIN_INSPECT_BLOCKED status-or-plan-unverified'
             exit 1
           fi
-          if [[ "$STATUS_PHASE" == active ]]; then
-            echo 'REGISTERED_TRAIN_INSPECT_BLOCKED active-intent-inspect'
-            exit 1
-          fi
-          if [[ "$STATUS_PHASE" != idle || "$PLAN_RESULT" != success || "$PLAN_WRITES" != 0 ]]; then
-            echo 'REGISTERED_TRAIN_INSPECT_BLOCKED plan-unverified'
-            exit 1
-          fi
-          case "$PLAN_PHASE" in
-            already-committed|already-rolled-back|predecessor-exact)
-              printf 'REGISTERED_TRAIN_INSPECT_OK phase=%s writes=0 mutation_authorized=false\n' "$PLAN_PHASE" ;;
-            *) echo 'REGISTERED_TRAIN_INSPECT_BLOCKED phase-unverified'; exit 1 ;;
-          esac
