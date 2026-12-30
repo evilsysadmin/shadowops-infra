@@ -19,6 +19,9 @@ BUCKET='shadowops-staging-registered-backups'
 TAGS={'application':'shadowops','environment':'staging','purpose':'registered-backup','managed-by':'shadowops-infra'}
 RULE='registered-staging-seven-day-restore'
 CAP=256*1024*1024
+MAX_OBJECT=24*1024*1024
+MAX_OBJECTS=256
+BACKUP_NAME=re.compile(r"(registered-tactics|registered-tactical)/[a-f0-9]{64}\.backup\Z")
 MAX_COMPARTMENTS=32
 MAX_BUCKETS=64
 ID=re.compile(r'ocid1\.(compartment|tenancy)\.oc1\.[A-Za-z0-9._-]{10,200}\Z')
@@ -62,26 +65,47 @@ def scoped_bucket(client,namespace,compartment,name):
     return value
 
 
-def exact_empty_inventory(client,namespace):
-    """A missing approximate counter is NOT zero. Prove the reserved bucket
-    has no current objects or unfinished multipart uploads through complete lists.
-    No object name or data is emitted. Versioning must be checked by the caller.
+def exact_dedicated_inventory(client,namespace):
+    """Bounded complete object metadata only; no names or sizes are published.
+    Reject unrelated objects, ambiguous inventory, duplicate names or multipart
+    uploads. This is the same fixed registered name and size envelope as A1.
     """
-    objects=client.list_objects(namespace,BUCKET,limit=1)
-    require(not objects.headers.get("opc-next-page") and objects.data.objects==[] and
-            not objects.data.next_start_with)
+    objects=client.list_objects(namespace,BUCKET,fields="name,size",limit=MAX_OBJECTS+1)
+    rows=complete(objects,MAX_OBJECTS,field="objects")
+    require(not objects.data.next_start_with)
+    names=set()
+    size=0
+    for row in rows:
+        require(isinstance(row.name,str) and BACKUP_NAME.fullmatch(row.name)
+                and row.name not in names and type(row.size) is int and 0<row.size<=MAX_OBJECT)
+        names.add(row.name)
+        size+=row.size
+    require(size<=CAP)
     require(not complete(client.list_multipart_uploads(namespace,BUCKET,limit=1),1))
+    return len(rows),size
+
+
+def exact_empty_inventory(client,namespace):
+    """Provisioning is still empty-only; never adopt an occupied bucket."""
+    require(exact_dedicated_inventory(client,namespace)==(0,0))
+
+
+def dedicated_usage(client,namespace,bucket):
+    size=bucket.approximate_size
+    require(bucket.name==BUCKET and bucket.public_access_type=="NoPublicAccess"
+            and bucket.versioning=="Disabled" and bucket.storage_tier=="Standard" and bucket.freeform_tags==TAGS)
+    require(size is None or (type(size) is int and size>=0))
+    count,exact=exact_dedicated_inventory(client,namespace)
+    # Account estimate stays conservative even when the approximate counter
+    # lags in either direction. The exact bounded dedicated list is mandatory.
+    return count,max(size or 0,exact)
 
 
 def observed_size(client,namespace,bucket):
+    if bucket.name==BUCKET:return dedicated_usage(client,namespace,bucket)[1]
     size=bucket.approximate_size
-    if type(size) is int and size>=0:return size
-    # OCI approximate size may lag for an empty newly provisioned bucket.
-    # This exception is ONLY for our fixed exact reserved unversioned bucket.
-    require(size is None and bucket.name==BUCKET and bucket.public_access_type=="NoPublicAccess"
-            and bucket.versioning=="Disabled" and bucket.storage_tier=="Standard" and bucket.freeform_tags==TAGS)
-    exact_empty_inventory(client,namespace)
-    return 0
+    require(type(size) is int and size>=0)
+    return size
 
 
 RETENTION_HTTP=(400,401,403,404,409,422,429,500,502,503,504)
@@ -121,11 +145,11 @@ def retention_shape(client,namespace):
 BUCKET_SHAPES=frozenset({"absent","empty-no-rule","empty-exact","metadata-unverified","not-private",
     "wrong-tier-or-version","tag-mismatch","auto-tiering-unverified","auto-tiering-enabled","replication-or-readonly-unverified",
     "lifecycle-events-key-unverified","nonempty-or-size-unverified","public-link-unverified",
-    "object-inventory-unverified","observation-unverified"} | RETENTION_SHAPES)
+    "object-inventory-unverified","observation-unverified","occupied-one-exact","occupied-multiple-exact"} | RETENTION_SHAPES)
 
 
 def reserved_shape(client,namespace,bucket):
-    """Finite safe diagnosis for the exact proposed EMPTY custody.
+    """Finite safe diagnosis for empty or occupied registered custody.
     Do not log provider metadata, IDs, response bodies, object names or exceptions.
     """
     try:
@@ -144,15 +168,20 @@ def reserved_shape(client,namespace,bucket):
             return "lifecycle-events-key-unverified"
     except Exception:return "metadata-unverified"
     try:
-        if observed_size(client,namespace,bucket)!=0:return "nonempty-or-size-unverified"
+        count,size=exact_dedicated_inventory(client,namespace)
+        approx=bucket.approximate_size
+        require(approx is None or (type(approx) is int and 0<=approx<=CAP))
+        if count==0 and approx not in (0,None):return "nonempty-or-size-unverified"
     except Exception:return "nonempty-or-size-unverified"
     try:
         if complete(client.list_preauthenticated_requests(namespace,BUCKET,limit=1),1):
             return "public-link-unverified"
     except Exception:return "public-link-unverified"
-    try:exact_empty_inventory(client,namespace)
-    except Exception:return "object-inventory-unverified"
-    return retention_shape(client,namespace)
+    retention=retention_shape(client,namespace)
+    if count:
+        if retention=="empty-exact":return "occupied-one-exact" if count==1 else "occupied-multiple-exact"
+        if retention=="empty-no-rule":return "retention-rule-mismatch"
+    return retention
 
 
 def account_band(sdk,config,identity,root,regions,staging):
@@ -467,7 +496,9 @@ def observe(sdk,config):
             shape=reserved_shape(client,namespace,value)
             try:reserved['policy_exact']=bucket_policy(client,namespace,staging,value)
             except Exception:pass
-            try:reserved['below_dedicated_cap']=observed_size(client,namespace,value)<CAP
+            try:
+                count,size=dedicated_usage(client,namespace,value)
+                reserved['below_dedicated_cap']=count<MAX_OBJECTS and size<CAP
             except Exception:pass
         except Exception:shape="observation-unverified"
     try:band=account_band(sdk,config,identity,root,regions,staging)
