@@ -60,6 +60,7 @@ def provider_receipt(env,sdk,*,admit=admitted,observe=inventory.observe,
         and v["subscription_plan"]=="free-tier-no-upgrade" and v["home_region_verified"] is True
         and v["aggregate_approximate_storage"]=="under-1GiB"
         and v["reported_request_meter"]=="reported-under-25k" and v["iam_scope"]=="exact-no-broad-runtime-grant"
+        and v["bucket_shape"] in ("empty-exact","occupied-one-exact","occupied-multiple-exact")
         and v["bucket"]=={"present":True,"policy_exact":True,"below_dedicated_cap":True})
     dispatch.require(admit(env)==first)
     infra,lane,tx=first
