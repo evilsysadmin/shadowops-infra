@@ -343,4 +343,87 @@ class RetentionDiagnostic(unittest.TestCase):
         self.assertEqual(client.base_client.call_api.call_args.kwargs["query_params"],{})
 
 
+
+class VaultDiagnosis(unittest.TestCase):
+    instance="ocid1.instance.oc1.eu-frankfurt-1."+"d"*32
+    vault="ocid1.vault.oc1.eu-frankfurt-1."+"v"*32
+    secret="ocid1.vaultsecret.oc1.eu-frankfurt-1."+"s"*32
+    def event(self,name,status,**kw):
+        return NS(data=NS(event_name=kw.get("event_name","GetSecretBundleByName"),
+            identity=NS(principal_id=kw.get("instance",self.instance)),
+            request=NS(action=kw.get("action","GET"),parameters={"secretName":[name]}),
+            resource_id=kw.get("resource_id",None),resource_name=kw.get("resource_name",None),
+            response=NS(status=status,payload={"secret":"must-not-leak"})))
+    def test_exact_instance_and_target_only(self):
+        runtime,backup=p.VAULT_DIAG_NAMES
+        ids={runtime:None,backup:self.secret}
+        events=[self.event(runtime,"200"),self.event(backup,404),
+                self.event(backup,200,instance="foreign"),self.event(backup,200,action="POST"),
+                self.event(backup+"-other",200)]
+        self.assertEqual(p.vault_lookup_states(events,self.instance,p.VAULT_DIAG_NAMES,ids),
+                         {runtime:"http-200",backup:"http-404"})
+        self.assertEqual(p.vault_lookup_states(events+[self.event(None,200,resource_id=self.secret)],
+            self.instance,p.VAULT_DIAG_NAMES,ids)[backup],"mixed-status")
+        self.assertEqual(p.vault_lookup_states([],self.instance,p.VAULT_DIAG_NAMES,ids)[backup],"not-observed")
+        self.assertEqual(p.vault_lookup_states([self.event(backup,418)],self.instance,p.VAULT_DIAG_NAMES,ids)[backup],"unverified")
+    def test_metadata_only_exact_vault_scope_and_complete_list(self):
+        client=Mock();name=p.VAULT_DIAG_NAMES[1]
+        client.list_secrets.return_value=response([NS(id=self.secret,secret_name=name,vault_id=self.vault,
+              compartment_id=STAGING,lifecycle_state="ACTIVE")])
+        self.assertEqual(p.vault_secret_metadata(client,STAGING,self.vault,name),("present-active",self.secret))
+        client.get_secret_bundle_by_name.assert_not_called()
+        client.list_secrets.return_value.headers["opc-next-page"]="private"
+        with self.assertRaises(p.Blocked):p.vault_secret_metadata(client,STAGING,self.vault,name)
+        client.list_secrets.return_value=response([])
+        self.assertEqual(p.vault_secret_metadata(client,STAGING,self.vault,name),("absent",None))
+    def test_known_group_reference_is_not_a_permission_proof(self):
+        identity=Mock();group=NS(id="ocid1.dynamicgroup.oc1."+"g"*32,name=p.GROUP,compartment_id=ROOT,
+              lifecycle_state="ACTIVE",matching_rule=p.matching_rule(self.instance))
+        identity.list_dynamic_groups.return_value=response([group])
+        identity.get_dynamic_group.return_value=response(group)
+        identity.get_compartment.return_value=response(NS(id=STAGING,compartment_id=ROOT,lifecycle_state="ACTIVE"))
+        name=p.VAULT_DIAG_NAMES[1];statement=(f"Allow dynamic-group id {group.id} to read secret-bundles "
+              f"in compartment id {STAGING} where target.secret.name='{name}'")
+        def test(statement):
+            identity.list_policies.side_effect=lambda c,**kw:response([NS(compartment_id=c,lifecycle_state="ACTIVE",statements=[statement])])
+            return p.vault_policy_reference(identity,ROOT,STAGING,self.instance,name,self.secret)
+        self.assertEqual(test(statement),"exact-dedicated-reference")
+        self.assertEqual(test(statement.replace(group.id,"some-other-group")),"other-reference")
+        self.assertEqual(test("Allow dynamic-group unrelated to read secret-family in tenancy"),"none-observed")
+        identity.create_policy.assert_not_called();identity.update_policy.assert_not_called()
+    def test_audit_pagination_bounded_and_pinned_sdk(self):
+        import datetime as dt
+        end=dt.datetime(2026,12,30,13,15,tzinfo=dt.timezone.utc);start=end-dt.timedelta(minutes=90)
+        client=Mock();client.list_events.side_effect=[response([1],{"opc-next-page":"a"}),response([2])]
+        self.assertEqual(p.bounded_audit_events(client,STAGING,start,end),[1,2])
+        self.assertEqual(client.list_events.call_args_list[0].kwargs,{})
+        self.assertEqual(client.list_events.call_args_list[1].kwargs,{"page":"a"})
+        client.list_events.side_effect=[response([],{"opc-next-page":"a"})]*2
+        with self.assertRaises(p.Blocked):p.bounded_audit_events(client,STAGING,start,end)
+        try:import oci
+        except ImportError:return
+        self.assertEqual(oci.__version__,"2.185.2")
+        client=object.__new__(oci.audit.AuditClient);client.base_client=Mock();client.retry_strategy=False
+        client.base_client.get_preferred_retry_strategy.return_value=False
+        client.base_client.call_api.return_value=response([])
+        with self.assertRaises(ValueError):client.list_events(STAGING,start,end,limit=1000)
+        self.assertEqual(p.bounded_audit_events(client,STAGING,start,end),[])
+        self.assertEqual(client.base_client.call_api.call_args.kwargs["operation_name"],"list_events")
+    def test_diagnostics_project_only_finite_metadata_no_content(self):
+        import datetime as dt
+        sdk=Mock();config={"region":REGION,"tenancy":ROOT}
+        sdk.key_management.KmsVaultClient.return_value.list_vaults.return_value=response([
+            NS(display_name=p.control.COMPARTMENT,lifecycle_state="ACTIVE",compartment_id=STAGING,id=self.vault)])
+        client=sdk.vault.VaultsClient.return_value
+        client.list_secrets.side_effect=lambda comp,**kw:response([NS(id=self.secret,secret_name=kw["name"],
+            vault_id=self.vault,compartment_id=comp,lifecycle_state="ACTIVE")])
+        audit=sdk.audit.AuditClient.return_value
+        audit.list_events.return_value=response([self.event(p.VAULT_DIAG_NAMES[1],404)])
+        with patch.object(p.control,"resolve_existing_host",return_value=(STAGING,self.instance)),              patch.object(p,"vault_policy_reference",return_value="none-observed"):
+            out=p.vault_diagnostics(sdk,config,now=dt.datetime(2026,12,30,13,15,tzinfo=dt.timezone.utc))
+        self.assertEqual(out,{"runtime_secret":"present-active","backup_secret":"present-active",
+             "runtime_lookup":"not-observed","backup_lookup":"http-404","backup_policy_reference":"none-observed"})
+        self.assertNotIn(self.secret,str(out));self.assertNotIn("must-not-leak",str(out))
+        sdk.secrets.SecretsClient.assert_not_called();client.get_secret.assert_not_called()
+
 if __name__=='__main__':unittest.main()
