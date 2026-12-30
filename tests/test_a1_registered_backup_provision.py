@@ -208,22 +208,45 @@ class TestBackupPrincipal(unittest.TestCase):
         for k,v in (("principal","arbitrary"),("writes",1),("project","tactics-of-matthias")):
             with self.assertRaises(pkg.Blocked):inspector.emit({**result,k:v})
 
+    def test_host_client_uses_only_pinned_instance_identity(self):
+        fake=Mock(__version__="2.185.2")
+        signer=fake.auth.signers.InstancePrincipalsSecurityTokenSigner.return_value
+        signer.region="eu-frankfurt-1"
+        with patch.dict(sys.modules,{"oci":fake}):
+            self.assertIs(host.instance_client(),fake.secrets.SecretsClient.return_value)
+            fake.secrets.SecretsClient.assert_called_once_with({"region":"eu-frankfurt-1"},signer=signer,
+                timeout=(5,20),retry_strategy=fake.retry.NoneRetryStrategy.return_value)
+            signer.region="different-region"
+            with self.assertRaises(pkg.Blocked):host.instance_client()
+        fake.config.from_file.assert_not_called()
+
     def test_host_reader_exact_name_and_runtime_binding(self):
         project="tactical-shadowops";store,atlas,runtime=self.fixture(project)
         self.ensure(project,store,atlas,runtime)
         vault="ocid1.vault.oc1.eu-frankfurt-1.synthetic0123456789"
-        def output(*args,**kwargs):
-            self.assertEqual(kwargs["env"]["SHADOWOPS_SECRET_NAME"],store.name)
-            self.assertEqual(kwargs["env"]["SHADOWOPS_VAULT_ID"],vault)
-            return Mock(returncode=0,stdout=base64.b64encode(json.dumps(store.bundle).encode()).decode())
-        current=Mock(return_value={"mongo_uri":runtime})
-        uri,key=host.read_private(project,ROOT,locator=lambda:vault,sdk=lambda:None,runner=output,runtime=current)
+        runtime_name="shadowops-tactical-staging-runtime-env"
+        current={"schema_version":1,"project":project,"environment":"staging","mongo_uri":runtime,
+                 "save_service_credential":"tsc1_"+"a"*43,"tunnel_token":"b"*32}
+        def output(bundle):
+            return Mock(status=200,data=Mock(secret_id="ocid1.vaultsecret.oc1.eu-frankfurt-1.synthetic0123456789",
+                secret_bundle_content=Mock(content=base64.b64encode(json.dumps(bundle).encode()).decode())))
+        client=Mock();client.get_secret_bundle_by_name.side_effect=[output(current),output(store.bundle),output(current)]
+        uri,key=host.read_private(project,ROOT,locator=lambda:vault,factory=lambda:client)
         self.assertEqual((uri,key),b.bind_runtime(project,ROOT,store.bundle,runtime))
-        self.assertEqual(current.call_count,2)
-        current.side_effect=[{"mongo_uri":runtime},{"mongo_uri":runtime+"&appName=changed"}]
-        with self.assertRaises(pkg.Blocked):
-            host.read_private(project,ROOT,locator=lambda:vault,sdk=lambda:None,runner=output,runtime=current)
-        with self.assertRaises(pkg.Blocked):
-            host.read_private("production",ROOT,locator=lambda:vault,sdk=lambda:None,runner=output,runtime=current)
+        self.assertEqual([call.kwargs for call in client.get_secret_bundle_by_name.call_args_list],
+            [{"secret_name":name,"vault_id":vault,"stage":"CURRENT"} for name in (runtime_name,store.name,runtime_name)])
+        client.get_secret_bundle_by_name.side_effect=[output(current),output(store.bundle),output({**current,"mongo_uri":runtime+"&appName=changed"})]
+        with self.assertRaises(host.ReadBlocked) as exc:
+            host.read_private(project,ROOT,locator=lambda:vault,factory=lambda:client)
+        self.assertEqual(exc.exception.phase,"runtime-recheck")
+        with self.assertRaises(host.ReadBlocked) as exc:
+            host.read_private("production",ROOT,locator=lambda:vault,factory=lambda:client)
+        self.assertEqual(exc.exception.phase,"scope")
+        err=RuntimeError("private-provider-response");err.status=404
+        client.get_secret_bundle_by_name.side_effect=[output(current),err]
+        with self.assertRaises(host.ReadBlocked) as exc:
+            host.read_private(project,ROOT,locator=lambda:vault,factory=lambda:client)
+        self.assertEqual(exc.exception.phase,"backup-read-http-404")
+        self.assertNotIn("private-provider-response",str(exc.exception))
 
 if __name__=="__main__":unittest.main()

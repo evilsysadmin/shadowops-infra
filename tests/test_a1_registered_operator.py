@@ -52,7 +52,7 @@ class OperatorTest(unittest.TestCase):
             main=lambda repo:self.head if repo==o.INFRA else self.game,attest=self.attest,
             read_snapshot=self.snapshot,initial=self.initial,projection=self.project,
             capacity=self.capacity,cached=self.cached,pull=self.pull,identity=lambda *a:True,equivalent=self.equivalent,
-            observe_backup=Mock(return_value={"local_checkpoint":"absent","effective_reader":"verified","restore_image":"absent"}))
+            observe_backup=Mock(return_value={"local_checkpoint":"absent","effective_reader":"verified","restore_image":"absent","reader_phase":"verified"}))
         self.switch=Mock(side_effect=self.switcher)
         self.patcher=patch.object(adapter,"switch",self.switch)
         self.patcher.start();self.addCleanup(self.patcher.stop)
@@ -104,7 +104,7 @@ class OperatorTest(unittest.TestCase):
         self.assertFalse(result["deployment_authorized"])
         self.assertEqual(self.attest.call_count,2)
         self.assertEqual(result["backup_preflight"],{"custody":"verified","local_checkpoint":"absent",
-                         "effective_reader":"verified","restore_image":"absent"})
+                         "effective_reader":"verified","restore_image":"absent","reader_phase":"verified"})
         self.backup.assert_not_called();self.auth.assert_not_called()
         self.pull.assert_not_called();self.switch.assert_not_called()
         self.assertIsNone(self.journal.load()["active"])
@@ -112,7 +112,7 @@ class OperatorTest(unittest.TestCase):
         self.custody.side_effect=ValueError("private fixture")
         self.op.observe_backup.side_effect=ValueError("private fixture")
         row=self.op.plan(LANE)
-        self.assertEqual(row["backup_preflight"],dict.fromkeys(("custody","local_checkpoint","effective_reader","restore_image"),"unverified"))
+        self.assertEqual(row["backup_preflight"],dict.fromkeys(("custody","local_checkpoint","effective_reader","restore_image","reader_phase"),"unverified"))
         self.assertFalse(row["backup_verified"])
         self.assertFalse(row["deployment_authorized"])
         self.assertEqual(row["writes"],0)

@@ -30,7 +30,7 @@ class OperationTest(unittest.TestCase):
             row=op.observe(self.project,self.root,self.tx,read_private=self.private,mongo=self.mongo,
                            state=self.root,uid=os.geteuid(),cache=cache)
         reader.assert_called_once()
-        self.assertEqual(row,{"local_checkpoint":"absent","effective_reader":"verified","restore_image":"absent"})
+        self.assertEqual(row,{"local_checkpoint":"absent","effective_reader":"verified","restore_image":"absent","reader_phase":"verified"})
         self.assertFalse(any(self.path.iterdir()))
         self.assertEqual(self.store.puts,0)
         archive=self.path/(self.tx["id"]+".backup")
@@ -41,6 +41,19 @@ class OperationTest(unittest.TestCase):
         self.assertEqual(op.local_checkpoint(self.tx,state=self.root,uid=os.geteuid()),"archive-and-proof")
         proof.unlink();proof.symlink_to(archive)
         self.assertEqual(op.local_checkpoint(self.tx,state=self.root,uid=os.geteuid()),"unverified")
+
+    def test_read_only_preflight_reports_only_fixed_reader_phase(self):
+        self.private.side_effect=op.host.ReadBlocked("backup-read-http-404")
+        row=op.observe(self.project,self.root,self.tx,read_private=self.private,mongo=self.mongo,
+                       state=self.root,uid=os.geteuid(),cache=lambda:"absent")
+        self.assertEqual(row["reader_phase"],"backup-read-http-404")
+        self.assertEqual(row["effective_reader"],"unverified")
+        self.mongo.assert_not_called();self.assertEqual(self.store.puts,0)
+        self.private.side_effect=None
+        with patch.object(backup,"exact_reader",side_effect=pkg.Blocked("backup-reader-role-unverified")):
+            row=op.observe(self.project,self.root,self.tx,read_private=self.private,mongo=self.mongo,
+                           state=self.root,uid=os.geteuid(),cache=lambda:"absent")
+        self.assertEqual(row["reader_phase"],"mongo-role")
 
     def test_restore_failure_has_finite_stage_and_no_remote_put(self):
         with patch.object(backup,"capture",return_value=backup.exact_rows(self.rows)):

@@ -50,6 +50,10 @@ def local_checkpoint(tx, *, state=STATE, uid=0):
     except Exception:return "unverified"
 
 
+# Finite read-only evidence, never authority or an exception string.
+READER_PHASES=host.READER_PHASES
+
+
 def observe(project,root,tx,*,read_private=host.read_private,mongo=MongoClient,
             state=STATE,uid=0,cache=None):
     """No capture, archive, pull, remote write or player data read."""
@@ -59,17 +63,26 @@ def observe(project,root,tx,*,read_private=host.read_private,mongo=MongoClient,
         from a1_registered_backup_restore import a1_cache_state
         cache=a1_cache_state
     reader="unverified"
+    phase="unverified"
     try:
         uri,_=read_private(project,root)
+        phase="mongo-connect-or-role"
         with mongo(uri,serverSelectionTimeoutMS=5000,connectTimeoutMS=5000,
                    socketTimeoutMS=5000,retryWrites=False,tls=True) as db:
             backup.exact_reader(db,database)
         reader="verified"
-    except Exception:pass
+        phase="verified"
+    except host.ReadBlocked as exc:phase=exc.phase if exc.phase in host.PHASES else "unverified"
+    except Exception as exc:
+        if phase=="mongo-connect-or-role":
+            if getattr(exc,"code",None)==18:phase="mongo-authentication"
+            elif isinstance(exc,pkg.Blocked):
+                if str(exc)=="backup-reader-role-unverified":phase="mongo-role"
+                elif str(exc) in ("backup-principal-too-broad","backup-scope-denial-unverified"):phase="mongo-scope"
     image=cache()
     require(image in ("cached","absent","unverified"))
     return {"local_checkpoint":local_checkpoint(tx,state=state,uid=uid),
-            "effective_reader":reader,"restore_image":image}
+            "effective_reader":reader,"restore_image":image,"reader_phase":phase}
 
 
 class BackupOperation:
