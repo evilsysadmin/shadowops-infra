@@ -1,4 +1,9 @@
 import os
+import contextlib
+import io
+import json
+from datetime import datetime, timezone
+from types import SimpleNamespace as NS
 import sys
 import unittest
 from pathlib import Path
@@ -50,6 +55,62 @@ class CustodyHostProbe(unittest.TestCase):
         self.assertNotIn("sudo ",source)
         for word in ("put_object","delete_object","create_bucket","update_bucket","get_object("):
             self.assertNotIn(word,source)
+    def test_root_custody_read_contract_and_safe_failure_phases(self):
+        source=p.COMMAND.split("<<'PYTHON'\n",1)[1].rsplit("\nPYTHON",1)[0]
+        comp="ocid1.compartment.oc1.."+"a"*32
+        meta={"compartmentId":comp,"displayName":"chess-studio-staging","shape":"VM.Standard.A1.Flex"}
+        url="http://169.254.169.254/opc/v2/instance/"
+        reply=Mock(status=200)
+        reply.geturl.return_value=url
+        reply.__enter__=Mock(return_value=reply)
+        reply.__exit__=Mock(return_value=False)
+        reply.read.return_value=json.dumps(meta).encode()
+        opener=Mock()
+        opener.open.return_value=reply
+        client=Mock()
+        client.get_namespace.return_value=NS(data="abc")
+        client.get_bucket.return_value=NS(data=NS(
+            name="shadowops-staging-registered-backups",namespace="abc",compartment_id=comp,
+            public_access_type="NoPublicAccess",storage_tier="Standard",versioning="Disabled",
+            auto_tiering=None,replication_enabled=False,is_read_only=False,object_lifecycle_policy_etag=None,
+            object_events_enabled=False,kms_key_id=None,freeform_tags={"application":"shadowops",
+                "environment":"staging","purpose":"registered-backup","managed-by":"shadowops-infra"}))
+        client.list_preauthenticated_requests.return_value=NS(headers={},data=[])
+        rule=NS(display_name="registered-staging-seven-day-restore",
+                duration=NS(time_amount=8,time_unit="DAYS"),time_rule_locked=None,
+                id="rule",time_modified=datetime.now(timezone.utc))
+        client.list_retention_rules.return_value=NS(headers={},data=NS(items=[rule]))
+        client.list_objects.return_value=NS(headers={},data=NS(objects=[],next_start_with=None))
+        factory=Mock(return_value=client)
+        sdk=NS(__version__="2.185.2",auth=NS(signers=NS(
+            InstancePrincipalsSecurityTokenSigner=Mock(return_value=NS(region="eu-frankfurt-1")))),
+            object_storage=NS(ObjectStorageClient=factory),retry=NS(NoneRetryStrategy=Mock()))
+        def run(expected=None):
+            out=io.StringIO()
+            with patch.dict(sys.modules,{"oci":sdk}),patch("urllib.request.build_opener",return_value=opener), \
+                    patch("os.geteuid",return_value=1001),contextlib.redirect_stdout(out),patch("logging.disable"):
+                if expected:
+                    with self.assertRaises(SystemExit) as exc:exec(compile(source,"<probe>","exec"),{})
+                    self.assertEqual(exc.exception.code,1)
+                    self.assertEqual(out.getvalue().strip(),"REGISTERED_BACKUP_INSTANCE_ACCESS_BLOCKED phase="+expected+" status=unverified")
+                else:
+                    exec(compile(source,"<probe>","exec"),{})
+                    self.assertEqual(out.getvalue().strip(),p.MARKER)
+        run()
+        reply.read.assert_called_with(8193)
+        self.assertEqual(factory.call_args.args,({"region":"eu-frankfurt-1"},))
+        client.list_retention_rules.assert_called_with("abc","shadowops-staging-registered-backups")
+        reply.read.return_value=b"x"*8193
+        run("metadata-envelope")
+        reply.read.return_value=json.dumps({**meta,"shape":"wrong"}).encode()
+        run("metadata-identity")
+        reply.read.return_value=json.dumps(meta).encode()
+        rule.id=None
+        run("retention-id")
+        rule.id="rule"
+        rule.time_modified=None
+        run("retention-time")
+
     def test_terminal_marker_must_be_exact_and_failure_only_finite(self):
         self.assertEqual(p.classify(p.MARKER,"SUCCEEDED",0),(p.MARKER,True))
         blocked="REGISTERED_BACKUP_INSTANCE_ACCESS_BLOCKED phase=bucket status=403"
