@@ -9,6 +9,9 @@ on:
     paths:
       - '.github/workflows/project-release-observation.yml'
       - 'scripts/project_release_reconcile.py'
+      - 'scripts/a1_registered_candidate_observation.py'
+      - 'scripts/a1_backend_source_lineage.py'
+      - 'config/a1-releases/registered-tactical.json'
       - 'scripts/project_release_summary.py'
       - 'scripts/project_release_admission.py'
       - 'scripts/github_evidence_retry.py'
@@ -42,6 +45,7 @@ jobs:
           python3 -m unittest discover -s tests -p test_project_staging_protection.py -v
           python3 -m unittest discover -s tests -p test_project_pages_inventory.py -v
           python3 -m unittest discover -s tests -p test_project_release_observation_workflow.py -v
+          python3 -m unittest discover -s tests -p test_a1_registered_candidate_observation.py -v
       - id: tactical-app-token
         name: Mint Tactical-only read installation token (opt-in)
         if: vars.SHADOWOPS_SOURCE_READ_AUTH == 'github-app'
@@ -63,6 +67,7 @@ jobs:
           CLOUDFLARE_INVENTORY_READ_TOKEN: ${{ secrets.CLOUDFLARE_INVENTORY_READ_TOKEN }}
         run: |
           set -euo pipefail
+          python3 scripts/a1_registered_candidate_observation.py
           python3 scripts/project_release_reconcile.py --observe-staging --observe-protection --plan > "$RUNNER_TEMP/fleet-release-report.json"
       - name: Summarize read-only observations, including blocked projects
         if: always() && (steps.observe.outcome == 'success' || steps.observe.outcome == 'failure')

@@ -24,6 +24,9 @@ class FleetWorkflowTests(unittest.TestCase):
         self.assertEqual(re.findall(r"(?m)^      - '([^']+)'$", header), [
             ".github/workflows/project-release-observation.yml",
             "scripts/project_release_reconcile.py",
+            "scripts/a1_registered_candidate_observation.py",
+            "scripts/a1_backend_source_lineage.py",
+            "config/a1-releases/registered-tactical.json",
             "scripts/project_release_summary.py",
             "scripts/project_release_admission.py",
             "scripts/github_evidence_retry.py",
