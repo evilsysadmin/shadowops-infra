@@ -13,6 +13,25 @@ class Isolation(unittest.TestCase):
         self.mounts=b"1 0 0:1 / / ro - overlay overlay rw\n2 1 0:2 / /tmp rw,nosuid,nodev,noexec - tmpfs tmpfs rw\n3 1 0:3 / /data/db rw,nosuid,nodev,noexec - tmpfs tmpfs rw\n4 1 0:4 / /data/configdb rw,nosuid,nodev,noexec - tmpfs tmpfs rw\n"
         self.engine.cli=Mock(side_effect=lambda *args: b"Inter-| Receive | Transmit\n face |bytes| bytes\n lo: 0 0\n" if args[-1]=="/proc/net/dev" else self.mounts)
         self.row={"HostConfig":{"NetworkMode":"none","ReadonlyRootfs":True,"Privileged":False},"NetworkSettings":{},"State":{"Running":True,"Pid":42},"Mounts":[]}
+    def test_fixed_cache_seed_only_when_missing_and_before_isolated_run(self):
+        engine=restore.Restorer(1000,1000,"/home/runner")
+        engine.verify_engine=Mock()
+        engine.image_state=Mock(return_value="absent")
+        engine.cached_image=Mock(return_value="a"*64)
+        engine.cli=Mock()
+        self.assertEqual(engine.prepare_image(free=lambda _:3*1024**3),"a"*64)
+        engine.cli.assert_called_once_with("pull","--platform=linux/arm64",restore.IMAGE,timeout=300)
+        engine.cli.reset_mock()
+        engine.image_state.return_value="cached"
+        self.assertEqual(engine.prepare_image(free=Mock(side_effect=AssertionError("no need to check download space"))),"a"*64)
+        engine.cli.assert_not_called()
+        engine.image_state.return_value="absent"
+        with self.assertRaises(pkg.Blocked):engine.prepare_image(free=lambda _:1024**3)
+        engine.cli.assert_not_called()
+        engine.image_state.side_effect=pkg.Blocked("unknown")
+        with self.assertRaises(pkg.Blocked):engine.prepare_image(free=lambda _:3*1024**3)
+        engine.cli.assert_not_called()
+
     def test_exact_isolated_tmpfs(self):
         self.engine.isolate(self.row,"fixture")
         self.engine.limits.assert_called_once_with(42,1000)

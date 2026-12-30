@@ -29,6 +29,13 @@ SHA=re.compile(r"[a-f0-9]{40}\Z")
 HEX=re.compile(r"[a-f0-9]{64}\Z")
 TERMINAL={"SUCCEEDED","FAILED","TIMED_OUT","CANCELED","EXPIRED"}
 OPERATION="a1-registered-release"
+# The root-side modules emit only these literal stages on failure.
+HOST_STAGES=("budget-admission","request","predecessor","custody","signature","backup",
+             "backup-admission","backup-custody","backup-capture","backup-local-archive",
+             "backup-archive-readback","backup-isolated-restore","backup-local-proof",
+             "backup-remote-custody","backup-final-receipt","authenticated-predecessor",
+             "candidate-cache","journal-switch")
+
 
 
 class Blocked(ValueError):pass
@@ -94,13 +101,22 @@ def host_command(args,wrapper_sha):
              +f"if result=$(sudo --non-interactive {wrapper} {' '.join(command_args)} 2>&1); then\n"
              +"  case \"$result\" in\n  'REGISTERED_RELEASE_CONTROL '*|'REGISTERED_AUTH_CHALLENGE '*|'REGISTERED_ROOT_POLICY '*) printf '%s\\n' \"$result\" ;;\n"
              +"  *) printf '%s\\n' 'REGISTERED_CONTROL_HOST_BLOCKED receipt-unverified'; exit 1 ;;\n  esac\n"
-             +"else printf '%s\\n' 'REGISTERED_CONTROL_HOST_BLOCKED inspect-durable-state-before-retry'; exit 1; fi\n")
+             +"else\n"
+             +"  nl='\n'\n  first=${result%%\"$nl\"*}\n  stage=${first#REGISTERED_CONTROL_STAGE }\n"
+             +"  case \"$stage\" in "+"|".join(HOST_STAGES)+")\n"
+             +"    if [ \"$result\" = \"REGISTERED_CONTROL_STAGE $stage${nl}REGISTERED_RELEASE_CONTROL_BLOCKED inspect-durable-state-before-retry\" ]; then "
+             +"printf '%s\\n' \"REGISTERED_CONTROL_HOST_BLOCKED stage=$stage\"; exit 1; fi ;;\n  esac\n"
+             +"  printf '%s\\n' 'REGISTERED_CONTROL_HOST_BLOCKED inspect-durable-state-before-retry'; exit 1; fi\n")
     require(len(command.encode("ascii"))<=4096)
     return command
 
 
 def receipt(state,content,infra,args):
     raw=getattr(content,"text",None)
+    if args[0]=="apply" and state=="FAILED" and type(getattr(content,"exit_code",None)) is int and content.exit_code!=0 and isinstance(raw,str) and len(raw)<=1024:
+        for stage in HOST_STAGES:
+            if raw.strip()=="REGISTERED_CONTROL_HOST_BLOCKED stage="+stage:
+                raise Blocked("host-stage-"+stage+"-inspect")
     require(state=="SUCCEEDED" and type(getattr(content,"exit_code",None)) is int and content.exit_code==0
         and isinstance(raw,str) and 0<len(raw.encode())<=1024,"host-outcome-unverified-inspect")
     raw=raw.strip()
@@ -137,9 +153,17 @@ def receipt(state,content,infra,args):
                 and row.get("deployment_authorized") is False)
         phase_value=row.get("phase")
         if phase_value=="predecessor-exact":
-            require(set(row)=={"lane","phase","source_sha","candidate_sha","writes","backup_verified","authenticated_verified","deployment_authorized"}
+            fields={"lane","phase","source_sha","candidate_sha","writes","backup_verified","authenticated_verified","deployment_authorized"}
+            require(set(row) in (fields,fields|{"backup_preflight"})
                 and all(isinstance(row[k],str) and SHA.fullmatch(row[k]) for k in ("source_sha","candidate_sha"))
                 and row["backup_verified"] is False and row["authenticated_verified"] is False)
+            if "backup_preflight" in row:
+                check=row["backup_preflight"]
+                require(isinstance(check,dict) and set(check)=={"custody","effective_reader","local_checkpoint","restore_image"}
+                        and check["custody"] in ("verified","unverified")
+                        and check["effective_reader"] in ("verified","unverified")
+                        and check["local_checkpoint"] in ("absent","archive-only","archive-and-proof","unverified")
+                        and check["restore_image"] in ("absent","cached","unverified"))
         else:
             require(phase_value in ("recover-active-intent-first","already-committed","already-rolled-back")
                 and set(row)=={"lane","phase","writes","deployment_authorized"})
@@ -210,7 +234,8 @@ def main():
     except Blocked as error:
         allowed={"registered-control-request-unverified","infra-superseded","host-binding-changed",
                  "host-submit-unverified-inspect","host-outcome-unverified-inspect","host-operation-receipt-unverified"}
-        print("REGISTERED_CONTROL_BLOCKED reason="+(str(error) if str(error) in allowed else "unverified-inspect"),file=sys.stderr)
+        allowed.update("host-stage-"+stage+"-inspect" for stage in HOST_STAGES)
+        print("REGISTERED_CONTROL_BLOCKED reason="+next((v for v in allowed if v==str(error)),"unverified-inspect"),file=sys.stderr)
         return 1
     except Exception:
         print("REGISTERED_CONTROL_BLOCKED reason=unverified-inspect",file=sys.stderr)

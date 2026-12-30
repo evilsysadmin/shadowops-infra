@@ -76,6 +76,41 @@ class Dispatch(unittest.TestCase):
         self.assertEqual(p.receipt("SUCCEEDED",content("REGISTERED_RELEASE_CONTROL committed"),
                                    INFRA,["settle","registered-tactics","committed"])["result"],"committed")
 
+    def test_failure_diagnostic_is_literal_and_not_a_success(self):
+        args=["apply","registered-tactical","a"*20]
+        for stage in p.HOST_STAGES:
+            with self.assertRaisesRegex(p.Blocked,"^host-stage-"+stage+"-inspect$"):
+                p.receipt("FAILED",content("REGISTERED_CONTROL_HOST_BLOCKED stage="+stage,1),INFRA,args)
+        with self.assertRaisesRegex(p.Blocked,"^host-outcome-unverified-inspect$"):
+            p.receipt("FAILED",content("REGISTERED_CONTROL_HOST_BLOCKED stage=private-content",1),INFRA,args)
+        with self.assertRaises(p.Blocked):
+            p.receipt("SUCCEEDED",content("REGISTERED_CONTROL_HOST_BLOCKED stage=backup-capture"),INFRA,args)
+        import subprocess,shlex
+        shell=p.host_command(args,"b"*64)
+        tail=shell[shell.index("else\n  nl="):]
+        for payload,wanted in (
+            ("REGISTERED_CONTROL_STAGE backup-capture\nREGISTERED_RELEASE_CONTROL_BLOCKED inspect-durable-state-before-retry",
+             "REGISTERED_CONTROL_HOST_BLOCKED stage=backup-capture"),
+            ("REGISTERED_CONTROL_STAGE private-content\nREGISTERED_RELEASE_CONTROL_BLOCKED inspect-durable-state-before-retry",
+             "REGISTERED_CONTROL_HOST_BLOCKED inspect-durable-state-before-retry"),
+            ("REGISTERED_CONTROL_STAGE backup-capture\nprivate-content\nREGISTERED_RELEASE_CONTROL_BLOCKED inspect-durable-state-before-retry",
+             "REGISTERED_CONTROL_HOST_BLOCKED inspect-durable-state-before-retry")):
+            r=subprocess.run(["/bin/sh","-c","result="+shlex.quote(payload)+"\nif false; then :; "+tail],capture_output=True,text=True)
+            self.assertEqual(r.returncode,1)
+            self.assertEqual(r.stdout.strip(),wanted)
+            self.assertEqual(r.stderr,"")
+
+    def test_read_only_backup_preflight_projection_exact(self):
+        row={"lane":"registered-tactical","phase":"predecessor-exact","source_sha":"a"*40,"candidate_sha":"b"*40,
+             "writes":0,"backup_verified":False,"authenticated_verified":False,"deployment_authorized":False,
+             "backup_preflight":{"custody":"verified","effective_reader":"verified","restore_image":"absent","local_checkpoint":"archive-only"}}
+        args=["plan","registered-tactical"]
+        def observe(v):return p.receipt("SUCCEEDED",content("REGISTERED_RELEASE_CONTROL "+json.dumps(v)),INFRA,args)
+        self.assertEqual(observe(row),row)
+        for k,v in (("local_checkpoint","private-name"),("restore_image","unknown"),("effective_reader",True)):
+            bad={**row,"backup_preflight":{**row["backup_preflight"],k:v}}
+            with self.assertRaises(p.Blocked):observe(bad)
+
     def test_challenge_binds_exact_frontend_lane_phase_and_infra(self):
         row={"schema":1,"environment":"staging","lane":"registered-tactics","transaction":"a"*64,"phase":"committed",
              "release":{"source_sha":"b"*40,"image_digest":"sha256:"+"c"*64},

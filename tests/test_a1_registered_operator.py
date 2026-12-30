@@ -51,7 +51,8 @@ class OperatorTest(unittest.TestCase):
             authenticated=self.auth,now=lambda:NOW,fetch=lambda lane:(SHA,copy.deepcopy(self.tx)),
             main=lambda repo:self.head if repo==o.INFRA else self.game,attest=self.attest,
             read_snapshot=self.snapshot,initial=self.initial,projection=self.project,
-            capacity=self.capacity,cached=self.cached,pull=self.pull,identity=lambda *a:True,equivalent=self.equivalent)
+            capacity=self.capacity,cached=self.cached,pull=self.pull,identity=lambda *a:True,equivalent=self.equivalent,
+            observe_backup=Mock(return_value={"local_checkpoint":"absent","effective_reader":"verified","restore_image":"absent"}))
         self.switch=Mock(side_effect=self.switcher)
         self.patcher=patch.object(adapter,"switch",self.switch)
         self.patcher.start();self.addCleanup(self.patcher.stop)
@@ -102,9 +103,30 @@ class OperatorTest(unittest.TestCase):
         self.assertEqual(result["phase"],"predecessor-exact")
         self.assertFalse(result["deployment_authorized"])
         self.assertEqual(self.attest.call_count,2)
+        self.assertEqual(result["backup_preflight"],{"custody":"verified","local_checkpoint":"absent",
+                         "effective_reader":"verified","restore_image":"absent"})
         self.backup.assert_not_called();self.auth.assert_not_called()
         self.pull.assert_not_called();self.switch.assert_not_called()
         self.assertIsNone(self.journal.load()["active"])
+    def test_plan_reports_unverified_preflight_without_turning_it_into_authority(self):
+        self.custody.side_effect=ValueError("private fixture")
+        self.op.observe_backup.side_effect=ValueError("private fixture")
+        row=self.op.plan(LANE)
+        self.assertEqual(row["backup_preflight"],dict.fromkeys(("custody","local_checkpoint","effective_reader","restore_image"),"unverified"))
+        self.assertFalse(row["backup_verified"])
+        self.assertFalse(row["deployment_authorized"])
+        self.assertEqual(row["writes"],0)
+        self.backup.assert_not_called();self.pull.assert_not_called();self.switch.assert_not_called()
+
+    def test_apply_failure_emits_only_stage_not_exception(self):
+        import contextlib,io
+        self.backup.side_effect=pkg.Blocked("backup-isolated-restore")
+        out=io.StringIO()
+        with contextlib.redirect_stderr(out),self.assertRaises(pkg.Blocked):self.op.apply(LANE)
+        self.assertEqual(out.getvalue(),"REGISTERED_CONTROL_STAGE backup-isolated-restore\n")
+        self.assertIsNone(self.journal.load()["active"])
+        self.switch.assert_not_called()
+
     def test_plan_reuses_only_proven_tactical_component_after_frontend_change(self):
         self.game="e"*40
         self.equivalent.return_value=True
