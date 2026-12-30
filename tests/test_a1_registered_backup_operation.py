@@ -24,6 +24,32 @@ class OperationTest(unittest.TestCase):
         self.operation=op.BackupOperation(restore_isolated=self.restore,object_client=lambda:self.store,
             compartment=lambda:COMPARTMENT,budget=lambda n:True,no_retry=lambda:"none",now=lambda:NOW,
             read_private=self.private,mongo=self.mongo,state=self.root,uid=os.geteuid())
+    def test_read_only_preflight_exact_presence_and_reader(self):
+        cache=Mock(return_value="absent")
+        with patch.object(backup,"exact_reader") as reader,patch.object(backup,"capture",side_effect=AssertionError("capture forbidden")):
+            row=op.observe(self.project,self.root,self.tx,read_private=self.private,mongo=self.mongo,
+                           state=self.root,uid=os.geteuid(),cache=cache)
+        reader.assert_called_once()
+        self.assertEqual(row,{"local_checkpoint":"absent","effective_reader":"verified","restore_image":"absent"})
+        self.assertFalse(any(self.path.iterdir()))
+        self.assertEqual(self.store.puts,0)
+        archive=self.path/(self.tx["id"]+".backup")
+        proof=self.path/(self.tx["id"]+".restore.json")
+        archive.write_bytes(b"fixture-encrypted");archive.chmod(0o400)
+        self.assertEqual(op.local_checkpoint(self.tx,state=self.root,uid=os.geteuid()),"archive-only")
+        proof.write_bytes(b"fixture-proof");proof.chmod(0o400)
+        self.assertEqual(op.local_checkpoint(self.tx,state=self.root,uid=os.geteuid()),"archive-and-proof")
+        proof.unlink();proof.symlink_to(archive)
+        self.assertEqual(op.local_checkpoint(self.tx,state=self.root,uid=os.geteuid()),"unverified")
+
+    def test_restore_failure_has_finite_stage_and_no_remote_put(self):
+        with patch.object(backup,"capture",return_value=backup.exact_rows(self.rows)):
+            self.restore.side_effect=RuntimeError("private synthetic provider contents")
+            with self.assertRaisesRegex(pkg.Blocked,"^backup-isolated-restore$"):
+                self.operation.prepare(self.project,self.root,self.tx)
+        self.assertEqual(self.store.puts,0)
+        self.assertEqual(op.local_checkpoint(self.tx,state=self.root,uid=os.geteuid()),"archive-only")
+
     def test_prepare_and_existing_proof_no_new_capture_or_put(self):
         with patch.object(backup,"capture",return_value=backup.exact_rows(self.rows)) as capture, \
              patch.object(backup,"exact_reader"):

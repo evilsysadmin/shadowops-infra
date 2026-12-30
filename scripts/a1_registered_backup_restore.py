@@ -12,6 +12,7 @@ from pathlib import Path
 import pwd
 import re
 import secrets
+import shutil
 import subprocess
 import time
 
@@ -113,18 +114,47 @@ class Restorer:
             raise pkg.Blocked("registered-restore-mongo-oom")
         raise pkg.Blocked("registered-restore-mongo-exited")
 
+    def verify_engine(self):
+        info=json.loads(self.cli("info","--format","json"))
+        require(info["host"]["security"]["rootless"] is True and info["host"]["cgroupVersion"]=="v2"
+                and info["host"]["cgroupManager"]=="systemd"
+                and Path(info["store"]["graphRoot"]).is_relative_to(self.home),
+                "registered-restore-engine-unverified")
+
+    def cached_image(self):
+        image=json.loads(self.cli("image","inspect",IMAGE))
+        require(len(image)==1 and image[0]["Architecture"]=="arm64" and IMAGE in image[0]["RepoDigests"],
+                "registered-restore-image-unverified")
+        iid=image[0]["Id"].removeprefix("sha256:")
+        require(CID.fullmatch(iid))
+        return iid
+
+    def image_state(self):
+        reply=self.invoke(("image","exists",IMAGE),uid=self.uid,gid=self.gid,env=self.env)
+        require(reply.returncode in (0,1),"registered-restore-image-inventory-unverified")
+        if reply.returncode==1:return "absent"
+        self.cached_image()
+        return "cached"
+
+    def prepare_image(self, *, free=lambda path:shutil.disk_usage(path).free):
+        # The existing A1 synthetic pilot never seeded the Mongo image in its
+        # permanent rootless store. Download only this fixed official pin,
+        # before BSON reaches Podman; no new volume/credentials, no fallback tag.
+        self.verify_engine()
+        if self.image_state()=="absent":
+            require(free(self.home)>=2*1024**3,"registered-restore-image-disk-unverified")
+            self.cli("pull","--platform=linux/arm64",IMAGE,timeout=300)
+            require(free(self.home)>=2*1024**3,"registered-restore-image-disk-unverified")
+        return self.cached_image()
+
     def __call__(self, tx, rows):
         _,_,collection=backup.target(tx)
         expected=backup.exact_rows(rows)
         packed=b"".join(BSON.encode(r) for r in rows)
         require(len(packed)<=backup.MAX_BYTES)
-        info=json.loads(self.cli("info","--format","json"))
-        require(info["host"]["security"]["rootless"] is True and info["host"]["cgroupVersion"]=="v2" and info["host"]["cgroupManager"]=="systemd" and Path(info["store"]["graphRoot"]).is_relative_to(self.home))
+        self.verify_engine()
         # Immutable, already cached image only. No registry network access during proof.
-        image=json.loads(self.cli("image","inspect",IMAGE))
-        require(len(image)==1 and image[0]["Architecture"]=="arm64" and IMAGE in image[0]["RepoDigests"])
-        iid=image[0]["Id"].removeprefix("sha256:")
-        require(CID.fullmatch(iid))
+        iid=self.cached_image()
         nonce=secrets.token_hex(12); name="shadowops-offline-restore-"+nonce
         require(not self.exists(name))
         created=False
@@ -164,15 +194,31 @@ class Restorer:
         return {"rows":actual,"isolated":True}
 
 
+def a1_engine():
+    """Fixed root-owned caller validation, no provider mutation."""
+    require(os.geteuid()==0 and os.uname().machine=="aarch64")
+    user=pwd.getpwnam(ACCOUNT)
+    require(user.pw_uid>=1000 and user.pw_shell=="/usr/sbin/nologin" and Path(user.pw_dir)==HOME)
+    require(HOME.is_dir() and not HOME.is_symlink() and HOME.stat().st_uid==user.pw_uid and HOME.stat().st_mode & 0o077==0)
+    # Do not expose private BSON to swap on a host without verified encrypted swap.
+    require(len(Path("/proc/swaps").read_text().splitlines())==1,"registered-restore-host-swap-unverified")
+    return Restorer(user.pw_uid,user.pw_gid,HOME)
+
+
+def a1_cache_state():
+    """Read-only preflight: no registry network, container or private BSON."""
+    try:
+        engine=a1_engine()
+        engine.verify_engine()
+        return engine.image_state()
+    except Exception:return "unverified"
+
+
 def a1_restore(tx, rows):
     """Fixed installed root caller; no CLI, paths, flags or external destination."""
     try:
-        require(os.geteuid()==0 and os.uname().machine=="aarch64")
-        user=pwd.getpwnam(ACCOUNT)
-        require(user.pw_uid>=1000 and user.pw_shell=="/usr/sbin/nologin" and Path(user.pw_dir)==HOME)
-        require(HOME.is_dir() and not HOME.is_symlink() and HOME.stat().st_uid==user.pw_uid and HOME.stat().st_mode & 0o077==0)
-        # Do not expose private BSON to swap on a host without verified encrypted swap.
-        require(len(Path("/proc/swaps").read_text().splitlines())==1,"registered-restore-host-swap-unverified")
-        return Restorer(user.pw_uid,user.pw_gid,HOME)(tx,rows)
+        engine=a1_engine()
+        engine.prepare_image()
+        return engine(tx,rows)
     except Exception:
         raise pkg.Blocked("registered-offline-restore-unverified") from None

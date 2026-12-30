@@ -9,6 +9,7 @@ import base64
 import datetime as dt
 import json
 import re
+import sys
 
 import a1_component_consumer as component
 import a1_component_package as pkg
@@ -69,7 +70,7 @@ def decode(token):
     return raw,row
 
 
-def admit(token,tx,infra,*,main,clock=lambda:dt.datetime.now(dt.timezone.utc),fetch=auth.bundles,
+def _admit(token,tx,infra,*,main,clock=lambda:dt.datetime.now(dt.timezone.utc),fetch=auth.bundles,
           verify=component._verify_blob_provenance):
     tx=gate.checked_transaction(tx)
     raw,row=decode(token)
@@ -85,3 +86,11 @@ def admit(token,tx,infra,*,main,clock=lambda:dt.datetime.now(dt.timezone.utc),fe
         fresh()
         return type(size) is int and 0<size<=MAX_OBJECT
     return allow
+
+
+def admit(token,tx,infra,*,main,clock=lambda:dt.datetime.now(dt.timezone.utc),fetch=auth.bundles,
+          verify=component._verify_blob_provenance):
+    try:return _admit(token,tx,infra,main=main,clock=clock,fetch=fetch,verify=verify)
+    except Exception:
+        print("REGISTERED_CONTROL_STAGE budget-admission",file=sys.stderr)
+        raise

@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 from datetime import datetime, timezone
 import platform
+import sys
 
 import a1_component_package as pkg
 import a1_release_gate as gate
@@ -75,6 +76,17 @@ def signed_authenticator(journal, *, main=images.source_main, projection=host.ru
     return authenticated
 
 
+# Fixed finite diagnostics, not a provider error message or retry grant.
+BACKUP_STAGES=("backup-admission","backup-custody","backup-capture","backup-local-archive",
+               "backup-archive-readback","backup-isolated-restore","backup-local-proof",
+               "backup-remote-custody","backup-final-receipt")
+APPLY_STAGES=("request","predecessor","custody","signature","backup","backup-admission",
+              "authenticated-predecessor","candidate-cache","journal-switch")
+def backup_preflight(project, root, tx):
+    from a1_registered_backup_operation import observe
+    return observe(project,root,tx)
+
+
 class Operator:
     """Trusted composition boundary, not a public capability.
 
@@ -88,7 +100,8 @@ class Operator:
                  read_snapshot=snapshot.snapshot, contract=adapter.contract_digest,
                  initial=host.observe_existing, projection=host.runtime_projection,
                  capacity=verify_capacity, cached=adapter.verify_cached_images, pull=pull_candidate,
-                 identity=adapter.exact_running_identity, equivalent=adapter.tactical_backend_equivalent):
+                 identity=adapter.exact_running_identity, equivalent=adapter.tactical_backend_equivalent,
+                 observe_backup=backup_preflight):
         self.journal, self.policy, self.guard = journal, policy, host_guard
         self.backup, self.existing_backup = read_backup, read_existing_backup
         self.custody, self.auth = verify_custody, authenticated
@@ -96,6 +109,7 @@ class Operator:
         self.snapshot, self.contract, self.initial, self.projection = read_snapshot, contract, initial, projection
         self.capacity, self.cached, self.pull, self.identity = capacity, cached, pull, identity
         self.equivalent = equivalent
+        self.observe_backup=observe_backup
         self._component_proofs = set()
 
     def _request(self, lane):
@@ -185,10 +199,26 @@ class Operator:
                 self._predecessor(state, project, tx, root)
                 require(self.capacity(project, root) is True, "registered-capacity-unverified")
                 self.cached(spec, tx["predecessor"])
+                # Observation only: do not infer backup admission or touch
+                # provider data. Local checkpoint presence is not proof of content.
+                custody="unverified"
+                try:
+                    if self.custody(project,root) is True:custody="verified"
+                except Exception:pass
+                observed={"local_checkpoint":"unverified","effective_reader":"unverified","restore_image":"unverified"}
+                try:
+                    row=self.observe_backup(project,root,copy.deepcopy(tx))
+                    if (gate.keys(row,tuple(observed)) and row["local_checkpoint"] in
+                            ("absent","archive-only","archive-and-proof","unverified")
+                            and row["effective_reader"] in ("verified","unverified")
+                            and row["restore_image"] in ("absent","cached","unverified")):
+                        observed=row
+                except Exception:pass
                 self._fence(sha, policy, spec, tx)
         return {"lane": lane, "phase": "predecessor-exact", "source_sha": tx["predecessor"]["source_sha"],
                 "candidate_sha": tx["candidate"]["source_sha"], "writes": 0,
-                "backup_verified": False, "authenticated_verified": False, "deployment_authorized": False}
+                "backup_verified": False, "authenticated_verified": False, "deployment_authorized": False,
+                "backup_preflight":{"custody":custody,**observed}}
 
     def challenge(self,lane,phase,frontend_sha,frontend_release):
         """Create a short-lived root challenge before launching the browser job."""
@@ -215,7 +245,18 @@ class Operator:
             return auth.issue(self.journal,tx,phase,sha,frontend_sha,frontend_release,
                               host_guard=self.guard,projection=exact,clock=self.now)
 
-    def apply(self, lane):
+    def apply(self,lane):
+        self._apply_stage="request"
+        try:return self._apply(lane)
+        except Exception as exc:
+            # Only a fixed stage may cross the host wrapper. No exception
+            # message, credential, object path or backup byte is emitted.
+            stage=next((v for v in BACKUP_STAGES if self._apply_stage=="backup" and v==str(exc)),self._apply_stage)
+            if stage in (*BACKUP_STAGES,*APPLY_STAGES):
+                print("REGISTERED_CONTROL_STAGE "+stage,file=sys.stderr)
+            raise
+
+    def _apply(self, lane):
         """Apply once through existing journal and fixed API-only adapter.
 
         No root CLI calls this until real private backup/restore, custody and
@@ -237,14 +278,19 @@ class Operator:
             def admit(request):
                 require(request == tx, "registered-transaction-changed")
                 self._fence(sha, policy, spec, tx)
+                self._apply_stage="predecessor"
                 self._predecessor(self.journal.load(), project, tx, root)
                 # Independent signature + private scoped backup receipt;
                 # no backup or auth fact derived from the signed manifest.
+                self._apply_stage="custody"
                 require(self.capacity(project, root) is True and self.custody(project, root) is True,
                         "registered-capacity-or-custody-unverified")
                 self.cached(spec, tx["predecessor"])
+                self._apply_stage="signature"
                 self._verify_images(spec, tx)
+                self._apply_stage="backup"
                 backed = self.backup(project, root, copy.deepcopy(tx))
+                self._apply_stage="backup-admission"
                 result = data.admission(tx,
                     verify_image=lambda p,row: p == project and self.attest(spec,row["source_sha"],row["image_digest"]) is True,
                     read_backup=lambda row: backed,
@@ -255,16 +301,19 @@ class Operator:
                 return result
             def predecessor(request):
                 require(request == tx, "registered-transaction-changed")
+                self._apply_stage="authenticated-predecessor"
                 self._predecessor(self.journal.load(), project, tx, root)
                 receipt = self.auth(project, root, copy.deepcopy(tx), "predecessor-verified")
                 require(gate.receipt_matches(receipt, tx, "predecessor-verified"), "registered-auth-unverified")
                 self._fence(sha, policy, spec, tx)
                 # Candidate download is gated by signed image, verified backup
                 # and authenticated predecessor. It does not restart a service.
+                self._apply_stage="candidate-cache"
                 self.pull(spec, tx["candidate"])
                 self.cached(spec, tx["predecessor"])
                 self.cached(spec, tx["candidate"])
                 self._fence(sha, policy, spec, tx)
+                self._apply_stage="journal-switch"
                 return receipt
             return self.journal.apply_registered(tx, root, admit=admit,
                                                  observe_predecessor=predecessor, host_guard=self.guard)
