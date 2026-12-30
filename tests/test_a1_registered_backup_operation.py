@@ -55,13 +55,22 @@ class OperationTest(unittest.TestCase):
                            state=self.root,uid=os.geteuid(),cache=lambda:"absent")
         self.assertEqual(row["reader_phase"],"mongo-role")
         for reason,phase in (("backup-principal-too-broad","mongo-scope-broad"),
-                             ("backup-scope-denial-unverified","mongo-scope-denial-unverified")):
+                             ("backup-scope-denial-unverified","mongo-scope-denial-unverified"),
+                             ("backup-effective-privileges-unverified","mongo-effective-privileges-unverified"),
+                             ("backup-effective-privileges-broad","mongo-effective-privileges-broad")):
             with patch.object(backup,"exact_reader",side_effect=pkg.Blocked(reason)):
                 row=op.observe(self.project,self.root,self.tx,read_private=self.private,mongo=self.mongo,
                                state=self.root,uid=os.geteuid(),cache=lambda:"absent")
             self.assertEqual(row["reader_phase"],phase)
             self.assertEqual(row["effective_reader"],"unverified")
             self.assertEqual(self.store.puts,0)
+        phase="mongo-denial-8000-atlas-auth-other"
+        self.assertTrue(backup.DENIAL_PHASES<=op.READER_PHASES)
+        with patch.object(backup,"exact_reader",side_effect=backup.ScopeDenialBlocked(phase)):
+            row=op.observe(self.project,self.root,self.tx,read_private=self.private,mongo=self.mongo,
+                           state=self.root,uid=os.geteuid(),cache=lambda:"absent")
+        self.assertEqual(row["reader_phase"],phase)
+        self.assertEqual(row["effective_reader"],"unverified")
 
     def test_restore_failure_has_finite_stage_and_no_remote_put(self):
         with patch.object(backup,"capture",return_value=backup.exact_rows(self.rows)):

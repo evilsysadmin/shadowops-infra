@@ -73,7 +73,8 @@ class BackupTest(unittest.TestCase):
         client=MagicMock()
         _,db,col=backup.target(self.tx)
         client.admin.command.return_value={"authInfo":{"authenticatedUsers":[{"user":"fixture","db":"admin"}],
-                                                         "authenticatedUserRoles":[{"role":"read","db":db}]}}
+                                                         "authenticatedUserRoles":[{"role":"read","db":db}],
+                                                         "authenticatedUserPrivileges":[{"resource":{"db":db,"collection":""},"actions":["find","listCollections"]}]}}
         client[backup.FOREIGN_DB]["probe"].find_one.side_effect=OperationFailure("fixture denied",code=13)
         cursor=client[db][col].find.return_value.sort.return_value.batch_size.return_value
         cursor.__iter__.return_value=iter(self.rows)
@@ -94,7 +95,14 @@ class BackupTest(unittest.TestCase):
         foreign.side_effect=OperationFailure(msg,code=8000,details=detail)
         backup.denied(client,backup.FOREIGN_DB,"probe")
         foreign.assert_called_once_with({},projection={"_id":1})
+        ns=f"user is not allowed to do action [find] on [{backup.FOREIGN_DB}.probe]"
+        foreign.side_effect=OperationFailure(ns,code=8000,details={**detail,"errmsg":ns})
+        backup.denied(client,backup.FOREIGN_DB,"probe")
         for altered in (
+            {**detail,"errmsg":ns.replace("[find]","[find, insert]")},
+            {**detail,"errmsg":ns.replace(".probe]",".different]")},
+            {**detail,"errmsg":ns+" unexpected extra"},
+
             {**detail,"errmsg":"(Unauthorized) generic failure"},
             {**detail,"errmsg":msg.replace(backup.FOREIGN_DB,"some-other-db")},
             {**detail,"errmsg":msg.replace('"probe"','"other"')},
@@ -108,11 +116,43 @@ class BackupTest(unittest.TestCase):
             with self.assertRaisesRegex(pkg.Blocked,"^backup-scope-denial-unverified$"):
                 backup.denied(client,backup.FOREIGN_DB,"probe")
         foreign.side_effect=OperationFailure("fixture",code=26)
-        with self.assertRaisesRegex(pkg.Blocked,"^backup-scope-denial-unverified$"):
+        with self.assertRaisesRegex(backup.ScopeDenialBlocked,"^backup-scope-denial-unverified$") as caught:
             backup.denied(client,backup.FOREIGN_DB,"probe")
+        self.assertEqual(caught.exception.phase,"mongo-denial-26-missing-missing")
+        foreign.side_effect=OperationFailure("private fixture unknown provider payload",code=123456,
+            details={"code":123456,"codeName":"private-fixture","errmsg":"private-fixture"})
+        with self.assertRaises(backup.ScopeDenialBlocked) as caught:
+            backup.denied(client,backup.FOREIGN_DB,"probe")
+        self.assertEqual(caught.exception.phase,"mongo-denial-other-other-other")
+        self.assertNotIn("private",str(caught.exception))
         foreign.side_effect=None
         foreign.return_value=None
         with self.assertRaisesRegex(pkg.Blocked,"^backup-principal-too-broad$"):
             backup.denied(client,backup.FOREIGN_DB,"probe")
+
+    def test_exact_effective_privileges_required_before_foreign_probe(self):
+        client=MagicMock()
+        _,db,_=backup.target(self.tx)
+        auth={"authenticatedUsers":[{"user":"fixture","db":"admin"}],
+              "authenticatedUserRoles":[{"role":"read","db":db}]}
+        grant={"resource":{"db":db,"collection":""},"actions":["find","dbHash","listIndexes"]}
+        foreign=client[backup.FOREIGN_DB]["probe"].find_one
+        foreign.side_effect=OperationFailure("denied",code=13)
+        client.admin.command.return_value={"authInfo":auth}
+        for privileges in (None,[],[{"resource":{"db":db,"collection":""},"actions":["listCollections"]}],
+                           [{**grant,"resource":{"db":"","collection":""}}],
+                           [{**grant,"resource":{"db":db,"collection":"","anyResource":True}}],
+                           [{**grant,"resource":{"db":db,"collection":"","cluster":True}}],
+                           [{**grant,"actions":["find","insert"]}],
+                           [grant,{"resource":{"db":"other","collection":""},"actions":["find"]}]):
+            auth["authenticatedUserPrivileges"]=privileges
+            with self.assertRaisesRegex(pkg.Blocked,"^backup-effective-privileges-(unverified|broad)$"):
+                backup.exact_reader(client,db)
+            foreign.assert_not_called()
+        auth["authenticatedUserPrivileges"]=[grant,{"resource":{"db":db,"collection":"system.js"},"actions":["find"]}]
+        backup.exact_reader(client,db)
+        self.assertEqual(client.admin.command.call_args.args,("connectionStatus",))
+        self.assertEqual(client.admin.command.call_args.kwargs,{"showPrivileges":True})
+        foreign.assert_called_once()
 
 if __name__=="__main__":unittest.main()

@@ -38,11 +38,12 @@ HOST_STAGES=("budget-admission","request","predecessor","custody","signature","b
 
 # Keep old read-only receipts valid while the owner-reviewed controller rolls
 # forward. The new field accepts only a finite literal stage alphabet.
-READER_PHASES=frozenset({"unverified","verified","mongo-connect-or-role","mongo-authentication","mongo-role","mongo-scope","mongo-scope-broad","mongo-scope-denial-unverified",
+READER_PHASES=frozenset({"unverified","verified","mongo-connect-or-role","mongo-authentication","mongo-role","mongo-scope","mongo-scope-broad","mongo-scope-denial-unverified","mongo-effective-privileges-unverified","mongo-effective-privileges-broad",
     "scope","vault-locator","instance-client","runtime-before-validate","backup-bind","runtime-after-validate","runtime-recheck",
     "runtime-before-read","backup-read","runtime-after-read"} |
     {f"{phase}-http-{status}" for phase in ("runtime-before-read","backup-read","runtime-after-read")
-     for status in (400,401,403,404,409,422,429,500,502,503,504)})
+     for status in (400,401,403,404,409,422,429,500,502,503,504)}) | frozenset(f"mongo-denial-{c}-{n}-{s}" for c in ("2","18","26","50","59","73","8000","other","missing")
+    for n in ("atlas","unauthorized","other","missing") for s in ("namespace","command","auth-other","other","missing"))
 
 
 
