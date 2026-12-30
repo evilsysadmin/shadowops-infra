@@ -22,8 +22,17 @@ class OperationTest(unittest.TestCase):
         self.mongo=MagicMock()
         self.private=Mock(return_value=("mongodb+srv://fixture:password@fixture.mongodb.net/shadowops_tactical_staging",KEY))
         self.operation=op.BackupOperation(restore_isolated=self.restore,object_client=lambda:self.store,
-            compartment=lambda:COMPARTMENT,budget=lambda n:True,no_retry=lambda:"none",now=lambda:NOW,
+            compartment_reader=lambda:COMPARTMENT,budget=lambda n:True,no_retry=lambda:"none",now=lambda:NOW,
             read_private=self.private,mongo=self.mongo,state=self.root,uid=os.geteuid())
+    def test_installed_legacy_compartment_is_not_used_for_remote_backup(self):
+        legacy=Mock(side_effect=AssertionError("full metadata forbidden"))
+        with patch.object(op.host,"imds_compartment",return_value=COMPARTMENT) as fixed:
+            actual=op.BackupOperation(restore_isolated=self.restore,object_client=lambda:self.store,
+                compartment=legacy,budget=lambda n:True,no_retry=lambda:"none")
+            self.assertEqual(actual.compartment(),COMPARTMENT)
+            fixed.assert_called_once()
+        legacy.assert_not_called()
+
     def test_read_only_preflight_exact_presence_and_reader(self):
         cache=Mock(return_value="absent")
         with patch.object(backup,"exact_reader") as reader,patch.object(backup,"capture",side_effect=AssertionError("capture forbidden")):

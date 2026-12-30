@@ -47,7 +47,7 @@ class OperatorTest(unittest.TestCase):
         self.capacity=Mock(return_value=True)
         self.equivalent=Mock(return_value=False)
         self.op=o.Operator(self.journal,policy=lambda:self.policy.copy(),host_guard=self.guard,
-            read_backup=self.backup,read_existing_backup=self.existing,verify_custody=self.custody,
+            read_backup=self.backup,read_existing_backup=self.existing,custody_check=self.custody,
             authenticated=self.auth,now=lambda:NOW,fetch=lambda lane:(SHA,copy.deepcopy(self.tx)),
             main=lambda repo:self.head if repo==o.INFRA else self.game,attest=self.attest,
             read_snapshot=self.snapshot,initial=self.initial,projection=self.project,
@@ -56,6 +56,17 @@ class OperatorTest(unittest.TestCase):
         self.switch=Mock(side_effect=self.switcher)
         self.patcher=patch.object(adapter,"switch",self.switch)
         self.patcher.start();self.addCleanup(self.patcher.stop)
+    def test_installed_legacy_launcher_uses_complete_package_custody(self):
+        import a1_registered_backup_host as host
+        legacy=Mock(side_effect=AssertionError("legacy full metadata forbidden"))
+        with patch.object(host,"verify_custody",return_value=True) as fixed:
+            actual=o.Operator(self.journal,policy=lambda:self.policy.copy(),host_guard=self.guard,
+                read_backup=self.backup,read_existing_backup=self.existing,
+                verify_custody=legacy,authenticated=self.auth)
+            self.assertTrue(actual.custody(PROJECT,ROOT))
+            fixed.assert_called_once_with(PROJECT,ROOT)
+        legacy.assert_not_called()
+
     @contextmanager
     def guard(self):
         self.assertFalse(self.held)

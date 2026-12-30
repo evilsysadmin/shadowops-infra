@@ -220,6 +220,49 @@ class TestBackupPrincipal(unittest.TestCase):
             with self.assertRaises(pkg.Blocked):host.instance_client()
         fake.config.from_file.assert_not_called()
 
+    def test_scalar_imds_custody_exact_host_no_full_document(self):
+        base="http://169.254.169.254/opc/v2/instance/"
+        comp="ocid1.compartment.oc1.."+"a"*32
+        values={"displayName":"chess-studio-staging","shape":"VM.Standard.A1.Flex",
+                "compartmentId":comp,"canonicalRegionName":"eu-frankfurt-1"}
+        replies=[]
+        def fetch(request,timeout):
+            self.assertEqual(timeout,3)
+            self.assertEqual(request.get_header("Authorization"),"Bearer Oracle")
+            field=request.full_url.removeprefix(base)
+            self.assertIn(field,values)
+            reply=Mock(status=200)
+            reply.geturl.return_value=request.full_url
+            reply.__enter__=Mock(return_value=reply)
+            reply.__exit__=Mock(return_value=False)
+            reply.read.return_value=values[field].encode()
+            replies.append(reply)
+            return reply
+        opener=Mock();opener.open.side_effect=fetch
+        self.assertEqual(host.imds_compartment(opener),comp)
+        self.assertEqual(len(replies),4)
+        for reply in replies:reply.read.assert_called_once_with(513)
+        values["shape"]="wrong"
+        with self.assertRaises(pkg.Blocked):host.imds_compartment(opener)
+        values["shape"]="VM.Standard.A1.Flex"
+        values["compartmentId"]="x"*513
+        with self.assertRaises(pkg.Blocked):host.imds_compartment(opener)
+        values["compartmentId"]=comp
+        values["canonicalRegionName"]="us-ashburn-1"
+        with self.assertRaises(pkg.Blocked):host.imds_compartment(opener)
+        values["canonicalRegionName"]="eu-frankfurt-1"
+        policy=Mock()
+        with patch.object(host,"read_private") as private,patch.object(host,"object_client") as client, \
+                patch.object(host,"imds_compartment",return_value=comp) as identity, \
+                patch.dict(sys.modules,{"a1_registered_backup_remote":Mock(policy=policy)}):
+            self.assertTrue(host.verify_custody("tactical-shadowops",ROOT))
+            private.assert_called_once_with("tactical-shadowops",ROOT)
+            client.assert_called_once()
+            identity.assert_called_once()
+            policy.assert_called_once_with(client.return_value,comp)
+            policy.side_effect=pkg.Blocked("unverified")
+            with self.assertRaises(pkg.Blocked):host.verify_custody("tactical-shadowops",ROOT)
+
     def test_host_reader_exact_name_and_runtime_binding(self):
         project="tactical-shadowops";store,atlas,runtime=self.fixture(project)
         self.ensure(project,store,atlas,runtime)
