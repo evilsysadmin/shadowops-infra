@@ -94,8 +94,8 @@ class Operator:
     supplies the common durable gate. All private callbacks must be installed
     fixed code. No default can claim backup, custody or authentication.
     """
-    def __init__(self, journal, *, policy, host_guard, read_backup, read_existing_backup, verify_custody,
-                 authenticated, now=lambda:datetime.now(timezone.utc), fetch=data.fetch_signed_revision,
+    def __init__(self, journal, *, policy, host_guard, read_backup, read_existing_backup, verify_custody=None,
+                 authenticated, custody_check=None, now=lambda:datetime.now(timezone.utc), fetch=data.fetch_signed_revision,
                  main=images.source_main, attest=images.image_attested,
                  read_snapshot=snapshot.snapshot, contract=adapter.contract_digest,
                  initial=host.observe_existing, projection=host.runtime_projection,
@@ -104,7 +104,12 @@ class Operator:
                  observe_backup=backup_preflight):
         self.journal, self.policy, self.guard = journal, policy, host_guard
         self.backup, self.existing_backup = read_backup, read_existing_backup
-        self.custody, self.auth = verify_custody, authenticated
+        # Privileged launcher ABI is frozen by the signed generation bridge.
+        # Its legacy callback reads the full IMDS document; the package now
+        # owns the complete custody check. Only explicit internal fixtures
+        # may inject custody_check, never an owner request or descriptor.
+        from a1_registered_backup_host import verify_custody as fixed_custody
+        self.custody, self.auth = fixed_custody if custody_check is None else custody_check, authenticated
         self.now, self.fetch, self.main, self.attest = now, fetch, main, attest
         self.snapshot, self.contract, self.initial, self.projection = read_snapshot, contract, initial, projection
         self.capacity, self.cached, self.pull, self.identity = capacity, cached, pull, identity
