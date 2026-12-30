@@ -109,6 +109,7 @@ class Dispatch(unittest.TestCase):
     def test_inspect_train_links_status_to_plan_without_mutation_or_signing(self):
         workflow=(Path(__file__).resolve().parents[1]/".github/workflows/a1-registered-release-train.yml").read_text()
         self.assertIn("operation: status",workflow)
+        self.assertIn("    steps:\n      - name: Report the finite read-only train result\n        run: |",workflow)
         self.assertIn("needs: status",workflow)
         self.assertIn("needs.status.outputs.phase == 'idle'",workflow)
         self.assertIn("operation: plan registered-tactical",workflow)
