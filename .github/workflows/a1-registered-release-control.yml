@@ -19,6 +19,39 @@ on:
       operation:
         required: true
         type: string
+  workflow_call:
+    inputs:
+      request_id:
+        required: true
+        type: string
+      infra_sha:
+        required: true
+        type: string
+      operation:
+        required: true
+        type: string
+      train_transaction:
+        required: true
+        type: string
+      train_frontend_sha:
+        required: true
+        type: string
+    secrets:
+      OCI_TENANCY_OCID:
+        required: true
+      OCI_USER_OCID:
+        required: true
+      OCI_FINGERPRINT:
+        required: true
+      OCI_PRIVATE_KEY:
+        required: true
+    outputs:
+      phase:
+        value: ${{ jobs.control.outputs.phase }}
+      outcome:
+        value: ${{ jobs.control.outputs.outcome }}
+      writes:
+        value: ${{ jobs.control.outputs.writes }}
 permissions:
   contents: read
 jobs:
@@ -49,6 +82,10 @@ jobs:
     permissions:
       contents: read
       issues: read
+    outputs:
+      phase: ${{ steps.control.outputs.phase }}
+      outcome: ${{ steps.control.outputs.outcome }}
+      writes: ${{ steps.control.outputs.writes }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -56,11 +93,14 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-oci-sdk
       - name: Admit and invoke the exact installed registered staging operator once
+        id: control
         env:
           GH_TOKEN: ${{ github.token }}
           REQUEST_ID: ${{ inputs.request_id }}
           INFRA_SHA: ${{ inputs.infra_sha }}
           REGISTERED_OPERATION: ${{ inputs.operation }}
+          TRAIN_TRANSACTION: ${{ inputs.train_transaction }}
+          TRAIN_FRONTEND_SHA: ${{ inputs.train_frontend_sha }}
           DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
           OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
           OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
