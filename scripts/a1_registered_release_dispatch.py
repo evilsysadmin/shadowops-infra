@@ -36,6 +36,14 @@ HOST_STAGES=("budget-admission","request","predecessor","custody","signature","b
              "backup-remote-custody","backup-final-receipt","authenticated-predecessor",
              "candidate-cache","journal-switch")
 
+# Keep old read-only receipts valid while the owner-reviewed controller rolls
+# forward. The new field accepts only a finite literal stage alphabet.
+READER_PHASES=frozenset({"unverified","verified","mongo-connect-or-role","mongo-authentication","mongo-role","mongo-scope",
+    "scope","vault-locator","instance-client","runtime-before-validate","backup-bind","runtime-after-validate","runtime-recheck",
+    "runtime-before-read","backup-read","runtime-after-read"} |
+    {f"{phase}-http-{status}" for phase in ("runtime-before-read","backup-read","runtime-after-read")
+     for status in (400,401,403,404,409,422,429,500,502,503,504)})
+
 
 
 class Blocked(ValueError):pass
@@ -159,11 +167,15 @@ def receipt(state,content,infra,args):
                 and row["backup_verified"] is False and row["authenticated_verified"] is False)
             if "backup_preflight" in row:
                 check=row["backup_preflight"]
-                require(isinstance(check,dict) and set(check)=={"custody","effective_reader","local_checkpoint","restore_image"}
+                base={"custody","effective_reader","local_checkpoint","restore_image"}
+                require(isinstance(check,dict) and set(check) in (base,base|{"reader_phase"})
                         and check["custody"] in ("verified","unverified")
                         and check["effective_reader"] in ("verified","unverified")
                         and check["local_checkpoint"] in ("absent","archive-only","archive-and-proof","unverified")
                         and check["restore_image"] in ("absent","cached","unverified"))
+                if "reader_phase" in check:
+                    require(check["reader_phase"] in READER_PHASES and
+                            (check["reader_phase"]=="verified")== (check["effective_reader"]=="verified"))
         else:
             require(phase_value in ("recover-active-intent-first","already-committed","already-rolled-back")
                 and set(row)=={"lane","phase","writes","deployment_authorized"})

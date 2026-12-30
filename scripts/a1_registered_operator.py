@@ -205,13 +205,16 @@ class Operator:
                 try:
                     if self.custody(project,root) is True:custody="verified"
                 except Exception:pass
-                observed={"local_checkpoint":"unverified","effective_reader":"unverified","restore_image":"unverified"}
+                from a1_registered_backup_host import READER_PHASES
+                observed={"local_checkpoint":"unverified","effective_reader":"unverified","restore_image":"unverified","reader_phase":"unverified"}
                 try:
                     row=self.observe_backup(project,root,copy.deepcopy(tx))
                     if (gate.keys(row,tuple(observed)) and row["local_checkpoint"] in
                             ("absent","archive-only","archive-and-proof","unverified")
                             and row["effective_reader"] in ("verified","unverified")
-                            and row["restore_image"] in ("absent","cached","unverified")):
+                            and row["restore_image"] in ("absent","cached","unverified")
+                            and row["reader_phase"] in READER_PHASES
+                            and (row["reader_phase"]=="verified")== (row["effective_reader"]=="verified")):
                         observed=row
                 except Exception:pass
                 self._fence(sha, policy, spec, tx)

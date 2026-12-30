@@ -111,6 +111,20 @@ class Dispatch(unittest.TestCase):
             bad={**row,"backup_preflight":{**row["backup_preflight"],k:v}}
             with self.assertRaises(p.Blocked):observe(bad)
 
+    def test_reader_phase_is_finite_and_consistent(self):
+        import a1_registered_backup_host as host
+        self.assertEqual(p.READER_PHASES,host.READER_PHASES)
+        row={"lane":"registered-tactical","phase":"predecessor-exact","source_sha":"a"*40,"candidate_sha":"b"*40,
+             "writes":0,"backup_verified":False,"authenticated_verified":False,"deployment_authorized":False,
+             "backup_preflight":{"custody":"unverified","effective_reader":"unverified","restore_image":"absent",
+                                 "local_checkpoint":"absent","reader_phase":"backup-read-http-404"}}
+        args=["plan","registered-tactical"]
+        def observe(v):return p.receipt("SUCCEEDED",content("REGISTERED_RELEASE_CONTROL "+json.dumps(v)),INFRA,args)
+        self.assertEqual(observe(row),row)
+        for phase in ("private-credential","verified",True):
+            bad={**row,"backup_preflight":{**row["backup_preflight"],"reader_phase":phase}}
+            with self.assertRaises(p.Blocked):observe(bad)
+
     def test_challenge_binds_exact_frontend_lane_phase_and_infra(self):
         row={"schema":1,"environment":"staging","lane":"registered-tactics","transaction":"a"*64,"phase":"committed",
              "release":{"source_sha":"b"*40,"image_digest":"sha256:"+"c"*64},
