@@ -419,11 +419,25 @@ class VaultDiagnosis(unittest.TestCase):
             vault_id=self.vault,compartment_id=comp,lifecycle_state="ACTIVE")])
         audit=sdk.audit.AuditClient.return_value
         audit.list_events.return_value=response([self.event(p.VAULT_DIAG_NAMES[1],404)])
-        with patch.object(p.control,"resolve_existing_host",return_value=(STAGING,self.instance)),              patch.object(p,"vault_policy_reference",return_value="none-observed"):
+        with patch.object(p.control,"resolve_existing_host",return_value=(STAGING,self.instance)),              patch.object(p,"vault_policy_reference",return_value="none-observed"), \
+             patch("chronicles_api_provision.resolve_vault",return_value=(self.vault,"unused",STAGING)):
             out=p.vault_diagnostics(sdk,config,now=dt.datetime(2026,12,30,13,15,tzinfo=dt.timezone.utc))
         self.assertEqual(out,{"runtime_secret":"present-active","backup_secret":"present-active",
-             "runtime_lookup":"not-observed","backup_lookup":"http-404","backup_policy_reference":"none-observed"})
+             "runtime_lookup":"not-observed","backup_lookup":"http-404","backup_policy_reference":"none-observed",
+             "vault_phase":"vault-resolved","audit_phase":"complete"})
         self.assertNotIn(self.secret,str(out));self.assertNotIn("must-not-leak",str(out))
         sdk.secrets.SecretsClient.assert_not_called();client.get_secret.assert_not_called()
+    def test_vault_failure_does_not_hide_audit_or_policy(self):
+        import datetime as dt
+        sdk=Mock();config={"region":REGION,"tenancy":ROOT}
+        err=RuntimeError("private error");err.status=403
+        sdk.audit.AuditClient.return_value.list_events.return_value=response([self.event(p.VAULT_DIAG_NAMES[1],404)])
+        with patch.object(p.control,"resolve_existing_host",return_value=(STAGING,self.instance)),              patch.object(p,"vault_policy_reference",return_value="none-observed"),              patch("chronicles_api_provision.resolve_vault",side_effect=err):
+            out=p.vault_diagnostics(sdk,config,now=dt.datetime(2026,12,30,13,15,tzinfo=dt.timezone.utc))
+        self.assertEqual(out["vault_phase"],"vault-http-403")
+        self.assertEqual(out["backup_secret"],"unverified")
+        self.assertEqual(out["backup_lookup"],"http-404")
+        self.assertEqual(out["audit_phase"],"complete")
+        self.assertEqual(out["backup_policy_reference"],"none-observed")
 
 if __name__=='__main__':unittest.main()
