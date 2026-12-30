@@ -36,6 +36,8 @@ ACTION="backend-mongo-prepare"
 CONFIRM="CREATE_REGISTERED_STAGING_MONGO_CANDIDATE"
 BACKUP_ACTION="backend-backup-prepare"
 BACKUP_CONFIRM="CREATE_REGISTERED_STAGING_BACKUP_READER"
+BACKUP_INSPECT_ACTION="backend-backup-inspect"
+BACKUP_INSPECT_CONFIRM="OBSERVE_REGISTERED_STAGING_BACKUP_READER"
 
 
 class MongoBlocked(ValueError): pass
@@ -245,9 +247,11 @@ def ensure(client,project_id,anchors,store,*,fence,project=PROJECT,root=onboardi
             "effective_privileges_verified":False,"deployment_authorized":False}
 
 
-def admitted(env,*,now=None,call=dispatch.gh,backup=False):
-    require(type(backup) is bool)
-    action,confirm=(BACKUP_ACTION,BACKUP_CONFIRM) if backup else (ACTION,CONFIRM)
+def admitted(env,*,now=None,call=dispatch.gh,backup=False,inspection=False):
+    require(type(backup) is bool and type(inspection) is bool and (not inspection or backup))
+    require(not inspection or PROJECT=="tactical-shadowops")
+    action,confirm=((BACKUP_INSPECT_ACTION,BACKUP_INSPECT_CONFIRM) if inspection else
+                    (BACKUP_ACTION,BACKUP_CONFIRM) if backup else (ACTION,CONFIRM))
     dispatch.check_context(env,"workflow_dispatch")
     request,issue,infra,source=(env.get(key,"") for key in ("REQUEST_ID","DISPATCH_ISSUE","INFRA_SHA","SOURCE_SHA"))
     require(dispatch.NUMBER.fullmatch(request) and dispatch.NUMBER.fullmatch(issue)
@@ -268,8 +272,15 @@ def admitted(env,*,now=None,call=dispatch.gh,backup=False):
     require(call(prefix+"/git/ref/heads/main")["object"]["sha"]==infra)
     repo=call("repos/evilsysadmin/"+PROJECT)
     require(repo.get("id")==review(PROJECT)["source_repository_id"] and repo.get("full_name")=="evilsysadmin/"+PROJECT
-            and repo.get("default_branch")=="main" and repo.get("private") is False
-            and call("repos/evilsysadmin/"+PROJECT+"/git/ref/heads/main")["object"]["sha"]==source)
+            and repo.get("default_branch")=="main" and repo.get("private") is False)
+    head=call("repos/evilsysadmin/"+PROJECT+"/git/ref/heads/main")["object"]["sha"]
+    # Read-only metadata inspection can tolerate reviewed frontend-only movement;
+    # creation and all legacy mutation paths still require exact main.
+    if inspection and head!=source:
+        require(plan.lineage.classify(PROJECT,source,head,call)=="backend-compatible-ancestor"
+                and call("repos/evilsysadmin/"+PROJECT+"/git/ref/heads/main")["object"]["sha"]==head)
+    else:
+        require(head==source)
     return request,infra,source
 
 

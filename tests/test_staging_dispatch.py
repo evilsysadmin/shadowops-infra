@@ -739,6 +739,20 @@ class DispatchTests(unittest.TestCase):
             with self.assertRaises(d.Blocked):
                 d.dispatch(bad,self.env,NOW,Mock())
 
+    def test_registered_backup_inspect_is_read_only_tactical_only(self):
+        body=f"/shadowops staging backend-backup-inspect tactical-shadowops {INFRA} {IDENTITY}"
+        self.event["comment"]["body"]=body
+        self.current_comment["body"]=body
+        d.dispatch(self.event,self.env,NOW,self.call)
+        self.call.assert_called_with("--method","POST",f"repos/{d.REPO}/actions/workflows/{d.BACKEND_MONGO_WORKFLOW}/dispatches",
+            "-f","ref=main","-f","inputs[request_id]=456","-f",f"inputs[infra_sha]={INFRA}",
+            "-f","inputs[project]=tactical-shadowops","-f",f"inputs[source_sha]={IDENTITY}",
+            "-f","inputs[confirm]=OBSERVE_REGISTERED_STAGING_BACKUP_READER")
+        for invalid in (body+" admin",body.replace("tactical-shadowops","tactics-of-matthias"),body.replace(INFRA,"c"*40)):
+            bad=copy.deepcopy(self.event)
+            bad["comment"]["body"]=invalid
+            with self.assertRaises(d.Blocked):d.dispatch(bad,self.env,NOW,Mock())
+
     def test_registered_backend_plan_dispatch_is_fixed_read_only_mode(self):
         body=f"/shadowops staging backend-plan tactics-of-matthias {INFRA} {IDENTITY}"
         self.event["comment"]["body"]=body

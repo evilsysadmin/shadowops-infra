@@ -214,6 +214,24 @@ class AdmissionTests(unittest.TestCase):
         for mode,context,row in ((True,backup_env,comment),(False,env,backup_comment),(False,backup_env,backup_comment)):
             with self.assertRaises(m.MongoBlocked):m.admitted(context,now=NOW,call=call(row),backup=mode)
 
+    def test_backup_inspection_distinct_owner_command_and_read_only_lineage(self):
+        env,issue,comment,repo=self.fixture()
+        env.update(PROJECT="tactical-shadowops",CONFIRM=m.BACKUP_INSPECT_CONFIRM)
+        repo["full_name"]="evilsysadmin/tactical-shadowops"
+        comment["body"]=f"/shadowops staging backend-backup-inspect tactical-shadowops {INFRA} {SOURCE}"
+        current="c"*40
+        def call(row):
+            return Mock(side_effect=[issue,row,{"object":{"sha":INFRA}},repo,
+                                     {"object":{"sha":current}},{"object":{"sha":current}}])
+        with patch.object(m,"PROJECT","tactical-shadowops"),patch.object(m,"review",return_value={"source_repository_id":repo["id"]}),patch.object(m.plan.lineage,"classify",return_value="backend-compatible-ancestor") as proof:
+            self.assertEqual(m.admitted(env,now=NOW,call=call(comment),backup=True,inspection=True),("456",INFRA,SOURCE))
+            proof.assert_called_once()
+            with self.assertRaises(m.MongoBlocked):m.admitted(env,now=NOW,call=call(comment),backup=True)
+            with self.assertRaises(m.MongoBlocked):
+                m.admitted(env,now=NOW,call=call({**comment,"body":comment["body"].replace("inspect","prepare")}),backup=True,inspection=True)
+            proof.return_value="backend-inputs-changed"
+            with self.assertRaises(m.MongoBlocked):m.admitted(env,now=NOW,call=call(comment),backup=True,inspection=True)
+
     def test_vault_name_and_tag_isolation(self):
         self.assertEqual(m.GameMongoVault.name,"shadowops-tactics-staging-mongo-candidate")
         self.assertNotEqual(m.GameMongoVault.name,m.CandidateVault.name)

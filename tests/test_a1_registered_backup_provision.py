@@ -11,6 +11,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
 import a1_registered_backup_bundle as b
 import a1_registered_backup_provision as p
+import a1_registered_backup_inspect as inspector
 import a1_registered_backup_host as host
 import a1_component_package as pkg
 from test_project_registered_backend_mongo import Atlas, Store, PROJECT_ID, HOST, CLUSTER, PREFIX, OLD, URIS
@@ -79,6 +80,46 @@ class TestBackupPrincipal(unittest.TestCase):
         self.assertEqual(self.ensure(project,store,atlas,runtime)["writes"],0)
         self.assertEqual(sum(m=="POST" for m,_ in atlas.calls),1)
         self.assertEqual(store.writes,1)
+    def test_read_only_inspection_absent_partial_and_present(self):
+        project="tactical-shadowops";store,atlas,runtime=self.fixture(project)
+        def observe():
+            start=len(atlas.calls);writes=store.writes
+            result=inspector.observe(project,ROOT,atlas,PROJECT_ID,URIS,store,
+                             fence=lambda:None,runtime_reader=lambda:runtime)
+            self.assertEqual(store.writes,writes)
+            self.assertTrue(all(method=="GET" for method,_ in atlas.calls[start:]))
+            self.assertEqual(result["writes"],0)
+            self.assertFalse(result["deployment_authorized"])
+            self.assertFalse(result["backup_verified"])
+            return result
+        absent=observe()
+        self.assertEqual((absent["vault_custody"],absent["principal"]),("absent","not-observed"))
+        store.ambiguous=True
+        with self.assertRaises(RuntimeError):self.ensure(project,store,atlas,runtime)
+        store.ambiguous=False
+        partial=observe()
+        self.assertEqual((partial["vault_custody"],partial["principal"]),("metadata-exact","absent"))
+        self.ensure(project,store,atlas,runtime)
+        present=observe()
+        self.assertEqual((present["vault_custody"],present["principal"]),("metadata-exact","read-metadata-exact"))
+        for value in (store.bundle["credential"]["username"],store.bundle["credential"]["password"],
+                      store.bundle["encryption_key"],PROJECT_ID,HOST):
+            self.assertNotIn(value,str(present))
+        user=store.bundle["credential"]["username"]
+        atlas.users[user]["roles"][0]["roleName"]="readWrite"
+        before=(store.writes,sum(m=="POST" for m,_ in atlas.calls))
+        with self.assertRaises(p.mongo.PhaseBlocked):observe()
+        self.assertEqual(before,(store.writes,sum(m=="POST" for m,_ in atlas.calls)))
+    def test_read_only_inspection_detects_custody_drift(self):
+        project="tactical-shadowops";store,atlas,runtime=self.fixture(project)
+        self.ensure(project,store,atlas,runtime)
+        initial=copy.deepcopy(store.bundle)
+        changed={**initial,"encryption_key":base64.b64encode(b"x"*32).decode()}
+        with patch.object(store,"load",side_effect=[initial,changed]):
+            with self.assertRaises(p.mongo.PhaseBlocked):
+                inspector.observe(project,ROOT,atlas,PROJECT_ID,URIS,store,fence=lambda:None,runtime_reader=lambda:runtime)
+        self.assertEqual(store.writes,1)
+        self.assertEqual(sum(m=="POST" for m,_ in atlas.calls),1)
     def test_wrong_role_runtime_or_key_drift_blocks(self):
         project="tactics-of-matthias";store,atlas,runtime=self.fixture(project)
         with self.assertRaises(pkg.Blocked):
@@ -132,6 +173,40 @@ class TestBackupPrincipal(unittest.TestCase):
         self.assertEqual(result["request_id"],"456")
         self.assertTrue(all(call.kwargs=={"backup":True} for call in admit.call_args_list))
         self.assertTrue(all(call.args[3] is runtime_store for call in reader.call_args_list))
+
+    def test_inspection_workflow_never_calls_prepare(self):
+        project="tactical-shadowops";store,atlas,runtime=self.fixture(project)
+        runtime_store=Mock(vault="fixture-vault",compartment="fixture-compartment")
+        store.vault=runtime_store.vault;store.compartment=runtime_store.compartment
+        env={key:"fixture" for key in ("IDENTITY_ATLAS_PROJECT_ID","ATLAS_API_PUBLIC_KEY","ATLAS_API_PRIVATE_KEY",
+             *p.mongo.URI_KEYS,"OCI_TENANCY_OCID","OCI_USER_OCID","OCI_FINGERPRINT","OCI_PRIVATE_KEY")}
+        env.update(PROJECT=project,CONFIRM=p.mongo.BACKUP_INSPECT_CONFIRM,IDENTITY_ATLAS_PROJECT_ID=PROJECT_ID)
+        env.update(dict(zip(p.mongo.URI_KEYS,URIS)))
+        admit=Mock(return_value=("456","a"*40,"b"*40))
+        image=Mock(return_value={"status":"image-attested","digest":"sha256:"+"c"*64})
+        existing={"credential":{"username":"runtime-user","password":"fixture-password"},
+                  "host":HOST,"database":b.scope(project,ROOT)[0]}
+        with patch.object(p.mongo,"PROJECT",project),patch("oci_control_plane.config_from_env",return_value={}),patch.object(p,"ensure",side_effect=AssertionError("write entry")):
+            result=inspector.operate(env,Mock(),admit=admit,image=image,factory=lambda *a:atlas,
+                             runtime_vault=lambda *a:runtime_store,backup_vault=lambda *a:lambda *a:store,
+                             runtime_candidate=Mock(return_value=existing),root=ROOT)
+        self.assertEqual(result["writes"],0)
+        self.assertEqual(result["principal"],"not-observed")
+        self.assertTrue(all(call.kwargs=={"backup":True,"inspection":True} for call in admit.call_args_list))
+        self.assertEqual(store.writes,0)
+        self.assertTrue(all(m=="GET" for m,_ in atlas.calls))
+
+    def test_inspection_emits_only_fixed_public_markers(self):
+        import contextlib,io
+        result={"project":"tactical-shadowops","environment":"staging","vault_custody":"metadata-exact",
+                "principal":"absent","writes":0,"existing_assignments_changed":False,
+                "effective_privileges_verified":False,"backup_verified":False,"deployment_authorized":False,
+                "password":"must-not-be-emitted","nested":{"encryption_key":"private"}}
+        out=io.StringIO()
+        with contextlib.redirect_stdout(out):inspector.emit(result)
+        self.assertEqual(out.getvalue(),"REGISTERED_BACKUP_READER_OBSERVED custody=metadata-exact principal=absent writes=0 deployment_authorized=false\n")
+        for k,v in (("principal","arbitrary"),("writes",1),("project","tactics-of-matthias")):
+            with self.assertRaises(pkg.Blocked):inspector.emit({**result,k:v})
 
     def test_host_reader_exact_name_and_runtime_binding(self):
         project="tactical-shadowops";store,atlas,runtime=self.fixture(project)
