@@ -26,11 +26,17 @@ def admitted(env,*,call=dispatch.gh,now=None):
         and current["author_association"]=="OWNER" and dispatch.owner(current["user"]))
     dispatch.require(comment["id"]==int(request) and comment["author_association"]=="OWNER"
         and dispatch.owner(comment["user"]) and comment["created_at"]==comment["updated_at"]
-        and comment["issue_url"]==f"https://api.github.com/{prefix}/issues/{issue}"
-        and comment["body"]==f"/shadowops staging {OPERATION} {infra} {encoded}")
+        and comment["issue_url"]==f"https://api.github.com/{prefix}/issues/{issue}")
     created=dt.datetime.fromisoformat(comment["created_at"].replace("Z","+00:00"))
-    dispatch.require(auth.utc(row["issued_at"])<=created<=instant
-        and call(prefix+"/git/ref/heads/main")["object"]["sha"]==infra)
+    if dispatch.has_train_context(env):
+        mode,tx,front,_=dispatch.train_intent(env,comment,infra,call,now=instant)
+        dispatch.require(mode=="release" and row["phase"] in ("predecessor-verified","committed"))
+        auth.matches(row,tx,row["phase"],infra)
+        dispatch.require(row["frontend_sha"]==row["frontend_release"]==front and created<=auth.utc(row["issued_at"])<=instant)
+    else:
+        dispatch.require(comment["body"]==f"/shadowops staging {OPERATION} {infra} {encoded}"
+            and auth.utc(row["issued_at"])<=created<=instant)
+    dispatch.require(call(prefix+"/git/ref/heads/main")["object"]["sha"]==infra)
     return row
 
 
