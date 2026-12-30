@@ -10,7 +10,7 @@ import staging_dispatch as dispatch
 
 OPERATION="a1-staging-backup-access"
 MARKER="REGISTERED_BACKUP_INSTANCE_ACCESS_OK bucket_private=true retention_days=8 empty=true object_writes=0"
-PHASES=("nonroot","metadata","metadata-envelope","metadata-identity","sdk","signer","namespace","bucket","par","retention","retention-id","retention-time","objects")
+PHASES=("nonroot","metadata","metadata-name","metadata-shape","metadata-compartment","metadata-region","sdk","signer","namespace","bucket","par","retention","retention-id","retention-time","objects")
 STATUS=("unverified","400","401","403","404","409","422","429","500","502","503","504")
 COMMAND=r"""#!/bin/bash
 set -eu
@@ -27,20 +27,30 @@ def complete(reply,rows):
 try:
     req(os.geteuid()!=0)
     P="metadata"
-    # Match the installed release control's IMDS request and bounds exactly.
+    # Read only fixed scalar metadata; never retrieve the full document,
+    # which may contain arbitrary user data and exceed an unrelated bound.
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self,*args,**kwargs):return None
-    url="http://169.254.169.254/opc/v2/instance/"
+    base="http://169.254.169.254/opc/v2/instance/"
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
-    with opener.open(urllib.request.Request(url,headers={"Authorization":"Bearer Oracle"}),timeout=3) as reply:
-        raw=reply.read(8193)
-        P="metadata-envelope"
-        req(reply.status==200 and len(raw)<=8192 and reply.geturl()==url)
-    P="metadata-identity"
-    value=json.loads(raw)
-    comp=value.get("compartmentId")
-    req(value.get("displayName")=="chess-studio-staging" and value.get("shape")=="VM.Standard.A1.Flex"
-        and isinstance(comp,str) and re.fullmatch(r"ocid1\.compartment\.oc1\.[A-Za-z0-9._-]{10,200}",comp))
+    def scalar(field):
+        url=base+field
+        with opener.open(urllib.request.Request(url,headers={"Authorization":"Bearer Oracle"}),timeout=3) as reply:
+            raw=reply.read(513)
+            req(reply.status==200 and 0<len(raw)<=512 and reply.geturl()==url)
+        value=raw.decode("ascii").strip()
+        if value.startswith('"'):value=json.loads(value)
+        req(isinstance(value,str) and 0<len(value)<=256)
+        return value
+    P="metadata-name"
+    req(scalar("displayName")=="chess-studio-staging")
+    P="metadata-shape"
+    req(scalar("shape")=="VM.Standard.A1.Flex")
+    P="metadata-compartment"
+    comp=scalar("compartmentId")
+    req(re.fullmatch(r"ocid1\.compartment\.oc1\.[A-Za-z0-9._-]{10,200}",comp))
+    P="metadata-region"
+    req(scalar("canonicalRegionName")=="eu-frankfurt-1")
     P="sdk"
     import oci
     req(oci.__version__=="2.185.2")
