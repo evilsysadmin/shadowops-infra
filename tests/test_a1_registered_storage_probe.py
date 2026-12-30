@@ -84,6 +84,60 @@ class Inventory(unittest.TestCase):
         bucket.name="unrelated"
         with self.assertRaises(p.Blocked):p.observed_size(self.client,NAMESPACE,bucket)
 
+    def test_occupied_registered_custody_exact_bounded_no_contents(self):
+        bucket=NS(name=p.BUCKET,namespace=NAMESPACE,compartment_id=STAGING,approximate_size=0,
+                  public_access_type="NoPublicAccess",storage_tier="Standard",versioning="Disabled",freeform_tags=p.TAGS,
+                  auto_tiering=None,replication_enabled=False,is_read_only=False,object_lifecycle_policy_etag=None,
+                  object_events_enabled=False,kms_key_id=None)
+        name="registered-tactical/"+"d"*64+".backup"
+        row=NS(name=name,size=1024)
+        other=NS(name="registered-tactics/"+"e"*64+".backup",size=512)
+        self.client.list_objects.return_value=response(NS(objects=[row],next_start_with=None))
+        self.client.list_multipart_uploads.return_value=response([])
+        self.client.list_preauthenticated_requests.return_value=response([])
+        self.client.list_retention_rules.return_value=response(NS(items=[
+            NS(display_name=p.RULE,duration=NS(time_amount=8,time_unit="DAYS"),time_rule_locked=None)]))
+        self.client.list_buckets.side_effect=lambda n,c,**kw:response([NS(name=p.BUCKET)]) if c==STAGING else response([])
+        self.client.get_bucket.side_effect=None
+        self.client.get_bucket.return_value=response(bucket)
+        out=self.verify()
+        self.assertEqual(out["bucket_shape"],"occupied-one-exact")
+        self.assertEqual(out["bucket"],{"present":True,"policy_exact":True,"below_dedicated_cap":True})
+        self.assertEqual(p.observed_size(self.client,NAMESPACE,bucket),1024)
+        bucket.approximate_size=None
+        self.assertEqual(p.observed_size(self.client,NAMESPACE,bucket),1024)
+        self.client.list_objects.return_value=response(NS(objects=[row,other],next_start_with=None))
+        self.assertEqual(self.verify()["bucket_shape"],"occupied-multiple-exact")
+        self.assertEqual(p.observed_size(self.client,NAMESPACE,bucket),1536)
+        bucket.approximate_size=2048
+        self.assertEqual(p.observed_size(self.client,NAMESPACE,bucket),2048)
+        self.assertNotIn(name,str(out))
+        self.client.list_objects.assert_called_with(NAMESPACE,p.BUCKET,fields="name,size",limit=p.MAX_OBJECTS+1)
+        for obj in (NS(name="unrelated",size=1),NS(name=name,size=0),NS(name=name,size=True),
+                    NS(name=name,size=p.MAX_OBJECT+1)):
+            self.client.list_objects.return_value=response(NS(objects=[obj],next_start_with=None))
+            self.assertFalse(self.verify()["bucket"]["below_dedicated_cap"])
+        self.client.list_objects.return_value=response(NS(objects=[row,row],next_start_with=None))
+        self.assertFalse(self.verify()["bucket"]["below_dedicated_cap"])
+        self.client.list_objects.return_value=response(NS(objects=[row],next_start_with="next"))
+        self.assertFalse(self.verify()["bucket"]["below_dedicated_cap"])
+        self.client.list_objects.return_value=response(NS(objects=[row],next_start_with=None),{"opc-next-page":"page"})
+        self.assertFalse(self.verify()["bucket"]["below_dedicated_cap"])
+        self.client.list_objects.return_value=response(NS(objects=[row],next_start_with=None))
+        self.client.list_multipart_uploads.return_value=response([NS(id="pending")])
+        self.assertFalse(self.verify()["bucket"]["below_dedicated_cap"])
+        self.client.list_multipart_uploads.return_value=response([])
+        self.client.list_objects.return_value=response(NS(objects=[
+            NS(name="registered-tactical/"+format(n,"064x")+".backup",size=1)
+            for n in range(p.MAX_OBJECTS)],next_start_with=None))
+        self.assertFalse(self.verify()["bucket"]["below_dedicated_cap"])
+        self.client.list_objects.return_value=response(NS(objects=[
+            NS(name="registered-tactical/"+format(n,"064x")+".backup",size=p.MAX_OBJECT)
+            for n in range(11)],next_start_with=None))
+        self.assertFalse(self.verify()["bucket"]["below_dedicated_cap"])
+        for method in ("get_object","put_object","delete_object","create_preauthenticated_request"):
+            getattr(self.client,method).assert_not_called()
+
     def test_reserved_observation_failure_stays_visible_without_fabricated_size(self):
         self.client.list_buckets.side_effect=lambda n,c,**kw:response([NS(name=p.BUCKET)]) if c==STAGING else response([])
         self.client.get_bucket.side_effect=RuntimeError("private diagnostic")
