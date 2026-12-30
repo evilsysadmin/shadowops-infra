@@ -72,7 +72,7 @@ class Dispatch(unittest.TestCase):
              "GITHUB_REF":"refs/heads/main","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1",
              "GITHUB_SHA":INFRA,"GITHUB_ACTOR":"github-actions[bot]","GITHUB_TRIGGERING_ACTOR":"github-actions[bot]",
              "DISPATCH_ISSUE":"123","REQUEST_ID":"456","INFRA_SHA":INFRA,"REGISTERED_OPERATION":"status",
-             "GITHUB_WORKFLOW_REF":p.TRAIN_WORKFLOW_REF,"TRAIN_TRANSACTION":tx,"TRAIN_FRONTEND_SHA":front}
+             "GITHUB_WORKFLOW_REF":p.TRAIN_WORKFLOW_REF,"TRAIN_MODE":"inspect","TRAIN_TRANSACTION":tx,"TRAIN_FRONTEND_SHA":front}
         issue={"number":123,"state":"open","author_association":"OWNER","user":owner}
         comment={"id":456,"author_association":"OWNER","user":owner,"created_at":date,"updated_at":date,
                  "issue_url":f"https://api.github.com/repos/{dispatch.REPO}/issues/123",
@@ -98,24 +98,77 @@ class Dispatch(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
             out=Path(folder)/"output"
-            env={"TRAIN_TRANSACTION":"a"*64,"TRAIN_FRONTEND_SHA":"b"*40,"GITHUB_OUTPUT":str(out)}
+            env={"TRAIN_MODE":"inspect","TRAIN_TRANSACTION":"a"*64,"TRAIN_FRONTEND_SHA":"b"*40,"GITHUB_OUTPUT":str(out)}
             p.train_outputs({"active":None,"terminal":{"registered-tactical":"committed"},"writes":0},["status"],env)
             p.train_outputs({"phase":"already-committed","writes":0,"deployment_authorized":False},["plan","registered-tactical"],env)
-            self.assertEqual(out.read_text(),"phase=idle\noutcome=committed\nwrites=0\nphase=already-committed\noutcome=none\nwrites=0\n")
+            self.assertEqual(out.read_text(),"phase=idle\noutcome=committed\nactive_lane=none\nready=false\ntoken=\nwrites=0\nphase=already-committed\noutcome=none\nactive_lane=none\nready=false\ntoken=\nwrites=0\n")
             for bad in ("arbitrary","already-committed\nprivate"):
                 with self.assertRaises(p.Blocked):p.train_outputs({"phase":bad,"writes":0,"deployment_authorized":False},["plan","registered-tactical"],env)
             with self.assertRaises(p.Blocked):p.train_outputs({"writes":0},["apply","registered-tactical","token"],env)
 
-    def test_inspect_train_links_status_to_plan_without_mutation_or_signing(self):
+    def test_release_train_authorizes_only_exact_transaction_and_fresh_stage_tokens(self):
+        from a1_registered_budget_publish import encode
+        from a1_registered_auth_publish import admitted as admit_auth
+        from a1_registered_budget_publish import admitted as admit_budget
+        owner={"id":dispatch.OWNER_ID,"login":dispatch.OWNER,"type":"User"}
+        created="2026-12-29T06:59:30Z";front="b"*40
+        tx=json.loads((p.DESCRIPTORS/"registered-tactical.json").read_bytes())["transaction"]
+        env={"GITHUB_REPOSITORY":dispatch.REPO,"GITHUB_REPOSITORY_ID":str(dispatch.REPO_ID),
+             "GITHUB_REF":"refs/heads/main","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1",
+             "GITHUB_SHA":INFRA,"GITHUB_ACTOR":"github-actions[bot]","GITHUB_TRIGGERING_ACTOR":"github-actions[bot]",
+             "DISPATCH_ISSUE":"123","REQUEST_ID":"456","INFRA_SHA":INFRA,"REGISTERED_OPERATION":"status",
+             "GITHUB_WORKFLOW_REF":p.TRAIN_WORKFLOW_REF,"TRAIN_MODE":"release","TRAIN_TRANSACTION":tx["id"],"TRAIN_FRONTEND_SHA":front}
+        issue={"number":123,"state":"open","author_association":"OWNER","user":owner}
+        comment={"id":456,"author_association":"OWNER","user":owner,"created_at":created,"updated_at":created,
+                 "issue_url":f"https://api.github.com/repos/{dispatch.REPO}/issues/123",
+                 "body":f"/shadowops staging a1-registered-train release {INFRA} registered-tactical {tx['id']} {front}"}
+        def call(c=comment):
+            return Mock(side_effect=[issue,c,{"object":{"sha":front}},{"object":{"sha":INFRA}}])
+        def verify(operation,token=""):
+            return p.admit(dict(env,REGISTERED_OPERATION=operation,TRAIN_AUTH_CHALLENGE=token),now=NOW,call=call())
+        def challenge(phase,**changes):
+            row={"schema":1,"environment":"staging","lane":tx["lane"],"transaction":tx["id"],"phase":phase,
+                 "release":auth.public_release(auth.expected_release(tx,phase)),"frontend_sha":front,"frontend_release":front,
+                 "infra_sha":INFRA,"nonce":"f"*64,"issued_at":auth.iso(NOW), "expires_at":auth.iso(NOW+auth.TTL)}
+            return auth.token(dict(row,**changes))
+        pre=challenge("predecessor-verified");post=challenge("committed")
+        budget_row={"schema":2,"environment":"staging","lane":tx["lane"],"transaction":tx["id"],"infra_sha":INFRA,
+            "bucket":"shadowops-staging-registered-backups","issued_at":auth.iso(NOW),"expires_at":auth.iso(NOW+auth.TTL),
+            "month":"2026-12","storage_bound":"under-1GiB","reported_request_bound":25000,
+            "max_new_bytes":24*1024*1024,"max_bucket_bytes":256*1024*1024,"owner_scope_verified":True,
+            "free_tier_no_upgrade":True,"reported_window_end":"2026-12-29T00:00:00Z"}
+        budget_token=encode(budget_row)
+        self.assertEqual(verify("challenge registered-tactical predecessor-verified "+front+" "+front)[2][0],"challenge")
+        self.assertEqual(verify("apply registered-tactical "+budget_token,pre)[2][0],"apply")
+        self.assertEqual(verify("settle registered-tactical committed",post)[2][0],"settle")
+        for operation,token in (("apply registered-tactical "+budget_token,post),
+                                ("settle registered-tactical committed",pre),
+                                ("settle registered-tactical rolled-back",post),
+                                ("apply registered-tactical "+encode(dict(budget_row,transaction="c"*64)),pre),
+                                ("rollback registered-tactical",""),
+                                ("root-policy status "+"a"*64,""),
+                                ("challenge registered-tactical rolled-back "+front+" "+front,"")):
+            with self.assertRaises(ValueError):verify(operation,token)
+        self.assertEqual(admit_auth(dict(env,AUTH_CHALLENGE=pre),call=call(),now=NOW)["transaction"],tx["id"])
+        self.assertEqual(admit_auth(dict(env,AUTH_CHALLENGE=post),call=call(),now=NOW)["phase"],"committed")
+        with self.assertRaises(ValueError):admit_auth(dict(env,AUTH_CHALLENGE=challenge("committed",transaction="d"*64)),call=call(),now=NOW)
+        self.assertEqual(admit_budget(dict(env,LANE=tx["lane"],TRANSACTION=tx["id"]),call=call(),now=NOW),(INFRA,tx["lane"],tx["id"]))
+        with self.assertRaises(ValueError):admit_budget(dict(env,LANE=tx["lane"],TRANSACTION="d"*64),call=call(),now=NOW)
+
+    def test_train_links_status_plan_signed_stages_with_recovery_not_replay(self):
         workflow=(Path(__file__).resolve().parents[1]/".github/workflows/a1-registered-release-train.yml").read_text()
         self.assertIn("operation: status",workflow)
-        self.assertIn("    steps:\n      - name: Report the finite read-only train result\n        run: |",workflow)
-        self.assertIn("needs: status",workflow)
+        self.assertIn("    steps:\n      - name: Report only verified terminal or inspect result\n        run: |",workflow)
         self.assertIn("needs.status.outputs.phase == 'idle'",workflow)
         self.assertIn("operation: plan registered-tactical",workflow)
         self.assertIn("REGISTERED_TRAIN_INSPECT_OK phase=%s writes=0 mutation_authorized=false",workflow)
-        for forbidden in ("operation: apply","operation: rollback","operation: settle","operation: root-policy",
-                          "attestations: write","id-token: write","actions: write","secrets: inherit"):
+        self.assertIn("inputs.mode == 'release' && needs.plan.result == 'success'",workflow)
+        self.assertEqual(workflow.count("operation: apply registered-tactical"),1)
+        self.assertIn("always() && inputs.mode == 'release' && (needs.apply.result == 'success' || needs.apply.result == 'failure')",workflow)
+        self.assertIn("needs.recover_status.outputs.phase == 'awaiting-verification'",workflow)
+        self.assertIn("needs.committed_auth.outputs.verified == 'true'",workflow)
+        self.assertIn("needs.final_status.outputs.outcome == 'committed'",workflow)
+        for forbidden in ("operation: rollback","operation: root-policy","actions: write","secrets: inherit"):
             self.assertNotIn(forbidden,workflow)
         control=(Path(__file__).resolve().parents[1]/".github/workflows/a1-registered-release-control.yml").read_text()
         self.assertIn("workflow_call:",control)

@@ -30,7 +30,7 @@ HEX=re.compile(r"[a-f0-9]{64}\Z")
 TERMINAL={"SUCCEEDED","FAILED","TIMED_OUT","CANCELED","EXPIRED"}
 OPERATION="a1-registered-release"
 DIRECT_WORKFLOW_REF=dispatch.REPO+"/.github/workflows/"+dispatch.REGISTERED_RELEASE_CONTROL_WORKFLOW+"@refs/heads/main"
-TRAIN_WORKFLOW_REF=dispatch.REPO+"/.github/workflows/"+dispatch.REGISTERED_TRAIN_WORKFLOW+"@refs/heads/main"
+TRAIN_WORKFLOW_REF=dispatch.REGISTERED_TRAIN_REF
 DESCRIPTORS=Path(__file__).resolve().parents[1]/"config/a1-releases"
 # The root-side modules emit only these literal stages on failure.
 HOST_STAGES=("budget-admission","request","predecessor","custody","signature","backup",
@@ -92,24 +92,34 @@ def admit(env,*,call=dispatch.gh,now=None):
         and current["author_association"]=="OWNER" and dispatch.owner(current["user"]))
     require(comment["id"]==int(request) and comment["author_association"]=="OWNER" and dispatch.owner(comment["user"])
         and comment["created_at"]==comment["updated_at"] and comment["issue_url"]==f"https://api.github.com/{prefix}/issues/{issue}")
-    train_tx,train_front=env.get("TRAIN_TRANSACTION",""),env.get("TRAIN_FRONTEND_SHA","")
-    train=dispatch.REGISTERED_TRAIN_INSPECT_COMMAND.fullmatch(comment["body"])
-    if train_tx or train_front:
-        require(train is not None and env.get("GITHUB_WORKFLOW_REF")==TRAIN_WORKFLOW_REF
-            and args in (["status"],["plan","registered-tactical"]))
-        train_infra,lane,transaction,frontend=train.groups()
-        require((train_infra,lane,transaction,frontend)==(infra,"registered-tactical",train_tx,train_front))
-        raw=(DESCRIPTORS/"registered-tactical.json").read_bytes()
-        require(0<len(raw)<=4096)
-        descriptor=json.loads(raw,object_pairs_hook=auth.pkg.unique)
-        require(set(descriptor)=={"schema","transaction"} and descriptor["schema"]==1)
-        tx=auth.gate.checked_transaction(descriptor["transaction"])
-        require(tx["id"]==transaction and tx["lane"]==lane)
-        require(call("repos/evilsysadmin/tactical-shadowops/git/ref/heads/main")["object"]["sha"]==frontend)
-    else:
-        require(train is None and env.get("GITHUB_WORKFLOW_REF")==DIRECT_WORKFLOW_REF
-            and comment["body"]==f"/shadowops staging {OPERATION} {infra} {operation}")
     instant=now or dt.datetime.now(dt.timezone.utc)
+    if dispatch.has_train_context(env):
+        try:mode,tx,front,_=dispatch.train_intent(env,comment,infra,call,now=instant)
+        except Exception:raise Blocked("registered-control-request-unverified") from None
+        lane=tx["lane"]
+        if args in (["status"],["plan",lane]):
+            require(not env.get("TRAIN_AUTH_CHALLENGE"))
+        else:
+            require(mode=="release")
+            if args[0]=="challenge":
+                require(args[1:]==[lane,args[2],front,front] and args[2] in ("predecessor-verified","committed")
+                        and not env.get("TRAIN_AUTH_CHALLENGE"))
+            elif args[0] in ("apply","settle"):
+                challenge=auth.from_token(env.get("TRAIN_AUTH_CHALLENGE",""))
+                phase="predecessor-verified" if args[0]=="apply" else "committed"
+                auth.matches(challenge,tx,phase,infra);auth.fresh(challenge,instant)
+                require(challenge["frontend_sha"]==front and challenge["frontend_release"]==front and args[1]==lane)
+                if args[0]=="apply":
+                    from a1_registered_budget import decode
+                    _,budget=decode(args[2])
+                    require(budget["schema"]==2 and budget["lane"]==lane and budget["transaction"]==tx["id"]
+                            and budget["infra_sha"]==infra and auth.utc(budget["issued_at"])<=instant<auth.utc(budget["expires_at"]))
+                else:require(args==["settle",lane,"committed"])
+            else:raise Blocked("registered-control-request-unverified")
+    else:
+        require(dispatch.REGISTERED_TRAIN_COMMAND.fullmatch(comment["body"]) is None
+            and env.get("GITHUB_WORKFLOW_REF")==DIRECT_WORKFLOW_REF
+            and comment["body"]==f"/shadowops staging {OPERATION} {infra} {operation}")
     require(dt.timedelta(0)<=instant-journal.moment(comment["created_at"])<=dt.timedelta(hours=1))
     require(call(prefix+"/git/ref/heads/main")["object"]["sha"]==infra,"infra-superseded")
     return request,infra,args
@@ -241,21 +251,39 @@ def invoke(sdk,config,request,infra,args,wrapper_sha,*,fence,pause=time.sleep,cl
 
 
 def train_outputs(result,args,env):
-    if not (env.get("TRAIN_TRANSACTION") or env.get("TRAIN_FRONTEND_SHA")):return
-    require(args in (["status"],["plan","registered-tactical"]))
-    require(result["writes"]==0 and type(result["writes"]) is int)
-    if args[0]=="status":
-        active=result["active"]
-        phase="idle" if active is None else "active"
-        outcome=result["terminal"]["registered-tactical"] or "none"
-        require(outcome in ("none","committed","rolled-back"))
+    if not dispatch.has_train_context(env):return
+    mode=env.get("TRAIN_MODE")
+    require(mode in ("inspect","release"))
+    phase,outcome,active_lane,ready,token="none","none","none","false",""
+    if args[0] in ("status","plan"):
+        require(result["writes"]==0 and type(result["writes"]) is int)
+        if args[0]=="status":
+            active=result["active"]
+            phase="idle" if active is None else active["phase"]
+            active_lane="none" if active is None else active["lane"]
+            require(phase in ("idle","prepared","applying","awaiting-verification","rolling-back")
+                    and active_lane in ("none",*LANES))
+            outcome=result["terminal"]["registered-tactical"] or "none"
+            require(outcome in ("none","committed","rolled-back"))
+        else:
+            phase=result["phase"]
+            require(phase in ("predecessor-exact","recover-active-intent-first","already-committed","already-rolled-back")
+                    and result["deployment_authorized"] is False)
+            check=result.get("backup_preflight",{})
+            if phase=="predecessor-exact" and check.get("custody")==check.get("effective_reader")=="verified" \
+                    and check.get("reader_phase")=="verified" and check.get("local_checkpoint")=="absent":
+                ready="true"
     else:
-        phase=result["phase"]
-        require(phase in ("predecessor-exact","recover-active-intent-first","already-committed","already-rolled-back")
-            and result["deployment_authorized"] is False)
-        outcome="none"
+        require(mode=="release" and args[0] in ("challenge","apply","settle") and args[1]=="registered-tactical")
+        if args[0]=="challenge":
+            token=result["token"];row=auth.from_token(token)
+            require(row["transaction"]==env["TRAIN_TRANSACTION"] and row["frontend_sha"]==env["TRAIN_FRONTEND_SHA"])
+        elif args[0]=="apply":
+            outcome=result["result"];require(outcome in ("awaiting-authenticated-verification","already-committed","already-rolled-back"))
+        else:
+            outcome=result["result"];require(outcome=="committed")
     with open(env["GITHUB_OUTPUT"],"a",encoding="ascii") as output:
-        output.write(f"phase={phase}\noutcome={outcome}\nwrites=0\n")
+        output.write(f"phase={phase}\noutcome={outcome}\nactive_lane={active_lane}\nready={ready}\ntoken={token}\nwrites={'0' if args[0] in ('status','plan') else 'unreported'}\n")
 
 
 def main():

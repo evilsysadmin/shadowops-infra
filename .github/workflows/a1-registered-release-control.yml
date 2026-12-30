@@ -30,6 +30,13 @@ on:
       operation:
         required: true
         type: string
+      train_mode:
+        required: true
+        type: string
+      train_auth_challenge:
+        required: false
+        type: string
+        default: ''
       train_transaction:
         required: true
         type: string
@@ -52,6 +59,12 @@ on:
         value: ${{ jobs.control.outputs.outcome }}
       writes:
         value: ${{ jobs.control.outputs.writes }}
+      active_lane:
+        value: ${{ jobs.control.outputs.active_lane }}
+      ready:
+        value: ${{ jobs.control.outputs.ready }}
+      token:
+        value: ${{ jobs.control.outputs.token }}
 permissions:
   contents: read
 jobs:
@@ -86,6 +99,9 @@ jobs:
       phase: ${{ steps.control.outputs.phase }}
       outcome: ${{ steps.control.outputs.outcome }}
       writes: ${{ steps.control.outputs.writes }}
+      active_lane: ${{ steps.control.outputs.active_lane }}
+      ready: ${{ steps.control.outputs.ready }}
+      token: ${{ steps.control.outputs.token }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -99,6 +115,8 @@ jobs:
           REQUEST_ID: ${{ inputs.request_id }}
           INFRA_SHA: ${{ inputs.infra_sha }}
           REGISTERED_OPERATION: ${{ inputs.operation }}
+          TRAIN_MODE: ${{ inputs.train_mode }}
+          TRAIN_AUTH_CHALLENGE: ${{ inputs.train_auth_challenge }}
           TRAIN_TRANSACTION: ${{ inputs.train_transaction }}
           TRAIN_FRONTEND_SHA: ${{ inputs.train_frontend_sha }}
           DISPATCH_ISSUE: ${{ vars.SHADOWOPS_STAGING_DISPATCH_ISSUE }}
