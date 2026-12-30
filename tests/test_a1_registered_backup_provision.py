@@ -251,9 +251,10 @@ class TestBackupPrincipal(unittest.TestCase):
         values["canonicalRegionName"]="us-ashburn-1"
         with self.assertRaises(pkg.Blocked):host.imds_compartment(opener)
         values["canonicalRegionName"]="eu-frankfurt-1"
+        policy=Mock()
         with patch.object(host,"read_private") as private,patch.object(host,"object_client") as client, \
                 patch.object(host,"imds_compartment",return_value=comp) as identity, \
-                patch("a1_registered_backup_remote.policy") as policy:
+                patch.dict(sys.modules,{"a1_registered_backup_remote":Mock(policy=policy)}):
             self.assertTrue(host.verify_custody("tactical-shadowops",ROOT))
             private.assert_called_once_with("tactical-shadowops",ROOT)
             client.assert_called_once()
