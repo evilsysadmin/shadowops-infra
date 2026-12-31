@@ -35,12 +35,17 @@ def contract_digest(project, root):
 
 
 # The Tactical image is built from a fixed, reviewed Dockerfile and workflow.
-# Only this precise build shape permits component lineage instead of whole-game
-# SHA equality. A changed build recipe falls back to the exact-main path.
+# Only these reviewed immutable build recipes permit component lineage instead
+# of whole-game SHA equality. An unknown recipe falls back to the exact-main path.
+# #1190 only changed CI admission for identical backend inputs; both recipes
+# remain individually pinned and all input-object equality checks still apply.
 TACTICAL_REPO = "evilsysadmin/tactical-shadowops"
 TACTICAL_BUILD_RECIPE = {
-    "server/Dockerfile": "56d210db1e0d5a0742aa16488525a32d2058af8324782cee386350d94dc8c840",
-    ".github/workflows/api.yml": "aef68d137e3315c78728a179f63d62cd228f727f1f2b5db6fbb3f5d956d0ada0",
+    "server/Dockerfile": frozenset({"56d210db1e0d5a0742aa16488525a32d2058af8324782cee386350d94dc8c840"}),
+    ".github/workflows/api.yml": frozenset({
+        "aef68d137e3315c78728a179f63d62cd228f727f1f2b5db6fbb3f5d956d0ada0",
+        "9844fadca7e8aa7ca80a95fca369d7a57daa3770398f143052b5795364ad0dc0",
+    }),
 }
 TACTICAL_INPUTS = {"server", "server/Dockerfile", ".github/workflows/api.yml",
                    "src/operativeRoster.js", "src/operativeIdentity.js", ".dockerignore"}
@@ -92,8 +97,8 @@ def tactical_backend_equivalent(spec, candidate, current, *, get=component.read_
                 and type(compare.get("total_commits")) is int and 0 < compare["total_commits"] <= 100
                 and compare.get("ahead_by") == compare["total_commits"], "tactical-component-lineage-unverified")
         require(inputs(candidate) == inputs(current), "tactical-component-input-changed")
-        for name, digest in TACTICAL_BUILD_RECIPE.items():
-            require(hashlib.sha256(get(raw + candidate + "/" + name, 65536)).hexdigest() == digest,
+        for name, digests in TACTICAL_BUILD_RECIPE.items():
+            require(hashlib.sha256(get(raw + candidate + "/" + name, 65536)).hexdigest() in digests,
                     "tactical-component-recipe-changed")
         return True
     except (OSError, ValueError, TypeError, KeyError, AttributeError):

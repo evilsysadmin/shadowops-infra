@@ -265,7 +265,7 @@ class AdmissionTests(unittest.TestCase):
         head="c"*40
         repo="repos/evilsysadmin/tactical-shadowops"
         recipes={name:name.encode() for name in TACTICAL_BUILD_RECIPE}
-        hashes={name:hashlib.sha256(raw).hexdigest() for name,raw in recipes.items()}
+        hashes={name:frozenset({hashlib.sha256(raw).hexdigest()}) for name,raw in recipes.items()}
         paths=sorted(TACTICAL_INPUTS)
         tree=[{"path":name,"mode":"040000" if name=="server" else "100644",
                "type":"tree" if name=="server" else "blob","sha":f"{i+1:040x}"} for i,name in enumerate(paths)]

@@ -26,6 +26,13 @@ def release(project,generation,token):
 
 
 class ComponentLineageTests(unittest.TestCase):
+    def test_only_reviewed_workflow_recipes_are_pinned(self):
+        self.assertEqual(adapter.TACTICAL_BUILD_RECIPE["server/Dockerfile"], frozenset({
+            "56d210db1e0d5a0742aa16488525a32d2058af8324782cee386350d94dc8c840"}))
+        self.assertEqual(adapter.TACTICAL_BUILD_RECIPE[".github/workflows/api.yml"], frozenset({
+            "aef68d137e3315c78728a179f63d62cd228f727f1f2b5db6fbb3f5d956d0ada0",
+            "9844fadca7e8aa7ca80a95fca369d7a57daa3770398f143052b5795364ad0dc0"}))
+
     def test_tactical_descendant_proves_exact_fixed_backend_inputs(self):
         SOURCE = "b"*40
         SPEC = backend.target("tactics-of-matthias")
@@ -34,7 +41,7 @@ class ComponentLineageTests(unittest.TestCase):
         api = "https://api.github.com/repos/" + adapter.TACTICAL_REPO
         raw = "https://raw.githubusercontent.com/" + adapter.TACTICAL_REPO + "/"
         recipe = {name: name.encode() for name in adapter.TACTICAL_BUILD_RECIPE}
-        hashes = {name: hashlib.sha256(value).hexdigest() for name, value in recipe.items()}
+        hashes = {name: frozenset({hashlib.sha256(value).hexdigest(), "f"*64}) for name, value in recipe.items()}
         compare = {"status": "ahead", "behind_by": 0, "ahead_by": 2, "total_commits": 2,
                    "base_commit": {"sha": SOURCE}, "merge_base_commit": {"sha": SOURCE}}
         paths = sorted(adapter.TACTICAL_INPUTS)
