@@ -74,7 +74,9 @@ function getFixture({worlds=[response(world),response(world)],who=response(sessi
 test('intercepts create-if-absent, reads exact existing owner checkpoint and compares bytes after rendering',async()=>{
  const api=getFixture(),guard=readOnlyCampaign(api,{now}),route=routeFixture(host+'/api/tactics/runs');
  assert.equal(expectedRun(subject),run);
+ assert.throws(()=>guard.requireObserved());
  await guard.handle(route);
+ guard.requireObserved();
  assert.equal(route.calls.length,1);assert.equal(route.calls[0][0],'fulfill');
  assert.equal(route.calls[0][1].status,200);
  assert.deepEqual(JSON.parse(route.calls[0][1].body),world);
@@ -96,6 +98,7 @@ test('missing checkpoint, invalid/private slot or owner, malformed session, and 
   const api=getFixture(bad),guard=readOnlyCampaign(api,{now}),route=routeFixture(host+'/api/tactics/runs');
   await guard.handle(route);
   assert.equal(route.calls[0][0],'fulfill');assert.equal(route.calls[0][1].status,409);
+  assert.throws(()=>guard.requireObserved());
   await assert.rejects(guard.verifyAfter());
  }
  const changed=readOnlyCampaign(getFixture({worlds:[response(world),response({...world,state:{fixture:false}})]}),{now});
