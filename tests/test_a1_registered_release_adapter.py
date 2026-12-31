@@ -28,10 +28,12 @@ def release(project,generation,token):
 class ComponentLineageTests(unittest.TestCase):
     def test_only_reviewed_workflow_recipes_are_pinned(self):
         self.assertEqual(adapter.TACTICAL_BUILD_RECIPE["server/Dockerfile"], frozenset({
-            "56d210db1e0d5a0742aa16488525a32d2058af8324782cee386350d94dc8c840"}))
+            "56d210db1e0d5a0742aa16488525a32d2058af8324782cee386350d94dc8c840",
+            "fa9f057cad299ddc58ab77b13dced71c66d6a7b036c394986bbe431289289690"}))
         self.assertEqual(adapter.TACTICAL_BUILD_RECIPE[".github/workflows/api.yml"], frozenset({
             "aef68d137e3315c78728a179f63d62cd228f727f1f2b5db6fbb3f5d956d0ada0",
-            "9844fadca7e8aa7ca80a95fca369d7a57daa3770398f143052b5795364ad0dc0"}))
+            "9844fadca7e8aa7ca80a95fca369d7a57daa3770398f143052b5795364ad0dc0",
+            "b594b4d3814bc364031e95e03395b3a50563c49a5c555377b59a9b34eb789d4c"}))
 
     def test_tactical_descendant_proves_exact_fixed_backend_inputs(self):
         SOURCE = "b"*40
@@ -48,8 +50,13 @@ class ComponentLineageTests(unittest.TestCase):
         tree = [{"path": name, "mode": "040000" if name == "server" else "100644",
                  "type": "tree" if name == "server" else "blob", "sha": f"{i+1:040x}"}
                 for i, name in enumerate(paths)]
-        def fixture(*, change=None, trunc=False, nonancestor=False, bad_recipe=False):
-            other = copy.deepcopy(tree)
+        def fixture(*, change=None, trunc=False, nonancestor=False, bad_recipe=False, chapter=False, remove_chapter=False):
+            initial = copy.deepcopy(tree)
+            if chapter:
+                initial.append({"path": adapter.CHAPTER_INPUT, "mode": "100644", "type": "blob", "sha": "c"*40})
+            other = copy.deepcopy(initial)
+            if remove_chapter:
+                other = [row for row in other if row["path"] != adapter.CHAPTER_INPUT]
             other.append({"path": "src/new_frontend.js", "mode": "100644", "type": "blob", "sha": "f"*40})
             if change == ".gitattributes":
                 other.append({"path": ".gitattributes", "mode": "100644", "type": "blob", "sha": "e"*40})
@@ -57,7 +64,7 @@ class ComponentLineageTests(unittest.TestCase):
                 next(row for row in other if row["path"] == change)["sha"] = "e"*40
             cases = {api + "/compare/" + SOURCE + "..." + current + "?per_page=1": json.dumps(
                 {**compare, "merge_base_commit": {"sha": "a"*40}} if nonancestor else compare).encode(),
-                api + "/git/trees/" + SOURCE + "?recursive=1": json.dumps({"tree": tree, "truncated": False}).encode(),
+                api + "/git/trees/" + SOURCE + "?recursive=1": json.dumps({"tree": initial, "truncated": False}).encode(),
                 api + "/git/trees/" + current + "?recursive=1": json.dumps({"tree": other, "truncated": trunc}).encode()}
             cases.update({raw + SOURCE + "/" + name: b"modified" if bad_recipe else value for name, value in recipe.items()})
             return lambda url, limit: cases[url]
@@ -68,6 +75,13 @@ class ComponentLineageTests(unittest.TestCase):
                     self.assertFalse(adapter.tactical_backend_equivalent(spec, SOURCE, current, get=fixture(change=path)))
             for flags in ({"trunc": True}, {"nonancestor": True}, {"bad_recipe": True}):
                 self.assertFalse(adapter.tactical_backend_equivalent(spec, SOURCE, current, get=fixture(**flags)))
+            # New recipe requires the shared source module even if both trees
+            # happen to omit it. Changes/removal cannot be frontend progress.
+            with patch.object(adapter,"CHAPTER_DOCKERFILE_SHA256",hashlib.sha256(recipe["server/Dockerfile"]).hexdigest()):
+                self.assertFalse(adapter.tactical_backend_equivalent(spec,SOURCE,current,get=fixture()))
+                self.assertTrue(adapter.tactical_backend_equivalent(spec,SOURCE,current,get=fixture(chapter=True)))
+                self.assertFalse(adapter.tactical_backend_equivalent(spec,SOURCE,current,get=fixture(chapter=True,change=adapter.CHAPTER_INPUT)))
+                self.assertFalse(adapter.tactical_backend_equivalent(spec,SOURCE,current,get=fixture(chapter=True,remove_chapter=True)))
             read = Mock()
             self.assertFalse(adapter.tactical_backend_equivalent(SPEC, SOURCE, current, get=read))
             read.assert_not_called()

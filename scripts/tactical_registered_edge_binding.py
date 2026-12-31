@@ -152,6 +152,8 @@ API_TREE_PATHS={"server":("040000","tree"),".dockerignore":("100644","blob"),
                 "src/operativeRoster.js":("100644","blob"),
                 "src/operativeIdentity.js":("100644","blob"),
                 ".github/workflows/api.yml":("100644","blob")}
+# Optional only for historical pre-#1210 sources; compare presence and object.
+API_OPTIONAL_TREE_PATHS={"src/campaignChapters.js":("100644","blob")}
 
 
 def backend_lineage(call, backend_source, frontend_source):
@@ -177,12 +179,13 @@ def backend_lineage(call, backend_source, frontend_source):
         for row in rows:
             require(isinstance(row,dict) and isinstance(row.get("path"),str),"backend-tree-unverified")
             path=row["path"]
-            if path not in API_TREE_PATHS:continue
-            require(path not in seen and (row.get("mode"),row.get("type"))==API_TREE_PATHS[path]
+            expected=API_TREE_PATHS.get(path,API_OPTIONAL_TREE_PATHS.get(path))
+            if expected is None:continue
+            require(path not in seen and (row.get("mode"),row.get("type"))==expected
                     and isinstance(row.get("sha"),str) and re.fullmatch(r"[a-f0-9]{40}",row["sha"]),
                     "backend-tree-unverified")
             seen[path]=row["sha"]
-        require(set(seen)==set(API_TREE_PATHS),"backend-tree-unverified")
+        require(set(API_TREE_PATHS)<=set(seen),"backend-tree-unverified")
         return seen
     require(projection(backend_source)==projection(frontend_source),"backend-contract-changed")
     return True

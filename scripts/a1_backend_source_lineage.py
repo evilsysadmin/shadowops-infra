@@ -9,12 +9,14 @@ import re
 SHA=re.compile(r'[a-f0-9]{40}\Z')
 TACTICAL='tactical-shadowops'
 # server/Dockerfile copies server index, save API, dependency locks and these
-# two src modules. The whole server subtree and all associated image/save CI
+# reviewed src modules. campaignChapters was added by #1210; optional for
+# historical revisions that predate it. The entire server subtree and image/save CI
 # workflows are conservative inputs; build context ignore files also matter.
 INPUTS={
     'server':'tree',
     'src/operativeRoster.js':'blob',
     'src/operativeIdentity.js':'blob',
+    'src/campaignChapters.js':'optional-blob',
     '.github/workflows/api.yml':'blob',
     '.github/workflows/save-image-ci.yml':'blob',
     '.github/workflows/mongo-save-ci.yml':'blob',
