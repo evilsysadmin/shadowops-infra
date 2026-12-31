@@ -199,7 +199,7 @@ jobs:
   committed_frontend:
     needs: [status, recover_status]
     if: >-
-      always() && inputs.mode == 'release' &&
+      !cancelled() && inputs.mode == 'release' &&
       ((needs.status.result == 'success' && needs.status.outputs.phase == 'awaiting-verification' && needs.status.outputs.active_lane == 'registered-tactical') ||
        (needs.recover_status.result == 'success' && needs.recover_status.outputs.phase == 'awaiting-verification' && needs.recover_status.outputs.active_lane == 'registered-tactical'))
     runs-on: ubuntu-24.04
@@ -222,7 +222,11 @@ jobs:
         run: python3 -B scripts/a1_registered_frontend_select.py
   committed_challenge:
     needs: committed_frontend
-    if: needs.committed_frontend.result == 'success' && needs.committed_frontend.outputs.frontend_sha != ''
+    # A recovered journal is authoritative; a failed/previously skipped
+    # apply ancestor must not prevent a fresh exact challenge.
+    if: >-
+      !cancelled() && inputs.mode == 'release' &&
+      needs.committed_frontend.result == 'success' && needs.committed_frontend.outputs.frontend_sha != ''
     permissions:
       contents: read
       issues: read
@@ -242,6 +246,8 @@ jobs:
   committed_auth:
     needs: [committed_frontend, committed_challenge]
     if: >-
+      !cancelled() && inputs.mode == 'release' &&
+      needs.committed_frontend.result == 'success' && needs.committed_frontend.outputs.frontend_sha != '' &&
       needs.committed_challenge.result == 'success' && needs.committed_challenge.outputs.token != ''
     permissions:
       contents: read
@@ -263,6 +269,9 @@ jobs:
   settle:
     needs: [committed_frontend, committed_challenge, committed_auth]
     if: >-
+      !cancelled() && inputs.mode == 'release' &&
+      needs.committed_frontend.result == 'success' && needs.committed_frontend.outputs.frontend_sha != '' &&
+      needs.committed_challenge.result == 'success' && needs.committed_challenge.outputs.token != '' &&
       needs.committed_auth.result == 'success' && needs.committed_auth.outputs.verified == 'true'
     permissions:
       contents: read
