@@ -53,6 +53,7 @@ permissions:
   contents: read
 jobs:
   contracts:
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -68,6 +69,7 @@ jobs:
   verify:
     needs: contracts
     if: >-
+      !cancelled() && needs.contracts.result == 'success' &&
       github.event_name == 'workflow_dispatch' &&
       github.repository == 'evilsysadmin/shadowops-infra' &&
       github.repository_id == '1421049151' &&
@@ -134,6 +136,7 @@ jobs:
     # Browser execution never receives OIDC or attestation-write permission.
     needs: [contracts, verify]
     if: >-
+      !cancelled() && needs.contracts.result == 'success' &&
       needs.verify.result == 'success' && needs.verify.outputs.verified == 'true' &&
       github.event_name == 'workflow_dispatch' &&
       github.repository == 'evilsysadmin/shadowops-infra' &&

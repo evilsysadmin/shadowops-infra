@@ -1,7 +1,7 @@
-# Registered staging release: first live pilot audit
+# Registered staging release: live pilot audit
 
-**30 December 2026 — Tactical staging: PASS. Fleet expansion: HOLD.**
-This is evidence of one live API-only registered deployment, not of a
+**31 December 2026 — Tactical staging: PASS. Fleet expansion: HOLD.**
+This is evidence of two distinct live API-only registered deployments, not of a
 production migration, general fleet admission or writable player cloud saves.
 The previous front-end delivery path and staging Identity remain protected.
 
@@ -30,6 +30,28 @@ protected front-end release (`66ee711`); ordinary front-end changes did not
 require rebuilding an unchanged API candidate. No production service was
 changed and no player save write was enabled.
 
+## Second distinct live release (31 December)
+
+| Gate | Actual evidence |
+|---|---|
+| Signed candidate | Tactical API [52926256229](https://github.com/evilsysadmin/tactical-shadowops/actions/runs/52926256229) signed source `9cf74248`, image `sha256:49c9d33b83c1095fa0b4601239860b8843e69df7972c4def26a4f900a4588174`. The updated installed root policy was independently confirmed by [52951268871](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52951268871). |
+| Second preflight | [52954110350](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52954110350), 11:18:43: predecessor exact, effective read-only DB credential and custody verified; no local checkpoint, cached restore image, zero writes. |
+| Real frontend concurrency | Three attempts ([52957672801](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52957672801), [52960325624](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52960325624), [52962032420](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52962032420)) stopped without mutation as protected source advanced. #1461 admits independently verified protected backend-equivalent descendant frontend publications. The [52964923916](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52964923916) selector and challenge then passed, but the reusable browser received empty environment secrets; #1462 corrected explicit forwarding of only the two existing staging synthetic credentials. |
+| Before-switch witness and budget | [52967766729](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52967766729): credential-presence, synthetic read-only session/checkpoint/PUT denial and logout passed at 13:04:16; signer passed at 13:04:43; budget observed at 13:05:43, signed at 13:05. Existing encrypted custody remained bounded (24 MiB/256 MiB/8 days); the accounting report is closed-day, not complete realtime usage. |
+| Actual apply and recovery | The same train submitted apply once. At 13:11:13 the provider outcome was ambiguous. Independent recovery status at 13:14:26 showed active awaiting-verification; the protected selector passed at 13:14:46. No duplicate apply or backup. The subsequent challenge was skipped because GitHub's implicit ancestor success condition propagated. The operator recovered the existing transaction through the direct admitted control path, without SSH or any fresh owner approval. |
+| After-switch witness | [52971438869](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52971438869) bound exact new image and protected source `aabce9846`, 13:18:15. [52971947768](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52971947768) verified the authenticated checkpoint/PUT denial/logout at 13:21:17 and signed at 13:21:44. |
+| Terminal state | [52972298547](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52972298547), 13:26:45: committed. [52973136030](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52973136030) status at 13:29:40: active null, Tactical committed, Tactics not migrated, writes=0; exact plan at 13:34:34: already-committed, deployment_authorized=false, writes=0. |
+
+The admitted host switch requires snapshot/restore and encrypted custody before
+changing the gate; independent multiple-object storage inventory remains to
+be rechecked, without reading backup contents. The second release took about
+36 minutes from train submission to committed (not measured downtime), including
+manual *agent orchestration* of the final three GitHub requests. Zero human
+approvals or SSH were needed for this routine release. Authorization remains
+scoped to Tactical staging and the bounded encrypted backup policy; this is
+not evidence of an unconditional unattended train, a live rollback, or writable
+player saves.
+
 ## Stability and scale assessment
 
 - **Publication and recovery — real PASS.** Native ARM64 fixture tests also
@@ -38,12 +60,15 @@ changed and no player save write was enabled.
 - **Idempotency — partial actual evidence.** Ambiguous apply was not replayed,
   exactly one registered archive is present and the journal reached a
   terminal state. A repeat actual plan on new Infra main `1e49849` returned
-  already-committed with zero writes. A second distinct release still needs
-  live proof.
+  already-committed with zero writes. The second distinct release reached
+  committed without repeating apply; exact post-release plan independently returned already-committed and zero
+  writes.
 - **Concurrency — partial.** Protected front-end deliveries and unrelated
   CI can proceed without the backend operator writing them. Native tests
   cover crash/lock/recovery and two queued generations. Two live backend
-  mutation intents competing for the adopted A1 remain unproven. Keep the
+  mutation intents competing for the adopted A1 remain unproven. Actual
+  frontend churn and phase-local protected source selection have now been
+  exercised. Keep the
   narrow existing host guard, not a global Git or manual release lock.
 - **Toil — improved, not solved.** The final root repair was installed only
   once after its independent review; plan, challenge, browser evidence,
@@ -52,6 +77,8 @@ changed and no player save write was enabled.
   required individual requests by the controller. After prerequisites
   passed, the actual release took about 31 minutes to commit, chiefly
   orchestration/agent waiting and recovery, not a measured game downtime.
+  The second release needed no additional human approval, but the recovery
+  chain still required agent orchestration after a skipped GitHub job.
 - **Capacity and ongoing custody — partial.** The fixed storage envelope
   is 24 MiB per encrypted archive, 256 MiB dedicated, eight-day minimum
   retention and exact occupied inventory (PR #1453). Retention is not an
@@ -60,7 +87,7 @@ changed and no player save write was enabled.
 
 ## Prioritized blockers before enrolling another game
 
-1. **P0: one resumable automatic train.** Submit one exact admitted lane,
+1. **P0: one resumable automatic train (partial).** Submit one exact admitted lane,
    transaction, Infra SHA and already published frontend. The controller
    uses the existing fixed plan / auth / budget / apply / status / settle
    verbs and protected signer identities. Read-only status reconciles
@@ -68,10 +95,13 @@ changed and no player save write was enabled.
    terminal transaction is a no-op. No provider credentials in the
    coordinator, no generic shell, no root approval for routine releases.
    Root-code/perimeter changes still require separately authorized review.
-2. **P0: second distinct normal release with the existing occupied bucket.**
-   Verify that budget, exact lineage, snapshot/restore, authenticated
-   publication and terminal readback complete without root review.
-   Measure wall time and actual queue waits, not just CI duration.
+   The hosted fix must prove recovery after ambiguous apply without inherited
+   skipped jobs, and a terminal exact plan remains the only success gate.
+2. **P0: second distinct normal release with the existing occupied bucket —
+   committed, independent exact zero-write plan confirmed; multiple-object
+   inventory readback pending.** Budget, signed lineage, host restore admission and
+   authenticated publication/terminal status completed without new root
+   review; ~36 minutes of wall time included orchestration and queue waits.
 3. **P0: controlled rollback and concurrency rehearsal on staging.** Use a
    separately admitted candidate and a dedicated synthetic checkpoint.
    Exercise the actual rollback path and verify the exact previous image,

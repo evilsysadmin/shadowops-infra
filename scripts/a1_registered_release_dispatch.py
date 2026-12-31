@@ -250,6 +250,17 @@ def invoke(sdk,config,request,infra,args,wrapper_sha,*,fence,pause=time.sleep,cl
     raise Blocked("host-outcome-unverified-inspect")
 
 
+def ambiguous_train_apply(error,args,env):
+    # A provider may have accepted the only apply command even without a
+    # reliable terminal receipt. A release-train stage may *request* journal
+    # reconciliation, not claim deployment success. Direct calls still fail.
+    if (dispatch.has_train_context(env) and env.get("TRAIN_MODE")=="release"
+            and args[:2]==["apply","registered-tactical"] and len(args)==3
+            and str(error) in ("host-submit-unverified-inspect","host-outcome-unverified-inspect")):
+        return {"lane":"registered-tactical","action":"apply","result":"requires-recovery"}
+    raise error
+
+
 def train_outputs(result,args,env):
     if not dispatch.has_train_context(env):return
     mode=env.get("TRAIN_MODE")
@@ -279,7 +290,7 @@ def train_outputs(result,args,env):
             token=result["token"];row=auth.from_token(token)
             require(row["transaction"]==env["TRAIN_TRANSACTION"] and row["frontend_sha"]==env["TRAIN_FRONTEND_SHA"])
         elif args[0]=="apply":
-            outcome=result["result"];require(outcome in ("awaiting-authenticated-verification","already-committed","already-rolled-back"))
+            outcome=result["result"];require(outcome in ("awaiting-authenticated-verification","already-committed","already-rolled-back","requires-recovery"))
         else:
             outcome=result["result"];require(outcome=="committed")
     with open(env["GITHUB_OUTPUT"],"a",encoding="ascii") as output:
@@ -296,7 +307,13 @@ def main():
         config=control.config_from_env(oci,env)
         require(config["region"]=="eu-frankfurt-1")
         wrapper_sha=hashlib.sha256((ROOT_POLICY_SOURCE if args[0]=="root-policy" else SOURCE).read_bytes()).hexdigest()
-        result=invoke(oci,config,request,infra,args,wrapper_sha,fence=fence)
+        try:
+            result=invoke(oci,config,request,infra,args,wrapper_sha,fence=fence)
+        except Blocked as error:
+            result=ambiguous_train_apply(error,args,env)
+            train_outputs(result,args,env)
+            print("REGISTERED_TRAIN_RECONCILIATION_REQUIRED reason="+str(error)+" mutation_verified=false")
+            return 0
         train_outputs(result,args,env)
         # Reconstruct a finite public literal projection. No provider data
         # or credentials can enter output; challenge is intentionally public.

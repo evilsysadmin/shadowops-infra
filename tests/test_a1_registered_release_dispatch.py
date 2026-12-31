@@ -216,6 +216,75 @@ class Dispatch(unittest.TestCase):
         for name in names:
             self.assertNotIn(name,sign)
 
+    def test_recovery_jobs_do_not_inherit_failed_or_skipped_apply_ancestor(self):
+        root=Path(__file__).resolve().parents[1]/".github/workflows"
+        train=(root/"a1-registered-release-train.yml").read_text()
+        names=("committed_frontend","committed_challenge","committed_auth","settle")
+        for job,after in zip(names,(*names[1:],"final_status")):
+            block=train.split("\n  "+job+":\n",1)[1].split("\n  "+after+":\n",1)[0]
+            self.assertIn("!cancelled() && inputs.mode == 'release'",block)
+            if job!="committed_frontend":
+                self.assertIn("needs.committed_frontend.result == 'success'",block)
+                self.assertIn("needs.committed_frontend.outputs.frontend_sha != ''",block)
+            if job in ("committed_auth","settle"):
+                self.assertIn("needs.committed_challenge.result == 'success'",block)
+                self.assertIn("needs.committed_challenge.outputs.token != ''",block)
+            if job=="settle":
+                self.assertIn("needs.committed_auth.result == 'success'",block)
+                self.assertIn("needs.committed_auth.outputs.verified == 'true'",block)
+        self.assertIn("needs.recover_status.outputs.phase == 'awaiting-verification'",train)
+        self.assertIn("needs.recover_status.outputs.active_lane == 'registered-tactical'",train)
+        for file in ("a1-registered-release-control.yml","a1-registered-auth-evidence.yml"):
+            self.assertIn("!cancelled() && needs.contracts.result == 'success'",(root/file).read_text())
+        self.assertIn("if [[ \"$FINAL_RESULT\" == success && \"$FINAL_PHASE\" == already-committed && \"$FINAL_WRITES\" == 0 ]]",train)
+
+    def test_ambiguous_apply_can_only_request_durable_reconciliation_in_release_train(self):
+        import tempfile
+        args=["apply","registered-tactical","a"*20]
+        env={"TRAIN_MODE":"release","TRAIN_TRANSACTION":"c"*64,"TRAIN_FRONTEND_SHA":"d"*40}
+        for reason in ("host-submit-unverified-inspect","host-outcome-unverified-inspect"):
+            result=p.ambiguous_train_apply(p.Blocked(reason),args,env)
+            self.assertEqual(result,{"lane":"registered-tactical","action":"apply","result":"requires-recovery"})
+            with tempfile.TemporaryDirectory() as name:
+                out=Path(name)/"output"
+                p.train_outputs(result,args,dict(env,GITHUB_OUTPUT=str(out)))
+                self.assertIn("outcome=requires-recovery\n",out.read_text())
+                self.assertIn("writes=unreported\n",out.read_text())
+                self.assertNotIn("committed",out.read_text())
+        for error,operation,context in (
+            ("host-stage-backup-capture-inspect",args,env),
+            ("host-operation-receipt-unverified",args,env),
+            ("infra-superseded",args,env),
+            ("host-outcome-unverified-inspect",args,{}),
+            ("host-outcome-unverified-inspect",args,dict(env,TRAIN_MODE="inspect")),
+            ("host-outcome-unverified-inspect",["settle","registered-tactical","committed"],env),
+            ("host-outcome-unverified-inspect",["apply","registered-tactics","a"*20],env),
+        ):
+            with self.assertRaises(p.Blocked):
+                p.ambiguous_train_apply(p.Blocked(error),operation,context)
+
+    def test_actual_terminal_report_fails_closed_after_ambiguous_apply(self):
+        import subprocess,textwrap
+        train=(Path(__file__).resolve().parents[1]/".github/workflows/a1-registered-release-train.yml").read_text()
+        script=textwrap.dedent(train.split("      - name: Report only verified terminal or inspect result\n        run: |\n",1)[1])
+        base={"MODE":"release","STATUS_RESULT":"success","STATUS_PHASE":"idle","STATUS_WRITES":"0",
+              "PLAN_RESULT":"success","PLAN_PHASE":"predecessor-exact","PLAN_WRITES":"0",
+              "FINAL_RESULT":"skipped","FINAL_PHASE":"","FINAL_WRITES":""}
+        def report(**changes):
+            return subprocess.run(["/bin/bash","-c",script],env=dict(base,**changes),capture_output=True,text=True)
+        for changes in ({},{"FINAL_RESULT":"success","FINAL_PHASE":"already-rolled-back","FINAL_WRITES":"0"},
+                        {"FINAL_RESULT":"success","FINAL_PHASE":"already-committed","FINAL_WRITES":"unreported"},
+                        {"FINAL_RESULT":"failure","FINAL_PHASE":"already-committed","FINAL_WRITES":"0"}):
+            result=report(**changes)
+            self.assertNotEqual(result.returncode,0)
+            self.assertEqual(result.stdout.strip(),"REGISTERED_TRAIN_RELEASE_HELD inspect-durable-state-before-retry")
+        result=report(FINAL_RESULT="success",FINAL_PHASE="already-committed",FINAL_WRITES="0")
+        self.assertEqual(result.returncode,0)
+        self.assertEqual(result.stdout.strip(),"REGISTERED_TRAIN_RELEASE_OK phase=committed verified=true")
+        noop=report(PLAN_PHASE="already-committed")
+        self.assertEqual(noop.returncode,0)
+        self.assertEqual(noop.stdout.strip(),"REGISTERED_TRAIN_RELEASE_OK phase=already-committed writes=0")
+
     def test_exact_bounded_receipts_and_no_ambiguous_success(self):
         status={"status":"installed","writes":0,"active":None,"terminal":dict.fromkeys(p.LANES)}
         self.assertEqual(p.receipt("SUCCEEDED",content("REGISTERED_RELEASE_CONTROL "+json.dumps(status)),INFRA,["status"]),status)
