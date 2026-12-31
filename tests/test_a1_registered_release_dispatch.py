@@ -192,6 +192,30 @@ class Dispatch(unittest.TestCase):
         self.assertIn("value: ${{ jobs.control.outputs.phase }}",control)
         self.assertIn("TRAIN_TRANSACTION: ${{ inputs.train_transaction }}",control)
 
+    def test_train_passes_only_existing_staging_browser_secrets_to_both_auth_phases(self):
+        root=Path(__file__).resolve().parents[1]/".github/workflows"
+        train=(root/"a1-registered-release-train.yml").read_text()
+        auth=(root/"a1-registered-auth-evidence.yml").read_text()
+        names=("PORTAL_E2E_USERNAME","PORTAL_E2E_PASSWORD")
+        for phase in ("predecessor","committed"):
+            job=train.split("\n  "+phase+"_auth:\n",1)[1].split("\n  "+("budget:" if phase=="predecessor" else "settle:"),1)[0]
+            self.assertIn("uses: ./.github/workflows/a1-registered-auth-evidence.yml",job)
+            secrets=job.split("\n    secrets:\n",1)[1]
+            self.assertEqual(secrets.strip().splitlines(),[
+                "PORTAL_E2E_USERNAME: ${{ secrets.PORTAL_E2E_USERNAME }}",
+                "      PORTAL_E2E_PASSWORD: ${{ secrets.PORTAL_E2E_PASSWORD }}",
+            ])
+        call=auth.split("  workflow_call:\n",1)[1].split("\npermissions:",1)[0]
+        for name in names:
+            self.assertIn(f"      {name}:\n        required: true",call)
+        verify,sign=auth.split("\n  verify:\n",1)[1].split("\n  sign:\n",1)
+        self.assertIn("environment: staging",verify)
+        self.assertLess(verify.index("REGISTERED_AUTH_CREDENTIALS_MISSING"),verify.index("Install existing pinned browser"))
+        self.assertNotIn("id-token: write",verify)
+        self.assertNotIn("attestations: write",verify)
+        for name in names:
+            self.assertNotIn(name,sign)
+
     def test_exact_bounded_receipts_and_no_ambiguous_success(self):
         status={"status":"installed","writes":0,"active":None,"terminal":dict.fromkeys(p.LANES)}
         self.assertEqual(p.receipt("SUCCEEDED",content("REGISTERED_RELEASE_CONTROL "+json.dumps(status)),INFRA,["status"]),status)

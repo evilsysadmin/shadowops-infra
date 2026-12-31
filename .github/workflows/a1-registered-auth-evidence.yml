@@ -41,6 +41,11 @@ on:
       train_frontend_sha:
         required: true
         type: string
+    secrets:
+      PORTAL_E2E_USERNAME:
+        required: true
+      PORTAL_E2E_PASSWORD:
+        required: true
     outputs:
       verified:
         value: ${{ jobs.sign.outputs.verified }}
@@ -101,6 +106,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -B scripts/a1_registered_auth_publish.py prepare
+      - name: Require existing staging synthetic account credentials
+        env:
+          PORTAL_TEST_USERNAME: ${{ secrets.PORTAL_E2E_USERNAME }}
+          PORTAL_TEST_PASSWORD: ${{ secrets.PORTAL_E2E_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$PORTAL_TEST_USERNAME" || -z "$PORTAL_TEST_PASSWORD" ]]; then
+            echo 'REGISTERED_AUTH_CREDENTIALS_MISSING'
+            exit 1
+          fi
+          echo 'REGISTERED_AUTH_CREDENTIALS_PRESENT'
       - name: Install existing pinned browser
         run: bash scripts/install_pawn_presence_browser.sh browser
       - name: Verify the actual protected synthetic account journey
