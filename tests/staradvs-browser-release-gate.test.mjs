@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { DENIED, BASE, checkGuestResponse } from '../scripts/staradvs_private_browser_smoke.mjs';
 import { pagesReleasePublished, PAGES_RELEASE_JOB,
   protectedReleasePublished, PROTECTED_RELEASE_JOB } from '../scripts/staradvs_browser_release_gate.mjs';
 
@@ -69,4 +70,29 @@ test('legacy public checks are offline; live QA follows only protected staging',
   assert.match(protectedWorkflow, /github\.event_name == 'workflow_dispatch'/);
   assert.match(protectedWorkflow, /STARADVS_PRIVATE_LIVE_BROWSER: '1'/);
   assert.doesNotMatch(protectedWorkflow, /upload-artifact|secrets\.|STARADVS_LIVE_BROWSER/);
+});
+
+
+test('protected guest monitor covers the root and version notes without a session', async () => {
+  assert.deepEqual(DENIED, ['/', '/index.html', '/bridge', '/release.json', '/release-notes.json', '/assets/guest-probe.js']);
+  const original = globalThis.fetch;
+  try {
+    const seen = [];
+    globalThis.fetch = async (url, opts) => {
+      seen.push([url, opts.method]);
+      assert.equal(opts.redirect, 'manual');
+      return new Response(null, { status: 401, headers: { 'cache-control': 'no-store' } });
+    };
+    for (const path of DENIED) {
+      await checkGuestResponse(path);
+      await checkGuestResponse(path, 'HEAD');
+    }
+    assert.deepEqual(seen, DENIED.flatMap(path => [[BASE + path, 'GET'], [BASE + path, 'HEAD']]));
+    globalThis.fetch = async () => new Response(null, { status: 200, headers: { 'cache-control': 'no-store' } });
+    await assert.rejects(checkGuestResponse('/release-notes.json'), /must be denied/);
+    globalThis.fetch = async () => new Response(null, { status: 401, headers: { 'cache-control': 'public' } });
+    await assert.rejects(checkGuestResponse('/', 'HEAD'));
+  } finally {
+    globalThis.fetch = original;
+  }
 });
