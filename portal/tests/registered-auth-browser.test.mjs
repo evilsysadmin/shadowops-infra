@@ -5,12 +5,13 @@ const sha='a'.repeat(40),release='1'.repeat(16);
 const row={schema:1,environment:'staging',lane:'registered-tactics',phase:'committed',infra_sha:sha,frontend_sha:sha,frontend_release:release};
 const env={GITHUB_SHA:sha};
 test('fixed successful receipt requires genuine verifier completion',async()=>{
- const expected='TACTICS_STAGING_BROWSER_VERIFIED source_sha='+sha+' release='+release+' desktop=1280 mobile=390 same_checkpoint=true notes_hash=true logout=204';
+ const expected='TACTICS_STAGING_BROWSER_VERIFIED source_sha='+sha+' release='+release+' desktop=1280 mobile=390 same_checkpoint=true notes_hash=true logout=204 bootstrap_get=true writes=0';
  let called=0;
  const tactics=async(e)=>{called++;assert.equal(e.TACTICS_SOURCE_SHA,sha);assert.equal(e.TACTICS_RELEASE,release);return expected;};
  assert.equal(await verifyRegistered(env,row,null,{tactics}),true);
  assert.equal(called,1);
  await assert.rejects(verifyRegistered(env,row,null,{tactics:async()=>false}));
+ await assert.rejects(verifyRegistered(env,row,null,{tactics:async()=>expected.replace(' bootstrap_get=true writes=0','')}));
  await assert.rejects(verifyRegistered(env,{...row,phase:'candidate-failed'},null,{tactics}));
  await assert.rejects(verifyRegistered(env,{...row,lane:'other'},null,{tactics}));
  let tacticalCalls=0;

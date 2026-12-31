@@ -676,11 +676,37 @@ def admit_tactics_browser(env, now, call=gh):
         and SHA.fullmatch(source) and re.fullmatch(r"[a-f0-9]{16}",release)
         and env.get("GITHUB_ACTOR")==env.get("GITHUB_TRIGGERING_ACTOR")=="github-actions[bot]")
     return admit_tactics_release_request(request,issue,infra,"tactics-of-matthias",source,
-        f"/shadowops staging tactics-browser-verify {infra} {source} {release}",now,call)
+        f"/shadowops staging tactics-browser-verify {infra} {source} {release}",now,call,readonly_browser=True)
 
 
-def admit_tactics_release_request(request, issue, infra, project, source, body, now, call):
-    """Shared exact owner, current main and public source identity evidence."""
+def tactics_readonly_frontend_ancestor(source, current, call):
+    """Only browser observation: the published frontend may precede Go-only edits.
+
+    The browser independently verifies the exact protected source/release and
+    existing checkpoint. No publisher, upload, signer or runtime mutation
+    accepts an older source via this predicate.
+    """
+    require(SHA.fullmatch(source) and SHA.fullmatch(current) and source != current)
+    evidence=call(f"repos/evilsysadmin/tactics-of-matthias/compare/{source}...{current}")
+    files=evidence.get("files");commits=evidence.get("commits")
+    count=evidence.get("total_commits")
+    require(evidence.get("status")=="ahead" and evidence.get("behind_by")==0
+        and type(count) is int and 0<count<=100 and evidence.get("ahead_by")==count
+        and evidence.get("base_commit",{}).get("sha")==source
+        and evidence.get("merge_base_commit",{}).get("sha")==source
+        and isinstance(commits,list) and len(commits)==count and commits[-1].get("sha")==current
+        and isinstance(files,list) and 0<len(files)<300)
+    # The Vite build never reads Go files; do not extend to JSON/content,
+    # workflows, any rename, newly added paths or other mixed revisions.
+    require(all(isinstance(f,dict) and f.get("status")=="modified"
+        and isinstance(f.get("filename"),str)
+        and re.fullmatch(r"api/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.go",f["filename"])
+        and not f.get("previous_filename") for f in files))
+    return True
+
+
+def admit_tactics_release_request(request, issue, infra, project, source, body, now, call, *, readonly_browser=False):
+    """Shared exact owner and public source identity; only read-only browser may observe compatible older frontend."""
     prefix=f"repos/{REPO}";current=call(f"{prefix}/issues/{issue}");comment=call(f"{prefix}/issues/comments/{request}")
     require(current["state"]=="open" and "pull_request" not in current and str(current["number"])==issue
         and owner(current["user"]) and current["author_association"]=="OWNER")
@@ -694,8 +720,9 @@ def admit_tactics_release_request(request, issue, infra, project, source, body, 
     repo=call("repos/evilsysadmin/tactics-of-matthias")
     from project_registered_backend import target
     require(repo.get("id")==target(project)["source_repository_id"] and repo.get("full_name")=="evilsysadmin/tactics-of-matthias"
-        and repo.get("private") is False and repo.get("default_branch")=="main"
-        and call("repos/evilsysadmin/tactics-of-matthias/git/ref/heads/main")["object"]["sha"]==source)
+        and repo.get("private") is False and repo.get("default_branch")=="main")
+    current=call("repos/evilsysadmin/tactics-of-matthias/git/ref/heads/main")["object"]["sha"]
+    require(current==source or (readonly_browser and tactics_readonly_frontend_ancestor(source,current,call)))
     return True
 
 
