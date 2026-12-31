@@ -94,7 +94,7 @@ export async function verifyRegistered(env,challenge,launch,{tactics=verifyTacti
   &&['predecessor-verified','committed','rolled-back'].includes(challenge.phase));
  if(challenge.lane==='registered-tactics'){
   const configured={...env,TACTICS_SOURCE_SHA:challenge.frontend_sha,TACTICS_RELEASE:challenge.frontend_release};
-  const expected='TACTICS_STAGING_BROWSER_VERIFIED source_sha='+challenge.frontend_sha+' release='+challenge.frontend_release+' desktop=1280 mobile=390 same_checkpoint=true notes_hash=true logout=204';
+  const expected='TACTICS_STAGING_BROWSER_VERIFIED source_sha='+challenge.frontend_sha+' release='+challenge.frontend_release+' desktop=1280 mobile=390 same_checkpoint=true notes_hash=true logout=204 bootstrap_get=true writes=0';
   require(await tactics(configured,launch)===expected);
  }else{
   // The initial registered Tactical release is a read-only API canary.

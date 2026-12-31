@@ -444,13 +444,26 @@ class DispatchTests(unittest.TestCase):
              "TACTICS_SOURCE_SHA":IDENTITY,"TACTICS_RELEASE":release}
         import project_registered_backend as backend
         repo={"id":backend.target("tactics-of-matthias")["source_repository_id"],"full_name":"evilsysadmin/tactics-of-matthias","private":False,"default_branch":"main"}
-        def verify(e=env,comment=self.current_comment,main=INFRA,source=IDENTITY):
-            return d.admit_tactics_browser(e,NOW,Mock(side_effect=[self.event["issue"],comment,{"object":{"sha":main}},repo,{"object":{"sha":source}}]))
+        def verify(e=env,comment=self.current_comment,main=INFRA,source=IDENTITY,compare=None):
+            calls=[self.event["issue"],comment,{"object":{"sha":main}},repo,{"object":{"sha":source}}]
+            if source!=IDENTITY:calls.append(compare or {})
+            return d.admit_tactics_browser(e,NOW,Mock(side_effect=calls))
         self.assertTrue(verify())
         for patch in ({"TACTICS_RELEASE":"e"*16},{"TACTICS_SOURCE_SHA":"c"*40},{"GITHUB_ACTOR":"evilsysadmin"}):
             with self.assertRaises(d.Blocked):verify({**env,**patch})
         with self.assertRaises(d.Blocked):verify(main=IDENTITY)
         with self.assertRaises(d.Blocked):verify(source=INFRA)
+        compare={"status":"ahead","behind_by":0,"total_commits":1,"ahead_by":1,
+                 "base_commit":{"sha":IDENTITY},"merge_base_commit":{"sha":IDENTITY},
+                 "commits":[{"sha":INFRA}],"files":[{"filename":"api/internal/originauth/origin.go","status":"modified"}]}
+        self.assertTrue(verify(source=INFRA,compare=compare))
+        for bad in ({"status":"diverged"},{"behind_by":1},{"merge_base_commit":{"sha":"c"*40}},
+                    {"commits":[]},{"files":[]},{"files":[{"filename":"src/browser/game.js","status":"modified"}]},
+                    {"files":[{"filename":"api/private.json","status":"modified"}]},
+                    {"files":[{"filename":"api/x.go","status":"renamed","previous_filename":"src/x.js"}]},
+                    {"files":[{"filename":"api/x.go","status":"modified","previous_filename":"src/x.js"}]},
+                    {"files":[{"filename":"api/x.go","status":"added"}]}):
+            with self.assertRaises(d.Blocked):verify(source=INFRA,compare=dict(compare,**bad))
         with self.assertRaises(d.Blocked):verify(comment={**self.current_comment,"updated_at":"2026-12-23T21:24:01Z"})
         for invalid in (body+" extra",body.replace(release,"invalid"),body.replace("staging","production")):
             self.event["comment"]["body"]=invalid
