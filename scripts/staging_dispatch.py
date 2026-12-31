@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Owner-only dispatch of explicitly reviewed staging workflows."""
 import datetime as dt
+import base64
 import json
 import os
 from pathlib import Path
@@ -346,6 +347,41 @@ def has_train_context(env):
     return any(env.get(k,"") for k in ("TRAIN_MODE","TRAIN_TRANSACTION","TRAIN_FRONTEND_SHA","TRAIN_AUTH_CHALLENGE"))
 
 
+def train_backend_read(url, limit, *, call=gh):
+    """Use authenticated, exact read-only GitHub routes for hosted admission."""
+    repo="evilsysadmin/tactical-shadowops"
+    api="https://api.github.com/repos/"+repo+"/"
+    raw="https://raw.githubusercontent.com/"+repo+"/"
+    if url.startswith(api):
+        route=url.removeprefix(api)
+        require(re.fullmatch(r"(?:compare/[0-9a-f]{40}\.\.\.[0-9a-f]{40}\?per_page=1|git/trees/[0-9a-f]{40}\?recursive=1)",route))
+        value=json.dumps(call("repos/"+repo+"/"+route),separators=(",",":")).encode()
+    else:
+        require(url.startswith(raw))
+        match=re.fullmatch(r"([0-9a-f]{40})/(server/Dockerfile|\.github/workflows/api\.yml)",url.removeprefix(raw))
+        require(match is not None)
+        revision,path=match.groups()
+        row=call("repos/"+repo+"/contents/"+path+"?ref="+revision)
+        require(row.get("type")=="file" and row.get("path")==path and row.get("encoding")=="base64"
+                and type(row.get("size")) is int and 0<row["size"]<=limit
+                and isinstance(row.get("content"),str) and len(row["content"])<=limit*2)
+        value=base64.b64decode(row["content"].replace("\n",""),validate=True)
+        require(len(value)==row["size"])
+    require(0<len(value)<=limit)
+    return value
+
+
+def train_frontend_compatible(older, newer, *, root=None, call=gh):
+    """Use the reviewed immutable API closure, never a branch-name guess."""
+    from a1_registered_release_adapter import tactical_backend_equivalent
+    from project_registered_backend import target
+    require(isinstance(older, str) and SHA.fullmatch(older)
+            and isinstance(newer, str) and SHA.fullmatch(newer))
+    if older != newer:
+        require(tactical_backend_equivalent(target("tactical-shadowops", root or Path(__file__).resolve().parents[1]), older, newer,
+                    get=lambda url,limit:train_backend_read(url,limit,call=call)))
+
+
 def train_intent(env,comment,infra,call,*,now,root=None):
     """Fixed owner intent for a called stage, not a generic workflow grant."""
     from a1_release_gate import checked_transaction
@@ -353,8 +389,9 @@ def train_intent(env,comment,infra,call,*,now,root=None):
     match=REGISTERED_TRAIN_COMMAND.fullmatch(comment["body"])
     require(match is not None and env.get("GITHUB_WORKFLOW_REF")==REGISTERED_TRAIN_REF)
     mode,source,lane,transaction,front=match.groups()
-    require((mode,source,lane,transaction,front)==(env.get("TRAIN_MODE"),infra,"registered-tactical",
-        env.get("TRAIN_TRANSACTION"),env.get("TRAIN_FRONTEND_SHA")))
+    require((mode,source,lane,transaction)==(env.get("TRAIN_MODE"),infra,"registered-tactical",
+        env.get("TRAIN_TRANSACTION")))
+    selected=env.get("TRAIN_FRONTEND_SHA", "")
     created=dt.datetime.fromisoformat(comment["created_at"].replace("Z","+00:00"))
     require(dt.timedelta(0)<=now-created<=dt.timedelta(hours=1))
     root=root or Path(__file__).resolve().parents[1]
@@ -364,8 +401,14 @@ def train_intent(env,comment,infra,call,*,now,root=None):
     require(set(descriptor)=={"schema","transaction"} and descriptor["schema"]==1)
     tx=checked_transaction(descriptor["transaction"])
     require(tx["id"]==transaction and tx["lane"]==lane)
-    require(call("repos/evilsysadmin/tactical-shadowops/git/ref/heads/main")["object"]["sha"]==front)
-    return mode,tx,front,created
+    # The owner pins an immutable lower bound, not a forever-current frontend.
+    # Each canary still proves its *exact* selected deployed source. If gameplay
+    # advances while this train is running, admit only descendant revisions with
+    # the same reviewed API input objects. Root independently checks the image.
+    current=call("repos/evilsysadmin/tactical-shadowops/git/ref/heads/main")["object"]["sha"]
+    train_frontend_compatible(front,selected,root=root,call=call)
+    train_frontend_compatible(selected,current,root=root,call=call)
+    return mode,tx,selected,created
 
 
 def dispatch(event, env, now, call=gh):
