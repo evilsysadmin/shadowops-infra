@@ -102,11 +102,11 @@ def admit(env,*,call=dispatch.gh,now=None):
         else:
             require(mode=="release")
             if args[0]=="challenge":
-                require(args[1:]==[lane,args[2],front,front] and args[2] in ("predecessor-verified","committed")
+                require(args[1:]==[lane,args[2],front,front] and args[2] in PHASES
                         and not env.get("TRAIN_AUTH_CHALLENGE"))
             elif args[0] in ("apply","settle"):
                 challenge=auth.from_token(env.get("TRAIN_AUTH_CHALLENGE",""))
-                phase="predecessor-verified" if args[0]=="apply" else "committed"
+                phase="predecessor-verified" if args[0]=="apply" else args[2]
                 auth.matches(challenge,tx,phase,infra);auth.fresh(challenge,instant)
                 require(challenge["frontend_sha"]==front and challenge["frontend_release"]==front and args[1]==lane)
                 if args[0]=="apply":
@@ -114,7 +114,12 @@ def admit(env,*,call=dispatch.gh,now=None):
                     _,budget=decode(args[2])
                     require(budget["schema"]==2 and budget["lane"]==lane and budget["transaction"]==tx["id"]
                             and budget["infra_sha"]==infra and auth.utc(budget["issued_at"])<=instant<auth.utc(budget["expires_at"]))
-                else:require(args==["settle",lane,"committed"])
+                else:require(args in (["settle",lane,"committed"],["settle",lane,"rolled-back"]))
+            elif args==["rollback",lane]:
+                # Admission permits the exact existing one-shot host operation.
+                # Root independently proves the exact candidate has definitely
+                # failed. Failed browser evidence alone cannot authorize rollback.
+                require(not env.get("TRAIN_AUTH_CHALLENGE"))
             else:raise Blocked("registered-control-request-unverified")
     else:
         require(dispatch.REGISTERED_TRAIN_COMMAND.fullmatch(comment["body"]) is None
@@ -285,14 +290,16 @@ def train_outputs(result,args,env):
                     and check.get("reader_phase")=="verified" and check.get("local_checkpoint")=="absent":
                 ready="true"
     else:
-        require(mode=="release" and args[0] in ("challenge","apply","settle") and args[1]=="registered-tactical")
+        require(mode=="release" and args[0] in ("challenge","apply","rollback","settle") and args[1]=="registered-tactical")
         if args[0]=="challenge":
             token=result["token"];row=auth.from_token(token)
             require(row["transaction"]==env["TRAIN_TRANSACTION"] and row["frontend_sha"]==env["TRAIN_FRONTEND_SHA"])
         elif args[0]=="apply":
             outcome=result["result"];require(outcome in ("awaiting-authenticated-verification","already-committed","already-rolled-back","requires-recovery"))
+        elif args[0]=="rollback":
+            outcome=result["result"];require(outcome=="awaiting-authenticated-rollback-verification")
         else:
-            outcome=result["result"];require(outcome=="committed")
+            outcome=result["result"];require(outcome==args[2] and outcome in ("committed","rolled-back"))
     with open(env["GITHUB_OUTPUT"],"a",encoding="ascii") as output:
         output.write(f"phase={phase}\noutcome={outcome}\nactive_lane={active_lane}\nready={ready}\ntoken={token}\nwrites={'0' if args[0] in ('status','plan') else 'unreported'}\n")
 

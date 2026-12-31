@@ -145,7 +145,7 @@ class Dispatch(unittest.TestCase):
                  "release":auth.public_release(auth.expected_release(tx,phase)),"frontend_sha":front,"frontend_release":front,
                  "infra_sha":INFRA,"nonce":"f"*64,"issued_at":auth.iso(NOW), "expires_at":auth.iso(NOW+auth.TTL)}
             return auth.token(dict(row,**changes))
-        pre=challenge("predecessor-verified");post=challenge("committed")
+        pre=challenge("predecessor-verified");post=challenge("committed");back=challenge("rolled-back")
         budget_row={"schema":2,"environment":"staging","lane":tx["lane"],"transaction":tx["id"],"infra_sha":INFRA,
             "bucket":"shadowops-staging-registered-backups","issued_at":auth.iso(NOW),"expires_at":auth.iso(NOW+auth.TTL),
             "month":"2026-12","storage_bound":"under-1GiB","reported_request_bound":25000,
@@ -155,13 +155,19 @@ class Dispatch(unittest.TestCase):
         self.assertEqual(verify("challenge registered-tactical predecessor-verified "+front+" "+front)[2][0],"challenge")
         self.assertEqual(verify("apply registered-tactical "+budget_token,pre)[2][0],"apply")
         self.assertEqual(verify("settle registered-tactical committed",post)[2][0],"settle")
+        self.assertEqual(verify("rollback registered-tactical")[2],["rollback","registered-tactical"])
+        self.assertEqual(verify("challenge registered-tactical rolled-back "+front+" "+front)[2][0],"challenge")
+        self.assertEqual(verify("settle registered-tactical rolled-back",back)[2],["settle","registered-tactical","rolled-back"])
+        self.assertEqual(admit_auth(dict(env,AUTH_CHALLENGE=back),call=call(),now=NOW)["phase"],"rolled-back")
         for operation,token in (("apply registered-tactical "+budget_token,post),
                                 ("settle registered-tactical committed",pre),
                                 ("settle registered-tactical rolled-back",post),
                                 ("apply registered-tactical "+encode(dict(budget_row,transaction="c"*64)),pre),
-                                ("rollback registered-tactical",""),
+                                ("rollback registered-tactical",post),
                                 ("root-policy status "+"a"*64,""),
-                                ("challenge registered-tactical rolled-back "+front+" "+front,"")):
+                                ("settle registered-tactical committed",back),
+                                ("rollback registered-tactics",""),
+                                ("challenge registered-tactical rolled-back "+front+" "+front,back)):
             with self.assertRaises(ValueError):verify(operation,token)
         self.assertEqual(admit_auth(dict(env,AUTH_CHALLENGE=pre),call=call(),now=NOW)["transaction"],tx["id"])
         self.assertEqual(admit_auth(dict(env,AUTH_CHALLENGE=post),call=call(),now=NOW)["phase"],"committed")
@@ -181,11 +187,12 @@ class Dispatch(unittest.TestCase):
         self.assertIn("always() && inputs.mode == 'release' && (needs.apply.result == 'success' || needs.apply.result == 'failure')",workflow)
         self.assertIn("needs.recover_status.outputs.phase == 'awaiting-verification'",workflow)
         self.assertIn("needs.committed_auth.outputs.verified == 'true'",workflow)
-        self.assertEqual(workflow.count("run: python3 -B scripts/a1_registered_frontend_select.py"),2)
+        self.assertEqual(workflow.count("run: python3 -B scripts/a1_registered_frontend_select.py"),3)
         self.assertIn("operation: challenge registered-tactical predecessor-verified ${{ needs.predecessor_frontend.outputs.frontend_sha }}",workflow)
         self.assertIn("operation: challenge registered-tactical committed ${{ needs.committed_frontend.outputs.frontend_sha }}",workflow)
         self.assertIn("needs.final_status.outputs.outcome == 'committed'",workflow)
-        for forbidden in ("operation: rollback","operation: root-policy","actions: write","secrets: inherit"):
+        self.assertEqual(workflow.count("operation: rollback registered-tactical"),1)
+        for forbidden in ("operation: root-policy","actions: write","secrets: inherit"):
             self.assertNotIn(forbidden,workflow)
         control=(Path(__file__).resolve().parents[1]/".github/workflows/a1-registered-release-control.yml").read_text()
         self.assertIn("workflow_call:",control)
@@ -238,6 +245,33 @@ class Dispatch(unittest.TestCase):
             self.assertIn("!cancelled() && needs.contracts.result == 'success'",(root/file).read_text())
         self.assertIn("if [[ \"$FINAL_RESULT\" == success && \"$FINAL_PHASE\" == already-committed && \"$FINAL_WRITES\" == 0 ]]",train)
 
+    def test_rollback_leg_never_blindly_replays_and_proves_terminal_predecessor(self):
+        import tempfile
+        train=(Path(__file__).resolve().parents[1]/".github/workflows/a1-registered-release-train.yml").read_text()
+        rollback=train.split("\n  rollback:\n",1)[1].split("\n  rollback_status:",1)[0]
+        self.assertIn("needs.committed_frontend.result == 'success'",rollback)
+        self.assertIn("needs.committed_challenge.result == 'failure' || needs.committed_auth.result == 'failure'",rollback)
+        self.assertNotIn("'rolling-back'",rollback)
+        self.assertIn("needs.status.outputs.phase == 'idle'",rollback)
+        self.assertIn("needs.plan.outputs.phase == 'predecessor-exact'",rollback)
+        self.assertIn("needs.apply.result == 'success' || needs.apply.result == 'failure'",rollback)
+        self.assertIn("needs.committed_challenge.outputs.token != ''",rollback)
+        self.assertIn("needs.recover_status.outputs.active_lane == 'registered-tactical'",rollback)
+        self.assertIn("needs.rollback_status.outputs.phase == 'rolling-back'",train)
+        self.assertIn("operation: challenge registered-tactical rolled-back",train)
+        self.assertIn("operation: settle registered-tactical rolled-back",train)
+        self.assertIn("needs.rolled_back_auth.outputs.verified == 'true'",train)
+        with tempfile.TemporaryDirectory() as name:
+            out=Path(name)/"output"
+            env={"TRAIN_MODE":"release","TRAIN_TRANSACTION":"c"*64,"TRAIN_FRONTEND_SHA":"d"*40,"GITHUB_OUTPUT":str(out)}
+            p.train_outputs({"result":"awaiting-authenticated-rollback-verification"},["rollback","registered-tactical"],env)
+            self.assertIn("writes=unreported",out.read_text())
+            self.assertNotIn("outcome=rolled-back",out.read_text())
+            with self.assertRaises(p.Blocked):p.train_outputs({"result":"rolled-back"},["rollback","registered-tactical"],env)
+            with self.assertRaises(p.Blocked):p.train_outputs({"result":"committed"},["settle","registered-tactical","rolled-back"],env)
+            p.train_outputs({"result":"rolled-back"},["settle","registered-tactical","rolled-back"],env)
+            self.assertIn("outcome=rolled-back",out.read_text())
+
     def test_ambiguous_apply_can_only_request_durable_reconciliation_in_release_train(self):
         import tempfile
         args=["apply","registered-tactical","a"*20]
@@ -272,7 +306,7 @@ class Dispatch(unittest.TestCase):
               "FINAL_RESULT":"skipped","FINAL_PHASE":"","FINAL_WRITES":""}
         def report(**changes):
             return subprocess.run(["/bin/bash","-c",script],env=dict(base,**changes),capture_output=True,text=True)
-        for changes in ({},{"FINAL_RESULT":"success","FINAL_PHASE":"already-rolled-back","FINAL_WRITES":"0"},
+        for changes in ({},
                         {"FINAL_RESULT":"success","FINAL_PHASE":"already-committed","FINAL_WRITES":"unreported"},
                         {"FINAL_RESULT":"failure","FINAL_PHASE":"already-committed","FINAL_WRITES":"0"}):
             result=report(**changes)
@@ -281,6 +315,11 @@ class Dispatch(unittest.TestCase):
         result=report(FINAL_RESULT="success",FINAL_PHASE="already-committed",FINAL_WRITES="0")
         self.assertEqual(result.returncode,0)
         self.assertEqual(result.stdout.strip(),"REGISTERED_TRAIN_RELEASE_OK phase=committed verified=true")
+        for changes in ({"FINAL_RESULT":"success","FINAL_PHASE":"already-rolled-back","FINAL_WRITES":"0"},
+                        {"PLAN_PHASE":"already-rolled-back"}):
+            result=report(**changes)
+            self.assertNotEqual(result.returncode,0)
+            self.assertEqual(result.stdout.strip(),"REGISTERED_TRAIN_RELEASE_ROLLED_BACK predecessor_verified=true writes=0")
         noop=report(PLAN_PHASE="already-committed")
         self.assertEqual(noop.returncode,0)
         self.assertEqual(noop.stdout.strip(),"REGISTERED_TRAIN_RELEASE_OK phase=already-committed writes=0")

@@ -30,7 +30,7 @@ def admitted(env,*,call=dispatch.gh,now=None):
     created=dt.datetime.fromisoformat(comment["created_at"].replace("Z","+00:00"))
     if dispatch.has_train_context(env):
         mode,tx,front,_=dispatch.train_intent(env,comment,infra,call,now=instant)
-        dispatch.require(mode=="release" and row["phase"] in ("predecessor-verified","committed"))
+        dispatch.require(mode=="release" and row["phase"] in auth.PHASES)
         auth.matches(row,tx,row["phase"],infra)
         dispatch.require(row["frontend_sha"]==row["frontend_release"]==front and created<=auth.utc(row["issued_at"])<=instant)
     else:
