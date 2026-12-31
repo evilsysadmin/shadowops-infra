@@ -78,9 +78,23 @@ class Dispatch(unittest.TestCase):
                  "issue_url":f"https://api.github.com/repos/{dispatch.REPO}/issues/123",
                  "body":f"/shadowops staging a1-registered-train inspect {INFRA} registered-tactical {tx} {front}"}
         def verify(e=env,c=comment,live=front,main=INFRA):
-            return p.admit(e,now=NOW,call=Mock(side_effect=[issue,c,{"object":{"sha":live}},{"object":{"sha":main}}]))
+            # Rejected/malformed descendant cases never perform network I/O in tests.
+            with patch("a1_registered_release_adapter.tactical_backend_equivalent", return_value=False):
+                return p.admit(e,now=NOW,call=Mock(side_effect=[issue,c,{"object":{"sha":live}},{"object":{"sha":main}}]))
         self.assertEqual(verify(),("456",INFRA,["status"]))
         self.assertEqual(verify(dict(env,REGISTERED_OPERATION="plan registered-tactical")),("456",INFRA,["plan","registered-tactical"]))
+        # Exact owner anchor B, protected compatible witness C, newer gameplay D.
+        selected="c"*40;latest="d"*40
+        with patch("a1_registered_release_adapter.tactical_backend_equivalent", return_value=True) as proof:
+            self.assertEqual(p.admit(dict(env,TRAIN_FRONTEND_SHA=selected), now=NOW,
+                call=Mock(side_effect=[issue,comment,{"object":{"sha":latest}},{"object":{"sha":INFRA}}])),
+                ("456",INFRA,["status"]))
+            self.assertEqual([(call.args[1],call.args[2]) for call in proof.call_args_list],[(front,selected),(selected,latest)])
+        for denied in ([False], [True,False]):
+            with patch("a1_registered_release_adapter.tactical_backend_equivalent", side_effect=denied):
+                with self.assertRaises(p.Blocked):
+                    p.admit(dict(env,TRAIN_FRONTEND_SHA=selected), now=NOW,
+                        call=Mock(side_effect=[issue,comment,{"object":{"sha":latest}},{"object":{"sha":INFRA}}]))
         for bad in (dict(env,REGISTERED_OPERATION="apply registered-tactical abc"),
                     dict(env,REGISTERED_OPERATION="settle registered-tactical committed"),
                     dict(env,REGISTERED_OPERATION="rollback registered-tactical"),
@@ -167,6 +181,9 @@ class Dispatch(unittest.TestCase):
         self.assertIn("always() && inputs.mode == 'release' && (needs.apply.result == 'success' || needs.apply.result == 'failure')",workflow)
         self.assertIn("needs.recover_status.outputs.phase == 'awaiting-verification'",workflow)
         self.assertIn("needs.committed_auth.outputs.verified == 'true'",workflow)
+        self.assertEqual(workflow.count("run: python3 -B scripts/a1_registered_frontend_select.py"),2)
+        self.assertIn("operation: challenge registered-tactical predecessor-verified ${{ needs.predecessor_frontend.outputs.frontend_sha }}",workflow)
+        self.assertIn("operation: challenge registered-tactical committed ${{ needs.committed_frontend.outputs.frontend_sha }}",workflow)
         self.assertIn("needs.final_status.outputs.outcome == 'committed'",workflow)
         for forbidden in ("operation: rollback","operation: root-policy","actions: write","secrets: inherit"):
             self.assertNotIn(forbidden,workflow)

@@ -73,13 +73,8 @@ def read_worker(reader, sha):
     require(len(data) == row["size"], "Worker size mismatch")
     return hashlib.sha256(data).hexdigest()
 
-def validate_receipt(reader, download, *, run_id, attempt, source_proof, canonical, trusted_head):
-    """Return only the prior reviewed Worker digest, not a write permit.
-
-    The caller supplies strict source admission proof and trusted current
-    canonical snapshot (deployment UUID + tag). The reader must use the
-    dedicated Infra read token, not a source-repository token.
-    """
+def read_publisher_receipt(reader, download, *, run_id, attempt, trusted_head):
+    """Read exact successful protected-publisher provenance, advisory only."""
     require(valid_id(run_id) and valid_id(attempt), "Invalid pinned publisher run")
     promotion.require_sha(trusted_head)
     run = reader.get(f"{PREFIX}/actions/runs/{run_id}/attempts/{attempt}")
@@ -125,6 +120,17 @@ def validate_receipt(reader, download, *, run_id, attempt, source_proof, canonic
             and origin.get("head_sha") == infra_sha and origin.get("head_branch") == "main",
             "Invalid receipt artifact provenance")
     value = unpack(download(artifact["id"]), artifact["digest"])
+    return value, infra_sha
+
+
+def validate_receipt(reader, download, *, run_id, attempt, source_proof, canonical, trusted_head):
+    """Return only the prior reviewed Worker digest, not a write permit.
+
+    The caller supplies strict source admission proof and trusted current
+    canonical snapshot (deployment UUID + tag).
+    """
+    value, infra_sha = read_publisher_receipt(reader, download, run_id=run_id,
+                                             attempt=attempt, trusted_head=trusted_head)
     sha = promotion.require_sha(source_proof.get("source_sha"))
     digest = source_proof.get("artifact_digest")
     worker = read_worker(reader, infra_sha)
