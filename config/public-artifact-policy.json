@@ -868,28 +868,6 @@
     "classification": "legacy-protected-build"
   },
   {
-    "file": ".github/workflows/staradvs-public-browser.yml",
-    "job": "live",
-    "kind": "upload",
-    "job_if": "github.repository == 'evilsysadmin/shadowops-infra' && github.ref == 'refs/heads/main' && (github.event_name == 'push' ||\n github.event_name == 'workflow_dispatch' ||\n github.event_name == 'schedule' ||\n (github.event_name == 'workflow_run' &&\n  github.event.workflow_run.conclusion == 'success' &&\n  github.event.workflow_run.head_branch == 'main' &&\n  github.event.workflow_run.repository.full_name == 'evilsysadmin/shadowops-infra' &&\n  github.event.workflow_run.event != 'pull_request' &&\n  needs.contracts.outputs.upstream_published == 'true'))",
-    "environment": {
-      "name": "staging",
-      "url": "https://staging.staradvs.shadowops.dpdns.org"
-    },
-    "step": {
-      "name": "Keep real browser screenshots for inspection",
-      "if": "always()",
-      "uses": "actions/upload-artifact@v4",
-      "with": {
-        "name": "staradvs-public-browser-${{ github.run_id }}",
-        "path": "staradvs-source/frontend/staradvs-public-captures/*.png",
-        "if-no-files-found": "ignore",
-        "retention-days": 7
-      }
-    },
-    "classification": "legacy-review"
-  },
-  {
     "file": ".github/workflows/tactical-staging.yml",
     "job": "publish",
     "kind": "upload",
