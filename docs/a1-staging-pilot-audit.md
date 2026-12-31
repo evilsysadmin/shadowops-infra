@@ -43,8 +43,7 @@ changed and no player save write was enabled.
 | Terminal state | [52972298547](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52972298547), 13:26:45: committed. [52973136030](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52973136030) status at 13:29:40: active null, Tactical committed, Tactics not migrated, writes=0; exact plan at 13:34:34: already-committed, deployment_authorized=false, writes=0. |
 
 The admitted host switch requires snapshot/restore and encrypted custody before
-changing the gate; independent multiple-object storage inventory remains to
-be rechecked, without reading backup contents. The second release took about
+changing the gate. Independent [52976449102](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52976449102), 13:53:00, verified `occupied-multiple-exact`, private policy exact, below dedicated cap, reported storage under 1 GiB and closed-day request meter under 25k, with zero writes or allocation. It did not verify complete current-month usage or the instance-principal access independently; the signed budget and host custody gate did that bounded check separately. Only bounded metadata was inspected; no object names or backup contents were published. The second release took about
 36 minutes from train submission to committed (not measured downtime), including
 manual *agent orchestration* of the final three GitHub requests. Zero human
 approvals or SSH were needed for this routine release. Authorization remains
@@ -55,14 +54,11 @@ player saves.
 ## Stability and scale assessment
 
 - **Publication and recovery — real PASS.** Native ARM64 fixture tests also
-  cover controlled API-only switch and isolated rollback. A successful
-  fixture is not a live rollback of Tactical; that remains unproven.
-- **Idempotency — partial actual evidence.** Ambiguous apply was not replayed,
-  exactly one registered archive is present and the journal reached a
-  terminal state. A repeat actual plan on new Infra main `1e49849` returned
+  cover controlled API-only switch and isolated rollback ([52451732511](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52451732511): common operator, unchanged tunnel, verified durable journal/checkpoint). Independently, the [52263547525](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52263547525) dedicated A1 ARM64 rootless pilot on 28 December 09:15:58 verified two signed synthetic images, rollback, preserved fixture checkpoint, resource limits, cleanup, and unchanged existing services (`staging_admission=false`). This is real host evidence for isolated synthetic rollback, and real native-container evidence for the common operator; neither is a live rollback of a healthy Tactical game. Do not equate them.
+- **Idempotency — real PASS within the two verified generations.** Ambiguous apply was not replayed, the independent inventory confirms multiple bounded registered archives, and the journal reached terminal state. A repeat actual plan on new Infra main `1e49849` returned
   already-committed with zero writes. The second distinct release reached
   committed without repeating apply; exact post-release plan independently returned already-committed and zero
-  writes.
+  writes. On updated host-control orchestration, real release-mode [52974898536](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52974898536), 13:50:10, emitted `REGISTERED_TRAIN_RELEASE_OK phase=already-committed writes=0`; all backup, apply and authentication mutation-path jobs were skipped.
 - **Concurrency — partial.** Protected front-end deliveries and unrelated
   CI can proceed without the backend operator writing them. Native tests
   cover crash/lock/recovery and two queued generations. Two live backend
@@ -98,15 +94,10 @@ player saves.
    The hosted fix must prove recovery after ambiguous apply without inherited
    skipped jobs, and a terminal exact plan remains the only success gate.
 2. **P0: second distinct normal release with the existing occupied bucket —
-   committed, independent exact zero-write plan confirmed; multiple-object
-   inventory readback pending.** Budget, signed lineage, host restore admission and
+   PASS.** Independent exact plan and release-mode no-op confirmed zero writes; multiple-object inventory confirmed private custody below cap. Budget, signed lineage, host restore admission and
    authenticated publication/terminal status completed without new root
    review; ~36 minutes of wall time included orchestration and queue waits.
-3. **P0: controlled rollback and concurrency rehearsal on staging.** Use a
-   separately admitted candidate and a dedicated synthetic checkpoint.
-   Exercise the actual rollback path and verify the exact previous image,
-   session and checkpoint rather than merely health HTTP 200. Do not
-   intentionally roll back a healthy player runtime without authorization.
+3. **P0: controlled rollback and concurrency rehearsal on staging — partial.** Real A1 isolated signed synthetic rollback and native common-operator rollback with an unchanged tunnel, exact predecessor and checkpoint are verified. The exact deployed-game rollback and two competing live backend intents are not yet proven. For the next live release, a definite genuine candidate failure is the only authorized automatic rollback trigger; do not manufacture a failure or switch a healthy game solely for test coverage. An independently admitted isolated rehearsal may strengthen evidence without changing the user runtime.
 4. **P1: sustainable bounded backup lifecycle.** Define reviewed retention,
    capacity alarms and exact old-archive cleanup; preserve rollback history.
    No automatic deletion or broader credentials as part of this audit.
@@ -114,6 +105,4 @@ player saves.
    synthetic authenticated write and recovery before enabling real player
    writes. This is separate from the successful read-only deployment.
 
-Fleet expansion remains on hold until P0 evidence is reviewed. Then expand
-one game at a time; stop on drift, preserve rollback and keep production
-out of scope.
+Fleet cutovers remain on hold until P0 evidence is reviewed. The already-established Tactics read-only shadow is not a write authorization. Routine Tactical releases within the approved bounded staging envelope may continue; frontend-only changes do not create a backend backup or release. Then expand one game at a time, stop on drift, preserve rollback and keep production out of scope.
