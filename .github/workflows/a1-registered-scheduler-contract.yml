@@ -1,0 +1,30 @@
+name: A1 registered release scheduler contract (no deploy)
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/a1-registered-release-train.yml'
+      - '.github/workflows/a1-registered-scheduler-fixture.yml'
+      - '.github/workflows/a1-registered-scheduler-contract.yml'
+      - 'tests/a1_registered_scheduler_fixture.py'
+permissions: {}
+jobs:
+  projection:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B tests/a1_registered_scheduler_fixture.py
+  scheduler:
+    needs: projection
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [resume-commit, resume-rollback, recover-apply, other-lane]
+    uses: ./.github/workflows/a1-registered-scheduler-fixture.yml
+    with:
+      mode: release
+      scenario: ${{ matrix.scenario }}
