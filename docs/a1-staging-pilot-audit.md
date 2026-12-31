@@ -64,8 +64,7 @@ player saves.
   cover crash/lock/recovery and two queued generations. Two live backend
   mutation intents competing for the adopted A1 remain unproven. Actual
   frontend churn and phase-local protected source selection have now been
-  exercised. Keep the
-  narrow existing host guard, not a global Git or manual release lock.
+  exercised. On the adopted ARM64 host, [52386430192](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52386430192), 28 December 21:13:38 UTC, ran six hash-pinned shared-gate tests as a nonroot temporary fixture: independent processes contended for the same kernel lock, SIGKILL in prepared/applying retained the intent, no blind replay or cross-lane settlement, exact predecessor recovery followed by successful second-lane commit; cleanup and existing services unchanged. This is real host concurrency rehearsal, not two competing live game backend deployments. Keep the narrow existing host guard, not a global Git or manual release lock.
 - **Toil — improved, not solved.** The final root repair was installed only
   once after its independent review; plan, challenge, browser evidence,
   budget, apply, status, challenge, browser evidence and settle were
@@ -93,6 +92,7 @@ player saves.
    Root-code/perimeter changes still require separately authorized review.
    The hosted fix must prove recovery after ambiguous apply without inherited
    skipped jobs, and a terminal exact plan remains the only success gate.
+   #1465 connects the existing root-gated definite-failure rollback, authenticated predecessor and final status/plan into the train. [52981332550](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52981332550), 31 December 14:30:32 UTC, independently confirmed the exact committed generation with `REGISTERED_TRAIN_RELEASE_OK phase=already-committed writes=0`; all mutation and rollback jobs skipped. The code and no-op are proven; the next genuine mutable recovery/rollback branch must still be observed.
 2. **P0: second distinct normal release with the existing occupied bucket —
    PASS.** Independent exact plan and release-mode no-op confirmed zero writes; multiple-object inventory confirmed private custody below cap. Budget, signed lineage, host restore admission and
    authenticated publication/terminal status completed without new root
@@ -104,5 +104,12 @@ player saves.
 5. **P1: writable player save qualification.** Independently verify a
    synthetic authenticated write and recovery before enabling real player
    writes. This is separate from the successful read-only deployment.
+
+## Next lane readiness: Tactics of Matthias (read-only, 31 December)
+
+- [52985174257](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52985174257), 14:53:59 UTC: actual nonprivileged local HTTP source `c8b826d` ready, `source-current-shadow`, catalog contract identical to tracked shadow, writes=0. Observed image, mounted contract and authenticated gameplay remain unverified by this probe.
+- The previous exact bound observer [52984603803](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52984603803) blocked with a generic probe error. The previously approved read-only V1 policy and current expected policy have different fingerprints; four observer closure modules changed while the semantic catalog contract stayed identical. This is a plausible cause, not a proven host error. No SSH, root reinstall or policy relaxation.
+- [52378400738](https://github.com/evilsysadmin/tactics-of-matthias/actions/runs/52378400738) produced the genuine new signed native image at game main `4f8aa4b706f3c65dd417494d2df0c75a4ea4c955`, `sha256:1427d53e9732ab003a9ea058b8ee4dbd16f806271b1b6919fcfc5bdb6d9e3e5f`; origin proof header hardening and Go/native image CI passed. It is not deployed. The previously protected frontend and authenticated journey are independently recorded in [52366585793](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52366585793) and [52374013161](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52374013161); freshness/authenticated verification of the new source is still pending.
+- No desired transaction exists for `registered-tactics`. Before any cutover: complete the P0 fleet evidence, verify exact installed predecessor/candidate provenance, per-lane scoped read-only backup credentials and private bounded custody, capacity and restore, phase-local authenticated proof and rollback. Extend the hosted lane orchestration without broadening the root boundary; keep one lane at a time. Do not infer new credentials, storage writes or release approval from this read-only audit.
 
 Fleet cutovers remain on hold until P0 evidence is reviewed. The already-established Tactics read-only shadow is not a write authorization. Routine Tactical releases within the approved bounded staging envelope may continue; frontend-only changes do not create a backend backup or release. Then expand one game at a time, stop on drift, preserve rollback and keep production out of scope.
