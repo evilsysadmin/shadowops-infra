@@ -128,6 +128,10 @@ jobs:
       train_mode: ${{ inputs.mode }}
       train_transaction: ${{ inputs.transaction }}
       train_frontend_sha: ${{ needs.predecessor_frontend.outputs.frontend_sha }}
+    # Explicit names are required even when their values live only in staging.
+    secrets:
+      PORTAL_E2E_USERNAME: ${{ secrets.PORTAL_E2E_USERNAME }}
+      PORTAL_E2E_PASSWORD: ${{ secrets.PORTAL_E2E_PASSWORD }}
   budget:
     needs: predecessor_auth
     if: >-
@@ -252,6 +256,10 @@ jobs:
       train_mode: ${{ inputs.mode }}
       train_transaction: ${{ inputs.transaction }}
       train_frontend_sha: ${{ needs.committed_frontend.outputs.frontend_sha }}
+    # Explicit names are required even when their values live only in staging.
+    secrets:
+      PORTAL_E2E_USERNAME: ${{ secrets.PORTAL_E2E_USERNAME }}
+      PORTAL_E2E_PASSWORD: ${{ secrets.PORTAL_E2E_PASSWORD }}
   settle:
     needs: [committed_frontend, committed_challenge, committed_auth]
     if: >-
