@@ -200,8 +200,8 @@ jobs:
     needs: [status, recover_status]
     if: >-
       !cancelled() && inputs.mode == 'release' &&
-      ((needs.status.result == 'success' && needs.status.outputs.phase == 'awaiting-verification' && needs.status.outputs.active_lane == 'registered-tactical') ||
-       (needs.recover_status.result == 'success' && needs.recover_status.outputs.phase == 'awaiting-verification' && needs.recover_status.outputs.active_lane == 'registered-tactical'))
+      ((needs.status.result == 'success' && (needs.status.outputs.phase == 'awaiting-verification' || needs.status.outputs.phase == 'applying') && needs.status.outputs.active_lane == 'registered-tactical') ||
+       (needs.recover_status.result == 'success' && (needs.recover_status.outputs.phase == 'awaiting-verification' || needs.recover_status.outputs.phase == 'applying') && needs.recover_status.outputs.active_lane == 'registered-tactical'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -291,9 +291,9 @@ jobs:
       OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
       OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
   final_status:
-    needs: settle
+    needs: [settle, settle_rollback]
     if: >-
-      always() && (needs.settle.result == 'success' || needs.settle.result == 'failure')
+      !cancelled() && (needs.settle.result == 'success' || needs.settle.result == 'failure' || needs.settle_rollback.result == 'success' || needs.settle_rollback.result == 'failure')
     permissions:
       contents: read
       issues: read
@@ -310,12 +310,168 @@ jobs:
       OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
       OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
       OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+  rollback:
+    # Root requires repeated exact local readiness refusal; a failed browser
+    # or missing proof alone cannot cause a rollback. Never replay a rollback.
+    # Status exposes lane/phase, not the transaction ID. An earlier active
+    # intent is not enough: require this train's exact freshly applied
+    # descriptor or a successful challenge already bound to this transaction.
+    needs: [status, plan, apply, recover_status, committed_frontend, committed_challenge, committed_auth]
+    if: >-
+      !cancelled() && inputs.mode == 'release' &&
+      ((needs.status.result == 'success' && (needs.status.outputs.phase == 'awaiting-verification' || needs.status.outputs.phase == 'applying') && needs.status.outputs.active_lane == 'registered-tactical') ||
+       (needs.recover_status.result == 'success' && (needs.recover_status.outputs.phase == 'awaiting-verification' || needs.recover_status.outputs.phase == 'applying') && needs.recover_status.outputs.active_lane == 'registered-tactical')) &&
+      needs.committed_frontend.result == 'success' &&
+      ((needs.status.result == 'success' && needs.status.outputs.phase == 'idle' &&
+        needs.plan.result == 'success' && needs.plan.outputs.phase == 'predecessor-exact' && needs.plan.outputs.ready == 'true' &&
+        (needs.apply.result == 'success' || needs.apply.result == 'failure') &&
+        needs.recover_status.result == 'success' &&
+        (needs.committed_challenge.result == 'failure' || needs.committed_auth.result == 'failure')) ||
+       (needs.committed_challenge.result == 'success' && needs.committed_challenge.outputs.token != '' &&
+        needs.committed_auth.result == 'failure'))
+    permissions:
+      contents: read
+      issues: read
+    uses: ./.github/workflows/a1-registered-release-control.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      infra_sha: ${{ inputs.infra_sha }}
+      operation: rollback registered-tactical
+      train_mode: ${{ inputs.mode }}
+      train_transaction: ${{ inputs.transaction }}
+      train_frontend_sha: ${{ inputs.frontend_sha }}
+    secrets:
+      OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+      OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+      OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+      OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+
+  rollback_status:
+    needs: rollback
+    if: >-
+      !cancelled() && (needs.rollback.result == 'success' || needs.rollback.result == 'failure')
+    permissions:
+      contents: read
+      issues: read
+    uses: ./.github/workflows/a1-registered-release-control.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      infra_sha: ${{ inputs.infra_sha }}
+      operation: status
+      train_mode: ${{ inputs.mode }}
+      train_transaction: ${{ inputs.transaction }}
+      train_frontend_sha: ${{ inputs.frontend_sha }}
+    secrets:
+      OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+      OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+      OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+      OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+
+  rolled_back_frontend:
+    needs: [status, recover_status, rollback_status]
+    if: >-
+      !cancelled() && inputs.mode == 'release' &&
+      ((needs.status.result == 'success' && needs.status.outputs.phase == 'rolling-back' && needs.status.outputs.active_lane == 'registered-tactical') ||
+       (needs.recover_status.result == 'success' && needs.recover_status.outputs.phase == 'rolling-back' && needs.recover_status.outputs.active_lane == 'registered-tactical') ||
+       (needs.rollback_status.result == 'success' && needs.rollback_status.outputs.phase == 'rolling-back' && needs.rollback_status.outputs.active_lane == 'registered-tactical'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      frontend_sha: ${{ steps.select.outputs.frontend_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INFRA_SHA: ${{ inputs.infra_sha }}
+          FRONTEND_ANCHOR: ${{ inputs.frontend_sha }}
+        run: python3 -B scripts/a1_registered_frontend_select.py
+
+  rolled_back_challenge:
+    needs: rolled_back_frontend
+    # Exact predecessor projection required; partial rollback stays held.
+    if: >-
+      !cancelled() && inputs.mode == 'release' &&
+      needs.rolled_back_frontend.result == 'success' && needs.rolled_back_frontend.outputs.frontend_sha != ''
+    permissions:
+      contents: read
+      issues: read
+    uses: ./.github/workflows/a1-registered-release-control.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      infra_sha: ${{ inputs.infra_sha }}
+      operation: challenge registered-tactical rolled-back ${{ needs.rolled_back_frontend.outputs.frontend_sha }} ${{ needs.rolled_back_frontend.outputs.frontend_sha }}
+      train_mode: ${{ inputs.mode }}
+      train_transaction: ${{ inputs.transaction }}
+      train_frontend_sha: ${{ needs.rolled_back_frontend.outputs.frontend_sha }}
+    secrets:
+      OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+      OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+      OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+      OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+
+  rolled_back_auth:
+    needs: [rolled_back_frontend, rolled_back_challenge]
+    if: >-
+      !cancelled() && inputs.mode == 'release' &&
+      needs.rolled_back_frontend.result == 'success' && needs.rolled_back_frontend.outputs.frontend_sha != '' &&
+      needs.rolled_back_challenge.result == 'success' && needs.rolled_back_challenge.outputs.token != ''
+    permissions:
+      contents: read
+      issues: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/a1-registered-auth-evidence.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      infra_sha: ${{ inputs.infra_sha }}
+      challenge: ${{ needs.rolled_back_challenge.outputs.token }}
+      train_mode: ${{ inputs.mode }}
+      train_transaction: ${{ inputs.transaction }}
+      train_frontend_sha: ${{ needs.rolled_back_frontend.outputs.frontend_sha }}
+    # Explicit names are required even when their values live only in staging.
+    secrets:
+      PORTAL_E2E_USERNAME: ${{ secrets.PORTAL_E2E_USERNAME }}
+      PORTAL_E2E_PASSWORD: ${{ secrets.PORTAL_E2E_PASSWORD }}
+
+  settle_rollback:
+    needs: [rolled_back_frontend, rolled_back_challenge, rolled_back_auth]
+    if: >-
+      !cancelled() && inputs.mode == 'release' &&
+      needs.rolled_back_frontend.result == 'success' && needs.rolled_back_frontend.outputs.frontend_sha != '' &&
+      needs.rolled_back_challenge.result == 'success' && needs.rolled_back_challenge.outputs.token != '' &&
+      needs.rolled_back_auth.result == 'success' && needs.rolled_back_auth.outputs.verified == 'true'
+    permissions:
+      contents: read
+      issues: read
+    uses: ./.github/workflows/a1-registered-release-control.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      infra_sha: ${{ inputs.infra_sha }}
+      operation: settle registered-tactical rolled-back
+      train_auth_challenge: ${{ needs.rolled_back_challenge.outputs.token }}
+      train_mode: ${{ inputs.mode }}
+      train_transaction: ${{ inputs.transaction }}
+      train_frontend_sha: ${{ needs.rolled_back_frontend.outputs.frontend_sha }}
+    secrets:
+      OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+      OCI_USER_OCID: ${{ secrets.OCI_USER_OCID }}
+      OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+      OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+
   final_plan:
-    needs: [final_status, recover_status]
+    needs: [final_status, recover_status, rollback_status]
     if: >-
       always() &&
-      ((needs.final_status.result == 'success' && needs.final_status.outputs.phase == 'idle' && needs.final_status.outputs.outcome == 'committed') ||
-       (needs.recover_status.result == 'success' && needs.recover_status.outputs.phase == 'idle' && needs.recover_status.outputs.outcome == 'committed'))
+      ((needs.final_status.result == 'success' && needs.final_status.outputs.phase == 'idle' && (needs.final_status.outputs.outcome == 'committed' || needs.final_status.outputs.outcome == 'rolled-back')) ||
+       (needs.recover_status.result == 'success' && needs.recover_status.outputs.phase == 'idle' && (needs.recover_status.outputs.outcome == 'committed' || needs.recover_status.outputs.outcome == 'rolled-back')) ||
+       (needs.rollback_status.result == 'success' && needs.rollback_status.outputs.phase == 'idle' && needs.rollback_status.outputs.outcome == 'rolled-back'))
     permissions:
       contents: read
       issues: read
@@ -360,6 +516,11 @@ jobs:
             elif [[ "$STATUS_RESULT" == success && "$STATUS_PHASE" == idle && "$STATUS_WRITES" == 0 &&
                     "$PLAN_RESULT" == success && "$PLAN_PHASE" == already-committed && "$PLAN_WRITES" == 0 ]]; then
               echo 'REGISTERED_TRAIN_RELEASE_OK phase=already-committed writes=0'
+            elif [[ "$FINAL_RESULT" == success && "$FINAL_PHASE" == already-rolled-back && "$FINAL_WRITES" == 0 ]] ||
+                 [[ "$STATUS_RESULT" == success && "$STATUS_PHASE" == idle && "$STATUS_WRITES" == 0 &&
+                    "$PLAN_RESULT" == success && "$PLAN_PHASE" == already-rolled-back && "$PLAN_WRITES" == 0 ]]; then
+              echo 'REGISTERED_TRAIN_RELEASE_ROLLED_BACK predecessor_verified=true writes=0'
+              exit 1
             else
               echo 'REGISTERED_TRAIN_RELEASE_HELD inspect-durable-state-before-retry'
               exit 1
