@@ -40,7 +40,7 @@ changed and no player save write was enabled.
 | Before-switch witness and budget | [52967766729](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52967766729): credential-presence, synthetic read-only session/checkpoint/PUT denial and logout passed at 13:04:16; signer passed at 13:04:43; budget observed at 13:05:43, signed at 13:05. Existing encrypted custody remained bounded (24 MiB/256 MiB/8 days); the accounting report is closed-day, not complete realtime usage. |
 | Actual apply and recovery | The same train submitted apply once. At 13:11:13 the provider outcome was ambiguous. Independent recovery status at 13:14:26 showed active awaiting-verification; the protected selector passed at 13:14:46. No duplicate apply or backup. The subsequent challenge was skipped because GitHub's implicit ancestor success condition propagated. The operator recovered the existing transaction through the direct admitted control path, without SSH or any fresh owner approval. |
 | After-switch witness | [52971438869](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52971438869) bound exact new image and protected source `aabce9846`, 13:18:15. [52971947768](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52971947768) verified the authenticated checkpoint/PUT denial/logout at 13:21:17 and signed at 13:21:44. |
-| Terminal state | [52972298547](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52972298547), 13:26:45: committed. [52973136030](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52973136030) status at 13:29:40: active null, Tactical committed, Tactics not migrated, writes=0. |
+| Terminal state | [52972298547](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52972298547), 13:26:45: committed. [52973136030](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52973136030) status at 13:29:40: active null, Tactical committed, Tactics not migrated, writes=0; exact plan at 13:34:34: already-committed, deployment_authorized=false, writes=0. |
 
 The admitted host switch requires snapshot/restore and encrypted custody before
 changing the gate; independent multiple-object storage inventory remains to
@@ -61,8 +61,8 @@ player saves.
   exactly one registered archive is present and the journal reached a
   terminal state. A repeat actual plan on new Infra main `1e49849` returned
   already-committed with zero writes. The second distinct release reached
-  committed without repeating apply; exact post-release no-op remains
-  independently rechecked.
+  committed without repeating apply; exact post-release plan independently returned already-committed and zero
+  writes.
 - **Concurrency — partial.** Protected front-end deliveries and unrelated
   CI can proceed without the backend operator writing them. Native tests
   cover crash/lock/recovery and two queued generations. Two live backend
@@ -98,8 +98,8 @@ player saves.
    The hosted fix must prove recovery after ambiguous apply without inherited
    skipped jobs, and a terminal exact plan remains the only success gate.
 2. **P0: second distinct normal release with the existing occupied bucket —
-   committed, with independent exact plan and multiple-object inventory
-   readback pending.** Budget, signed lineage, host restore admission and
+   committed, independent exact zero-write plan confirmed; multiple-object
+   inventory readback pending.** Budget, signed lineage, host restore admission and
    authenticated publication/terminal status completed without new root
    review; ~36 minutes of wall time included orchestration and queue waits.
 3. **P0: controlled rollback and concurrency rehearsal on staging.** Use a
