@@ -200,6 +200,9 @@ export async function verify(env,launch){
 }
 if(import.meta.url===pathToFileURL(process.argv[1]??'').href){
  try{const env={...process.env};delete process.env.PORTAL_TEST_PASSWORD;delete process.env.PORTAL_TEST_USERNAME;
-  const {chromium}=await import('@playwright/test');console.log(await verify(env,options=>chromium.launch(options)));}
+  const {chromium}=await import('@playwright/test');await verify(env,options=>chromium.launch(options));
+  // The trusted workflow inputs identify the exact source/release. Emit only
+  // a fixed result, never any value derived from the credentials environment.
+  console.log('TACTICS_STAGING_BROWSER_VERIFIED source_bound=true release_bound=true desktop=1280 mobile=390 same_checkpoint=true notes_hash=true logout=204 bootstrap_get=true writes=0');}
  catch(error){console.error('TACTICS_STAGING_BROWSER_BLOCKED phase='+(error instanceof Blocked?error.phase:'unexpected'));if(error instanceof Blocked&&error.statuses)console.error('TACTICS_BROWSER_OBSERVED_STATUSES '+JSON.stringify(error.statuses));process.exitCode=1;}
 }
