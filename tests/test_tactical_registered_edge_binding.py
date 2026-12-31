@@ -181,6 +181,24 @@ class Admission(unittest.TestCase):
         current["truncated"]=False
         current["tree"][0]["sha"]="a"*40
         with self.assertRaisesRegex(edge.Blocked,"backend-contract-changed"):self.admit()
+    def test_shared_campaign_chapters_are_backend_inputs(self):
+        old="3"*40;pre="repos/evilsysadmin/"+edge.PROJECT
+        self.rows[pre+"/compare/"+old+"..."+SOURCE+"?per_page=1"]={
+            "status":"ahead","ahead_by":1,"behind_by":0,"base_commit":{"sha":old},"merge_base_commit":{"sha":old}}
+        fixture=[{"path":p,"mode":m,"type":kind,"sha":str(i+1)*40} for i,(p,(m,kind)) in enumerate(edge.API_TREE_PATHS.items())]
+        chapter={"path":"src/campaignChapters.js","type":"blob","mode":"100644","sha":"c"*40}
+        before={"tree":[dict(r) for r in fixture],"truncated":False}
+        after={"tree":[dict(r) for r in fixture]+[dict(chapter)],"truncated":False}
+        self.rows[pre+"/git/trees/"+old+"?recursive=1"]=before
+        self.rows[pre+"/git/trees/"+SOURCE+"?recursive=1"]=after
+        with self.assertRaisesRegex(edge.Blocked,"backend-contract-changed"):edge.backend_lineage(self.rows.__getitem__,old,SOURCE)
+        before["tree"].append(dict(chapter))
+        self.assertTrue(edge.backend_lineage(self.rows.__getitem__,old,SOURCE))
+        after["tree"][-1]["sha"]="d"*40
+        with self.assertRaisesRegex(edge.Blocked,"backend-contract-changed"):edge.backend_lineage(self.rows.__getitem__,old,SOURCE)
+        after["tree"].pop()
+        with self.assertRaisesRegex(edge.Blocked,"backend-contract-changed"):edge.backend_lineage(self.rows.__getitem__,old,SOURCE)
+
     def test_disabled_gate_or_advanced_game_stops(self):
         self.env["SHADOWOPS_LOCKED_ONBOARDING_ENABLED"]=""
         with self.assertRaises(edge.Blocked):self.admit()

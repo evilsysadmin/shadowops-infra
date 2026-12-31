@@ -64,6 +64,24 @@ class BackendLineageTests(unittest.TestCase):
                 else:e.trees[new]['tree'][0]['sha']='0'*40
             else:row['sha']='0'*40
             with self.subTest(path=path):self.assertEqual(p.classify(p.TACTICAL,A,B,e.call),'backend-inputs-changed')
+    def test_chapter_data_add_change_remove_or_type_change_is_backend_input(self):
+        for change in ('add','edit','remove','symlink'):
+            e=Evidence()
+            if change!='add':e.trees[e.src]['tree'].append(row('campaignChapters.js','c'*40))
+            target=next(x for x in e.trees[e.current_root]['tree'] if x['path']=='src')
+            new='9'*40;e.trees[new]=copy.deepcopy(e.trees[e.src]);e.trees[new]['sha']=new;target['sha']=new
+            rows=e.trees[new]['tree']
+            if change=='add':rows.append(row('campaignChapters.js','b'*40))
+            elif change=='edit':rows[-1]['sha']='b'*40
+            elif change=='remove':rows.pop()
+            else:rows[-1]['mode']='120000'
+            with self.subTest(change=change):
+                if change=='symlink':
+                    with self.assertRaises(p.Blocked):p.classify(p.TACTICAL,A,B,e.call)
+                else:self.assertEqual(p.classify(p.TACTICAL,A,B,e.call),'backend-inputs-changed')
+        e=Evidence();e.trees[e.src]['tree'].append(row('campaignChapters.js','c'*40))
+        self.assertEqual(p.classify(p.TACTICAL,A,B,e.call),'backend-compatible-ancestor')
+
     def test_divergence_truncation_or_symlink_never_admitted(self):
         for fault in ('diverge','truncate','symlink','wrong-commit','missing-required'):
             e=Evidence()

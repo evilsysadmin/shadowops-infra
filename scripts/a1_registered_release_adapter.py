@@ -39,17 +39,23 @@ def contract_digest(project, root):
 # of whole-game SHA equality. An unknown recipe falls back to the exact-main path.
 # #1190 only changed CI admission for identical backend inputs; both recipes
 # remain individually pinned and all input-object equality checks still apply.
+# #1210 adds dependency-free chapter data to the signed runtime; the new
+# recipe requires that exact source blob, and the fixed CI recipe tracks it.
 TACTICAL_REPO = "evilsysadmin/tactical-shadowops"
+CHAPTER_DOCKERFILE_SHA256 = "fa9f057cad299ddc58ab77b13dced71c66d6a7b036c394986bbe431289289690"
+CHAPTER_INPUT = "src/campaignChapters.js"
 TACTICAL_BUILD_RECIPE = {
-    "server/Dockerfile": frozenset({"56d210db1e0d5a0742aa16488525a32d2058af8324782cee386350d94dc8c840"}),
+    "server/Dockerfile": frozenset({"56d210db1e0d5a0742aa16488525a32d2058af8324782cee386350d94dc8c840",
+                                    CHAPTER_DOCKERFILE_SHA256}),
     ".github/workflows/api.yml": frozenset({
         "aef68d137e3315c78728a179f63d62cd228f727f1f2b5db6fbb3f5d956d0ada0",
         "9844fadca7e8aa7ca80a95fca369d7a57daa3770398f143052b5795364ad0dc0",
+        "b594b4d3814bc364031e95e03395b3a50563c49a5c555377b59a9b34eb789d4c",
     }),
 }
 TACTICAL_INPUTS = {"server", "server/Dockerfile", ".github/workflows/api.yml",
                    "src/operativeRoster.js", "src/operativeIdentity.js", ".dockerignore"}
-TACTICAL_OPTIONAL_INPUTS = {".gitattributes", "src/.gitattributes", ".gitmodules",
+TACTICAL_OPTIONAL_INPUTS = {CHAPTER_INPUT, ".gitattributes", "src/.gitattributes", ".gitmodules",
                             ".github/.gitattributes", ".github/workflows/.gitattributes"}
 
 
@@ -96,10 +102,13 @@ def tactical_backend_equivalent(spec, candidate, current, *, get=component.read_
                 and compare.get("merge_base_commit", {}).get("sha") == candidate
                 and type(compare.get("total_commits")) is int and 0 < compare["total_commits"] <= 100
                 and compare.get("ahead_by") == compare["total_commits"], "tactical-component-lineage-unverified")
-        require(inputs(candidate) == inputs(current), "tactical-component-input-changed")
+        source_inputs = inputs(candidate)
+        require(source_inputs == inputs(current), "tactical-component-input-changed")
         for name, digests in TACTICAL_BUILD_RECIPE.items():
-            require(hashlib.sha256(get(raw + candidate + "/" + name, 65536)).hexdigest() in digests,
-                    "tactical-component-recipe-changed")
+            digest = hashlib.sha256(get(raw + candidate + "/" + name, 65536)).hexdigest()
+            require(digest in digests, "tactical-component-recipe-changed")
+            if name == "server/Dockerfile" and digest == CHAPTER_DOCKERFILE_SHA256:
+                require(CHAPTER_INPUT in source_inputs, "tactical-component-input-missing")
         return True
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return False
