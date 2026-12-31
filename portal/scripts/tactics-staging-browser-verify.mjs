@@ -123,6 +123,7 @@ export function readOnlyCampaign(request,{now=()=>Math.floor(Date.now()/1000)}={
    }
    denied=true;await route.abort();
   },
+  requireObserved(){require(!failed&&!denied&&seen!==null,'read-only-route');},
   async verifyAfter(){
    require(!failed&&!denied&&seen!==null,'read-only-route');
    const current=await read();require(!failed&&!denied&&current.fingerprint===seen,'checkpoint-changed');
@@ -165,8 +166,13 @@ export async function verify(env,launch){
     phase='document';
     require(status(document,200)&&noStore(document)&&await document.headerValue('x-shadowops-release')===config.release,'document');
     require(canonicalDocument(page.url()),'canonical-navigation');
-    phase='world';require(status(worldResponse,200)&&noStore(worldResponse),'checkpoint-read');
-    checkpoint(await worldResponse.json());
+    phase='world-result';require(status(worldResponse,200)&&noStore(worldResponse),'checkpoint-read');
+    // The guard already decoded, owner-bound and fingerprinted the real GET
+    // body before fulfilling the intercepted POST. Do not read that fulfilled
+    // body's DevTools network buffer a second time (it may no longer exist).
+    // The unchanged game must consume those bytes and render its actual canvas.
+    guard.requireObserved();
+    phase='canvas-ready';
     await page.locator('.tactics-app[data-state="ready"] canvas').waitFor({state:'visible',timeout:15000});
     phase='notes';
     const receipt=await ctx.request.get(HOST+'/release.json',{timeout:12000,maxRedirects:0,failOnStatusCode:false});
