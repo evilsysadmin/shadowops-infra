@@ -53,12 +53,17 @@ test('protected browser QA follows only a real protected Pages publish', () => {
   assert.equal(protectedReleasePublished({ total_count: 2, jobs: [published] }), false);
 });
 
-test('workflow requires the publication gate only for upstream workflow_run', () => {
-  const yaml = readFileSync(new URL('../.github/workflows/staradvs-public-browser.yml', import.meta.url), 'utf8');
-  assert.match(yaml, /workflow_run:\s*\n\s+workflows:\s*\['Star Adventures staging Pages'\]/);
-  assert.match(yaml, /needs\.contracts\.outputs\.upstream_published == 'true'/);
-  assert.match(yaml, /github\.event_name == 'push'/);
-  assert.match(yaml, /github\.event_name == 'workflow_dispatch'/);
-  assert.match(yaml, /github\.event_name == 'schedule'/);
-  assert.match(yaml, /scripts\/staradvs_browser_release_gate\.mjs/);
+test('legacy public checks are offline; live QA follows only protected staging', () => {
+  const legacy = readFileSync(new URL('../.github/workflows/staradvs-public-browser.yml', import.meta.url), 'utf8');
+  assert.match(legacy, /node --test tests\/staradvs-public-browser.test.mjs/);
+  assert.doesNotMatch(legacy, /workflow_run:|workflow_dispatch:|schedule:|\n  live:|upload-artifact|STARADVS_LIVE_BROWSER/);
+  const protectedWorkflow = readFileSync(new URL('../.github/workflows/staradvs-private-browser.yml', import.meta.url), 'utf8');
+  assert.match(protectedWorkflow, /workflow_run:\s*\n\s+workflows:\s*\['Star Adventures · protected ShadowOps ID Pages staging publish'\]/);
+  assert.match(protectedWorkflow, /needs\.contracts\.outputs\.published == 'true'/);
+  assert.match(protectedWorkflow, /schedule:\s*\n\s+- cron: '17 6 \* \* \*'/);
+  assert.match(protectedWorkflow, /github\.event_name == 'schedule'/);
+  assert.match(protectedWorkflow, /github\.event_name == 'push'/);
+  assert.match(protectedWorkflow, /github\.event_name == 'workflow_dispatch'/);
+  assert.match(protectedWorkflow, /STARADVS_PRIVATE_LIVE_BROWSER: '1'/);
+  assert.doesNotMatch(protectedWorkflow, /upload-artifact|secrets\.|STARADVS_LIVE_BROWSER/);
 });
