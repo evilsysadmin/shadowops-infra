@@ -25,6 +25,18 @@ class ProtectedCandidateWorkflowTests(unittest.TestCase):
                 part = part.split("\n  push:\n", 1)[0]
             patterns = re.findall(r"^      - '([^']+)'$", part, re.MULTILINE)
             self.assertTrue(patterns, "Missing " + event + " path filter")
+            def admitted(path):
+                # GitHub ordered paths: a matching later negative removes an
+                # earlier positive match. No broad negatives accepted.
+                included = False
+                for pattern in patterns:
+                    if fnmatch.fnmatchcase(path, pattern.removeprefix("!")):
+                        included = not pattern.startswith("!")
+                return included
+            excluded = {pattern[1:] for pattern in patterns if pattern.startswith("!")}
+            self.assertEqual(excluded, revision.BROWSER_QA_ONLY if event == "push" else set())
+            for path in revision.BROWSER_QA_ONLY:
+                self.assertEqual(admitted(path), event == "pull_request")
             roots = ("edge", "scripts", "config", "tests", ".github/workflows")
             covered = [
                 p.relative_to(ROOT).as_posix()
@@ -41,11 +53,9 @@ class ProtectedCandidateWorkflowTests(unittest.TestCase):
                 ".github/workflows/staradvs-future-security.yml",
             ]:
                 with self.subTest(event=event, path=path):
-                    self.assertTrue(any(fnmatch.fnmatchcase(path, pattern)
-                                        for pattern in patterns),
+                    self.assertTrue(admitted(path),
                                     f"{event} misses policy-owned path {path}")
-            self.assertFalse(any(fnmatch.fnmatchcase("scripts/chronicles_pages.py", pattern)
-                                 for pattern in patterns))
+            self.assertFalse(admitted("scripts/chronicles_pages.py"))
 
     def test_it_remains_a_non_deployable_candidate(self):
         flow = WORKFLOW.read_text(encoding="utf-8")

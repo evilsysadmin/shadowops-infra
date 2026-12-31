@@ -46,7 +46,9 @@ jobs:
           github.event.workflow_run.conclusion == 'success' &&
           github.event.workflow_run.head_branch == 'main' &&
           github.event.workflow_run.repository.full_name == 'evilsysadmin/shadowops-infra' &&
-          github.event.workflow_run.event == 'workflow_dispatch'
+          github.event.workflow_run.repository.id == 1421049151 &&
+          github.event.workflow_run.head_repository.full_name == 'evilsysadmin/shadowops-infra' &&
+          (github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.event == 'workflow_run')
         env:
           GH_TOKEN: ${{ github.token }}
           UPSTREAM_RUN_ID: ${{ github.event.workflow_run.id }}

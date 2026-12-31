@@ -37,6 +37,14 @@ on:
       - 'scripts/oci_control_plane.py'
       - 'scripts/pages_access_readiness.py'
       - 'scripts/project_player_release_notes.py'
+      # Standalone QA only; keep synced with BROWSER_QA_ONLY.
+      - '!.github/workflows/staradvs-private-browser.yml'
+      - '!.github/workflows/staradvs-public-browser.yml'
+      - '!scripts/staradvs_browser_release_gate.mjs'
+      - '!scripts/staradvs_private_browser_smoke.mjs'
+      - '!scripts/staradvs_public_browser_smoke.mjs'
+      - '!tests/staradvs-browser-release-gate.test.mjs'
+      - '!tests/staradvs-public-browser.test.mjs'
   workflow_dispatch:
   # Source CI notification or explicit operator dispatch replaces timer recovery.
 
@@ -58,6 +66,7 @@ jobs:
           node-version: '22'
       - run: python3 -m unittest discover -s tests -p 'test_staradvs_protected_bundle.py' -v
       - run: python3 -m unittest discover -s tests -p 'test_staradvs_protected_candidate_workflow.py' -v
+      - run: python3 -m unittest discover -s tests -p 'test_staradvs_infra_revision.py' -v
       - run: python3 -m py_compile scripts/staradvs_protected_bundle.py
       - run: node --check edge/staradvs-identity-gate.mjs
       - run: node --test tests/staradvs-identity-gate.test.mjs
