@@ -20,7 +20,24 @@ class RevisionError(Exception):
     pass
 
 
+# Exact standalone guest/legacy browser QA paths. None is used to compile,
+# admit or publish the protected game package. Keep their dedicated workflow
+# PR/push checks, but don't regenerate/release a game for a monitor edit.
+# Keep in lockstep with the protected-candidate push path negatives.
+BROWSER_QA_ONLY = frozenset({
+    ".github/workflows/staradvs-private-browser.yml",
+    ".github/workflows/staradvs-public-browser.yml",
+    "scripts/staradvs_browser_release_gate.mjs",
+    "scripts/staradvs_private_browser_smoke.mjs",
+    "scripts/staradvs_public_browser_smoke.mjs",
+    "tests/staradvs-browser-release-gate.test.mjs",
+    "tests/staradvs-public-browser.test.mjs",
+})
+
+
 def is_relevant(path: str) -> bool:
+    if path in BROWSER_QA_ONLY:
+        return False
     return (
         path in {
             "edge/staradvs-identity-gate.mjs",

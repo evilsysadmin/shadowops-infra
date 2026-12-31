@@ -69,11 +69,26 @@ class InfraRevisionTests(unittest.TestCase):
                      "config/staradvs-staging-hold.json",
                      "scripts/staradvs_source_admission.py",
                      "tests/test_staradvs_pages.py",
-                     "tests/staradvs-public-browser.test.mjs"):
+                     "tests/staradvs-identity-gate.test.mjs"):
             with self.subTest(name=name):
                 old = tree({POLICY: "1" * 40, name: "2" * 40})
                 new = tree({POLICY: "1" * 40, name: "3" * 40})
                 self.assertEqual(app.compare(PINNED, CURRENT, reader(old, new)), (False, [name]))
+
+    def test_exact_browser_only_changes_do_not_supersede_build(self):
+        for name in sorted(app.BROWSER_QA_ONLY):
+            with self.subTest(path=name):
+                self.assertFalse(app.is_relevant(name))
+                old = tree({POLICY: "1" * 40, name: "2" * 40})
+                revised = tree({POLICY: "1" * 40, name: "3" * 40})
+                self.assertEqual(app.compare(PINNED, CURRENT, reader(old, revised)), (True, []))
+                # Rename from a protected path to a QA name still blocks;
+                # guards compare full immutable trees, not a path list alone.
+                old = tree({POLICY: "1" * 40, RELEVANT: "2" * 40})
+                self.assertEqual(app.compare(PINNED, CURRENT, reader(old, revised)), (False, [RELEVANT]))
+                # A new lookalike or directory under an excluded name remains relevant.
+                self.assertTrue(app.is_relevant(name + ".new"))
+                self.assertTrue(app.is_relevant(name + "/unexpected"))
 
     def test_added_or_deleted_staging_file_blocks(self):
         old = tree({POLICY: "1" * 40, RELEVANT: "2" * 40})

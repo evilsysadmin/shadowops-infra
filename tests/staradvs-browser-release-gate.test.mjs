@@ -60,6 +60,9 @@ test('legacy public checks are offline; live QA follows only protected staging',
   const protectedWorkflow = readFileSync(new URL('../.github/workflows/staradvs-private-browser.yml', import.meta.url), 'utf8');
   assert.match(protectedWorkflow, /workflow_run:\s*\n\s+workflows:\s*\['Star Adventures · protected ShadowOps ID Pages staging publish'\]/);
   assert.match(protectedWorkflow, /needs\.contracts\.outputs\.published == 'true'/);
+  assert.match(protectedWorkflow, /github\.event\.workflow_run\.event == 'workflow_dispatch' \|\| github\.event\.workflow_run\.event == 'workflow_run'/);
+  assert.match(protectedWorkflow, /github\.event\.workflow_run\.repository\.id == 1421049151/);
+  assert.match(protectedWorkflow, /github\.event\.workflow_run\.head_repository\.full_name == 'evilsysadmin\/shadowops-infra'/);
   assert.match(protectedWorkflow, /schedule:\s*\n\s+- cron: '17 6 \* \* \*'/);
   assert.match(protectedWorkflow, /github\.event_name == 'schedule'/);
   assert.match(protectedWorkflow, /github\.event_name == 'push'/);
