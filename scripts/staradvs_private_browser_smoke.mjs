@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 
 export const BASE = 'https://staging.staradvs.shadowops.dpdns.org';
 export const LOGIN = 'https://id-staging.shadowops.dpdns.org/login?app=staradvs';
-const DENIED = ['/index.html', '/bridge', '/release.json', '/assets/guest-probe.js'];
+export const DENIED = Object.freeze(['/', '/index.html', '/bridge', '/release.json', '/release-notes.json', '/assets/guest-probe.js']);
 
 export async function checkGuestResponse(path, method = 'GET') {
   const response = await fetch(BASE + path, {
