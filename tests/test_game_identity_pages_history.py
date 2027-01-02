@@ -18,11 +18,12 @@ SHA = "a" * 40
 class FakeCloudflare:
     account = "f" * 32
 
-    def __init__(self, *, present=True, history_count=2, inject=None, suffix=""):
+    def __init__(self, *, present=True, history_count=2, inject=None, suffix="", info=False):
         self.present = present
         self.history_count = history_count
         self.inject = inject
         self.suffix = suffix
+        self.info = info
         self.calls = []
 
     def request(self, method, path, data=None):
@@ -40,16 +41,26 @@ class FakeCloudflare:
                "latest_deployment": {"url": "https://current." + alias}}
         if "/deployments" not in path:
             return 200, self.inject or obj
-        page = 1
-        assert "?" not in path, "Cloudflare Pages deployment GET must not send per_page"
-        if self.history_count >= audit.PAGE_SIZE:
-            quantity = min(audit.PAGE_SIZE, max(0, self.history_count - (page-1)*audit.PAGE_SIZE))
-        else:
-            quantity = self.history_count if page == 1 else 0
+        from urllib.parse import parse_qs, urlsplit
+        query = parse_qs(urlsplit(path).query)
+        page = int(query["page"][0])
+        assert query["per_page"] == [str(audit.PAGE_SIZE)]
+        quantity = min(audit.PAGE_SIZE, max(0, self.history_count - (page-1)*audit.PAGE_SIZE))
         return 200, [
-            {"project_name": name, "url": f"https://d{(page-1)*audit.PAGE_SIZE+n}.{alias}"}
+            {"id": f"deploy-{(page-1)*audit.PAGE_SIZE+n}", "project_name": name,
+             "url": f"https://d{(page-1)*audit.PAGE_SIZE+n}.{alias}"}
             for n in range(quantity)
         ]
+
+    def request_with_info(self, path):
+        from urllib.parse import parse_qs, urlsplit
+        status, rows = self.request("GET", path)
+        number = int(parse_qs(urlsplit(path).query)["page"][0])
+        info = {"page": number, "per_page": audit.PAGE_SIZE, "count": len(rows),
+                "total_count": self.history_count,
+                "total_pages": (self.history_count + audit.PAGE_SIZE - 1) // audit.PAGE_SIZE}
+        return status, rows, info if self.info else None
+
 
 
 def denied(url, method):
@@ -113,14 +124,74 @@ class PagesHistoryTests(unittest.TestCase):
         self.assertEqual(report["hosts_discovered"], 4)
 
     def test_incomplete_history_or_host_budget_never_yields_green(self):
-        cf = FakeCloudflare(history_count=audit.PAGE_SIZE * 3)
+        cf = FakeCloudflare(history_count=audit.PAGE_SIZE * (audit.MAX_PAGES + 1), info=True)
         g = audit.projects()[0]
         report = audit.assess_one(cf, g, denied)
         self.assertEqual(report["state"], "NOT_FULLY_VERIFIED")
         self.assertFalse(report["historic_inventory_complete"])
         self.assertEqual(report["hosts_probed"], audit.MAX_HOSTS_PER_PROJECT)
         self.assertGreater(report["skipped_hosts"], 0)
-        self.assertEqual(len([x for x in cf.calls if "/deployments" in x[1]]), 1)
+        self.assertEqual(len([x for x in cf.calls if "/deployments" in x[1]]), audit.MAX_PAGES)
+
+    def test_verified_pages_follow_provider_counts_and_probe_older_page(self):
+        cf = FakeCloudflare(history_count=audit.PAGE_SIZE + 2, info=True)
+        g = audit.projects()[0]
+        report = audit.assess_one(cf, g, lambda url, _m: 200 if
+                                  f"d{audit.PAGE_SIZE + 1}." in url else 404)
+        self.assertTrue(report["historic_inventory_complete"])
+        self.assertEqual(report["hosts_probed"], audit.PAGE_SIZE + 4)
+        self.assertEqual(report["exposed_host_count"], 1)
+        self.assertEqual(report["state"], "REVIEW_ANONYMOUS_200")
+        self.assertEqual(len([x for x in cf.calls if "/deployments" in x[1]]), 3)
+        self.assertEqual(audit.assess_one(cf, g, denied)["state"], "GUEST_DENIAL_OBSERVED")
+
+    def test_pagination_drift_and_duplicate_ids_cannot_certify_complete(self):
+        g = audit.projects()[0]
+        class Drift(FakeCloudflare):
+            def __init__(self, mode):
+                super().__init__(history_count=audit.PAGE_SIZE + 1, info=True)
+                self.mode = mode
+                self.reads = 0
+
+            def request_with_info(self, path):
+                status, rows, info = super().request_with_info(path)
+                self.reads += 1
+                if self.mode == "duplicate" and info["page"] == 2:
+                    rows[0]["id"] = "deploy-0"
+                if self.mode == "count" and info["page"] == 2:
+                    info["total_count"] += 1
+                if self.mode == "fence" and self.reads == 3:
+                    rows[0]["id"] = "new-deployment"
+                if self.mode == "alias-drift" and self.reads == 3:
+                    rows[0]["aliases"] = ["https://new." + g.pages_project + ".pages.dev"]
+                if self.mode == "missing" and info["page"] == 2:
+                    info = None
+                return status, rows, info
+
+        for mode in ("duplicate", "count", "fence", "alias-drift", "missing"):
+            with self.subTest(mode=mode):
+                report = audit.assess_one(Drift(mode), g, denied)
+                self.assertFalse(report["historic_inventory_complete"])
+                self.assertEqual(report["state"], "NOT_FULLY_VERIFIED")
+
+    def test_additional_aliases_must_be_owned_and_never_appear_in_report(self):
+        g = audit.projects()[0]
+        class Aliases(FakeCloudflare):
+            def request_with_info(self, path):
+                status, rows, info = super().request_with_info(path)
+                rows[0]["aliases"] = ["https://preview." + g.pages_project + ".pages.dev"]
+                return status, rows, info
+        cf = Aliases(info=True)
+        report = audit.assess_one(cf, g, lambda url, _m: 200 if "preview." in url else 404)
+        self.assertTrue(report["historic_inventory_complete"])
+        self.assertEqual(report["exposed_host_count"], 1)
+        self.assertNotIn("preview.", json.dumps(report))
+
+    def test_complete_inventory_with_access_challenge_still_not_verified(self):
+        g = audit.projects()[0]
+        report = audit.assess_one(FakeCloudflare(info=True), g, lambda *_: audit.GuestProbe(302, True))
+        self.assertTrue(report["historic_inventory_complete"])
+        self.assertEqual(report["state"], "NOT_FULLY_VERIFIED")
 
     def test_fail_closed_when_provider_missing_or_cannot_reach_https(self):
         cf = FakeCloudflare(present=False)
@@ -297,6 +368,8 @@ class PagesHistoryTests(unittest.TestCase):
         self.assertNotIn("wrangler", content)
         self.assertNotIn("workflow_dispatch.inputs", content)
         self.assertNotIn("secrets.OCI", content)
+        self.assertIn("secrets.CLOUDFLARE_INVENTORY_READ_TOKEN", content)
+        self.assertNotIn("secrets.CLOUDFLARE_API_TOKEN", content)
 
 
 if __name__ == "__main__":

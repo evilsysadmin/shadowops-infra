@@ -23,8 +23,9 @@ import urllib.parse
 import game_identity_exposure as exposure
 from staradvs_pages import AdmissionError, CloudflareClient
 
-PAGE_SIZE = 100
-MAX_HOSTS_PER_PROJECT = 28
+PAGE_SIZE = 25  # Cloudflare Pages deployment endpoint maximum
+MAX_PAGES = 10
+MAX_HOSTS_PER_PROJECT = 100
 PATHS = ("/", "/release.json")
 WORKERS = 12
 ALLOWED_DENIAL = {401, 403, 404}
@@ -154,21 +155,85 @@ def list_hosts(client, game) -> tuple[list[str], bool]:
             if candidate not in hosts:
                 hosts.append(candidate)
 
-    # The Cloudflare Pages live endpoint returned HTTP 400 to the explicit
-    # page=1&per_page=100 query across six known owned projects. Request only
-    # the documented bare GET endpoint (also used by our rollback inventory).
-    # The existing client discards result_info: it cannot prove that this is
-    # the final page. Deliberately NEVER certify complete historical coverage.
-    status, rows = client.request("GET", path + "/deployments")
-    if status != 200 or not isinstance(rows, list) or len(rows) > PAGE_SIZE:
-        raise InventoryError("Unreadable Pages deployment history")
-    for row in rows:
-        if not isinstance(row, dict) or row.get("project_name") not in (None, project):
-            raise InventoryError("Foreign Pages history record")
-        candidate = deployment_host(row.get("url"), alias)
-        if candidate not in hosts:
-            hosts.append(candidate)
-    return hosts, False
+    # Pages deployments allow at most 25 per page. Preserve result_info
+    # instead of guessing that a short result list is the entire history.
+    def page(number):
+        status, rows, info = client.request_with_info(
+            path + "/deployments?" + urllib.parse.urlencode(
+                {"page": number, "per_page": PAGE_SIZE}))
+        if status != 200 or not isinstance(rows, list) or len(rows) > PAGE_SIZE:
+            raise InventoryError("Unreadable Pages deployment history")
+        return rows, info
+
+    def metadata(rows, info, number):
+        if not isinstance(info, dict):
+            return None
+        values = [info.get(k) for k in ("page", "per_page", "count", "total_count", "total_pages")]
+        if any(type(n) is not int or n < 0 for n in values):
+            return None
+        actual, size, count, total, pages = values
+        # Some zero-row providers represent the empty inventory with one page.
+        expected = (total + PAGE_SIZE - 1) // PAGE_SIZE
+        if (actual != number or size != PAGE_SIZE or count != len(rows)
+                or pages != expected and not (total == 0 and pages == 1)
+                or count != min(PAGE_SIZE, max(0, total - (number - 1) * PAGE_SIZE))):
+            return None
+        return total, pages
+
+    def owned_rows(rows):
+        ids = []
+        for row in rows:
+            if not isinstance(row, dict) or row.get("project_name") not in (None, project):
+                raise InventoryError("Foreign Pages history record")
+            candidate = deployment_host(row.get("url"), alias)
+            if candidate not in hosts:
+                hosts.append(candidate)
+            # Additional branch aliases are owned only if the provider returns
+            # them for the same project and their exact suffix is valid.
+            extra = row.get("aliases") or []
+            if not isinstance(extra, list) or len(extra) > 100:
+                raise InventoryError("Malformed Pages alias inventory")
+            for url in extra:
+                if url == "https://" + game.hostname or url == "https://" + game.hostname + "/":
+                    continue  # canonical origin is checked separately
+                candidate = deployment_host(url, alias)
+                if candidate not in hosts:
+                    hosts.append(candidate)
+            ident = row.get("id")
+            ids.append(ident if isinstance(ident, str) and 0 < len(ident) <= 128 else None)
+        return ids
+
+    rows, info = page(1)
+    first_ids = owned_rows(rows)
+    first_aliases = tuple((row.get("url"), tuple(row.get("aliases") or [])) for row in rows)
+    expected = metadata(rows, info, 1)
+    if expected is None or None in first_ids or len(set(first_ids)) != len(first_ids):
+        return hosts, False
+    total, pages = expected
+    seen = set(first_ids)
+    for number in range(2, min(pages, MAX_PAGES) + 1):
+        try:
+            rows, info = page(number)
+        except (AdmissionError, InventoryError, OSError):
+            return hosts, False
+        ids = owned_rows(rows)
+        if (metadata(rows, info, number) != expected or None in ids
+                or len(set(ids)) != len(ids) or seen.intersection(ids)):
+            return hosts, False
+        seen.update(ids)
+    if pages > MAX_PAGES or len(seen) != total:
+        return hosts, False
+
+    # Page-number pagination is not an immutable snapshot. A final first-page
+    # fence detects new deployments or retention pruning during the walk.
+    try:
+        rows, info = page(1)
+    except (AdmissionError, InventoryError, OSError):
+        return hosts, False
+    if metadata(rows, info, 1) != expected or owned_rows(rows) != first_ids:
+        return hosts, False
+    return hosts, tuple((row.get("url"), tuple(row.get("aliases") or [])) for row in rows) == first_aliases
+
 
 
 def assess_one(client, game, request_status) -> dict:
@@ -251,7 +316,8 @@ def assess_one(client, game, request_status) -> dict:
     )
     if result["exposed_host_count"]:
         result["state"] = "REVIEW_ANONYMOUS_200"
-    elif (not completed or result["skipped_hosts"] or result["unverified_host_count"]):
+    elif (not completed or result["skipped_hosts"] or result["unverified_host_count"]
+          or result["access_login_challenge_count"]):
         result["state"] = "NOT_FULLY_VERIFIED"
     else:
         result["state"] = "GUEST_DENIAL_OBSERVED"
