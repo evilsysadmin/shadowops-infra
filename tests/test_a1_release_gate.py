@@ -1,5 +1,6 @@
 """Existing signed Chronicle consumer behind durable staged intent; no live IO."""
 import functools
+from contextlib import nullcontext
 from pathlib import Path
 import os
 import signal
@@ -89,6 +90,42 @@ class GateTest(unittest.TestCase):
             with self.assertRaises(p.Blocked):self.apply()
             repeated=g.transaction("chronicles-api",release(3,"b"),release(1,"a"))
             with self.assertRaises(p.Blocked):self.apply(repeated)
+
+    def test_registered_lineage_after_rollback_for_both_lanes(self):
+        # An exact failed candidate can never reset generation or predecessor.
+        # Exercise the actual shared Journal and adapter entry, not a mock gate.
+        root=Path(self.temp.name)
+        for lane in ("registered-tactical", "registered-tactics"):
+            with self.subTest(lane=lane):
+                original=g.transaction(lane,release(3,"b"),release(1,"a"))
+                def apply(tx, admit=g.admission_receipt):
+                    return self.gate.apply_registered(tx,root,admit=admit,
+                        observe_predecessor=lambda t:self.verify(t,"predecessor-verified"),
+                        host_guard=nullcontext)
+                with patch("a1_registered_release_adapter.switch",return_value="registered-api-ready") as switch:
+                    self.assertEqual(apply(original),"awaiting-authenticated-verification")
+                    self.assertEqual(self.gate.rollback_registered(original,root,
+                        admit=g.admission_receipt,
+                        verify_failure=lambda t:{"transaction":t["id"],"release":t["candidate"],
+                            "outcome":"candidate-failed","authenticated_journey":False,"health":True},
+                        host_guard=nullcontext),"awaiting-authenticated-rollback-verification")
+                    self.assertEqual(self.gate.settle(original,verify_actual=lambda t:self.verify(t,"rolled-back")),"rolled-back")
+                    terminal=self.gate.load()
+                    self.assertEqual(switch.call_count,2)
+                    invalid=(g.transaction(lane,release(2,"c"),release(1,"a")),
+                             g.transaction(lane,release(4,"c"),release(2,"a")),
+                             g.transaction(lane,release(4,"c"),release(1,"d")),
+                             g.transaction(lane,release(4,"b"),release(1,"a")))
+                    for tx in invalid:
+                        with self.assertRaises(p.Blocked):
+                            apply(tx,admit=lambda _:self.fail("invalid lineage reached admission"))
+                        self.assertEqual(self.gate.load(),terminal)
+                        self.assertEqual(switch.call_count,2)
+                    valid=g.transaction(lane,release(4,"c"),release(1,"a"))
+                    self.assertEqual(apply(valid),"awaiting-authenticated-verification")
+                    self.assertEqual(self.gate.settle(valid,verify_actual=self.verify),"committed")
+                    self.assertEqual(switch.call_count,3)
+                    self.assertEqual(self.gate.load()["terminal"][lane],{"transaction":valid,"outcome":"committed"})
 
     def test_predecessor_admission_and_lane_before_publisher(self):
         with patch.object(c,"deploy_staging",side_effect=AssertionError):
