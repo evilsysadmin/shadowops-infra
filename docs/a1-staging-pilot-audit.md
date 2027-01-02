@@ -1,7 +1,8 @@
 # Registered staging release: live pilot audit
 
-**31 December 2026 — Tactical staging: PASS. Fleet expansion: HOLD.**
-This is evidence of two distinct live API-only registered deployments, not of a
+**2 January 2027 — Tactical staging: PASS. Fleet expansion: HOLD.**
+This is evidence of three distinct live API-only registered deployments, including
+one fully resumed automatic train, not of a
 production migration, general fleet admission or writable player cloud saves.
 The previous front-end delivery path and staging Identity remain protected.
 
@@ -51,11 +52,26 @@ scoped to Tactical staging and the bounded encrypted backup policy; this is
 not evidence of an unconditional unattended train, a live rollback, or writable
 player saves.
 
+## Third distinct live release (2 January): actual unattended recovery
+
+The 1 January attempt [53119343676](https://github.com/evilsysadmin/shadowops-infra/actions/runs/53119343676) stopped before mutation at the closed-day accounting gate: the new UTC month had no complete day. No assumption of zero usage or policy relaxation was made. During the wait, the previous candidate exceeded the fixed lineage bound; Tactical #1246 renews signed candidates before that bound, and Infra #1476 refreshed only the uncommitted generation-four descriptor. [53197213808](https://github.com/evilsysadmin/tactical-shadowops/actions/runs/53197213808) signed source `680bae881e996db1b94e1b50fa2e3ec158d46638`, image `sha256:390fcd85375c72d973b38e7b3e878ade6bfdbf5c1a2c21a0c4f559eb6eda9b59`; [53204350244](https://github.com/evilsysadmin/shadowops-infra/actions/runs/53204350244) attested the exact renewed desire. The installed policy was independently confirmed in [53118405482](https://github.com/evilsysadmin/shadowops-infra/actions/runs/53118405482) after the separately reviewed verifier change. No further root review was needed for this data-only renewal. [53210491691](https://github.com/evilsysadmin/tactical-shadowops/actions/runs/53210491691) and [53215730620](https://github.com/evilsysadmin/tactical-shadowops/actions/runs/53215730620) demonstrated fresh candidate reuse and skipped native image/signing jobs on unchanged backend inputs. The threshold renewal logic is tested; these two live skips are not a live threshold-crossing test.
+
+| Gate | Actual evidence |
+|---|---|
+| New month read-only inventory | [53221571973](https://github.com/evilsysadmin/shadowops-infra/actions/runs/53221571973/job/164813355337), 00:16:53: Free Tier/no upgrade, occupied-multiple-exact, private/policy exact, below dedicated cap, under 1 GiB reported storage and closed-day request meter under 25k. No allocation or writes; not complete realtime usage or instance-principal proof. |
+| One admitted automatic train | [53221817989](https://github.com/evilsysadmin/shadowops-infra/actions/runs/53221817989), attempt 1, exact generation-three predecessor `9cf74248` and generation-four candidate `680bae88`, protected frontend `44d5d5ea` verified by [53216509319](https://github.com/evilsysadmin/shadowops-infra/actions/runs/53216509319). Plan at 00:26:41 verified custody, effective reader, cached restore image, zero writes. Before-switch browser at 00:31:42 verified same checkpoint, PUT denied and logout 204; budget observed and signed by 00:33:38. |
+| Actual ambiguous apply and resumed control | [Apply](https://github.com/evilsysadmin/shadowops-infra/actions/runs/53221817989/job/164819804808), 00:39:36: accepted command, `REGISTERED_TRAIN_RECONCILIATION_REQUIRED reason=host-outcome-unverified-inspect mutation_verified=false`. The train itself [reconciled durable status](https://github.com/evilsysadmin/shadowops-infra/actions/runs/53221817989/job/164821938862) at 00:41:41, active awaiting-verification; no replay, second backup or direct recovery request. The installed gate requires authenticated encrypted backup readback and matching isolated restore before switching. |
+| After-switch witness and final commit | [Browser](https://github.com/evilsysadmin/shadowops-infra/actions/runs/53221817989/job/164824551212) 00:47:45: same checkpoint, PUT denied, logout 204, writes=0. [Settle](https://github.com/evilsysadmin/shadowops-infra/actions/runs/53221817989/job/164825102988) 00:50:18: committed; [final status](https://github.com/evilsysadmin/shadowops-infra/actions/runs/53221817989/job/164825875063) 00:54:19: active null, Tactical committed, Tactics not migrated, writes=0. [Final plan](https://github.com/evilsysadmin/shadowops-infra/actions/runs/53221817989/job/164827309649) 00:58:06: already-committed, deployment_authorized=false, writes=0. [Report](https://github.com/evilsysadmin/shadowops-infra/actions/runs/53221817989/job/164828518289) 00:58:12: `REGISTERED_TRAIN_RELEASE_OK phase=committed verified=true`. |
+
+No SSH, manual approval or agent-issued intermediate control requests after the single owner dispatch. The measured wall time from dispatch to terminal verification was about 41 minutes (not service downtime). The rollback branch was skipped because the exact candidate was healthy; this is actual live recovery to commit, not live rollback, two live competing backend lanes, or writable player-save evidence.
+
 ## Stability and scale assessment
 
 - **Publication and recovery — real PASS.** Native ARM64 fixture tests also
   cover controlled API-only switch and isolated rollback ([52451732511](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52451732511): common operator, unchanged tunnel, verified durable journal/checkpoint). Independently, the [52263547525](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52263547525) dedicated A1 ARM64 rootless pilot on 28 December 09:15:58 verified two signed synthetic images, rollback, preserved fixture checkpoint, resource limits, cleanup, and unchanged existing services (`staging_admission=false`). This is real host evidence for isolated synthetic rollback, and real native-container evidence for the common operator; neither is a live rollback of a healthy Tactical game. Do not equate them.
-- **Idempotency — real PASS within the two verified generations.** Ambiguous apply was not replayed, the independent inventory confirms multiple bounded registered archives, and the journal reached terminal state. A repeat actual plan on new Infra main `1e49849` returned
+- **Idempotency — real PASS across three distinct committed releases.**
+  The third train independently returned already-committed with zero writes and
+  no second apply after an ambiguous host response. Ambiguous apply was not replayed, the independent inventory confirms multiple bounded registered archives, and the journal reached terminal state. A repeat actual plan on new Infra main `1e49849` returned
   already-committed with zero writes. The second distinct release reached
   committed without repeating apply; exact post-release plan independently returned already-committed and zero
   writes. On updated host-control orchestration, real release-mode [52974898536](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52974898536), 13:50:10, emitted `REGISTERED_TRAIN_RELEASE_OK phase=already-committed writes=0`; all backup, apply and authentication mutation-path jobs were skipped.
@@ -65,7 +81,10 @@ player saves.
   mutation intents competing for the adopted A1 remain unproven. Actual
   frontend churn and phase-local protected source selection have now been
   exercised. On the adopted ARM64 host, [52386430192](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52386430192), 28 December 21:13:38 UTC, ran six hash-pinned shared-gate tests as a nonroot temporary fixture: independent processes contended for the same kernel lock, SIGKILL in prepared/applying retained the intent, no blind replay or cross-lane settlement, exact predecessor recovery followed by successful second-lane commit; cleanup and existing services unchanged. This is real host concurrency rehearsal, not two competing live game backend deployments. Keep the narrow existing host guard, not a global Git or manual release lock.
-- **Toil — improved, not solved.** The final root repair was installed only
+- **Toil — routine Tactical release PASS; fleet onboarding remains partial.**
+  On 2 January, all final recovery and verification stages completed inside a
+  single admitted train without human/agent intervention after dispatch. The
+  older sequence below describes the earlier pilot, not the current requirement. The final root repair was installed only
   once after its independent review; plan, challenge, browser evidence,
   budget, apply, status, challenge, browser evidence and settle were
   delegated through GitHub without SSH or any subsequent review. They
@@ -82,7 +101,7 @@ player saves.
 
 ## Prioritized blockers before enrolling another game
 
-1. **P0: one resumable automatic train (partial).** Submit one exact admitted lane,
+1. **P0: one resumable automatic Tactical train — PASS for live commit recovery.** Submit one exact admitted lane,
    transaction, Infra SHA and already published frontend. The controller
    uses the existing fixed plan / auth / budget / apply / status / settle
    verbs and protected signer identities. Read-only status reconciles
@@ -90,10 +109,10 @@ player saves.
    terminal transaction is a no-op. No provider credentials in the
    coordinator, no generic shell, no root approval for routine releases.
    Root-code/perimeter changes still require separately authorized review.
-   The hosted fix must prove recovery after ambiguous apply without inherited
-   skipped jobs, and a terminal exact plan remains the only success gate.
-   #1465 connects the existing root-gated definite-failure rollback, authenticated predecessor and final status/plan into the train. [52981332550](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52981332550), 31 December 14:30:32 UTC, independently confirmed the exact committed generation with `REGISTERED_TRAIN_RELEASE_OK phase=already-committed writes=0`; all mutation and rollback jobs skipped. The code and no-op are proven; the next genuine mutable recovery/rollback branch must still be observed.
-   [52993725651](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52993725651), 31 December 15:50:16 UTC, exercised the production train's exact dependency and predicate projection in the native GitHub scheduler. All four synthetic scenarios passed: recovered ambiguous apply, resumed commit after skipped apply, resumed rollback without replay, and hold on a foreign active lane. No secrets, host calls or mutation. This is native scheduler evidence, not proof of an unattended live mutable transaction.
+   The 2 January actual train proved recovery after ambiguous apply without
+   inherited skipped jobs; a terminal exact plan remains the only success gate.
+   #1465 connects the existing root-gated definite-failure rollback, authenticated predecessor and final status/plan into the train. [52981332550](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52981332550), 31 December 14:30:32 UTC, independently confirmed the exact committed generation with `REGISTERED_TRAIN_RELEASE_OK phase=already-committed writes=0`; all mutation and rollback jobs skipped. The live commit recovery is now proven by the third train; genuine live rollback remains unobserved (see P0 #3).
+   [52993725651](https://github.com/evilsysadmin/shadowops-infra/actions/runs/52993725651), 31 December 15:50:16 UTC, exercised the production train's exact dependency and predicate projection in the native GitHub scheduler. All four synthetic scenarios passed: recovered ambiguous apply, resumed commit after skipped apply, resumed rollback without replay, and hold on a foreign active lane. No secrets, host calls or mutation. This is native scheduler evidence; the independent 2 January train supplies the actual unattended mutable commit evidence.
 2. **P0: second distinct normal release with the existing occupied bucket —
    PASS.** Independent exact plan and release-mode no-op confirmed zero writes; multiple-object inventory confirmed private custody below cap. Budget, signed lineage, host restore admission and
    authenticated publication/terminal status completed without new root
